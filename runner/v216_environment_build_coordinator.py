@@ -4572,10 +4572,13 @@ def _project_crafted_variant_sources(scope,craft_path,sparse_path,table_paths,gr
                         not isinstance(b,int) or b<=0 or
                         any(node[k]!=0 for k in review.NODE_CONTEXT_FIELDS) or
                         not bonuses.get(b) or
-                        any(r["Type"] not in (4,35) for r in bonuses[b])):
+                        any(r["Type"] not in (4,35) or
+                            (r["Type"]==35 and (r["Value_0"] or 0)<=0)
+                            for r in bonuses[b])):
                     simple=False
                 else:simple_lists.add(b)
         items.append({"item_id":iid,"source_category":pool_row["category"],
+            "source_kinds":sorted({s["source"] for s in pool_row["acquisition_sources"]}),
             "direct_item_effect_record":pool_row.get("direct_item_effect_record") is True,
             "simple_item_root_options_observed":simple,
             "item_root_ids":own_roots,"item_root_bonus_ids":sorted(simple_lists),
@@ -4687,7 +4690,9 @@ def _project_inherent_fixed_craft_inputs(craft,categories):
         if reason!="CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING":
             pass
         elif (row["source_category"]!="special_effect_gear_candidate" or
-              not row.get("direct_item_effect_record")):
+              not row.get("direct_item_effect_record") or
+              not row.get("source_kinds") or
+              not set(row["source_kinds"])<={"crafted_fixed_gear","selectable_stat_craft"}):
             reason="CRAFT_DIRECT_FIXED_EFFECT_SCOPE_PENDING"
         elif row["stat_mode"]!="FIXED_STAT_SOURCE":
             reason="CRAFT_VARIABLE_STAT_INPUT_PENDING"
@@ -4737,6 +4742,10 @@ def _read_craft_input_stage(root,stage,key,family,version,schema,build):
 def _seal_inherent_fixed_craft_inputs(*,root,build,gear_receipt,craft_review,category_review):
     if craft_review.get("candidate_item_count")==0:
         return {"status":"NO_SCOPED_INHERENT_CRAFTED_INPUTS","selected_count":0}
+    if category_review.get("status")=="NO_REFERENCED_EQUIPMENT_LIMIT_CATEGORIES":
+        return {"status":"INHERENT_FIXED_CRAFT_INPUTS_REVIEWED",
+                "reason":"NO_REFERENCED_EQUIPMENT_LIMIT_CATEGORIES",
+                "selected_count":0}
     try:
         cs=craft_review["source_stage"];qs=category_review["category_source_stage"]
         craft=_read_craft_input_stage(root,cs,"variants","season-crafted-effect-variant",
@@ -4785,7 +4794,7 @@ def _seal_inherent_fixed_craft_inputs(*,root,build,gear_receipt,craft_review,cat
 
 
 def _read_sealed_inherent_craft_overlay(root,build,stage,candidate,base_generation,
-                                       generation_sha256=None):
+                                       generation_sha256=None,original_candidate=None):
     """Selection-only proof marker on existing A7 rows; old pins unchanged."""
     import inspect
     import v101_common_representative_equipment as common
@@ -4807,12 +4816,39 @@ def _read_sealed_inherent_craft_overlay(root,build,stage,candidate,base_generati
             receipt=stage_engine.verify_stage(root=root,stage_id=sid,
                 stage_version="inherent-fixed-craft-input-v1",inputs=identity,
                 outputs={"inputs":rel})
-            generation=digest(canonical({"base":base_generation,
-                "inherent_craft":receipt["receipt_sha256"]}).encode("utf8"))
-            if generation_sha256 is not None and generation_sha256!=generation:continue
+            def combined(parent):
+                return digest(canonical({"base":parent,
+                    "inherent_craft":receipt["receipt_sha256"]}).encode("utf8"))
+            generation=combined(base_generation)
+            selected_candidate=candidate
+            if generation_sha256 is not None and generation_sha256!=generation:
+                # New pins encode the exact parent effect view, not whichever
+                # equivalent/default view happens to be preferred later.
+                if original_candidate is None:continue
+                parent=stage["receipt_sha256"]
+                if combined(parent)==generation_sha256:
+                    selected_candidate=original_candidate
+                else:
+                    effect_receipts=sorted((root/".stage_receipts").glob(
+                        "season-bonus-effect-review-*.json"))
+                    if len(effect_receipts)>64:continue
+                    matched=None
+                    for effect_path in effect_receipts:
+                        try:
+                            effect_receipt=stage_engine._read_receipt(effect_path)
+                            parent=digest(canonical({"gear":stage["receipt_sha256"],
+                                "effect_review":effect_receipt["receipt_sha256"]}).encode("utf8"))
+                            if combined(parent)==generation_sha256:
+                                matched=_read_sealed_effect_option_overlay(
+                                    root,build,stage,original_candidate,generation_sha256=parent)
+                                if matched is not None:break
+                        except (OSError,ValueError,TypeError,KeyError):continue
+                    if matched is None:continue
+                    selected_candidate=matched[0]
+                generation=generation_sha256
             marks={r["item_id"]:r["inherent_crafted_input"] for r in doc["rows"]}
             if not marks or len(marks)!=len(doc["rows"]):continue
-            merged=copy.deepcopy(candidate);seen=set()
+            merged=copy.deepcopy(selected_candidate);seen=set()
             for row in merged["items"]:
                 iid=row["item_id"]
                 if iid not in marks:continue
@@ -5241,6 +5277,7 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                 candidate=json.loads((root/expected["candidate"]).read_text("utf8"))
                 if candidate.get("season_build")!=build:continue
                 product_gear_db.validate(candidate)
+                original_candidate=candidate
                 generation=stage["receipt_sha256"]
                 # Explicit old pinned sessions retain their original generation.
                 if generation_sha256!=generation:
@@ -5257,7 +5294,8 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                         effect=_read_sealed_effect_option_overlay(root,build,stage,candidate)
                         if effect is not None:candidate,generation=effect
                     crafted=_read_sealed_inherent_craft_overlay(root,build,stage,candidate,
-                        generation,generation_sha256=generation_sha256)
+                        generation,generation_sha256=generation_sha256,
+                        original_candidate=original_candidate)
                     if crafted is not None:candidate,generation=crafted
                 if generation_sha256 is not None and generation_sha256!=generation:continue
                 delve=json.loads((root/expected["delve"]).read_text("utf8"))

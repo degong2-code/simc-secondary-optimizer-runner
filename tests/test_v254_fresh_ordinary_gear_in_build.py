@@ -868,6 +868,7 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         from copy import deepcopy
         row={"item_id":9001,"reason":"CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING",
              "source_category":"special_effect_gear_candidate","direct_item_effect_record":True,
+             "source_kinds":["crafted_fixed_gear"],
              "stat_mode":"FIXED_STAT_SOURCE","simple_item_root_options_observed":True,
              "limit_source_status":"SINGLE_LIMIT_CATEGORY_SOURCE_OBSERVED",
              "potential_limit_category_ids":[9876],"recipe_root_ids":[1234]}
@@ -887,12 +888,62 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         for bad in ({**row,"stat_mode":"VARIABLE_STAT_PLACEHOLDERS"},
                     {**row,"simple_item_root_options_observed":False},
                     {**row,"direct_item_effect_record":False},
+                    {**row,"source_kinds":["crafted_fixed_gear","raid_journal"]},
                     {**row,"reason":"CRAFT_SKILL_REQUIREMENT_REQUIRES_RESOLUTION"}):
             self.assertEqual(project(r=bad)["rows"],[])
         self.assertEqual(project(t={**root,"observed_bonus_types":[23,52]})["rows"],[])
         self.assertEqual(project(t={**root,"missing_bonus_list_ids":[7]})["rows"],[])
         self.assertEqual(project(c={**category,"name_enUS":None})["rows"],[])
         self.assertEqual(project(c={**category,"status":"CONDITIONAL_QUANTITY_UNRESOLVED"})["rows"],[])
+
+    def test_inherent_craft_overlay_sealed_restoration_and_exact_parent_pin(self):
+        import inspect
+        from collections import Counter
+        from copy import deepcopy
+        base=deepcopy(build.product_gear_db.read())
+        row=next(r for r in base["items"] if r["category"]=="special_effect_gear_candidate")
+        row["source_kinds"]=["crafted_fixed_gear"]
+        row["source_evidence"]=[{"source":"crafted_fixed_gear"}]
+        row.pop("season_list_basis",None);row.pop("required_options",None)
+        iid=row["item_id"]
+        base["role_counts"]=dict(sorted(Counter(r["category"] for r in base["items"]).items()))
+        original=deepcopy(base)
+        stage={"receipt_sha256":"a"*64}
+        identity={"game_build":base["season_build"],"gear_receipt_sha256":"a"*64,
+            "craft_receipt_sha256":"b"*64,"category_receipt_sha256":"c"*64,
+            "projection_sha256":build.digest(inspect.getsource(
+                build._project_inherent_fixed_craft_inputs).encode("utf8"))}
+        sid=build._derived_source_generation("season-inherent-crafted-input",identity)
+        rel="source/"+sid+".json"
+        marker={"basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",
+                "limit_category_id":9876,"equipment_quantity":2}
+        def write():
+            build.stage_engine._atomic_write(self.root/rel,build.canonical({
+                "schema":"inherent_fixed_craft_input_v1","source_identity":identity,
+                "rows":[{"item_id":iid,"inherent_crafted_input":marker}],"pending":[]}).encode("utf8"))
+        sealed=build.stage_engine.execute_stage(root=self.root,stage_id=sid,
+            stage_version="inherent-fixed-craft-input-v1",inputs=identity,
+            outputs={"inputs":rel},execute=write)
+        view,generation=build._read_sealed_inherent_craft_overlay(
+            self.root,base["season_build"],stage,base,"a"*64)
+        self.assertEqual(base,original)
+        self.assertEqual(next(r for r in view["items"] if r["item_id"]==iid)
+                         ["inherent_crafted_input"],marker)
+        # The preferred effect view can change without changing an old pin.
+        different=deepcopy(base)
+        different["items"][0]["name"]="Other view"
+        restored=build._read_sealed_inherent_craft_overlay(
+            self.root,base["season_build"],stage,different,"d"*64,
+            generation_sha256=generation,original_candidate=base)
+        self.assertEqual(restored,(view,generation))
+        self.assertIsNone(build._read_sealed_inherent_craft_overlay(
+            self.root,base["season_build"],stage,different,"d"*64,
+            generation_sha256="f"*64,original_candidate=base))
+        # Corrupting a derived proof must not affect the immutable base.
+        (self.root/rel).write_text("{}",encoding="utf8")
+        self.assertIsNone(build._read_sealed_inherent_craft_overlay(
+            self.root,base["season_build"],stage,base,"a"*64))
+        self.assertEqual(base,original)
 
     def test_bonus_raw_header_parser_accepts_multiline_and_rejects_invalid(self):
         validator=build.bonus_effect_review.valid_raw_table
