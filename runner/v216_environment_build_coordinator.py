@@ -4769,6 +4769,98 @@ def _project_inherent_variable_craft_inputs(craft,categories):
         for r in projected["rows"]],"pending":projected["pending"]}
 
 
+def _crafted_set_scope(pool):
+    """Only same-expansion direct-effect crafted set members, including
+    the tier-slot rows provisionally withheld by v165. No class-tier change."""
+    return {r["item_id"]:r for r in pool["items"]
+            if type(r.get("item_set_id")) is int and r["item_set_id"]>0
+            and r.get("expansion_id")==pool["expansion_id"]
+            and r.get("direct_item_effect_record") is True
+            and r.get("inventory_type") in source_gear_pool.SPECIAL_INVENTORY_TYPES
+            and {x.get("source") for x in r.get("acquisition_sources",[])}==
+                {"crafted_fixed_gear"}}
+
+
+def _project_crafted_set_membership(scope,set_bytes,spell_bytes):
+    """Consume exact v245 relations, not set names or guessed thresholds.
+    SimC retains all set-effect evaluation; this is physical membership."""
+    member_fields=[f"ItemID_{i}" for i in range(17)]
+    wanted={r["item_set_id"] for r in scope.values()}
+    sets={};spells={}
+    for r in tier_db.rows(set_bytes,("ID","Name_lang","RequiredSkill",
+                           "RequiredSkillRank",*member_fields),"ItemSet"):
+        sid=int(r["ID"])
+        if sid not in wanted:continue
+        need(sid not in sets,"CRAFT_SET_SOURCE_DUPLICATE")
+        ids=[int(r[k]) for k in member_fields if int(r[k])>0]
+        if (not ids or len(ids)!=len(set(ids)) or
+                int(r["RequiredSkill"])!=0 or int(r["RequiredSkillRank"])!=0):
+            continue
+        sets[sid]={"item_set_id":sid,"name":r["Name_lang"],"member_ids":sorted(ids)}
+    for r in tier_db.rows(spell_bytes,("ItemSetID","ChrSpecID","SpellID","Threshold"),
+                          "ItemSetSpell"):
+        sid=int(r["ItemSetID"])
+        if sid not in wanted:continue
+        spells.setdefault(sid,[]).append(r)
+    approved={}
+    for sid,entry in sets.items():
+        ids=entry["member_ids"]
+        # Keep exact distinct supported members of this combat craft family.
+        # No promotion of missing or noncraft class-tier pieces.
+        if any(i not in scope or scope[i]["item_set_id"]!=sid for i in ids):
+            continue
+        if {r["item_id"] for r in scope.values() if r["item_set_id"]==sid}!=set(ids):
+            continue
+        if len({scope[i]["inventory_type"] for i in ids})!=len(ids):continue
+        bonuses=spells.get(sid,[])
+        if not bonuses or any(int(r["ChrSpecID"])!=0 or
+             int(r.get("TraitSubTreeID","0"))!=0 or int(r["SpellID"])<=0 or
+             not 1<=int(r["Threshold"])<=len(ids) for r in bonuses):
+            continue
+        # Store all observed unconditional threshold/spell relations, not a
+        # reimplementation of their DPS mechanics.
+        pairs=sorted({(int(r["Threshold"]),int(r["SpellID"])) for r in bonuses})
+        if len(pairs)!=len(bonuses):continue
+        entry={**entry,"bonuses":[{"threshold":n,"spell_id":spell} for n,spell in pairs]}
+        approved.update({iid:entry for iid in ids})
+    return approved
+
+
+def _project_crafted_set_fixed_inputs(craft,quantity,membership):
+    """Reuse the fixed source contract after resolving only the set reason."""
+    usable=[]
+    roots={r["tree_id"]:r for r in craft["recipe_root_scopes"]}
+    for r in craft["items"]:
+        entry=membership.get(r["item_id"])
+        if entry is None or r["reason"]!="CRAFT_SET_MEMBERSHIP_REQUIRES_RESOLUTION":
+            continue
+        physical=r.get("physical_source") or {}
+        outputs=[x for x in r["crafting_data_outputs"]
+                 if x["Type"]==embellishment_source.EQUIPMENT_CRAFT_TYPE]
+        if (physical.get("ItemSet")!=entry["item_set_id"] or
+            physical.get("RequiredSkill")!=0 or physical.get("RequiredSkillRank")!=0 or
+            r["stat_mode"]!="FIXED_STAT_SOURCE" or len(outputs)!=1 or
+            outputs[0]["ItemBonusTreeID"] not in roots):
+            continue
+        usable.append({**r,"source_category":"special_effect_gear_candidate",
+                       "reason":"CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING"})
+    result=_project_inherent_fixed_craft_inputs({**craft,"items":usable},quantity)
+    marks={r["item_id"]:r["inherent_crafted_input"] for r in result["rows"]}
+    selected=[]
+    for iid,entry in sorted(membership.items()):
+        if iid not in marks:continue
+        # Require an achievable set threshold within the original common
+        # embellishment cap; do not recommend any particular pair.
+        peers=[marks[i] for i in entry["member_ids"] if i in marks]
+        cap=min([2,*[x["equipment_quantity"] for x in peers]])
+        if (len({x["limit_category_id"] for x in peers})!=1 or
+            not any(b["threshold"]<=min(cap,len(peers)) for b in entry["bonuses"])):
+            continue
+        selected.append({"item_id":iid,"inherent_crafted_input":marks[iid],
+                         "crafted_set_input":entry})
+    return selected
+
+
 def _read_craft_input_stage(root,stage,key,family,version,schema,build):
     sid=stage["stage_id"];rel="source/"+sid+".json"
     need(sid.startswith(family+"-") and stage["output_paths"]=={key:rel},
@@ -4931,6 +5023,157 @@ def _read_sealed_variable_craft_overlay(root,build,stage,candidate,base_generati
         except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
                 OSError,ValueError,TypeError,KeyError):
             continue
+    return next(iter(found.values())) if len(found)==1 else None
+
+
+def _crafted_set_projection_sha():
+    import inspect
+    return digest(canonical([inspect.getsource(fn) for fn in (
+        _crafted_set_scope,_project_crafted_set_membership,
+        _project_crafted_set_fixed_inputs,_project_crafted_variant_sources,
+        _project_inherent_fixed_craft_inputs)]).encode("utf8"))
+
+
+def _review_crafted_set_inputs(*,root,build,pool,gear_stage,bonus_stage,category_review,
+                               table_paths,candidate):
+    """Optional same-build selection attachment. Reuse tier/raw owners."""
+    scope=_crafted_set_scope(pool)
+    if not scope:return {"status":"NO_SCOPED_CRAFTED_SET_INPUTS","selected_count":0}
+    try:
+        tier_id="fresh-db2-class-tier-candidates-ilvl"
+        expected={t:"source/db2_tier_ilvl_"+t+".csv" for t in tier_db.TABLES}
+        expected["candidates"]="source/v245_db2_tier_candidates_ilvl.json"
+        files,receipt_path=stage_engine._safe_paths(root,tier_id,expected)
+        tier=stage_engine._read_receipt(receipt_path)
+        need(tier["status"]=="COMPLETE" and tier["stage_id"]==tier_id and
+             tier["output_paths"]==expected,"CRAFT_SET_TIER_SOURCE_PENDING")
+        wago=stage_engine._read_receipt(root/".stage_receipts/fresh-wago-db2.json")
+        qs=category_review["category_source_stage"]
+        # Bind the exact current non-set parent once; old pins keep their
+        # existing parent, and a later parent can get its own attachment.
+        parent=gear_stage["receipt_sha256"]
+        for reader in (_read_sealed_effect_option_overlay,):
+            view=reader(root,build,gear_stage,candidate)
+            if view is not None:candidate,parent=view
+        for reader in (_read_sealed_inherent_craft_overlay,
+                       _read_sealed_variable_craft_overlay):
+            view=reader(root,build,gear_stage,candidate,parent)
+            if view is not None:candidate,parent=view
+        identity={"game_build":build,"gear_receipt_sha256":gear_stage["receipt_sha256"],
+            "parent_generation_sha256":parent,"tier_receipt_sha256":tier["receipt_sha256"],
+            "wago_receipt_sha256":wago["receipt_sha256"],
+            "bonus_receipt_sha256":bonus_stage["receipt_sha256"],
+            "category_receipt_sha256":qs["receipt_sha256"],
+            "projection_sha256":_crafted_set_projection_sha()}
+        sid=_derived_source_generation("season-crafted-set-input",identity)
+        rel="source/"+sid+".json"
+        def execute():
+            subset={k:files[k] for k in ("ItemSet","ItemSetSpell","candidates")}
+            actual,_=stage_engine._snapshot(subset)
+            need(all(actual[k]==tier["outputs"][k] for k in actual),
+                 "CRAFT_SET_TIER_SOURCE_DRIFT")
+            td=json.loads((root/expected["candidates"]).read_text("utf8"))
+            need(td["schema"]==tier_db.SCHEMA and td["game_build"]==build and
+                 td["expansion_id"]==pool["expansion_id"],"CRAFT_SET_TIER_BUILD_DRIFT")
+            names={"Item":"wago/Item.csv","ItemSparse":"wago/ItemSparse.csv",
+                   "CraftingData":"wago/CraftingData.csv","receipt":"wago/receipt.json"}
+            wf,_=stage_engine._safe_paths(root,"fresh-wago-db2",names)
+            actual,_=stage_engine._snapshot(wf)
+            need(wago["status"]=="COMPLETE" and all(actual[k]==wago["outputs"][k] for k in actual),
+                 "CRAFT_SET_WAGO_SOURCE_DRIFT")
+            wd=json.loads((root/names["receipt"]).read_text("utf8"))
+            need(wd["build"]==build and wd["locale"]=="enUS","CRAFT_SET_WAGO_BUILD_DRIFT")
+            membership=_project_crafted_set_membership(scope,
+                (root/expected["ItemSet"]).read_bytes(),(root/expected["ItemSetSpell"]).read_bytes())
+            selected=[]
+            if membership:
+                chosen={i:scope[i] for i in membership}
+                graph=_discover_equipment_limit_sources(set(chosen),table_paths)
+                craft=_project_crafted_variant_sources(chosen,root/names["CraftingData"],
+                    root/names["ItemSparse"],table_paths,graph)
+                quantity=_read_craft_input_stage(root,qs,"categories","season-equipment-limit-quantity",
+                    "equipment-limit-quantity-v1","equipment_limit_category_source_v1",build)
+                marks=_project_crafted_set_fixed_inputs(craft,quantity,membership)
+                if marks:
+                    by_id={m["item_id"]:m for m in marks}
+                    projected_pool={**pool,"items":[{**scope[i],
+                        "category":"special_effect_gear_candidate",
+                        "season_selection":"CURRENT_CANDIDATE","user_selectable_candidate":True}
+                        for i in sorted(by_id)]}
+                    compact=compact_gear_db.build(projected_pool,root/names["Item"],root/names["ItemSparse"])
+                    selected=[{**row,**by_id[row["item_id"]]} for row in
+                              product_gear_db.from_v166(compact)["items"]]
+            doc={"schema":"crafted_set_input_v1","source_identity":identity,
+                 "rows":selected,"pending_ids":sorted(set(scope)-{r["item_id"] for r in selected})}
+            stage_engine._atomic_write(root/rel,(canonical(doc)+"\n").encode("utf8"))
+        def validate(files):
+            doc=json.loads(files["inputs"].read_text("utf8"))
+            return doc.get("schema")=="crafted_set_input_v1" and doc.get("source_identity")==identity
+        stage=stage_engine.execute_stage(root=root,stage_id=sid,
+            stage_version="crafted-set-input-v1",inputs=identity,
+            outputs={"inputs":rel},execute=execute,validate=validate)
+        doc=json.loads((root/rel).read_text("utf8"))
+        return {"status":"CRAFTED_SET_INPUTS_REVIEWED","selected_count":len(doc["rows"]),
+                "pending_count":len(doc["pending_ids"]),"source_stage":stage}
+    except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
+            OSError,ValueError,KeyError,TypeError,AttributeError):
+        return {"status":"CRAFTED_SET_INPUT_SOURCE_PENDING","selected_count":0}
+
+
+def _read_sealed_crafted_set_overlay(root,build,stage,candidate,parent,
+                                     generation_sha256=None):
+    """Add selection-only fixed crafts. Exact older non-set pins are untouched."""
+    import v101_common_representative_equipment as common
+    paths=sorted((root/".stage_receipts").glob("season-crafted-set-input-*.json"))
+    if len(paths)>64:return None
+    found={};code=_crafted_set_projection_sha()
+    for path in paths:
+        try:
+            sid=path.stem;rel="source/"+sid+".json";target=root/rel
+            if not target.is_file() or target.is_symlink() or target.stat().st_size>1_000_000:continue
+            doc=json.loads(target.read_text("utf8"));identity=doc["source_identity"]
+            if (doc["schema"]!="crafted_set_input_v1" or identity["game_build"]!=build or
+                identity["gear_receipt_sha256"]!=stage["receipt_sha256"] or
+                identity["projection_sha256"]!=code or
+                sid!=_derived_source_generation("season-crafted-set-input",identity)):
+                continue
+            receipt=stage_engine.verify_stage(root=root,stage_id=sid,
+                stage_version="crafted-set-input-v1",inputs=identity,outputs={"inputs":rel})
+            exact_parent=identity["parent_generation_sha256"]
+            generation=digest(canonical({"base":exact_parent,
+                "crafted_set":receipt["receipt_sha256"]}).encode("utf8"))
+            if generation_sha256 is not None and generation!=generation_sha256:continue
+            base=candidate
+            if exact_parent!=parent:
+                if generation_sha256 is None:continue
+                prior=read_sealed_selectable_gear_generation(stage_root=root,build=build,
+                    generation_sha256=exact_parent,_allow_crafted_sets=False)
+                if prior is None:continue
+                base=prior["candidate"]
+            if not doc["rows"]:continue
+            merged=copy.deepcopy(base);indexed={r["item_id"]:r for r in merged["items"]}
+            for row in doc["rows"]:
+                iid=row["item_id"];old=indexed.get(iid)
+                need(common.inherent_crafted_input(row) is not None and
+                     row.get("item_set_id")==row["crafted_set_input"]["item_set_id"] and
+                     iid in row["crafted_set_input"]["member_ids"],
+                     "CRAFT_SET_INPUT_ROW_DRIFT")
+                if old is not None:
+                    need(all(old.get(k)==row.get(k) for k in (
+                        "category","class_id","subclass_id","inventory_type","item_set_id")),
+                        "CRAFT_SET_EXISTING_ITEM_DRIFT")
+                indexed[iid]=row
+            merged["items"]=sorted(indexed.values(),key=lambda r:r["item_id"])
+            from collections import Counter
+            merged["item_count"]=len(indexed)
+            merged["role_counts"]=dict(sorted(Counter(r["category"] for r in indexed.values()).items()))
+            product_gear_db.validate(merged)
+            if generation_sha256 is not None:return merged,generation
+            key=digest(canonical(merged).encode("utf8"))
+            old=found.get(key)
+            if old is None or generation<old[1]:found[key]=(merged,generation)
+        except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
+                OSError,ValueError,TypeError,KeyError):continue
     return next(iter(found.values())) if len(found)==1 else None
 
 
@@ -5139,7 +5382,11 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
         craft_inputs=_seal_inherent_fixed_craft_inputs(root=root,build=build,
             gear_receipt=gear_stage["receipt_sha256"],craft_review=craft_review,
             category_review=category_review)
+        set_inputs=_review_crafted_set_inputs(root=root,build=build,pool=pool,
+            gear_stage=gear_stage,bonus_stage=stage,category_review=category_review,
+            table_paths=table_paths,candidate=json.loads((root/out["candidate"]).read_text("utf8")))
         return {"status":result["status"],"candidate_item_count":result["candidate_item_count"],
+                "crafted_set_input_review":set_inputs,
                 "equipment_limit_source_review":limit_review,
                 "equipment_limit_category_review":category_review,
                 "crafted_effect_variant_review":craft_review,
@@ -5345,7 +5592,8 @@ def refresh_existing_embellishments(*,stage_root,installed_manifest_sha256,trans
             re.fullmatch(r"[A-Z][A-Z0-9_]{1,119}",reason) else "EMBELLISHMENT_SOURCE_UNAVAILABLE")
 
 
-def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=None):
+def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=None,
+                                           _allow_crafted_sets=True):
     """Read an existing derived source plus its A7 proof; no HTTP or writes.
 
     Never choose among conflicting generations; a verified recovery of a
@@ -5449,6 +5697,14 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                         root,build,stage,candidate,generation,
                         generation_sha256=generation_sha256)
                     if variable is not None:candidate,generation=variable
+                if _allow_crafted_sets and generation_sha256!=generation:
+                    if generation_sha256 is not None and variable is None:
+                        default_variable=_read_sealed_variable_craft_overlay(
+                            root,build,stage,candidate,generation)
+                        if default_variable is not None:candidate,generation=default_variable
+                    sets=_read_sealed_crafted_set_overlay(root,build,stage,candidate,generation,
+                        generation_sha256=generation_sha256)
+                    if sets is not None:candidate,generation=sets
                 if generation_sha256 is not None and generation_sha256!=generation:continue
                 delve=json.loads((root/expected["delve"]).read_text("utf8"))
                 report=delve.get("report") or {}
@@ -5536,6 +5792,8 @@ def refresh_existing_season_gear_source(*,stage_root,build,transport=None):
     variable=_read_sealed_variable_craft_overlay(root,build,result["source_stage"],
         candidate,generation)
     if variable is not None:candidate,generation=variable
+    sets=_read_sealed_crafted_set_overlay(root,build,result["source_stage"],candidate,generation)
+    if sets is not None:candidate,generation=sets
     return {"candidate":candidate,"bonus_effect_review":bonus_review,"source_generation_sha256":
                 generation,
             "selectable_source_extension":result.get("selectable_source_extension"),
