@@ -3860,6 +3860,98 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(blocked_build.json()["detail"]["code"],
                          "ENVIRONMENT_BUILD_CURRENT_SEASON_ONLY")
 
+    def test_v893_static_cache_receipt_matches_actual_file_and_reuses_snapshot(self):
+        h=web.exact_L
+        jobs=self.app.state.jobs
+        root=jobs.root
+        cache=h.item_cache.empty_cache()
+        row={"slot":"back","item_id":12345,"ilevel":334,"options":{}}
+        raw=json.dumps({"report_version":"2.0.0","git_revision":"abcdef1",
+            "sim":{"players":[{"gear":{"back":{
+                "encoded_item":"fixture,id=12345,ilevel=334,source=local",
+                "ilevel":334,"crit_rating":10,"haste_rating":5,
+                "mastery_rating":0,"versatility_rating":0}}}]}}).encode()
+        h.item_cache.merge_native(cache,h.item_cache.native_records(raw))
+        target=h.snapshot(root,cache)
+        source_bytes=target.read_bytes()
+        pointer=target.parent/"latest.json"
+        pointer_bytes=pointer.read_bytes()
+        with (mock.patch.object(h.item_cache,"load",wraps=h.item_cache.load) as load,
+              mock.patch.object(h.os,"replace",wraps=h.os.replace) as replace):
+            self.assertEqual(h.snapshot(root,cache),target)
+            self.assertEqual(load.call_count,1)
+            replace.assert_not_called()
+        staged={"schema":"v208_exact_current_special_static_source_v1",
+                "native_calls":0,"special_rows":[row]}
+        result={"native_new_calls":0,"cache_reused":1}
+        with mock.patch.object(h.item_cache,"check_cache",
+                               wraps=h.item_cache.check_cache) as check:
+            receipt=h.build_start_receipt(staged,cache,cache,result,target,
+                                          self.binary,"abcdef1")
+            self.assertEqual(check.call_count,1)
+        self.assertEqual(receipt["static_cache"]["sha256"],h.sha(source_bytes))
+        self.assertEqual(receipt["selected_specials"][0]["measured_L"]["crit_rating"],10)
+        # An otherwise valid but different cache file must not acquire a
+        # receipt claiming measured records from the previous cache object.
+        alternate=copy.deepcopy(cache)
+        alternate["variants"].clear()
+        h.item_cache.write_atomic(target,alternate)
+        with self.assertRaisesRegex(h.StaticLBlocked,
+                                    "V208_RECEIPT_STATIC_CACHE_CONTENT_DRIFT"):
+            h.build_start_receipt(staged,cache,cache,result,target,self.binary,"abcdef1")
+        with self.assertRaisesRegex(h.StaticLBlocked,"EXISTING_STATIC_L_SNAPSHOT_DRIFT"):
+            h.snapshot(root,cache)
+        target.write_bytes(source_bytes)
+        # Real hydration and cache owner; synthetic preview only. The
+        # existing measured row must never trigger a Native subprocess.
+        with (mock.patch.object(h.bootstrap,"preview_from_environment_build",
+                                return_value=staged) as preview,
+              mock.patch.object(h.subprocess,"run",side_effect=AssertionError("NO_NATIVE"))):
+            hydrated=h.hydrate({"special_items":[row]},root,self.binary,"abcdef1",
+                               existing=target,environment_result={})
+            self.assertEqual(hydrated["static_cache_path"],str(target))
+            self.assertEqual(hydrated["native_new_calls"],0)
+            self.assertEqual(hydrated["cache_reused"],1)
+            self.assertEqual(hydrated["start_receipt"],receipt)
+            preview.assert_called_once()
+        # A real miss has distinct before/after objects; retain both checks
+        # and the existing native-JSON2 source attribution.
+        miss={"native_new_calls":1,"cache_reused":0,"native_json2_sha256":h.sha(raw)}
+        with mock.patch.object(h.item_cache,"check_cache",
+                               wraps=h.item_cache.check_cache) as check:
+            observed=h.build_start_receipt(staged,h.item_cache.empty_cache(),cache,
+                                           miss,target,self.binary,"abcdef1")
+            self.assertEqual(check.call_count,2)
+        self.assertEqual(observed["selected_specials"][0]["cache_status"],
+                         "MISS_NEW_NATIVE_JSON2")
+        self.assertEqual(target.read_bytes(),source_bytes)
+        self.assertEqual(pointer.read_bytes(),pointer_bytes)
+
+    def test_v893_plain_start_checks_optional_inputs_once_before_profile(self):
+        jobs=self.app.state.jobs
+        params=web.UserRequest(controls=copy.deepcopy(self.controls),
+            binary=str(self.binary),revision="abcdef1",current_season_product=True)
+        # Run actual preparation and plan until the next owner boundary.
+        with (mock.patch.object(web,"_v680_preflight_optional_consumables",
+                                wraps=web._v680_preflight_optional_consumables) as preflight,
+              mock.patch.object(jobs,"default_static_cache",
+                    side_effect=web.environment_manifest.EnvironmentBlocked("FIXTURE_STOP_BEFORE_PROFILE")),
+              mock.patch.object(web.exact_L,"hydrate",side_effect=AssertionError("NO_HYDRATE"))):
+            with self.assertRaises(web.HTTPException) as stop:
+                jobs.prepare_with_internal_special_L(params)
+            self.assertEqual(stop.exception.detail["code"],"FIXTURE_STOP_BEFORE_PROFILE")
+            preflight.assert_called_once()
+        # Preserve the pre-hydration approval for any selected equipment
+        # capable of initiating exact static Native work.
+        params.controls["special_items"]=[{"slot":"back","item_id":159288,"options":{}}]
+        with (mock.patch.object(web,"_v680_preflight_optional_consumables",
+                    side_effect=web.environment_manifest.EnvironmentBlocked("FIXTURE_OPTION_INVALID")) as preflight,
+              mock.patch.object(web.exact_L,"hydrate",side_effect=AssertionError("NO_HYDRATE"))):
+            with self.assertRaises(web.HTTPException) as stop:
+                jobs.prepare_with_internal_special_L(params)
+            self.assertEqual(stop.exception.detail["code"],"FIXTURE_OPTION_INVALID")
+            preflight.assert_called_once()
+
     def test_selected_special_start_seals_v208_receipt_before_worker_launch(self):
         jobs=self.app.state.jobs
         controls=copy.deepcopy(self.controls)

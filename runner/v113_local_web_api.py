@@ -3162,19 +3162,21 @@ class LocalJobs:
         try:
             user=sessions.user_scenario(params.controls,
                 allow_inherent_variable=params.current_season_product)
-            if params.current_season_product:
-                # Same exact v212 optional choices as the later profile,
-                # before possible special-L Native work, not an old v108 list.
+            needs_hydration=bool(params.current_season_product and (
+                user["special_items"] or
+                (user["embellishments"] and
+                 params.installed_season_game_build is not None)))
+            if needs_hydration:
+                # Before possible static Native, approve the exact optional
+                # choices. A plain start has no work before plan(), which
+                # already performs this preflight itself.
                 season_controls=_v680_preflight_optional_consumables(
                     self.root,params,user)
         except Exception as exc:
             raise blocked(exc) from None
         hydrated=None
         prepared_params=params
-        if params.current_season_product and (
-                user["special_items"] or
-                (user["embellishments"] and
-                 params.installed_season_game_build is not None)):
+        if needs_hydration:
             # v475 must apply BEFORE optional exact-L Native/cache hydration,
             # not only in the later plan() call. On a restarted server the
             # saved v113 snapshot is also evidence that a stale installed

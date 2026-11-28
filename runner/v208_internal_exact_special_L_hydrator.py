@@ -191,8 +191,22 @@ def source_catalog_identity(path):
 def build_start_receipt(staged,before_cache,after_cache,result,cache_path,
                         binary,revision,source_catalog_path=None):
     """Seal exact selected bare-L identities, cache evidence and Native JSON2 provenance."""
+    # Validate the measured cache and bind the receipt to the actual bytes
+    # consumed by the next stage. A cache hit shares one validated object;
+    # a miss keeps the original and merged objects independently checked.
     item_cache.check_cache(before_cache)
-    item_cache.check_cache(after_cache)
+    if after_cache is not before_cache:
+        item_cache.check_cache(after_cache)
+    cache_path=pathlib.Path(cache_path).resolve()
+    need(cache_path.is_file(),"V208_RECEIPT_STATIC_CACHE_MISSING")
+    cache_raw=cache_path.read_bytes()
+    try:
+        persisted=json.loads(cache_raw.decode("utf8"))
+    except (ValueError,UnicodeError) as exc:
+        raise StaticLBlocked("V208_RECEIPT_STATIC_CACHE_CONTENT_DRIFT") from exc
+    # Canonical equality avoids Python's bool/int and int/float equivalence.
+    need(canonical(persisted)==canonical(after_cache),
+         "V208_RECEIPT_STATIC_CACHE_CONTENT_DRIFT")
     rows=staged.get("special_rows")
     need(type(rows) is list and len(rows)<=MAX_SPECIALS and
          (bool(rows) or type(staged.get("changed_G_rows")) is dict),
@@ -272,9 +286,6 @@ def build_start_receipt(staged,before_cache,after_cache,result,cache_path,
             for row in selected if row["cache_status"] in (
                 "MISS_NEW_NATIVE_JSON2","MISS_REUSED_NATIVE_JSON2")),
             "V208_RECEIPT_FRESH_NATIVE_JSON2_SHA_MISMATCH")
-    cache_path=pathlib.Path(cache_path).resolve()
-    need(cache_path.is_file(),"V208_RECEIPT_STATIC_CACHE_MISSING")
-    cache_raw=cache_path.read_bytes()
     payload={
         "schema":START_RECEIPT_SCHEMA,
         "status":"VERIFIED",
@@ -332,14 +343,23 @@ def snapshot(root,cache):
     key=sha(canonical(cache))
     name="static-"+key+".json"
     target=folder/name
-    if target.exists():
-        need(item_cache.load(target)==cache,"EXISTING_STATIC_L_SNAPSHOT_DRIFT")
-    else:
+    existing=target.exists()
+    if not existing:
         item_cache.write_atomic(target,cache)
-    # Verify exact content before changing the unsealed "latest" advisory.
-    need(item_cache.load(target)==cache,"NEW_STATIC_L_SNAPSHOT_NOT_EQUAL")
+    # One read/validation of the snapshot, whether new or already sealed.
+    # Canonical equality keeps the content-addressed filename exact.
+    need(target.is_file() and sha(canonical(item_cache.load(target)))==key,
+         "EXISTING_STATIC_L_SNAPSHOT_DRIFT" if existing else
+         "NEW_STATIC_L_SNAPSHOT_NOT_EQUAL")
     pointer=folder/"latest.json"
     value=json.dumps({"schema":SCHEMA,"filename":name},sort_keys=True)+"\n"
+    # The advisory is not an identity owner. Avoid an identical atomic write.
+    if pointer.is_file() and not pointer.is_symlink():
+        try:
+            if pointer.read_bytes()==value.encode("utf8"):
+                return target
+        except OSError:
+            pass
     fd,temp=tempfile.mkstemp(prefix=".static-L-latest-",dir=folder)
     try:
         with os.fdopen(fd,"w",encoding="utf8") as f:
