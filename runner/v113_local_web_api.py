@@ -2717,7 +2717,8 @@ class LocalJobs:
 
     def plan(self, params):
         try:
-            user = sessions.user_scenario(params.controls)
+            user = sessions.user_scenario(params.controls,
+                allow_inherent_variable=params.current_season_product)
             # Reuse the same current-season approval as /options BEFORE
             # creating sessions or resolving any exact-static-L Native.
             # A historical v108 SimC token is not a registered item.
@@ -3096,7 +3097,8 @@ class LocalJobs:
         """
         season_controls=None
         try:
-            user=sessions.user_scenario(params.controls)
+            user=sessions.user_scenario(params.controls,
+                allow_inherent_variable=params.current_season_product)
             if params.current_season_product:
                 # Same exact v212 optional choices as the later profile,
                 # before possible special-L Native work, not an old v108 list.

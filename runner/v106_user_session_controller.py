@@ -140,7 +140,7 @@ def source_defaults(key):
             "talents":talents,"trinket_ids":trinkets,
             "weapon_form":spec["weapon_form"],"oil_hands":oil}
 
-def validated_selected_gear(entries,group,limit):
+def validated_selected_gear(entries,group,limit,*,allow_inherent_variable=False):
     """Validate only user input shape. v098 + SimC own identity and effects."""
     need(type(entries) is list and len(entries)<=limit,
          "SELECTED_GEAR_COUNT_OR_TYPE")
@@ -160,7 +160,8 @@ def validated_selected_gear(entries,group,limit):
             need(not(set(options)&{"embellishment","crafted_stats"}),
                  "SPECIAL_CANNOT_BE_CRAFTED")
         else:
-            need(("embellishment" in options or "crafted_stats" in options) and
+            need(("embellishment" in options or
+                  (allow_inherent_variable and "crafted_stats" in options)) and
                  "redirected_base_stats" not in options,
                  "CRAFTED_NEEDS_EMBELLISHMENT_NOT_CATALYST")
         selected={"slot":slot,"item_id":item["item_id"],"options":options}
@@ -206,7 +207,7 @@ def selected_rows_from_form(special_rows,crafted_rows):
         converted[group]=result
     return converted
 
-def user_scenario(controls):
+def user_scenario(controls,*,allow_inherent_variable=False):
     """Only approved v098 user fields; do not expose manifest/filler/seed."""
     required={"class","spec","ilevel","final_T",
               "trinket_ids","oil_hands","targets","duration_seconds",
@@ -271,7 +272,8 @@ def user_scenario(controls):
     specials=validated_selected_gear(
         controls.get("special_items",[]),"special",8)
     crafted=validated_selected_gear(
-        controls.get("embellishments",[]),"crafted",2)
+        controls.get("embellishments",[]),"crafted",2,
+        allow_inherent_variable=allow_inherent_variable)
     choice=controls.get("consumable_choices")
     if choice is not None:
         need(type(choice) is dict and

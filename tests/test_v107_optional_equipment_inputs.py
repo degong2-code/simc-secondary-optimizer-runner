@@ -145,6 +145,10 @@ class AdvancedEquipmentUserJourney(unittest.TestCase):
                                 "options":{"crafted_stats":"49/36"}}]
         with self.assertRaisesRegex(ux.SessionBlocked,"CRAFTED_NEEDS_EMBELLISHMENT"):
             ux.user_scenario(bad)
+        # Current-season web parsing alone is NOT source approval. Only
+        # v098/v101 can subsequently bind the sealed variable craft proof.
+        current=ux.user_scenario(bad,allow_inherent_variable=True)
+        self.assertEqual(current["embellishments"],bad["embellishments"])
         bad=copy.deepcopy(c)
         bad["special_items"]=[{"slot":"trinket1","item_id":268231,"options":{}}]
         with self.assertRaisesRegex(ux.SessionBlocked,"NONTRINKET_SLOT"):
