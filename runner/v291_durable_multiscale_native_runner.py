@@ -278,6 +278,7 @@ def run(context, flask_vector, binary, output, *,
         max_native_calls, max_new_native_this_invocation=None,
         cache_only=False, cancel_file=None, max_elapsed_seconds=None,
         recover_verified_partial=False, open_folder=False,
+        recover_completed_exit=False,
         percentage_grid_points=None, multiregion_percent_grid=False,
         nested_percent_grid=False, adaptive_region_resources=False,
         hybrid_region_grid_neighbors=False,
@@ -302,6 +303,9 @@ def run(context, flask_vector, binary, output, *,
     """
     binary = pathlib.Path(binary).resolve(strict=True)
     output = pathlib.Path(output).resolve()
+    need(type(recover_completed_exit) is bool and
+         not (recover_completed_exit and recover_verified_partial),
+         "PARTIAL_NATIVE_RECOVERY_MODES_EXCLUSIVE")
     need(type(case_timing_trace) is bool,
          "V316_CASE_TIMING_TRACE_BOOL_REQUIRED")
     need(type(sem_precision_priority_optin) is bool,
@@ -1025,7 +1029,7 @@ def run(context, flask_vector, binary, output, *,
             # authenticated recoverable result must never consume another
             # Native automatically.
             if prior_attempt and not cached_case and not (
-                    recover_verified_partial and
+                    (recover_verified_partial or recover_completed_exit) and
                     (folder / "result.json").is_file()):
                 raise LongRunBlocked("PARTIAL_NATIVE_NEEDS_EXPLICIT_RECOVERY")
             if not cached_case and not prior_attempt:
@@ -1050,7 +1054,8 @@ def run(context, flask_vector, binary, output, *,
             result = engine.execute_one(
                 req, calibration, binary, folder, progress,
                 cancel_file=cancel_file, cache_only=cache_only,
-                recover_verified_partial=recover_verified_partial)
+                recover_verified_partial=recover_verified_partial,
+                **({"recover_completed_exit":True} if recover_completed_exit else {}))
             native_elapsed = time.monotonic() - native_started
             ingest_started = (time.monotonic() if case_timing_trace else None)
             native = _accept_execution_result(

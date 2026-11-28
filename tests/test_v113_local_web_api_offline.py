@@ -4268,6 +4268,119 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertFalse(recorded("BLOCKED_OR_PARTIAL",4)["result_saved"])
         self.assertTrue((result_dir/"V291_RESULT.json").is_file())
 
+    def test_v895_product_exit_checkpoint_recovers_without_second_native(self):
+        import hashlib,json,pathlib,tempfile,types
+        from unittest import mock
+        import v291_durable_multiscale_native_runner as d
+        import v065_original_scheduler_native_bridge as e
+        import v293_local_longrun_session as lr
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); binary=root/'simc';binary.write_bytes(b'fixture')
+            stats=d.scenario.STATS; oil=dict.fromkeys(stats,0)
+            identity={'binary_sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),
+                'revision':'abcdef1','scout_iterations':56,'confirm_iterations':320,
+                'base_B':3000,'approved_final_T':3000,'oil_vector':oil}
+            context={'schema':d.adaptive.SCHEMA,'status':'READY_TO_SELECT_B_SCOUT_WITH_FINAL_T_NATIVE',
+                'identity':identity,'bundle':{'prepared':{'scenario':{'scenario':{
+                    'runtime':{'max_native_calls':12}},'budget':{'F':0}}}}}
+            # Mock only upstream source context construction; real v290 planning,
+            # v291 pending/journal, v065, v064, v091 and result summary execute.
+            def request(_ctx,target,_flask,dest,*,phase):
+                n=56 if phase=='scout' else 320
+                body='iterations='+str(n)+'\njson2='+str(dest)+'\n'
+                return {'schema':e.evaluator.SCHEMA,'rating_semantics':'STATIC_CHMV_C_V1',
+                    'case_key':d.digest({'target':target,'n':n}),'target':target,'iterations':n,
+                    'input':body,'input_sha256':hashlib.sha256(body.encode()).hexdigest(),
+                    'simc_binary_sha256':identity['binary_sha256'],'native_revision':'abcdef1',
+                    'scenario_digest':'a'*64,'raw_gear_override':target,
+                    'static_flask_F_vector':oil,'json2_location':str(dest),
+                    'v092_base_target':target,'v092_fixed_O':oil,'v092_base_B':3000,
+                    'v092_final_T':3000,'v091_expected_temporary_enchant':None,
+                    'v091_oil_hands':[],'v091_declaration_O':oil}
+            raw=json.dumps({'report_version':'2.0.0','git_revision':'abcdef1','sim':{
+                'options':{'seed':123},'players':[{'temporary_enchant':None,
+                'collected_data':{'buffed_stats':{'stats':dict.fromkeys(stats,750)},
+                  'dps':{'count':56,'mean':123456.0,'mean_std_dev':120.0}}}]}}).encode()
+            def native(cmd,**kwargs):
+                src=pathlib.Path(cmd[1]); out=src.parent/'result.json';out.write_bytes(raw)
+                return types.SimpleNamespace(returncode=0,stdout=b'complete',stderr=b'')
+            original_atomic=e.write_atomic
+            def interrupted(dest,obj):
+                if pathlib.Path(dest).name=='native_receipt.json':raise OSError('fixture interrupted before receipt')
+                return original_atomic(dest,obj)
+            with (mock.patch.object(d.adaptive,'identity',return_value=identity),
+                  mock.patch.object(d.adaptive,'feasible_budget',return_value={}),
+                  mock.patch.object(d.constraints,'bounds',return_value=(3000,(0,)*4,(1500,)*4)),
+                  mock.patch.object(d.adaptive,'request',side_effect=request)):
+                output=root/'output'; options=dict(max_native_calls=1,recover_completed_exit=True)
+                with (mock.patch.object(e.subprocess,'run',side_effect=native) as spawn,
+                      mock.patch.object(e,'write_atomic',side_effect=interrupted)):
+                    with self.assertRaisesRegex(OSError,'fixture interrupted'):
+                        d.run(context,oil,binary,output,**options)
+                    self.assertEqual(spawn.call_count,1)
+                folder=d.case_folder(output,0); marker=folder.parent/'V065_PROGRESS.json'
+                input_file=folder/'input.simc'; result_file=folder/'result.json'; receipt_file=folder/'native_receipt.json'
+                self.assertFalse(receipt_file.exists());self.assertTrue((output/'V291_PENDING.json').is_file())
+                self.assertEqual(d._count_attempts(output),1)
+                saved={p:p.read_bytes() for p in (marker,input_file,result_file,output/'V291_SESSION.json')}
+                proof=json.loads(saved[marker]); self.assertEqual(proof['status'],'NATIVE_EXIT_OK')
+                self.assertEqual(proof['native_json_sha256'],hashlib.sha256(raw).hexdigest())
+                with mock.patch.object(e.subprocess,'run',side_effect=AssertionError('NO_NATIVE')) as spawn:
+                    # Legacy attempt record is not successful exit evidence.
+                    marker.write_text(json.dumps({'native_attempts':1,'status':'RUNNING_NATIVE'}))
+                    with self.assertRaisesRegex(e.PipelineBlocked,'PARTIAL_NATIVE_EXIT_PROOF_MISSING'):
+                        d.run(context,oil,binary,output,cache_only=True,**options)
+                    self.assertFalse(receipt_file.exists()); marker.write_bytes(saved[marker])
+                    result_file.write_bytes(raw+b' ')
+                    with self.assertRaisesRegex(e.PipelineBlocked,'PARTIAL_NATIVE_EXIT_PROOF_DRIFT'):
+                        d.run(context,oil,binary,output,cache_only=True,**options)
+                    self.assertFalse(receipt_file.exists());result_file.write_bytes(raw)
+                    input_file.write_bytes(saved[input_file]+b'#changed\n')
+                    with self.assertRaisesRegex(e.PipelineBlocked,'PARTIAL_NATIVE_INPUT_IDENTITY_MISMATCH'):
+                        d.run(context,oil,binary,output,cache_only=True,**options)
+                    self.assertFalse(receipt_file.exists());input_file.write_bytes(saved[input_file])
+                    result_file.unlink()
+                    with self.assertRaisesRegex(d.LongRunBlocked,'PARTIAL_NATIVE_NEEDS_EXPLICIT_RECOVERY'):
+                        d.run(context,oil,binary,output,**options)
+                    result_file.write_bytes(raw)
+                    recovered=d.run(context,oil,binary,output,cache_only=True,**options)
+                    self.assertEqual(recovered['new_native_this_invocation'],0)
+                    self.assertEqual(recovered['native_attempts_cumulative'],1)
+                    self.assertEqual(recovered['completed_cases'],1)
+                    self.assertEqual(recovered['summary']['observed_best_dps'],123456.0)
+                    self.assertEqual(recovered['status'],'BUDGET_EXHAUSTED')
+                    self.assertEqual(d._load_journal(output/'V291_JOURNAL.jsonl')[0]['source'],'CACHED_VERIFIED_NATIVE')
+                    self.assertFalse((output/'V291_PENDING.json').exists())
+                    receipt_bytes=receipt_file.read_bytes(); journal=(output/'V291_JOURNAL.jsonl').read_bytes()
+                    replay=d.run(context,oil,binary,output,**options)
+                    self.assertEqual(replay['new_native_this_invocation'],0)
+                    self.assertEqual(replay['completed_cases'],1)
+                    self.assertEqual(receipt_file.read_bytes(),receipt_bytes)
+                    self.assertEqual((output/'V291_JOURNAL.jsonl').read_bytes(),journal)
+                    self.assertEqual({p:p.read_bytes() for p in saved},saved)
+                    spawn.assert_not_called()
+                # Nonzero exit with real JSON file still may not get a success marker.
+                bad=root/'bad'
+                def failed(cmd,**kwargs):
+                    result=native(cmd,**kwargs); result.returncode=1;return result
+                with mock.patch.object(e.subprocess,'run',side_effect=failed):
+                    with self.assertRaisesRegex(e.PipelineBlocked,'SIMC_NATIVE_EXIT_1'):
+                        d.run(context,oil,binary,bad,**options)
+                self.assertEqual(d.read_json(d.case_folder(bad,0).parent/'V065_PROGRESS.json')['status'],'RUNNING_NATIVE')
+                with mock.patch.object(e.subprocess,'run',side_effect=AssertionError('NO_NATIVE')):
+                    with self.assertRaisesRegex(e.PipelineBlocked,'PARTIAL_NATIVE_EXIT_PROOF_MISSING'):
+                        d.run(context,oil,binary,bad,**options)
+                # Product worker passes the recovery policy to the same engine.
+                worker_folder=root/'worker';worker_folder.mkdir()
+                with (mock.patch.object(lr,'config',return_value={'native_budget':12}),
+                      mock.patch.object(lr,'prepare',return_value={'context':context,'flask':oil,
+                         'paths':{'native_binary':binary,'output_dir':output,'cancel_file':root/'CANCEL'}}),
+                      mock.patch.object(d,'run',return_value={'status':'PAUSED_CACHE_ONLY',
+                          'new_native_this_invocation':0}) as run):
+                    self.assertEqual(lr.run_worker(worker_folder,12,0,cache_only=True),0)
+                    self.assertTrue(run.call_args.kwargs['recover_completed_exit'])
+                    self.assertFalse(run.call_args.kwargs['recover_verified_partial'])
+
     def test_v894_empty_longrun_pause_is_saved_state_not_dps_result(self):
         """Real HTTP/status/result path; synthetic v291 report, no Native."""
         sid=self.plan()["session_id"]
