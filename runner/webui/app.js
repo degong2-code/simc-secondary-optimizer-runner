@@ -1120,6 +1120,8 @@ function rememberEquipmentUpdate(gear,level,build,data){
     special_generation_verified:typeof data?.special_generation_verified==="boolean"?data.special_generation_verified:null,
     bonus_effect_overlay_pending:typeof data?.bonus_effect_overlay_pending==="boolean"?data.bonus_effect_overlay_pending:null,
     special_pending_count:Number.isSafeInteger(data?.new_special_pending_count)?data.new_special_pending_count:null,
+    special_pending_items:equipmentDiagnosticPendingItems(data?.new_special_pending_items,
+      data?.new_special_pending_count),
     new_trinket_ids:equipmentDiagnosticIds(data?.new_trinkets),
     new_special_ids:equipmentDiagnosticIds(data?.new_special_items)
   });
@@ -1127,6 +1129,23 @@ function rememberEquipmentUpdate(gear,level,build,data){
 function equipmentDiagnosticIds(rows){
   return [...new Set((Array.isArray(rows)?rows:[]).map(x=>x?.item_id)
     .filter(id=>Number.isSafeInteger(id)&&id>0))].sort((a,b)=>a-b);
+}
+function equipmentDiagnosticPendingItems(rows,count){
+  if(!Array.isArray(rows)||!Number.isSafeInteger(count)||rows.length!==count||rows.length>2000)return null;
+  const ids=new Set(),result=[];
+  const reasons=new Set(["SELECTABLE_GENERATION_UNVERIFIED","UNSUPPORTED_SPECIAL_INVENTORY",
+    "CRAFTED_ONLY_SOURCE_NOT_ADMITTED","CURRENT_LOOT_ORIGIN_NOT_ADMITTED"]);
+  const kinds=new Set(["raid_journal","mplus_journal","localbots_delve_pool",
+    "crafted_fixed_gear","selectable_stat_craft"]);
+  for(const r of rows){
+    if(!Number.isSafeInteger(r?.item_id)||r.item_id<=0||ids.has(r.item_id)||
+       !Number.isSafeInteger(r.inventory_type)||!reasons.has(r.reason)||
+       !Array.isArray(r.source_kinds)||r.source_kinds.some(x=>!kinds.has(x)))return null;
+    ids.add(r.item_id);
+    result.push({item_id:r.item_id,inventory_type:r.inventory_type,
+      source_kinds:[...new Set(r.source_kinds)].sort(),reason:r.reason});
+  }
+  return result.sort((a,b)=>a.item_id-b.item_id);
 }
 function equipmentDiagnosticSnapshot(){
   const gear=state.seasonGear,level=Number(field("ilevel"));

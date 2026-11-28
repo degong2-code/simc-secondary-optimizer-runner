@@ -797,6 +797,16 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual([r["item_id"] for r in report["new_trinkets"]],[270000])
         self.assertEqual([r["item_id"] for r in report["new_special_items"]],[270001,270003])
         self.assertEqual(report["new_special_pending_count"],1)
+        self.assertEqual(report["new_special_pending_items"],[{
+            "item_id":270002,"inventory_type":11,
+            "source_kinds":["crafted_fixed_gear"],
+            "reason":"CRAFTED_ONLY_SOURCE_NOT_ADMITTED"}])
+        unresolved_rows=unresolved.json()["new_special_pending_items"]
+        self.assertEqual({r["item_id"] for r in unresolved_rows},{270001,270002,270003})
+        self.assertTrue(all(r["reason"]=="SELECTABLE_GENERATION_UNVERIFIED"
+                            for r in unresolved_rows))
+        self.assertEqual(second.json()["new_special_pending_items"],
+                         report["new_special_pending_items"])
         self.assertFalse(report["bonus_effect_overlay_pending"])
         self.assertEqual(report["source_generation_sha256"],"e"*64)
         self.assertEqual(report["new_special_items"][1]["required_options"],{"bonus_id":"12345"})

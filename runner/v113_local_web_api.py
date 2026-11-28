@@ -4475,6 +4475,27 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     for r in enriched["choices"]["trinket"] if "loot_spec_metadata" in r}
                 if metadata:result["trinket_loot_spec_metadata"]=metadata
                 else:result["loot_spec_source_status"]="TRINKET_LOOT_SPEC_SOURCE_PENDING"
+            # Preserve the exact same pending population as the old count,
+            # using the already loaded source rows, never another source scan.
+            from v165_current_season_gear_pool import SPECIAL_INVENTORY_TYPES
+            pending_specials=[]
+            known_ids=prior_ids|special_ids
+            for r in source["items"]:
+                if r["category"]!="special_effect_gear_candidate" or r["item_id"] in known_ids:
+                    continue
+                kinds=sorted({e["source"] for e in r.get("source_evidence",[])})
+                if not refreshed.get("special_generation_verified"):
+                    reason="SELECTABLE_GENERATION_UNVERIFIED"
+                elif r["inventory_type"] not in SPECIAL_INVENTORY_TYPES:
+                    reason="UNSUPPORTED_SPECIAL_INVENTORY"
+                elif kinds and set(kinds)<={"crafted_fixed_gear","selectable_stat_craft"}:
+                    reason="CRAFTED_ONLY_SOURCE_NOT_ADMITTED"
+                else:
+                    reason="CURRENT_LOOT_ORIGIN_NOT_ADMITTED"
+                pending_specials.append({"item_id":r["item_id"],
+                    "inventory_type":r["inventory_type"],"source_kinds":kinds,
+                    "reason":reason})
+            pending_specials.sort(key=lambda r:r["item_id"])
             result.update(status="SEASON_TRINKET_SOURCE_REFRESHED",
                 source_generation_sha256=refreshed["source_generation_sha256"],
                 supplementary_delve_status=refreshed["supplementary_delve_status"],
@@ -4487,8 +4508,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 mplus_trinket_coverage=refreshed.get("mplus_trinket_coverage"),
                 new_special_items=[r for r in rows["special_effect_gear_candidate"]
                                    if r["item_id"] in special_ids],
-                new_special_pending_count=sum(r["item_id"] not in prior_ids|special_ids
-                    for r in rows["special_effect_gear_candidate"]))
+                new_special_pending_count=len(pending_specials),
+                new_special_pending_items=pending_specials)
         except (stage_engine.StageExecutionBlocked,environment_build.EnvironmentBuildBlocked,
                 OSError,ValueError,TypeError,KeyError) as exc:
             # Optional choices are not a numeric environment requirement.

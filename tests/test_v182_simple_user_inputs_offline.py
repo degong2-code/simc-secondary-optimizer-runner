@@ -18,6 +18,30 @@ class SimpleUserInputs(unittest.TestCase):
         self.binary=self.root/"NO_NATIVE";self.binary.write_bytes(b"NO_ACTUAL_SIMC")
         self.revision="7bc10711b5"
 
+    def test_pending_equipment_diagnostic_exact_rows_and_privacy(self):
+        import shutil, subprocess
+        node=shutil.which("node")
+        if not node:self.skipTest("node unavailable")
+        js=(ROOT/"runner/webui/app.js").read_text("utf8")
+        a=js.index("function equipmentDiagnosticPendingItems(")
+        b=js.index("function equipmentDiagnosticSnapshot(",a)
+        probe=r"""
+const assert=require("assert");
+const row={item_id:270002,inventory_type:11,source_kinds:["crafted_fixed_gear"],
+reason:"CRAFTED_ONLY_SOURCE_NOT_ADMITTED",private_path:"DO_NOT_EXPORT"};
+assert.deepStrictEqual(equipmentDiagnosticPendingItems([row],1),
+ [{item_id:270002,inventory_type:11,source_kinds:["crafted_fixed_gear"],
+ reason:"CRAFTED_ONLY_SOURCE_NOT_ADMITTED"}]);
+assert.strictEqual(equipmentDiagnosticPendingItems([row],2),null);
+assert.strictEqual(equipmentDiagnosticPendingItems([row,row],2),null);
+assert.strictEqual(equipmentDiagnosticPendingItems([{...row,source_kinds:["PRIVATE"]}],1),null);
+assert.strictEqual(equipmentDiagnosticPendingItems(undefined,0),null);
+assert.deepStrictEqual(equipmentDiagnosticPendingItems([],0),[]);
+"""
+        result=subprocess.run([node,"-e",js[a:b]+probe],capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+        self.assertIn("special_pending_items:equipmentDiagnosticPendingItems(",js)
+
     def test_all_26_weapon_forms_disable_incompatible_offhand(self):
         doc=seasons.public_options(seasons.read())
         self.assertEqual(len(doc["weapon_forms"]),26)
