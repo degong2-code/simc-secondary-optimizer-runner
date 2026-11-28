@@ -474,6 +474,51 @@ def reconcile_current_season_five_tier(key,rows,groups,taken,ilevel,
     return restored
 
 
+def crafted_only_special_source(row):
+    """Explicit source kind, not name or item ID inference."""
+    if not isinstance(row,dict) or row.get("category")!="special_effect_gear_candidate":
+        return False
+    kinds=set(row.get("source_kinds") or ())
+    kinds.update(r.get("source") for r in row.get("source_evidence",[]))
+    return bool(kinds) and kinds<={"crafted_fixed_gear","selectable_stat_craft"}
+
+
+def inherent_crafted_input(row):
+    """Internal sealed source marker. Never accepted from browser options."""
+    proof=row.get("inherent_crafted_input") if isinstance(row,dict) else None
+    if (not crafted_only_special_source(row) or not isinstance(proof,dict) or
+            set(proof)!={"basis","limit_category_id","equipment_quantity"} or
+            proof["basis"]!="SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL" or
+            type(proof["limit_category_id"]) is not int or proof["limit_category_id"]<=0 or
+            type(proof["equipment_quantity"]) is not int or not 1<=proof["equipment_quantity"]<=255):
+        return None
+    return proof
+
+
+def validate_combined_inherent_embellishments(user,indexed,need):
+    """Validate source-owned inherent effects together with added tokens.
+
+    Run before changing any physical rows. Only the sealed fixed-stat
+    target-ilevel input has been admitted; no guessed bonus or catalyst.
+    """
+    count=len(user["embellishments"]);categories=set();cap=2
+    for selected in user["special_items"]:
+        options=selected["options"]
+        origin=options.get("redirected_base_stats",selected["item_id"])
+        row=indexed.get(int(origin)) if str(origin).isdigit() else None
+        if not crafted_only_special_source(row):continue
+        proof=inherent_crafted_input(row)
+        need(proof is not None,"INHERENT_CRAFTED_INPUT_SOURCE_PENDING:"+selected["slot"])
+        need(set(options)<={"gem_id","enchant","enchant_id"},
+             "INHERENT_CRAFTED_INPUT_OPTION_CONFLICT:"+selected["slot"])
+        categories.add(proof["limit_category_id"])
+        cap=min(cap,proof["equipment_quantity"])
+        count+=1
+    need(len(categories)<=1,"INHERENT_EMBELLISHMENT_CATEGORY_CONFLICT")
+    need(count<=cap,"COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED")
+    return count
+
+
 def validate_current_season_selected_slots(key,user,tier_map,need,*,
                                            season_source_gear=None,
                                            season_source_tier=None,
@@ -498,7 +543,11 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
              all(type(r) is dict and type(r.get("item_id")) is int
                  and (r["item_id"] not in indexed or
                       (indexed[r["item_id"]]["category"]=="plain_representative_candidate" and
-                       r.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION"))
+                       r.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION") or
+                      (crafted_only_special_source(indexed[r["item_id"]]) and
+                       inherent_crafted_input(r) is not None and
+                       all(indexed[r["item_id"]].get(k)==r.get(k)
+                           for k in ("class_id","subclass_id","inventory_type"))))
                  and r.get("category")=="special_effect_gear_candidate"
                  for r in selected_refresh_rows) and
              len({r["item_id"] for r in selected_refresh_rows})==len(selected_refresh_rows),
@@ -506,6 +555,7 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
         # v098 authenticates the separate A7 generation. Only selected
         # slot validation sees these rows; tier/G selection uses original db.
         indexed.update({r["item_id"]:r for r in selected_refresh_rows})
+    validate_combined_inherent_embellishments(user,indexed,need)
     spec=contracts.lookup(*key)
     need(spec is not None,"CURRENT_SEASON_EQUIPMENT_SPEC_REQUIRED")
     armor_type=product_gear.ARMOR_SUBCLASS[spec["family"]]

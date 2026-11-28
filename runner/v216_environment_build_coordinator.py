@@ -4195,6 +4195,9 @@ def _equipment_limit_table_rows(raw,table):
         need(all(-2**31<=v<2**32 for v in values.values()) and
              all(v>=0 for k,v in values.items() if k not in ("AddQuantity","Flags")),
              "EQUIPMENT_LIMIT_TABLE_VALUE_INVALID:"+table)
+        if table=="ItemLimitCategory":
+            name=row.get("Name_lang")
+            values["name_enUS"]=name if isinstance(name,str) and 0<len(name)<=256 else None
         result[iid]=values
     need(table!="ItemLimitCategory" or bool(result),
          "EQUIPMENT_LIMIT_CATEGORY_TABLE_EMPTY")
@@ -4245,6 +4248,7 @@ def _equipment_limit_category_facts(category_ids,category_rows,condition_rows):
         elif quantity<=0:status="CATEGORY_QUANTITY_UNRESOLVED"
         else:status="UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED"
         result.append({"limit_category_id":cid,"base_quantity":quantity,
+            "name_enUS":row.get("name_enUS") if row is not None else None,
             "flags":flags,"conditions":mods,"status":status,
             "unconditional_equipment_quantity":quantity if status==
                 "UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED" else None})
@@ -4445,15 +4449,20 @@ def _project_crafted_variant_sources(scope,craft_path,sparse_path,table_paths,gr
             "RequiredSkillRank","LimitCategory","ItemSet","ItemLevel",*stats))
     roots={r["ItemBonusTreeID"] for rows in outputs.values() for r in rows
            if r["Type"]==embellishment_source.EQUIPMENT_CRAFT_TYPE and r["ItemBonusTreeID"]>0}
-    # Shared tree index once, walk only exact recipe roots, then retain only
-    # referenced groups and lists. Preserve unknown numeric context as None.
+    item_roots=defaultdict(set)
+    for r in review.rows(table_paths["ItemXBonusTree"],"ItemXBonusTree"):
+        iid=review.positive(r["ItemID"]);root=review.positive(r["ItemBonusTreeID"])
+        if iid in scope and root:item_roots[iid].add(root)
+    all_roots=roots|{t for ts in item_roots.values() for t in ts}
+    # Shared tree index once, walk only exact recipe/item roots, then retain
+    # only referenced groups and lists. Unknown numeric context stays None.
     by_tree=defaultdict(list)
     node_fields=("ID","ParentItemBonusTreeID","ChildItemBonusTreeID",
                  "ChildItemBonusListID","ChildItemBonusListGroupID",*review.NODE_CONTEXT_FIELDS)
     for r in review.rows(table_paths["ItemBonusTreeNode"],"ItemBonusTreeNode"):
         tree=review.positive(r["ParentItemBonusTreeID"])
         if tree:by_tree[tree].append(fields(r,node_fields))
-    visited=set();pending=list(roots);nodes={};group_ids=set();bonus_ids=set()
+    visited=set();pending=list(all_roots);nodes={};group_ids=set();bonus_ids=set()
     while pending:
         tree=pending.pop()
         if tree in visited:continue
@@ -4499,6 +4508,7 @@ def _project_crafted_variant_sources(scope,craft_path,sparse_path,table_paths,gr
         observed_rows=[r for b in lists for r in bonuses.get(b,[])]
         recipe_scope[root_tree]={"tree_id":root_tree,"reachable_tree_ids":sorted(reachable),
             "group_ids":sorted(group_refs),"candidate_bonus_list_ids":sorted(lists),
+            "observed_bonus_types":sorted({r["Type"] for r in observed_rows}),
             "potential_recipe_limit_category_ids":sorted({
                 r["Value_0"] for r in observed_rows if r["Type"]==35 and (r["Value_0"] or 0)>0}),
             "nested_bonus_ids_requiring_resolution":sorted({
@@ -4549,7 +4559,26 @@ def _project_crafted_variant_sources(scope,craft_path,sparse_path,table_paths,gr
         elif valid[0]["ItemBonusTreeID"] not in nodes or not nodes[valid[0]["ItemBonusTreeID"]]:
             reason="CRAFT_RECIPE_BONUS_TREE_UNRESOLVED"
         else:reason="CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING"
+        own_roots=sorted(item_roots.get(iid,()))
+        simple_lists=set()
+        simple=bool(own_roots)
+        for t in own_roots:
+            tree_nodes=nodes.get(t,[])
+            if not tree_nodes:simple=False
+            for node in tree_nodes:
+                b=node["ChildItemBonusListID"]
+                if (node["ChildItemBonusTreeID"]!=0 or
+                        node["ChildItemBonusListGroupID"]!=0 or
+                        not isinstance(b,int) or b<=0 or
+                        any(node[k]!=0 for k in review.NODE_CONTEXT_FIELDS) or
+                        not bonuses.get(b) or
+                        any(r["Type"] not in (4,35) for r in bonuses[b])):
+                    simple=False
+                else:simple_lists.add(b)
         items.append({"item_id":iid,"source_category":pool_row["category"],
+            "direct_item_effect_record":pool_row.get("direct_item_effect_record") is True,
+            "simple_item_root_options_observed":simple,
+            "item_root_ids":own_roots,"item_root_bonus_ids":sorted(simple_lists),
             "physical_source":sp,"crafting_data_outputs":cr,"stat_mode":mode,
             "potential_limit_category_ids":categories,"limit_source_status":limit_status,
             "limit_source_scope":"BASE_AND_ITEM_ROOT_ONLY",
@@ -4635,6 +4664,172 @@ def _review_crafted_effect_variants(*,root,build,pool,review,limit_review,table_
         return {"status":"CRAFTED_EFFECT_VARIANT_SOURCE_PENDING",
                 "reason":reason if re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",reason)
                     else "CRAFTED_EFFECT_VARIANT_SOURCE_UNAVAILABLE","native_calls":0}
+
+
+def _project_inherent_fixed_craft_inputs(craft,categories):
+    """One deliberately narrow input contract; no acquisition simulator.
+
+    Pinned SimC accepts an explicit ilevel, reads the base direct effect,
+    and Type52 only changes level/crafting quality. Item-root Type4/35
+    lists carry description/limit metadata, not a new SimC effect. All
+    other shapes remain pending, not silently stripped or normalized.
+    """
+    roots={r["tree_id"]:r for r in craft["recipe_root_scopes"]}
+    facts={r["limit_category_id"]:r for r in categories["categories"]}
+    semantic=[r for r in facts.values() if r.get("name_enUS")=="Embellished" and
+              r.get("status")=="UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED" and
+              type(r.get("unconditional_equipment_quantity")) is int and
+              1<=r["unconditional_equipment_quantity"]<=255]
+    out=[];pending=[]
+    for row in craft["items"]:
+        iid=row["item_id"]
+        reason=row["reason"]
+        if reason!="CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING":
+            pass
+        elif (row["source_category"]!="special_effect_gear_candidate" or
+              not row.get("direct_item_effect_record")):
+            reason="CRAFT_DIRECT_FIXED_EFFECT_SCOPE_PENDING"
+        elif row["stat_mode"]!="FIXED_STAT_SOURCE":
+            reason="CRAFT_VARIABLE_STAT_INPUT_PENDING"
+        elif not row.get("simple_item_root_options_observed"):
+            reason="CRAFT_ITEM_ROOT_OPTIONS_UNRESOLVED"
+        elif (row["limit_source_status"]!="SINGLE_LIMIT_CATEGORY_SOURCE_OBSERVED" or
+              len(row["potential_limit_category_ids"])!=1 or len(semantic)!=1 or
+              row["potential_limit_category_ids"][0]!=semantic[0]["limit_category_id"]):
+            reason="CRAFT_EMBELLISHED_CATEGORY_OWNERSHIP_PENDING"
+        elif len(row["recipe_root_ids"])!=1:
+            reason="CRAFT_RECIPE_ROOT_UNRESOLVED"
+        else:
+            root=roots.get(row["recipe_root_ids"][0],{})
+            types=set(root.get("observed_bonus_types",[]))
+            if (52 not in types or not types<={4,52} or
+                any(root.get(k) for k in ("missing_tree_ids","missing_group_ids",
+                    "missing_bonus_list_ids","nested_bonus_ids_requiring_resolution",
+                    "potential_recipe_limit_category_ids"))):
+                reason="CRAFT_RECIPE_OPTIONS_NOT_QUALITY_ONLY"
+            else:
+                out.append({"item_id":iid,"inherent_crafted_input":{
+                    "basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",
+                    "limit_category_id":semantic[0]["limit_category_id"],
+                    "equipment_quantity":semantic[0]["unconditional_equipment_quantity"]}})
+                continue
+        pending.append({"item_id":iid,"reason":reason})
+    return {"rows":out,"pending":pending}
+
+
+def _read_craft_input_stage(root,stage,key,family,version,schema,build):
+    sid=stage["stage_id"];rel="source/"+sid+".json"
+    need(sid.startswith(family+"-") and stage["output_paths"]=={key:rel},
+         "CRAFT_INPUT_SOURCE_SCOPE_DRIFT")
+    files,p=stage_engine._safe_paths(root,sid,{key:rel})
+    receipt=stage_engine._read_receipt(p)
+    need(receipt["status"]=="COMPLETE" and receipt["stage_version"]==version and
+         receipt["receipt_sha256"]==stage["receipt_sha256"],
+         "CRAFT_INPUT_SOURCE_RECEIPT_DRIFT")
+    stage_engine._verify_outputs(receipt,files)
+    doc=json.loads((root/rel).read_text("utf8"))
+    need(doc["schema"]==schema and doc["source_identity"]["game_build"]==build and
+         sid==_derived_source_generation(family,doc["source_identity"]),
+         "CRAFT_INPUT_SOURCE_IDENTITY_DRIFT")
+    return doc
+
+
+def _seal_inherent_fixed_craft_inputs(*,root,build,gear_receipt,craft_review,category_review):
+    if craft_review.get("candidate_item_count")==0:
+        return {"status":"NO_SCOPED_INHERENT_CRAFTED_INPUTS","selected_count":0}
+    try:
+        cs=craft_review["source_stage"];qs=category_review["category_source_stage"]
+        craft=_read_craft_input_stage(root,cs,"variants","season-crafted-effect-variant",
+            "crafted-effect-variant-source-v1","crafted_effect_variant_source_v1",build)
+        quantity=_read_craft_input_stage(root,qs,"categories","season-equipment-limit-quantity",
+            "equipment-limit-quantity-v1","equipment_limit_category_source_v1",build)
+        base=_read_craft_input_stage(root,category_review["base_source_stage"],"base",
+            "season-equipment-limit-base","equipment-limit-base-v1",
+            "equipment_limit_base_source_v1",build)
+        need(base["source_identity"]["graph_receipt_sha256"]==
+             craft["source_identity"]["graph_receipt_sha256"] and
+             quantity["source_identity"]["base_receipt_sha256"]==
+             category_review["base_source_stage"]["receipt_sha256"],
+             "CRAFT_INPUT_SOURCE_LINEAGE_DRIFT")
+        import inspect
+        identity={"game_build":build,"gear_receipt_sha256":gear_receipt,
+            "craft_receipt_sha256":cs["receipt_sha256"],
+            "category_receipt_sha256":qs["receipt_sha256"],
+            "projection_sha256":digest(inspect.getsource(
+                _project_inherent_fixed_craft_inputs).encode("utf8"))}
+        sid=_derived_source_generation("season-inherent-crafted-input",identity)
+        rel="source/"+sid+".json"
+        def execute():
+            doc={"schema":"inherent_fixed_craft_input_v1","source_identity":identity,
+                 **_project_inherent_fixed_craft_inputs(craft,quantity)}
+            stage_engine._atomic_write(root/rel,(canonical(doc)+"\n").encode("utf8"))
+        def validate(files):
+            doc=json.loads(files["inputs"].read_text("utf8"))
+            return (doc.get("schema")=="inherent_fixed_craft_input_v1" and
+                    doc.get("source_identity")==identity and
+                    type(doc.get("rows")) is list and type(doc.get("pending")) is list)
+        stage=stage_engine.execute_stage(root=root,stage_id=sid,
+            stage_version="inherent-fixed-craft-input-v1",inputs=identity,
+            outputs={"inputs":rel},execute=execute,validate=validate)
+        doc=json.loads((root/rel).read_text("utf8"))
+        return {"status":"INHERENT_FIXED_CRAFT_INPUTS_REVIEWED",
+                "selected_count":len(doc["rows"]),"pending_count":len(doc["pending"]),
+                "source_stage":stage}
+    except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
+            OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+        reason=str(exc).split(":",1)[0]
+        return {"status":"INHERENT_FIXED_CRAFT_INPUT_SOURCE_PENDING",
+            "reason":reason if re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",reason)
+                     else "INHERENT_FIXED_CRAFT_INPUT_SOURCE_UNAVAILABLE",
+            "selected_count":0}
+
+
+def _read_sealed_inherent_craft_overlay(root,build,stage,candidate,base_generation,
+                                       generation_sha256=None):
+    """Selection-only proof marker on existing A7 rows; old pins unchanged."""
+    import inspect
+    import v101_common_representative_equipment as common
+    paths=sorted((root/".stage_receipts").glob("season-inherent-crafted-input-*.json"))
+    if len(paths)>64:return None
+    code=digest(inspect.getsource(_project_inherent_fixed_craft_inputs).encode("utf8"))
+    found={}
+    for path in paths:
+        try:
+            sid=path.stem;rel="source/"+sid+".json";target=root/rel
+            if not target.is_file() or target.is_symlink() or target.stat().st_size>1_000_000:continue
+            doc=json.loads(target.read_text("utf8"));identity=doc["source_identity"]
+            if (doc["schema"]!="inherent_fixed_craft_input_v1" or
+                    identity["game_build"]!=build or
+                    identity["gear_receipt_sha256"]!=stage["receipt_sha256"] or
+                    identity["projection_sha256"]!=code or
+                    sid!=_derived_source_generation("season-inherent-crafted-input",identity)):
+                continue
+            receipt=stage_engine.verify_stage(root=root,stage_id=sid,
+                stage_version="inherent-fixed-craft-input-v1",inputs=identity,
+                outputs={"inputs":rel})
+            generation=digest(canonical({"base":base_generation,
+                "inherent_craft":receipt["receipt_sha256"]}).encode("utf8"))
+            if generation_sha256 is not None and generation_sha256!=generation:continue
+            marks={r["item_id"]:r["inherent_crafted_input"] for r in doc["rows"]}
+            if not marks or len(marks)!=len(doc["rows"]):continue
+            merged=copy.deepcopy(candidate);seen=set()
+            for row in merged["items"]:
+                iid=row["item_id"]
+                if iid not in marks:continue
+                row["inherent_crafted_input"]=marks[iid]
+                need(common.inherent_crafted_input(row) is not None,
+                     "INHERENT_CRAFTED_INPUT_ROW_DRIFT")
+                seen.add(iid)
+            need(seen==set(marks),"INHERENT_CRAFTED_INPUT_ITEM_MISSING")
+            product_gear_db.validate(merged)
+            if generation_sha256 is not None:return merged,generation
+            key=digest(canonical(merged).encode("utf8"))
+            old=found.get(key)
+            if old is None or generation<old[1]:found[key]=(merged,generation)
+        except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
+                OSError,ValueError,TypeError,KeyError):
+            continue
+    return next(iter(found.values())) if len(found)==1 else None
 
 
 def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
@@ -4764,10 +4959,14 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
         attempted[0]+=category_review["network_calls_by_stage"]
         craft_review=_review_crafted_effect_variants(root=root,build=build,pool=pool,
             review=result,limit_review=limit_review,table_paths=table_paths)
+        craft_inputs=_seal_inherent_fixed_craft_inputs(root=root,build=build,
+            gear_receipt=gear_stage["receipt_sha256"],craft_review=craft_review,
+            category_review=category_review)
         return {"status":result["status"],"candidate_item_count":result["candidate_item_count"],
                 "equipment_limit_source_review":limit_review,
                 "equipment_limit_category_review":category_review,
                 "crafted_effect_variant_review":craft_review,
+                "inherent_fixed_craft_input_review":craft_inputs,
                 "reviewed_item_count":result["reviewed_item_count"],
                 "context_free_effect_bonus_candidate_count":result.get("context_free_effect_bonus_candidate_count",0),
                 "conditional_or_mixed_bonus_candidate_count":result.get("conditional_or_mixed_bonus_candidate_count",0),
@@ -5050,6 +5249,16 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                     if overlay is not None:
                         candidate,generation=overlay
                         candidate_sha=digest(canonical(candidate).encode("utf8"))
+                if generation_sha256!=generation:
+                    # A newly pinned crafted overlay composes with the
+                    # existing default effect view; old direct/effect pins
+                    # already matched above and stay byte-identical.
+                    if generation_sha256 is not None and overlay is None:
+                        effect=_read_sealed_effect_option_overlay(root,build,stage,candidate)
+                        if effect is not None:candidate,generation=effect
+                    crafted=_read_sealed_inherent_craft_overlay(root,build,stage,candidate,
+                        generation,generation_sha256=generation_sha256)
+                    if crafted is not None:candidate,generation=crafted
                 if generation_sha256 is not None and generation_sha256!=generation:continue
                 delve=json.loads((root/expected["delve"]).read_text("utf8"))
                 report=delve.get("report") or {}
@@ -5131,6 +5340,9 @@ def refresh_existing_season_gear_source(*,stage_root,build,transport=None):
     generation=result["source_stage"]["receipt_sha256"]
     overlay=_read_sealed_effect_option_overlay(root,build,result["source_stage"],candidate)
     if overlay is not None:candidate,generation=overlay
+    crafted=_read_sealed_inherent_craft_overlay(root,build,result["source_stage"],
+        candidate,generation)
+    if crafted is not None:candidate,generation=crafted
     return {"candidate":candidate,"bonus_effect_review":bonus_review,"source_generation_sha256":
                 generation,
             "selectable_source_extension":result.get("selectable_source_extension"),

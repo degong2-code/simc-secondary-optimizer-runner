@@ -70,10 +70,17 @@ def _project_user_equipment_compatibility(public, source_rows):
     """
     import v169_source_first_representative_stage as representative
     known_primary=set().union(*representative.PRIMARY_STAT_CODES.values())
+    import v101_common_representative_equipment as common
     choices=public["choices"]
     visible={row["item_id"] for role in ("trinket","special_effect_gear_candidate")
              for row in choices[role]}
     origin={row["item_id"]:row for row in source_rows if row["item_id"] in visible}
+    # Installed provisional craft rows must not appear as ordinary specials.
+    # The same source marker accepted by the runtime is the menu authority.
+    choices["special_effect_gear_candidate"]=[
+        r for r in choices["special_effect_gear_candidate"]
+        if not common.crafted_only_special_source(origin[r["item_id"]]) or
+           common.inherent_crafted_input(origin[r["item_id"]]) is not None]
     forms=public["weapon_forms"]
     inventory=public["selected_slot_inventory"]
     for role in ("trinket","special_effect_gear_candidate"):
@@ -86,6 +93,8 @@ def _project_user_equipment_compatibility(public, source_rows):
             mask=raw.get("allowed_class_mask")
             row["source_allowed_class_mask"]=mask if type(mask) is int else None
             if role=="special_effect_gear_candidate":
+                proof=common.inherent_crafted_input(raw)
+                if proof is not None:row["inherent_crafted_input"]=dict(proof)
                 slot=row["inventory_type"]
                 allowed_forms={form for form,rules in inventory.items()
                                if any(slot in types for types in rules.values())}
@@ -4401,7 +4410,12 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             "EQUIPMENT_LIMIT_SOURCE_PENDING" or
                         refreshed.get("bonus_effect_review",{}).get(
                             "crafted_effect_variant_review",{}).get("status")==
-                            "CRAFTED_EFFECT_VARIANT_SOURCE_PENDING"):
+                            "CRAFTED_EFFECT_VARIANT_SOURCE_PENDING" or
+                        (refreshed.get("bonus_effect_review",{}).get(
+                            "inherent_fixed_craft_input_review",{}).get("status")==
+                            "INHERENT_FIXED_CRAFT_INPUT_SOURCE_PENDING" and
+                         refreshed.get("bonus_effect_review",{}).get(
+                            "crafted_effect_variant_review",{}).get("candidate_item_count",0)>0)):
                     root=jobs.root/"_fresh_season_sources"/("wago_"+game_build)
                     refreshed=environment_build.refresh_existing_season_gear_source(
                         stage_root=root,build=game_build)
@@ -4526,6 +4540,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     "bonus_effect_review",{}).get("equipment_limit_category_review",{}).get("status"),
                 crafted_effect_variant_source_status=refreshed.get(
                     "bonus_effect_review",{}).get("crafted_effect_variant_review",{}).get("status"),
+                inherent_fixed_craft_input_source_status=refreshed.get(
+                    "bonus_effect_review",{}).get("inherent_fixed_craft_input_review",{}).get("status"),
                 special_generation_verified=refreshed.get("special_generation_verified") is True,
                 bonus_effect_overlay_pending=refreshed.get("bonus_effect_overlay_pending") is True,
                 supplementary_delve_unresolved_count=refreshed.get(

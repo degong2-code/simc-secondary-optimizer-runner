@@ -183,6 +183,55 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
                         self.assertEqual(rows["back"]["options"]["bonus_id"],"987654")
                         self.assert_four(rows,groups)
 
+    def test_inherent_fixed_craft_combined_cap_and_exact_profile_input(self):
+        import v167_product_season_gear_adapter as product_gear
+        base=product_gear.read();tier=season.load_tier()
+        require=lambda valid,why:self.fail(why) if not valid else None
+        proof={"basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",
+               "limit_category_id":9876,"equipment_quantity":2}
+        special={"item_id":999991,"name":"Synthetic inherent crafted ring",
+                 "category":"special_effect_gear_candidate","inventory_type":11,
+                 "class_id":4,"subclass_id":0,"allowed_class_mask":-1,
+                 "stat_modifier_codes":[32],"item_set_id":0,"slot_hint":None,
+                 "source_kinds":["crafted_fixed_gear"],
+                 "source_evidence":[{"source":"crafted_fixed_gear"}],
+                 "inherent_crafted_input":proof}
+        second={**special,"item_id":999992}
+        def inputs():
+            u,rows,groups=self.setup_rows()
+            u["special_items"]=[{"slot":"finger1","item_id":999991,"options":{}}]
+            u["embellishments"]=[{"slot":"head","item_id":239652,
+                "options":{"crafted_stats":"32/36","embellishment":"arcanoweave_lining"}}]
+            return u,rows,groups
+        def apply(u,rows,groups,extra):
+            return common.apply_user_equipment(("mage","frost"),rows,groups,u,334,
+                require,tier_override=self.map,
+                fifth_override=("chest",self.map["chest"],159257),
+                flexible_current_tier=True,season_source_gear=base,season_source_tier=tier,
+                selected_refresh_rows=extra)
+        u,rows,groups=inputs()
+        apply(u,rows,groups,[special])
+        self.assertEqual(rows["finger1"]["item_id"],999991)
+        self.assertEqual(rows["finger1"]["ilevel"],334)
+        self.assertNotIn("embellishment",rows["finger1"]["options"])
+        self.assertNotIn("bonus_id",rows["finger1"]["options"])
+        self.assertEqual(groups["finger1"],"special")
+        self.assert_four(rows,groups)
+        u,rows,groups=inputs();u["special_items"].append(
+            {"slot":"finger2","item_id":999992,"options":{}})
+        before=copy.deepcopy(rows)
+        with self.assertRaisesRegex(AssertionError,"COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"):
+            apply(u,rows,groups,[special,second])
+        self.assertEqual(rows,before)
+        u,rows,groups=inputs()
+        u["special_items"][0]["options"]={"bonus_id":"123"}
+        with self.assertRaisesRegex(AssertionError,"INHERENT_CRAFTED_INPUT_OPTION_CONFLICT"):
+            apply(u,rows,groups,[special])
+        u,rows,groups=inputs()
+        unproven=dict(special);unproven.pop("inherent_crafted_input")
+        with self.assertRaisesRegex(AssertionError,"INHERENT_CRAFTED_INPUT_SOURCE_PENDING"):
+            apply(u,rows,groups,[unproven])
+
     def test_new_build_source_pair_and_build_mismatch_fail_closed(self):
         import v167_product_season_gear_adapter as product_gear
         gear=copy.deepcopy(product_gear.read())

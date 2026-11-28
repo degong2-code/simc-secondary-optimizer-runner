@@ -2573,6 +2573,9 @@ def refreshed_special_source_eligible(row,season_id):
     an unrelated old-season journal occurrence, cannot qualify.
     """
     import v165_current_season_gear_pool as pool
+    if common.crafted_only_special_source(row):
+        return (row.get("inventory_type") in pool.SPECIAL_INVENTORY_TYPES and
+                common.inherent_crafted_input(row) is not None)
     return (row.get("category")=="special_effect_gear_candidate" and
             row.get("inventory_type") in pool.SPECIAL_INVENTORY_TYPES
             and any(
@@ -2594,7 +2597,7 @@ def _selected_refresh_special_source(*,user,gear,stage_root,pinned=None):
     for row in user.get("special_items",[]):
         origin=row.get("options",{}).get("redirected_base_stats")
         iid=int(origin) if origin is not None and str(origin).isdigit() else row["item_id"]
-        if iid not in known:selected.add(iid)
+        if iid not in known or common.crafted_only_special_source(known[iid]):selected.add(iid)
         elif known[iid]["category"]=="plain_representative_candidate":plain_selected.add(iid)
     if not selected and not plain_selected:
         need(pinned is None,"SELECTED_REFRESH_SOURCE_UNEXPECTED")
