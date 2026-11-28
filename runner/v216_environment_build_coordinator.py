@@ -4169,6 +4169,240 @@ def _review_equipment_limit_sources(*,root,build,ids,table_paths,bonus_receipt):
             "network_calls_by_stage":0,"native_calls":0}
 
 
+_LIMIT_CATEGORY_COLUMNS={
+    "ItemLimitCategory":("ID","Quantity","Flags"),
+    "ItemLimitCategoryCondition":("ID","ParentItemLimitCategoryID",
+                                  "AddQuantity","PlayerConditionID")}
+
+
+def _equipment_limit_table_rows(raw,table):
+    """Bounded same-build table decoder. No category name or ID policy."""
+    import csv,io
+    need(type(raw) is bytes and 0<len(raw)<=4_000_000,
+         "EQUIPMENT_LIMIT_TABLE_SIZE_INVALID:"+table)
+    reader=csv.DictReader(io.StringIO(raw.decode("utf-8-sig"),newline=""))
+    fields=_LIMIT_CATEGORY_COLUMNS[table]
+    need(set(fields)<=set(reader.fieldnames or ()),
+         "EQUIPMENT_LIMIT_TABLE_COLUMNS_INVALID:"+table)
+    result={};seen=set()
+    for i,row in enumerate(reader):
+        need(i<100000,"EQUIPMENT_LIMIT_TABLE_ROW_LIMIT:"+table)
+        values={k:int(row[k]) for k in fields}
+        iid=values["ID"]
+        need(iid>=0 and iid not in seen,
+             "EQUIPMENT_LIMIT_TABLE_DUPLICATE_OR_INVALID_ID:"+table)
+        seen.add(iid)
+        need(all(-2**31<=v<2**32 for v in values.values()) and
+             all(v>=0 for k,v in values.items() if k not in ("AddQuantity","Flags")),
+             "EQUIPMENT_LIMIT_TABLE_VALUE_INVALID:"+table)
+        result[iid]=values
+    need(table!="ItemLimitCategory" or bool(result),
+         "EQUIPMENT_LIMIT_CATEGORY_TABLE_EMPTY")
+    return result
+
+
+def _equipment_limit_base_rows(ids,path):
+    """Distinguish explicit zero from unobserved ItemSparse rows/fields."""
+    import csv
+    wanted=set(ids);found={}
+    need(path.is_file() and not path.is_symlink() and
+         0<path.stat().st_size<=season_join.MAX_CSV_BYTES,
+         "EQUIPMENT_LIMIT_BASE_SOURCE_SIZE_INVALID")
+    with path.open(encoding="utf-8-sig",newline="") as stream:
+        reader=csv.DictReader(stream)
+        need({"ID","LimitCategory"}<=set(reader.fieldnames or ()),
+             "EQUIPMENT_LIMIT_BASE_COLUMNS_MISSING")
+        for i,row in enumerate(reader):
+            need(i<season_join.MAX_ROWS,"EQUIPMENT_LIMIT_BASE_ROW_LIMIT")
+            iid=int(row["ID"])
+            if iid not in wanted:continue
+            need(iid not in found,"EQUIPMENT_LIMIT_BASE_DUPLICATE_ITEM")
+            raw=row.get("LimitCategory")
+            try:value=int(raw)
+            except (ValueError,TypeError):value=None
+            found[iid]=value if value is not None and 0<=value<2**32 else None
+    return [{"item_id":iid,"base_limit_category_id":found.get(iid),
+             "base_limit_observed":found.get(iid) is not None}
+            for iid in sorted(wanted)]
+
+
+def _equipment_limit_category_facts(category_ids,category_rows,condition_rows):
+    """Observed base quantities; conditional/unknown rules are not caps."""
+    conditions={}
+    for row in condition_rows.values():
+        cid=row["ParentItemLimitCategoryID"]
+        if cid in category_ids:conditions.setdefault(cid,[]).append(row)
+    result=[]
+    for cid in sorted(category_ids):
+        row=category_rows.get(cid)
+        mods=sorted(conditions.get(cid,[]),key=lambda r:r["ID"])
+        quantity=row["Quantity"] if row is not None else None
+        flags=row["Flags"] if row is not None else None
+        if row is None:status="CATEGORY_ROW_MISSING"
+        elif flags==0:status="INVENTORY_LIMIT_NOT_EQUIPMENT_CAP"
+        elif flags!=1:status="CATEGORY_MODE_UNRESOLVED"
+        elif mods:status="CONDITIONAL_QUANTITY_UNRESOLVED"
+        elif quantity<=0:status="CATEGORY_QUANTITY_UNRESOLVED"
+        else:status="UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED"
+        result.append({"limit_category_id":cid,"base_quantity":quantity,
+            "flags":flags,"conditions":mods,"status":status,
+            "unconditional_equipment_quantity":quantity if status==
+                "UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED" else None})
+    return result
+
+
+def refresh_equipment_limit_categories(*,root,build,limit_review,transport=None):
+    """Normal Build/explicit refresh optional source join, never admission.
+
+    Reuse the prior graph seal and original v161 ItemSparse. Only two small
+    missing same-build tables can require HTTP. No large source reread on a
+    verified base projection hit; missing evidence never means unlimited.
+    """
+    import inspect,csv
+    root=pathlib.Path(root)
+    attempted=[0];base_stage=None
+    try:
+        graph_stage=limit_review["source_stage"]
+        sid=graph_stage["stage_id"]
+        rel="source/"+sid+".json"
+        need(sid.startswith("season-equipment-limit-review-") and
+             graph_stage["output_paths"]=={"review":rel},
+             "EQUIPMENT_LIMIT_GRAPH_SCOPE_DRIFT")
+        files,p=stage_engine._safe_paths(root,sid,{"review":rel})
+        receipt=stage_engine._read_receipt(p)
+        need(receipt["status"]=="COMPLETE" and
+             receipt["stage_version"]=="equipment-limit-bonus-source-v1" and
+             receipt["receipt_sha256"]==graph_stage["receipt_sha256"],
+             "EQUIPMENT_LIMIT_GRAPH_RECEIPT_DRIFT")
+        stage_engine._verify_outputs(receipt,files)
+        graph=json.loads((root/rel).read_text("utf8"))
+        ids=set(graph["reviewed_item_ids"])
+        need(graph.get("schema")=="equipment_limit_bonus_source_v1" and
+             graph["source_identity"]["game_build"]==build and
+             len(ids)==graph["reviewed_item_count"] and
+             0<len(ids)<=bonus_effect_review.MAX_ITEMS,
+             "EQUIPMENT_LIMIT_GRAPH_BUILD_OR_SCOPE_DRIFT")
+        # Read the existing v161 receipt only; verify its consumed sparse
+        # bytes on a new base projection, not on every category retry.
+        expected={"receipt":"wago/receipt.json","ItemSparse":"wago/ItemSparse.csv"}
+        sparse_files,p=stage_engine._safe_paths(root,"fresh-wago-db2",expected)
+        wago=stage_engine._read_receipt(p)
+        need(wago["status"]=="COMPLETE" and
+             wago["stage_version"]=="v161-normal-collector-1" and
+             all(wago["output_paths"].get(k)==v for k,v in expected.items()),
+             "EQUIPMENT_LIMIT_BASE_STAGE_UNAVAILABLE")
+        raw_record,_=stage_engine._snapshot({"receipt":sparse_files["receipt"]})
+        need(raw_record["receipt"]==wago["outputs"]["receipt"],
+             "EQUIPMENT_LIMIT_BASE_RECEIPT_DRIFT")
+        raw=json.loads((root/expected["receipt"]).read_text("utf8"))
+        sparse_meta=wago["outputs"]["ItemSparse"]
+        need(raw.get("schema")=="v161_wago_zero_seed_csv_snapshot_v1" and
+             raw.get("build")==build and raw.get("locale")=="enUS" and
+             raw["tables"]["ItemSparse"]["sha256"]==sparse_meta["sha256"] and
+             raw["tables"]["ItemSparse"]["bytes"]==sparse_meta["size"],
+             "EQUIPMENT_LIMIT_BASE_BUILD_OR_SHA_DRIFT")
+        base_identity={"game_build":build,
+            "graph_receipt_sha256":receipt["receipt_sha256"],
+            "wago_receipt_sha256":wago["receipt_sha256"],
+            "item_sparse_sha256":sparse_meta["sha256"],
+            "projection_sha256":digest(inspect.getsource(
+                _equipment_limit_base_rows).encode("utf8"))}
+        base_id=_derived_source_generation("season-equipment-limit-base",base_identity)
+        base_rel="source/"+base_id+".json"
+        def base_execute():
+            actual,_=stage_engine._snapshot({"ItemSparse":sparse_files["ItemSparse"]})
+            need(actual["ItemSparse"]==sparse_meta,"EQUIPMENT_LIMIT_BASE_BYTES_DRIFT")
+            items=_equipment_limit_base_rows(ids,root/expected["ItemSparse"])
+            categories={r["base_limit_category_id"] for r in items
+                        if r["base_limit_observed"] and r["base_limit_category_id"]>0}
+            categories.update(link["limit_category_id"] for row in graph["items"]
+                              for link in row["potential_links"])
+            doc={"schema":"equipment_limit_base_source_v1","source_identity":base_identity,
+                "items":items,"category_ids":sorted(categories),"absence_proves_unlimited":False}
+            stage_engine._atomic_write(root/base_rel,(canonical(doc)+"\n").encode("utf8"))
+        def base_validate(files):
+            doc=json.loads(files["base"].read_text("utf8"))
+            return (doc.get("schema")=="equipment_limit_base_source_v1" and
+                    doc.get("source_identity")==base_identity and
+                    doc.get("absence_proves_unlimited") is False and
+                    {r["item_id"] for r in doc["items"]}==ids)
+        base_stage=stage_engine.execute_stage(root=root,stage_id=base_id,
+            stage_version="equipment-limit-base-v1",inputs=base_identity,
+            outputs={"base":base_rel},execute=base_execute,validate=base_validate)
+        base=json.loads((root/base_rel).read_text("utf8"))
+        category_ids=set(base["category_ids"])
+        if not category_ids:
+            return {"status":"NO_REFERENCED_EQUIPMENT_LIMIT_CATEGORIES",
+                "base_source_stage":base_stage,"candidate_category_count":0,
+                "network_calls_by_stage":0,"native_calls":0,
+                "automatic_admission":False}
+        tables={};stamps={}
+        for table in _LIMIT_CATEGORY_COLUMNS:
+            url="https://wago.tools/db2/"+table+"/csv?"+urlencode(
+                {"build":build,"locale":"enUS"})
+            def obtain():
+                attempted[0]+=1
+                req=Request(url,headers={"User-Agent":"SIMC-Secondary-Limit/1.0",
+                                         "Accept":"text/csv"})
+                data=bytearray()
+                with (urlopen if transport is None else transport)(req,timeout=60) as response:
+                    need(response.status==200,"EQUIPMENT_LIMIT_HTTP_NON_200")
+                    while True:
+                        chunk=response.read(65536)
+                        if not chunk:break
+                        data.extend(chunk)
+                        need(len(data)<=4_000_000,"EQUIPMENT_LIMIT_HTTP_SIZE_LIMIT")
+                return bytes(data)
+            def valid(data):
+                try:_equipment_limit_table_rows(data,table);return True
+                except (ValueError,TypeError,KeyError,UnicodeError,csv.Error):return False
+            _,data,stamp=_sealed_season_raw_source(root=root,
+                source_id="season-limit-raw-"+table,build=build,url=url,
+                relative="source/raw_"+table+".csv",obtain=obtain,validate_bytes=valid)
+            tables[table]=data;stamps[table]=stamp
+        identity={"game_build":build,"base_receipt_sha256":base_stage["receipt_sha256"],
+            "raw_receipts":stamps,"projection_sha256":digest(
+                (inspect.getsource(_equipment_limit_category_facts)+
+                 inspect.getsource(_equipment_limit_table_rows)).encode("utf8"))}
+        stage_id=_derived_source_generation("season-equipment-limit-quantity",identity)
+        relative="source/"+stage_id+".json"
+        def execute():
+            facts=_equipment_limit_category_facts(category_ids,
+                _equipment_limit_table_rows(tables["ItemLimitCategory"],"ItemLimitCategory"),
+                _equipment_limit_table_rows(tables["ItemLimitCategoryCondition"],
+                                            "ItemLimitCategoryCondition"))
+            doc={"schema":"equipment_limit_category_source_v1","source_identity":identity,
+                "categories":facts,"variant_applicability_verified":False,
+                "automatic_admission":False}
+            stage_engine._atomic_write(root/relative,(canonical(doc)+"\n").encode("utf8"))
+        def validate(files):
+            doc=json.loads(files["categories"].read_text("utf8"))
+            return (doc.get("schema")=="equipment_limit_category_source_v1" and
+                    doc.get("source_identity")==identity and
+                    doc.get("automatic_admission") is False and
+                    doc.get("variant_applicability_verified") is False and
+                    {r["limit_category_id"] for r in doc["categories"]}==category_ids)
+        stage=stage_engine.execute_stage(root=root,stage_id=stage_id,
+            stage_version="equipment-limit-quantity-v1",inputs=identity,
+            outputs={"categories":relative},execute=execute,validate=validate)
+        doc=json.loads((root/relative).read_text("utf8"))
+        return {"status":"EQUIPMENT_LIMIT_CATEGORY_SOURCE_OBSERVED",
+            "base_source_stage":base_stage,"category_source_stage":stage,
+            "candidate_category_count":len(category_ids),
+            "unconditional_equipment_quantity_count":sum(
+                r["unconditional_equipment_quantity"] is not None for r in doc["categories"]),
+            "network_calls_by_stage":attempted[0],"native_calls":0,
+            "automatic_admission":False}
+    except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
+            OSError,ValueError,TypeError,KeyError,AttributeError,csv.Error) as exc:
+        reason=str(exc).split(":",1)[0]
+        return {"status":"EQUIPMENT_LIMIT_CATEGORY_SOURCE_PENDING",
+            "reason":reason if re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",reason)
+                else "EQUIPMENT_LIMIT_CATEGORY_SOURCE_UNAVAILABLE",
+            "base_source_stage":base_stage,"network_calls_by_stage":attempted[0],
+            "native_calls":0,"automatic_admission":False}
+
+
 def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
     """Review authenticated equipment using shared same-build bonus raw.
 
@@ -4291,8 +4525,12 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
         result=json.loads((root/relative).read_text("utf8"))
         limit_review=_review_equipment_limit_sources(root=root,build=build,
             ids=ids,table_paths=table_paths,bonus_receipt=stage["receipt_sha256"])
+        category_review=refresh_equipment_limit_categories(root=root,build=build,
+            limit_review=limit_review,transport=transport)
+        attempted[0]+=category_review["network_calls_by_stage"]
         return {"status":result["status"],"candidate_item_count":result["candidate_item_count"],
                 "equipment_limit_source_review":limit_review,
+                "equipment_limit_category_review":category_review,
                 "reviewed_item_count":result["reviewed_item_count"],
                 "context_free_effect_bonus_candidate_count":result.get("context_free_effect_bonus_candidate_count",0),
                 "conditional_or_mixed_bonus_candidate_count":result.get("conditional_or_mixed_bonus_candidate_count",0),

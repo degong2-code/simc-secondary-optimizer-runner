@@ -4446,6 +4446,22 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             (not needs_special_seal or refreshed["special_generation_verified"])):
                         jobs.season_gear_refresh_cache[game_build]={
                             **refreshed,"network_calls":0,"explicit_refresh_complete":True}
+                else:
+                    # Retry only the optional limit-category owner after a
+                    # verified cached equipment refresh, never recompile G/gear.
+                    bonus=refreshed.get("bonus_effect_review",{})
+                    graph=bonus.get("equipment_limit_source_review")
+                    if (graph is not None and bonus.get(
+                            "equipment_limit_category_review",{}).get("status")==
+                            "EQUIPMENT_LIMIT_CATEGORY_SOURCE_PENDING"):
+                        limits=environment_build.refresh_equipment_limit_categories(
+                            root=jobs.root/"_fresh_season_sources"/("wago_"+game_build),
+                            build=game_build,limit_review=graph)
+                        refreshed={**refreshed,"bonus_effect_review":{
+                            **bonus,"equipment_limit_category_review":limits},
+                            "network_calls":limits["network_calls_by_stage"]}
+                        jobs.season_gear_refresh_cache[game_build]={
+                            **refreshed,"network_calls":0}
                 # Independent optional retry: do not repeat gear refresh
                 # merely because loot-spec metadata is missing.
                 role_review=environment_build.refresh_trinket_loot_spec_sources(
@@ -4500,6 +4516,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 source_generation_sha256=refreshed["source_generation_sha256"],
                 supplementary_delve_status=refreshed["supplementary_delve_status"],
                 bonus_effect_source_status=refreshed.get("bonus_effect_review",{}).get("status"),
+                equipment_limit_category_source_status=refreshed.get(
+                    "bonus_effect_review",{}).get("equipment_limit_category_review",{}).get("status"),
                 special_generation_verified=refreshed.get("special_generation_verified") is True,
                 bonus_effect_overlay_pending=refreshed.get("bonus_effect_overlay_pending") is True,
                 supplementary_delve_unresolved_count=refreshed.get(

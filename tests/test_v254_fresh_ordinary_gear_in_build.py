@@ -724,6 +724,79 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         self.assertEqual(a["source_stage"]["receipt_sha256"],b["source_stage"]["receipt_sha256"])
         self.assertEqual(b["network_calls_by_stage"],0)
 
+    def test_equipment_limit_category_sources_sealed_join_and_retry(self):
+        # Arbitrary future category IDs. Include base-only, bonus-only,
+        # conditional, unknown flags, missing rows and explicit zero.
+        ids={1,2,3,4,5,6,7}
+        sparse=b"ID,LimitCategory\n1,901\n2,0\n3,902\n4,903\n5,904\n6,905\n"
+        receipt={"schema":"v161_wago_zero_seed_csv_snapshot_v1","build":self.BUILD,
+            "locale":"enUS","tables":{"ItemSparse":{"sha256":build.digest(sparse),
+                "bytes":len(sparse)}}}
+        def write_wago():
+            (self.wago/"ItemSparse.csv").write_bytes(sparse)
+            (self.wago/"receipt.json").write_text(json.dumps(receipt),"utf8")
+        build.stage_engine.execute_stage(root=self.root,stage_id="fresh-wago-db2",
+            stage_version="v161-normal-collector-1",inputs={"game_build":self.BUILD},
+            outputs={"receipt":"wago/receipt.json","ItemSparse":"wago/ItemSparse.csv"},
+            execute=write_wago)
+        sid="season-equipment-limit-review-fixture"
+        rel="source/"+sid+".json"
+        def graph():
+            target=self.root/rel;target.parent.mkdir(parents=True,exist_ok=True)
+            target.write_text(json.dumps({"schema":"equipment_limit_bonus_source_v1",
+                "source_identity":{"game_build":self.BUILD},
+                "reviewed_item_ids":sorted(ids),"reviewed_item_count":len(ids),
+                "items":[{"item_id":2,"potential_links":[{"limit_category_id":906}]}]}),"utf8")
+        g=build.stage_engine.execute_stage(root=self.root,stage_id=sid,
+            stage_version="equipment-limit-bonus-source-v1",inputs={"test":True},
+            outputs={"review":rel},execute=graph)
+        raw={"ItemLimitCategory":b"ID,Quantity,Flags\n901,3,1\n902,2,1\n903,4,0\n904,7,2\n906,1,1\n",
+             "ItemLimitCategoryCondition":b"ID,ParentItemLimitCategoryID,AddQuantity,PlayerConditionID\n9,902,-1,777\n"}
+        calls=[];fail=[True]
+        def transport(req,timeout):
+            table=req.full_url.split("/db2/")[1].split("/")[0]
+            calls.append(table)
+            self.assertIn("build="+self.BUILD,req.full_url)
+            if table=="ItemLimitCategoryCondition" and fail[0]:
+                return Response(b"invalid")
+            return Response(raw[table])
+        args=dict(root=self.root,build=self.BUILD,limit_review={"source_stage":g},transport=transport)
+        first=build.refresh_equipment_limit_categories(**args)
+        self.assertEqual(first["status"],"EQUIPMENT_LIMIT_CATEGORY_SOURCE_PENDING",first)
+        self.assertEqual(first["network_calls_by_stage"],2)
+        fail[0]=False
+        second=build.refresh_equipment_limit_categories(**args)
+        self.assertEqual(second["status"],"EQUIPMENT_LIMIT_CATEGORY_SOURCE_OBSERVED",second)
+        self.assertEqual(second["network_calls_by_stage"],1)
+        self.assertEqual(second["unconditional_equipment_quantity_count"],2)
+        def read(stage,key):
+            return json.loads((self.root/stage["output_paths"][key]).read_text("utf8"))
+        base=read(second["base_source_stage"],"base")
+        self.assertEqual(base["category_ids"],[901,902,903,904,905,906])
+        by_id={r["item_id"]:r for r in base["items"]}
+        self.assertEqual(by_id[2]["base_limit_category_id"],0)
+        self.assertTrue(by_id[2]["base_limit_observed"])
+        self.assertIsNone(by_id[7]["base_limit_category_id"])
+        self.assertFalse(by_id[7]["base_limit_observed"])
+        facts={r["limit_category_id"]:r for r in read(
+            second["category_source_stage"],"categories")["categories"]}
+        self.assertEqual(facts[901]["unconditional_equipment_quantity"],3)
+        self.assertEqual(facts[906]["unconditional_equipment_quantity"],1)
+        self.assertEqual(facts[902]["conditions"][0]["AddQuantity"],-1)
+        self.assertEqual(facts[902]["status"],"CONDITIONAL_QUANTITY_UNRESOLVED")
+        self.assertEqual(facts[903]["status"],"INVENTORY_LIMIT_NOT_EQUIPMENT_CAP")
+        self.assertEqual(facts[904]["status"],"CATEGORY_MODE_UNRESOLVED")
+        self.assertEqual(facts[905]["status"],"CATEGORY_ROW_MISSING")
+        for cid in (902,903,904,905):
+            self.assertIsNone(facts[cid]["unconditional_equipment_quantity"])
+        again=build.refresh_equipment_limit_categories(**args)
+        self.assertEqual(again["network_calls_by_stage"],0)
+        self.assertEqual(again["base_source_stage"]["status"],"REUSED_VERIFIED")
+        self.assertEqual(again["category_source_stage"]["status"],"REUSED_VERIFIED")
+        self.assertEqual(calls,["ItemLimitCategory","ItemLimitCategoryCondition",
+                                "ItemLimitCategoryCondition"])
+        self.assertEqual((self.wago/"ItemSparse.csv").read_bytes(),sparse)
+
     def test_bonus_raw_header_parser_accepts_multiline_and_rejects_invalid(self):
         validator=build.bonus_effect_review.valid_raw_table
         self.assertTrue(validator(b"ItemID,ItemBonusTreeID\r\n1,2\r\n3,4\r\n","ItemXBonusTree"))
