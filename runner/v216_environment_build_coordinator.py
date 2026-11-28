@@ -4100,16 +4100,19 @@ def _discover_equipment_limit_sources(item_ids,paths):
                 for source,category in assignments[bonus] if source==bonus)
     propagate(tree_links,parents)
     found=defaultdict(set);proof=defaultdict(set)
+    item_link_count=0
     for r in review.rows(paths["ItemXBonusTree"],"ItemXBonusTree"):
         iid=num(r["ItemID"])
         if iid not in wanted:continue
         tree=num(r["ItemBonusTreeID"])
         if tree not in tree_links:continue
+        before=len(found[iid])+len(proof[iid])
         found[iid].update(tree_links[tree])
         proof[iid].update((tree,bonus,category,node)
                            for bonus,category,node in direct.get(tree,()))
-    need(sum(map(len,found.values()))+sum(map(len,proof.values()))
-         <=review.MAX_PROPAGATED_LINKS,"LIMIT_SOURCE_ITEM_LINK_LIMIT")
+        item_link_count+=len(found[iid])+len(proof[iid])-before
+        need(item_link_count<=review.MAX_PROPAGATED_LINKS,
+             "LIMIT_SOURCE_ITEM_LINK_LIMIT")
     return {"schema":"equipment_limit_bonus_source_v1",
         "status":"POTENTIAL_EQUIPMENT_LIMIT_LINKS_OBSERVED",
         "reviewed_item_count":len(wanted),
@@ -4141,7 +4144,7 @@ def _review_equipment_limit_sources(*,root,build,ids,table_paths,bonus_receipt):
             result=_discover_equipment_limit_sources(ids,table_paths)
             result["source_identity"]=identity
             stage_engine._atomic_write(root/relative,
-                (canonical(result)+"\\n").encode("utf8"))
+                (canonical(result)+"\n").encode("utf8"))
         def validate(outputs):
             result=json.loads(outputs["review"].read_text("utf8"))
             return (result.get("schema")=="equipment_limit_bonus_source_v1"

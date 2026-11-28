@@ -682,16 +682,16 @@ class FreshOrdinaryGearSource(unittest.TestCase):
 
     def test_equipment_limit_source_preserves_direct_and_conditional_links(self):
         review=build.bonus_effect_review
-        fields="ID,ParentItemBonusTreeID,ChildItemBonusTreeID,ChildItemBonusListID,ChildItemBonusListGroupID,"+",".join(review.NODE_CONTEXT_FIELDS)+"\\n"
+        fields="ID,ParentItemBonusTreeID,ChildItemBonusTreeID,ChildItemBonusListID,ChildItemBonusListGroupID,"+",".join(review.NODE_CONTEXT_FIELDS)+"\n"
         def node(n,t,child=0,bonus=0,group=0,context=0):
-            return ",".join(map(str,[n,t,child,bonus,group,context]+[0]*(len(review.NODE_CONTEXT_FIELDS)-1)))+"\\n"
+            return ",".join(map(str,[n,t,child,bonus,group,context]+[0]*(len(review.NODE_CONTEXT_FIELDS)-1)))+"\n"
         raw={
-            "ItemXBonusTree":"ItemID,ItemBonusTreeID\\n1,100\\n2,200\\n3,300\\n4,400\\n5,500\\n99,100\\n",
+            "ItemXBonusTree":"ItemID,ItemBonusTreeID\n1,100\n2,200\n3,300\n4,400\n5,500\n99,100\n",
             "ItemBonusTreeNode":fields+node(1,100,bonus=701)+node(2,200,bonus=701,context=13)
                 +node(3,300,group=41)+node(4,400,child=401)+node(5,401,bonus=702)
                 +node(6,401,child=400),
-            "ItemBonusListGroupEntry":"ItemBonusListGroupID,ItemBonusListID\\n41,702\\n",
-            "ItemBonus":"ParentItemBonusListID,Type,Value_0\\n701,35,1234\\n702,50,701\\n701,50,702\\n"}
+            "ItemBonusListGroupEntry":"ItemBonusListGroupID,ItemBonusListID\n41,702\n",
+            "ItemBonus":"ParentItemBonusListID,Type,Value_0\n701,35,1234\n702,50,701\n701,50,702\n"}
         paths={}
         for table,data in raw.items():
             p=self.root/(table+".csv");p.write_text(data,"utf8");paths[table]=p
