@@ -1,0 +1,251 @@
+{
+  "base_sha": "ebc8cf2c009319bbe3840a8955cd491a8328760b327dce962f9b9deadec0ff99",
+  "binary_sha256": "4f4472ac8687d029cd7d6041741f44aa98750ea1b3e953dfa7002dee1f38879f",
+  "browser_actual": true,
+  "build": "12.1.5.70961",
+  "builds": [
+    {
+      "budget": {
+        "B": 3107,
+        "F": 165,
+        "G": 2850,
+        "J": 92,
+        "O": {
+          "crit_rating": 0,
+          "haste_rating": 0,
+          "mastery_rating": 0,
+          "versatility_rating": 0
+        },
+        "T": 3107
+      },
+      "catalog_receipt_sha256": "3aed042d51a0d4cceb399aabe6ac3a0b0600af30c45ebd8ed730e6626962fea9",
+      "compiler_status": "FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+      "dps_optimization_started": false,
+      "environment_installed": true,
+      "environment_ready": true,
+      "full_item_source_network_calls": 5,
+      "full_item_source_receipt_sha256": "f101d558a84855885770d743b781902c549c231abfd239d5575f81570cfe3b3b",
+      "installed_manifest_sha256": "ebc8cf2c009319bbe3840a8955cd491a8328760b327dce962f9b9deadec0ff99",
+      "native_calls": 17,
+      "requires": [],
+      "same_build_cache_reuse": true,
+      "source_stage_receipt_sha256": "8983e9a8c621d36e0af44e78f88e31469417be4685ce077f6cf3ceccf21f610d",
+      "source_stage_status": "REUSED_VERIFIED"
+    }
+  ],
+  "cases": [
+    {
+      "input.simc": "3caf3de08d7f724b9234f76068b612af2057c19b4e7f865b396bbf99548cf003",
+      "native_receipt.json": "345499613950dcea7ee511e7ecd4f2cb7462cf58742d6115452b5c85a1f1b8d6",
+      "result.json": "d92535ef834541c7d05ec05e677b5182ea3ee65bdc47317394e355c97f25fac7"
+    },
+    {
+      "input.simc": "477477e79d582c872edbf5970fbafefa794ef0314d379d58d32a992eb38337ef",
+      "native_receipt.json": "45ea7bbd9c61b456420eeeb5f6ae2da3a29c278474070b3c2f0d599e6ad0cfe3",
+      "result.json": "a3ab92c0f0487639175f73f8a6e2ba43e48d4eb5a14884a61442cd483d4c54e7"
+    }
+  ],
+  "crafted_B": 3106,
+  "crafted_T": 3106,
+  "crafted_internal_plan": {
+    "base_B": 3106,
+    "budget_source": "ADMITTED_SELECTED_FRESH_SEASON_B8_V436",
+    "final_T": 3106,
+    "fixed_O": {
+      "crit_rating": 0,
+      "haste_rating": 0,
+      "mastery_rating": 0,
+      "versatility_rating": 0
+    },
+    "manual_T_key_present": false,
+    "native_called": false,
+    "selected_source_replay_recomputed_at_native_entry": true
+  },
+  "crafted_prepare": {
+    "new_dps_native_calls": 0,
+    "selected_G_delta": {
+      "changed_slots": [
+        "feet"
+      ],
+      "native_calls_this_start": 2,
+      "native_json2_sha256s": [
+        "5bba6aab038e4315723a610d1aa7618be0b5fe7f7ca4239849c9488f9ca2bc39",
+        "d3c3fba579ee277b14d9054c4810ed82301993fe18bc27005e75068ae5c6b992"
+      ],
+      "total_static_native_calls_this_start": 2
+    },
+    "selected_G_delta_native_calls_this_start": 2,
+    "selected_oil_native_calls_this_start": null,
+    "selected_special_count": 0,
+    "selected_static_native_calls_this_start": 2,
+    "static_L_native_calls_this_start": 0,
+    "status": "LONGRUN_SOURCE_PREPARED_NO_DPS_NATIVE"
+  },
+  "crafted_public_plan": {
+    "base_B": 3106,
+    "final_T": 3106,
+    "fixed_O": {
+      "crit_rating": 0,
+      "haste_rating": 0,
+      "mastery_rating": 0,
+      "versatility_rating": 0
+    },
+    "native_called": false
+  },
+  "crafted_public_profile_stage": "SELECTED_FRESH_SOURCE_REPLAY_VERIFIED_NO_NATIVE",
+  "dps": 153457.1154506344,
+  "dps_native": 2,
+  "full_product_e2e": "PENDING",
+  "global_optimum_proven": false,
+  "inherent_menu": {
+    "generation_sha": "0abd27656da3089008c9698029755042fd171319316923977ebb3438b9d3cbfe",
+    "initial_ids": [
+      244463,
+      244472,
+      244679
+    ],
+    "pending": [
+      {
+        "inventory_type": 1,
+        "item_id": 239638,
+        "reason": "CRAFTED_ONLY_SOURCE_NOT_ADMITTED",
+        "source_kinds": [
+          "crafted_fixed_gear"
+        ],
+        "source_reason": "CRAFT_SKILL_REQUIREMENT_REQUIRES_RESOLUTION"
+      },
+      {
+        "inventory_type": 1,
+        "item_id": 239644,
+        "reason": "CRAFTED_ONLY_SOURCE_NOT_ADMITTED",
+        "source_kinds": [
+          "crafted_fixed_gear"
+        ],
+        "source_reason": "CRAFT_SKILL_REQUIREMENT_REQUIRES_RESOLUTION"
+      },
+      {
+        "inventory_type": 9,
+        "item_id": 244612,
+        "reason": "CRAFTED_ONLY_SOURCE_NOT_ADMITTED",
+        "source_kinds": [
+          "crafted_fixed_gear"
+        ],
+        "source_reason": "CRAFT_SET_MEMBERSHIP_REQUIRES_RESOLUTION"
+      }
+    ],
+    "refresh_ids": [
+      244463,
+      244472,
+      244679
+    ],
+    "refresh_network": 0,
+    "restored_ids": [
+      244463,
+      244472,
+      244679
+    ]
+  },
+  "inherent_profile_verified": true,
+  "inherent_selected": {
+    "item_id": 244463,
+    "proof": {
+      "basis": "SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL",
+      "equipment_quantity": 2,
+      "limit_category_id": 512,
+      "required_bonus_id": "12214"
+    },
+    "slot": "feet",
+    "spec": "deathknight/frost"
+  },
+  "mode": "INHERENT_VARIABLE_CRAFT",
+  "observed_selected_native_receipts": {
+    "counts_are_observed_receipts_not_unrecorded_processes": true,
+    "oil_cases": [],
+    "oil_completed_attempt_receipts": 0,
+    "static_cases": [
+      {
+        "attempts": 1,
+        "json2_exists": true
+      },
+      {
+        "attempts": 1,
+        "json2_exists": true
+      }
+    ],
+    "static_logged_attempts": 2
+  },
+  "oil_quality_source_observations": [
+    {
+      "enchant_id": 8051,
+      "item_id": 243733,
+      "max_ilevel": 0,
+      "min_ilevel": 120,
+      "quality": 1,
+      "raw_numeric_reasons": [
+        "SIMC_ITEM_ENCHANT_SCALING_REQUIRED"
+      ],
+      "raw_numeric_status": "SIMC_RAW_OIL_NONSTATIC_OR_UNAVAILABLE",
+      "token": "main_hand:thalassian_phoenix_oil_1"
+    },
+    {
+      "enchant_id": 8052,
+      "item_id": 243734,
+      "max_ilevel": 0,
+      "min_ilevel": 120,
+      "quality": 2,
+      "raw_numeric_reasons": [
+        "SIMC_ITEM_ENCHANT_SCALING_REQUIRED"
+      ],
+      "raw_numeric_status": "SIMC_RAW_OIL_NONSTATIC_OR_UNAVAILABLE",
+      "token": "main_hand:thalassian_phoenix_oil_2"
+    },
+    {
+      "enchant_id": 8053,
+      "item_id": 243735,
+      "max_ilevel": 0,
+      "min_ilevel": 120,
+      "quality": 1,
+      "raw_numeric_reasons": [
+        "NOT_A_PURE_STATIC_CHMV_COMPONENT",
+        "NO_STATIC_CHMV_COMPONENT"
+      ],
+      "raw_numeric_status": "SIMC_RAW_OIL_NONSTATIC_OR_UNAVAILABLE",
+      "token": "main_hand:oil_of_dawn_1"
+    },
+    {
+      "enchant_id": 8054,
+      "item_id": 243736,
+      "max_ilevel": 0,
+      "min_ilevel": 120,
+      "quality": 2,
+      "raw_numeric_reasons": [
+        "NOT_A_PURE_STATIC_CHMV_COMPONENT",
+        "NO_STATIC_CHMV_COMPONENT"
+      ],
+      "raw_numeric_status": "SIMC_RAW_OIL_NONSTATIC_OR_UNAVAILABLE",
+      "token": "main_hand:oil_of_dawn_2"
+    }
+  ],
+  "quality_equivalence_verified": false,
+  "rating": {
+    "crit_rating": 736,
+    "haste_rating": 900,
+    "mastery_rating": 735,
+    "versatility_rating": 735
+  },
+  "reused_raw_receipts": {
+    "fresh-wago-db2": "8983e9a8c621d36e0af44e78f88e31469417be4685ce077f6cf3ceccf21f610d",
+    "season-bonus-raw-ItemBonus": "58769df3a0574c219e49fe80d2e3308d6e552f31585be8a8b0db020219cda561",
+    "season-bonus-raw-ItemBonusListGroupEntry": "8e23ba6246576c9790832a5b153645c6d186a6a8fed5b3c0b4116d64785f8384",
+    "season-bonus-raw-ItemBonusTreeNode": "76b9b262d85def3b68929a8c58027dfdea3325f0d95051a9f86eaf2f524ac51b",
+    "season-bonus-raw-ItemXBonusTree": "b6b56aa6f8399522c5ab53d469743bc24581a3676b9ec5dff289d174e36a7bb6",
+    "season-gear-effect-raw": "c2cd9e03fa432ec5ddd9b269c96d747fc883c2ff1cfee95ce2955440399431e0",
+    "season-limit-raw-ItemLimitCategory": "efddea6b4d01ee39dd9299e2a763359444294c2d73bb54fb9ed869932e6a90b8",
+    "season-limit-raw-ItemLimitCategoryCondition": "75af891ac21d4affb8978f0f0680a6e1e7a7a27b5da2226bb4226dd4485028d7"
+  },
+  "revision": "9933ffb946fb55b1fa66657b848f519ac19006e1",
+  "sem": 582.2459495603453,
+  "stage": "CRAFTED_CACHE_ONLY",
+  "status": "PASS_REAL_INHERENT_VARIABLE_CRAFT_TWO_DPS_CACHE",
+  "target_ilevel": 334
+}
