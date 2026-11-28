@@ -4398,7 +4398,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             "POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED" or
                         refreshed.get("bonus_effect_review",{}).get(
                             "equipment_limit_source_review",{}).get("status")==
-                            "EQUIPMENT_LIMIT_SOURCE_PENDING"):
+                            "EQUIPMENT_LIMIT_SOURCE_PENDING" or
+                        refreshed.get("bonus_effect_review",{}).get(
+                            "crafted_effect_variant_review",{}).get("status")==
+                            "CRAFTED_EFFECT_VARIANT_SOURCE_PENDING"):
                     root=jobs.root/"_fresh_season_sources"/("wago_"+game_build)
                     refreshed=environment_build.refresh_existing_season_gear_source(
                         stage_root=root,build=game_build)
@@ -4521,6 +4524,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 bonus_effect_source_status=refreshed.get("bonus_effect_review",{}).get("status"),
                 equipment_limit_category_source_status=refreshed.get(
                     "bonus_effect_review",{}).get("equipment_limit_category_review",{}).get("status"),
+                crafted_effect_variant_source_status=refreshed.get(
+                    "bonus_effect_review",{}).get("crafted_effect_variant_review",{}).get("status"),
                 special_generation_verified=refreshed.get("special_generation_verified") is True,
                 bonus_effect_overlay_pending=refreshed.get("bonus_effect_overlay_pending") is True,
                 supplementary_delve_unresolved_count=refreshed.get(

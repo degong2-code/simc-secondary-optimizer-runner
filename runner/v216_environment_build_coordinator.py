@@ -4403,6 +4403,206 @@ def refresh_equipment_limit_categories(*,root,build,limit_review,transport=None)
             "native_calls":0,"automatic_admission":False}
 
 
+def _crafted_effect_scope(pool,review):
+    """Only scoped effect-bearing crafted output candidates, not all recipes."""
+    indirect={r["item_id"] for r in review.get("items",[])}
+    return {r["item_id"]:r for r in pool["items"]
+            if r.get("season_selection")=="CURRENT_CANDIDATE"
+            and any(s.get("source") in ("crafted_fixed_gear","selectable_stat_craft")
+                    for s in r.get("acquisition_sources",[]))
+            and (r.get("direct_item_effect_record") is True or r["item_id"] in indirect)}
+
+
+def _project_crafted_variant_sources(scope,craft_path,sparse_path,table_paths,graph):
+    """Retain exact recipe output and variant constraints without inventing a variant."""
+    from collections import defaultdict
+    review=bonus_effect_review
+    def observed(row,field):
+        value=row.get(field)
+        return None if value is None or value=="" else int(value)
+    def fields(row,names):
+        return {k:observed(row,k) for k in names}
+    need(0<len(scope)<=review.MAX_ITEMS,"CRAFT_VARIANT_SCOPE_INVALID")
+    need(all(p.is_file() and not p.is_symlink() and
+             0<p.stat().st_size<=season_join.MAX_CSV_BYTES
+             for p in (craft_path,sparse_path)),"CRAFT_VARIANT_SOURCE_SIZE_INVALID")
+    outputs=defaultdict(list);seen=set()
+    for r in embellishment_source.rows(craft_path,
+            ("ID","Type","CraftedItemID","ItemBonusTreeID")):
+        iid=int(r["CraftedItemID"])
+        if iid not in scope:continue
+        row=fields(r,("ID","Type","CraftedItemID","ItemBonusTreeID",
+                      "CraftingDifficultyID","CraftingDifficulty"))
+        need(row["ID"]>0 and row["ID"] not in seen,"CRAFT_VARIANT_OUTPUT_ID_INVALID")
+        seen.add(row["ID"]);outputs[iid].append(row)
+    stats=tuple("StatModifier_bonusStat_"+str(i) for i in range(10))
+    physical={}
+    for r in embellishment_source.rows(sparse_path,("ID","InventoryType","ExpansionID")):
+        iid=int(r["ID"])
+        if iid not in scope:continue
+        need(iid not in physical,"CRAFT_VARIANT_PHYSICAL_DUPLICATE")
+        physical[iid]=fields(r,("InventoryType","ExpansionID","RequiredSkill",
+            "RequiredSkillRank","LimitCategory","ItemSet","ItemLevel",*stats))
+    roots={r["ItemBonusTreeID"] for rows in outputs.values() for r in rows
+           if r["Type"]==embellishment_source.EQUIPMENT_CRAFT_TYPE and r["ItemBonusTreeID"]>0}
+    # Shared tree index once, walk only exact recipe roots, then retain only
+    # referenced groups and lists. Preserve unknown numeric context as None.
+    by_tree=defaultdict(list)
+    node_fields=("ID","ParentItemBonusTreeID","ChildItemBonusTreeID",
+                 "ChildItemBonusListID","ChildItemBonusListGroupID",*review.NODE_CONTEXT_FIELDS)
+    for r in review.rows(table_paths["ItemBonusTreeNode"],"ItemBonusTreeNode"):
+        tree=review.positive(r["ParentItemBonusTreeID"])
+        if tree:by_tree[tree].append(fields(r,node_fields))
+    visited=set();pending=list(roots);nodes={};group_ids=set();bonus_ids=set()
+    while pending:
+        tree=pending.pop()
+        if tree in visited:continue
+        visited.add(tree)
+        need(len(visited)<=review.MAX_PROPAGATED_LINKS,"CRAFT_VARIANT_TREE_LIMIT")
+        rows=by_tree.get(tree,[])
+        nodes[tree]=sorted(rows,key=lambda r:(r["ID"] is None,r["ID"] or 0))
+        for row in rows:
+            if (row["ChildItemBonusTreeID"] or 0)>0:pending.append(row["ChildItemBonusTreeID"])
+            if (row["ChildItemBonusListID"] or 0)>0:bonus_ids.add(row["ChildItemBonusListID"])
+            if (row["ChildItemBonusListGroupID"] or 0)>0:group_ids.add(row["ChildItemBonusListGroupID"])
+    del by_tree
+    groups=defaultdict(list)
+    group_fields=("ID","ItemBonusListGroupID","ItemBonusListID","ItemLevelSelectorID",
+                  "SequenceValue","ItemExtendedCostID","PlayerConditionID","Flags",
+                  "ItemLogicalCostGroupID")
+    for r in review.rows(table_paths["ItemBonusListGroupEntry"],"ItemBonusListGroupEntry"):
+        group=review.positive(r["ItemBonusListGroupID"])
+        if group in group_ids:
+            row=fields(r,group_fields);groups[group].append(row)
+            if row["ItemBonusListID"]>0:bonus_ids.add(row["ItemBonusListID"])
+    bonuses=defaultdict(list)
+    for r in review.rows(table_paths["ItemBonus"],"ItemBonus"):
+        bonus=review.positive(r["ParentItemBonusListID"])
+        if bonus in bonus_ids:
+            bonuses[bonus].append(fields(r,("ID","ParentItemBonusListID","Type",
+                                           "Value_0","Value_1","Value_2")))
+    limit_rows={r["item_id"]:r for r in graph.get("items",[])}
+    reviewed=set(graph["reviewed_item_ids"])
+    items=[]
+    for iid,pool_row in sorted(scope.items()):
+        sp=physical.get(iid);cr=sorted(outputs[iid],key=lambda r:r["ID"])
+        valid=[r for r in cr if r["Type"]==embellishment_source.EQUIPMENT_CRAFT_TYPE]
+        raw_stats=[sp[k] for k in stats] if sp else []
+        mode=("VARIABLE_STAT_PLACEHOLDERS" if {24,25}<=set(raw_stats) else
+              "FIXED_STAT_SOURCE" if raw_stats and None not in raw_stats
+                   and not ({24,25}&set(raw_stats)) else "STAT_SOURCE_UNRESOLVED")
+        links=limit_rows.get(iid,{})
+        potential=links.get("potential_links",[])
+        direct=links.get("direct_context_free_root_leaves",[])
+        base=sp["LimitCategory"] if sp else None
+        categories=sorted({r["limit_category_id"] for r in potential}|
+                          ({base} if base is not None and base>0 else set()))
+        # A direct context-free assignment is evidence, not a full legal
+        # equipped variant. Do not upgrade conditional/unknown assignments.
+        direct_pairs={(r["bonus_id"],r["limit_category_id"]) for r in direct}
+        inherited_direct=bool(potential) and all(
+            r["entry_bonus_id"]==r["assigning_bonus_id"] and
+            (r["assigning_bonus_id"],r["limit_category_id"]) in direct_pairs
+            for r in potential)
+        if iid not in reviewed or base is None:limit_status="LIMIT_SOURCE_UNRESOLVED"
+        elif len(categories)>1:limit_status="MULTIPLE_LIMIT_CATEGORIES_UNRESOLVED"
+        elif potential and not inherited_direct:limit_status="CONDITIONAL_LIMIT_SOURCE"
+        elif categories:limit_status="SINGLE_LIMIT_CATEGORY_SOURCE_OBSERVED"
+        else:limit_status="NO_LIMIT_CATEGORY_OBSERVED_NOT_UNLIMITED"
+        if sp is None or sp["InventoryType"]!=pool_row["inventory_type"] or \
+                sp["ExpansionID"]!=pool_row["expansion_id"]:
+            reason="CRAFT_PHYSICAL_SCOPE_UNRESOLVED"
+        elif sp["RequiredSkill"] is None or sp["RequiredSkillRank"] is None:
+            reason="CRAFT_SKILL_SOURCE_UNRESOLVED"
+        elif sp["RequiredSkill"]!=0 or sp["RequiredSkillRank"]!=0:
+            reason="CRAFT_SKILL_REQUIREMENT_REQUIRES_RESOLUTION"
+        elif sp["ItemSet"] is None or sp["ItemSet"]!=0:
+            reason="CRAFT_SET_MEMBERSHIP_REQUIRES_RESOLUTION"
+        elif not valid:reason="CRAFT_EQUIPMENT_OUTPUT_NOT_PROVEN"
+        elif len(valid)!=1:reason="CRAFT_OUTPUT_VARIANTS_REQUIRE_RESOLUTION"
+        elif mode=="STAT_SOURCE_UNRESOLVED":reason="CRAFT_STAT_MODE_UNRESOLVED"
+        elif valid[0]["ItemBonusTreeID"] not in nodes or not nodes[valid[0]["ItemBonusTreeID"]]:
+            reason="CRAFT_RECIPE_BONUS_TREE_UNRESOLVED"
+        else:reason="CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING"
+        items.append({"item_id":iid,"source_category":pool_row["category"],
+            "physical_source":sp,"crafting_data_outputs":cr,"stat_mode":mode,
+            "potential_limit_category_ids":categories,"limit_source_status":limit_status,
+            "direct_limit_root_leaves":direct,"reason":reason,
+            "variant_applicability_verified":False})
+    return {"schema":"crafted_effect_variant_source_v1","items":items,
+        "recipe_trees":[{"tree_id":t,"nodes":rows} for t,rows in sorted(nodes.items())],
+        "recipe_groups":[{"group_id":g,"entries":groups[g]} for g in sorted(group_ids)],
+        "recipe_bonus_lists":[{"bonus_id":b,"rows":bonuses[b]} for b in sorted(bonus_ids)],
+        "automatic_admission":False,"native_calls":0}
+
+
+def _review_crafted_effect_variants(*,root,build,pool,review,limit_review,table_paths):
+    """Optional derived source attachment; no new raw acquisition."""
+    import inspect
+    try:
+        scope=_crafted_effect_scope(pool,review)
+        if not scope:return {"status":"NO_SCOPED_CRAFTED_EFFECT_CANDIDATES",
+                             "candidate_item_count":0,"native_calls":0}
+        graph_stage=limit_review["source_stage"];sid=graph_stage["stage_id"]
+        rel="source/"+sid+".json"
+        files,p=stage_engine._safe_paths(root,sid,{"review":rel})
+        receipt=stage_engine._read_receipt(p)
+        need(receipt["status"]=="COMPLETE" and receipt["receipt_sha256"]==
+             graph_stage["receipt_sha256"],"CRAFT_VARIANT_GRAPH_RECEIPT_DRIFT")
+        stage_engine._verify_outputs(receipt,files)
+        graph=json.loads((root/rel).read_text("utf8"))
+        need(graph["schema"]=="equipment_limit_bonus_source_v1" and
+             graph["source_identity"]["game_build"]==build,"CRAFT_VARIANT_GRAPH_BUILD_DRIFT")
+        expected={"receipt":"wago/receipt.json","CraftingData":"wago/CraftingData.csv",
+                  "ItemSparse":"wago/ItemSparse.csv"}
+        source,p=stage_engine._safe_paths(root,"fresh-wago-db2",expected)
+        original=stage_engine._read_receipt(p)
+        need(original["status"]=="COMPLETE" and
+             original["stage_version"]=="v161-normal-collector-1" and
+             all(original["output_paths"].get(k)==v for k,v in expected.items()),
+             "CRAFT_VARIANT_WAGO_STAGE_UNAVAILABLE")
+        checked,_=stage_engine._snapshot({"receipt":source["receipt"]})
+        need(checked["receipt"]==original["outputs"]["receipt"],
+             "CRAFT_VARIANT_WAGO_RECEIPT_DRIFT")
+        raw=json.loads((root/expected["receipt"]).read_text("utf8"))
+        need(raw["schema"]=="v161_wago_zero_seed_csv_snapshot_v1" and
+             raw["build"]==build and raw["locale"]=="enUS" and all(
+             raw["tables"][k]["sha256"]==original["outputs"][k]["sha256"] and
+             raw["tables"][k]["bytes"]==original["outputs"][k]["size"]
+             for k in ("CraftingData","ItemSparse")),"CRAFT_VARIANT_WAGO_BUILD_DRIFT")
+        identity={"game_build":build,"graph_receipt_sha256":receipt["receipt_sha256"],
+            "wago_receipt_sha256":original["receipt_sha256"],
+            "scope_sha256":digest(canonical([scope[i] for i in sorted(scope)]).encode("utf8")),
+            "projection_sha256":digest((inspect.getsource(_crafted_effect_scope)+
+                inspect.getsource(_project_crafted_variant_sources)).encode("utf8"))}
+        stage_id=_derived_source_generation("season-crafted-effect-variant",identity)
+        relative="source/"+stage_id+".json"
+        def execute():
+            actual,_=stage_engine._snapshot({k:source[k] for k in ("CraftingData","ItemSparse")})
+            need(all(actual[k]==original["outputs"][k] for k in actual),
+                 "CRAFT_VARIANT_WAGO_BYTES_DRIFT")
+            result=_project_crafted_variant_sources(scope,root/expected["CraftingData"],
+                root/expected["ItemSparse"],table_paths,graph)
+            result["source_identity"]=identity
+            stage_engine._atomic_write(root/relative,(canonical(result)+"\n").encode("utf8"))
+        def validate(files):
+            doc=json.loads(files["variants"].read_text("utf8"))
+            return (doc.get("schema")=="crafted_effect_variant_source_v1" and
+                    doc.get("source_identity")==identity and doc.get("automatic_admission") is False
+                    and {r["item_id"] for r in doc["items"]}==set(scope))
+        stage=stage_engine.execute_stage(root=root,stage_id=stage_id,
+            stage_version="crafted-effect-variant-source-v1",inputs=identity,
+            outputs={"variants":relative},execute=execute,validate=validate)
+        return {"status":"CRAFTED_EFFECT_VARIANT_SOURCES_OBSERVED",
+                "candidate_item_count":len(scope),"source_stage":stage,"native_calls":0}
+    except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
+            bonus_effect_review.BonusReviewBlocked,OSError,ValueError,KeyError,TypeError) as exc:
+        reason=str(exc).split(":",1)[0]
+        return {"status":"CRAFTED_EFFECT_VARIANT_SOURCE_PENDING",
+                "reason":reason if re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",reason)
+                    else "CRAFTED_EFFECT_VARIANT_SOURCE_UNAVAILABLE","native_calls":0}
+
+
 def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
     """Review authenticated equipment using shared same-build bonus raw.
 
@@ -4528,9 +4728,12 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
         category_review=refresh_equipment_limit_categories(root=root,build=build,
             limit_review=limit_review,transport=transport)
         attempted[0]+=category_review["network_calls_by_stage"]
+        craft_review=_review_crafted_effect_variants(root=root,build=build,pool=pool,
+            review=result,limit_review=limit_review,table_paths=table_paths)
         return {"status":result["status"],"candidate_item_count":result["candidate_item_count"],
                 "equipment_limit_source_review":limit_review,
                 "equipment_limit_category_review":category_review,
+                "crafted_effect_variant_review":craft_review,
                 "reviewed_item_count":result["reviewed_item_count"],
                 "context_free_effect_bonus_candidate_count":result.get("context_free_effect_bonus_candidate_count",0),
                 "conditional_or_mixed_bonus_candidate_count":result.get("conditional_or_mixed_bonus_candidate_count",0),

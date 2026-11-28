@@ -797,6 +797,62 @@ class FreshOrdinaryGearSource(unittest.TestCase):
                                 "ItemLimitCategoryCondition"])
         self.assertEqual((self.wago/"ItemSparse.csv").read_bytes(),sparse)
 
+    def test_crafted_effect_variant_projection_preserves_exact_recipe_and_limit_sources(self):
+        def pool_row(i,role="special_effect_gear_candidate",direct=True,source="crafted_fixed_gear"):
+            return {"item_id":i,"category":role,"direct_item_effect_record":direct,
+                "season_selection":"CURRENT_CANDIDATE","inventory_type":1,"expansion_id":11,
+                "acquisition_sources":[{"source":source}]}
+        pool={"items":[pool_row(1),pool_row(2,"selectable_stat_craft"),
+            pool_row(3),pool_row(4),pool_row(5,direct=False),
+            pool_row(6,direct=False),pool_row(7,source="raid_journal")]}
+        scope=build._crafted_effect_scope(pool,{"items":[{"item_id":5}]})
+        self.assertEqual(set(scope),{1,2,3,4,5})
+        craft=self.wago/"CraftingData.csv"
+        craft.write_text("ID,Type,CraftedItemID,ItemBonusTreeID\n"
+            "11,0,1,100\n12,0,2,100\n13,0,3,100\n14,0,4,200\n15,0,5,100\n"
+            "16,0,4,100\n17,1,1,999\n18,0,6,999\n","utf8")
+        stat_fields=["StatModifier_bonusStat_"+str(i) for i in range(10)]
+        self.write_csv("ItemSparse.csv",["ID","InventoryType","ExpansionID","RequiredSkill",
+            "RequiredSkillRank","LimitCategory","ItemSet","ItemLevel",*stat_fields],[
+            {"ID":i,"InventoryType":1,"ExpansionID":11,"RequiredSkill":123 if i==3 else 0,
+             "RequiredSkillRank":0,"LimitCategory":0 if i==2 else 777,"ItemSet":0,
+             "ItemLevel":200,**dict(zip(stat_fields,([24,25] if i==2 else [5,32])+[-1]*8))}
+            for i in range(1,6)])
+        ctx=build.bonus_effect_review.NODE_CONTEXT_FIELDS
+        def node(i,parent,child,bonus,group,context):
+            return ",".join(map(str,[i,parent,child,bonus,group,context]+[0]*(len(ctx)-1)))+"\n"
+        raw={"ItemBonusTreeNode":("ID,ParentItemBonusTreeID,ChildItemBonusTreeID,"
+             "ChildItemBonusListID,ChildItemBonusListGroupID,"+",".join(ctx)+"\n"+
+             node(21,100,101,0,0,13)+node(22,101,100,0,0,0)+node(23,101,0,0,40,0)
+             +node(24,200,0,900,0,0)+node(25,999,0,999,0,0)),
+             "ItemBonusListGroupEntry":"ID,ItemBonusListGroupID,ItemBonusListID,PlayerConditionID,SequenceValue\n31,40,901,987,1\n32,40,902,0,2\n",
+             "ItemBonus":"ID,ParentItemBonusListID,Type,Value_0,Value_1,Value_2\n"
+                         "41,901,52,3,0,0\n42,902,50,903,0,0\n43,900,35,888,0,0\n"}
+        paths={}
+        for table,data in raw.items():
+            p=self.root/(table+".csv");p.write_text(data,"utf8");paths[table]=p
+        graph={"reviewed_item_ids":[1,2,3,4,5],
+            "items":[{"item_id":2,"potential_links":[{"entry_bonus_id":800,
+                       "assigning_bonus_id":800,"limit_category_id":777}],
+                       "direct_context_free_root_leaves":[{"bonus_id":800,"limit_category_id":777}]},
+                     {"item_id":5,"potential_links":[{"entry_bonus_id":801,
+                       "assigning_bonus_id":800,"limit_category_id":888}]}]}
+        out=build._project_crafted_variant_sources(scope,craft,self.wago/"ItemSparse.csv",paths,graph)
+        rows={r["item_id"]:r for r in out["items"]}
+        self.assertEqual(rows[1]["stat_mode"],"FIXED_STAT_SOURCE")
+        self.assertEqual(rows[2]["stat_mode"],"VARIABLE_STAT_PLACEHOLDERS")
+        self.assertEqual(rows[2]["potential_limit_category_ids"],[777])
+        self.assertEqual(rows[2]["limit_source_status"],"SINGLE_LIMIT_CATEGORY_SOURCE_OBSERVED")
+        self.assertEqual(rows[3]["reason"],"CRAFT_SKILL_REQUIREMENT_REQUIRES_RESOLUTION")
+        self.assertEqual(rows[4]["reason"],"CRAFT_OUTPUT_VARIANTS_REQUIRE_RESOLUTION")
+        self.assertEqual(rows[5]["limit_source_status"],"MULTIPLE_LIMIT_CATEGORIES_UNRESOLVED")
+        self.assertEqual([r["tree_id"] for r in out["recipe_trees"]],[100,101,200])
+        self.assertEqual(out["recipe_groups"][0]["entries"][0]["PlayerConditionID"],987)
+        self.assertEqual([r["bonus_id"] for r in out["recipe_bonus_lists"]],[900,901,902])
+        self.assertEqual(out["recipe_bonus_lists"][2]["rows"][0]["Value_0"],903)
+        self.assertFalse(out["automatic_admission"])
+        self.assertTrue(all(not r["variant_applicability_verified"] for r in rows.values()))
+
     def test_bonus_raw_header_parser_accepts_multiline_and_rejects_invalid(self):
         validator=build.bonus_effect_review.valid_raw_table
         self.assertTrue(validator(b"ItemID,ItemBonusTreeID\r\n1,2\r\n3,4\r\n","ItemXBonusTree"))
