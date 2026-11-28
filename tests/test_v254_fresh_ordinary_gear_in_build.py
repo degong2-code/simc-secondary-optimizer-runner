@@ -825,10 +825,12 @@ class FreshOrdinaryGearSource(unittest.TestCase):
              "ItemBonusTreeNode":("ID,ParentItemBonusTreeID,ChildItemBonusTreeID,"
              "ChildItemBonusListID,ChildItemBonusListGroupID,"+",".join(ctx)+"\n"+
              node(21,100,101,0,0,13)+node(22,101,100,0,0,0)+node(23,101,0,0,40,0)
-             +node(24,200,0,900,0,0)+node(25,999,0,999,0,0)+node(26,300,0,800,0,0)),
+             +node(24,200,0,900,0,0)+node(25,999,0,999,0,0)+node(26,300,0,800,0,0)
+             +node(27,300,301,0,0,0)+node(28,301,0,801,0,0)+node(29,301,302,0,0,0)
+             +node(30,302,0,802,0,0)),
              "ItemBonusListGroupEntry":"ID,ItemBonusListGroupID,ItemBonusListID,PlayerConditionID,SequenceValue\n31,40,901,987,1\n32,40,902,0,2\n",
              "ItemBonus":"ID,ParentItemBonusListID,Type,Value_0,Value_1,Value_2,Value_3,OrderIndex\n"
-                         "41,901,52,3,0,0,5,2\n42,902,50,903,0,0,0,1\n43,900,35,888,0,0,0,0\n44,800,35,777,0,0,0,0\n"}
+                         "41,901,52,3,0,0,5,2\n42,902,50,903,0,0,0,1\n43,900,35,888,0,0,0,0\n44,800,35,777,0,0,0,0\n45,801,49,777,100,0,0,0\n46,802,0,0,0,0,0,0\n"}
         paths={}
         for table,data in raw.items():
             p=self.root/(table+".csv");p.write_text(data,"utf8");paths[table]=p
@@ -847,12 +849,12 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         self.assertEqual(rows[3]["reason"],"CRAFT_SKILL_REQUIREMENT_REQUIRES_RESOLUTION")
         self.assertEqual(rows[4]["reason"],"CRAFT_OUTPUT_VARIANTS_REQUIRE_RESOLUTION")
         self.assertEqual(rows[5]["limit_source_status"],"MULTIPLE_LIMIT_CATEGORIES_UNRESOLVED")
-        self.assertEqual([r["tree_id"] for r in out["recipe_trees"]],[100,101,200,300])
+        self.assertEqual([r["tree_id"] for r in out["recipe_trees"]],[100,101,200,300,301,302])
         self.assertEqual(out["recipe_groups"][0]["entries"][0]["PlayerConditionID"],987)
-        self.assertEqual([r["bonus_id"] for r in out["recipe_bonus_lists"]],[800,900,901,902])
-        self.assertEqual(out["recipe_bonus_lists"][3]["rows"][0]["Value_0"],903)
-        self.assertEqual(out["recipe_bonus_lists"][2]["rows"][0]["Value_3"],5)
-        self.assertEqual(out["recipe_bonus_lists"][2]["rows"][0]["OrderIndex"],2)
+        self.assertEqual([r["bonus_id"] for r in out["recipe_bonus_lists"]],[800,801,802,900,901,902])
+        self.assertEqual(out["recipe_bonus_lists"][5]["rows"][0]["Value_0"],903)
+        self.assertEqual(out["recipe_bonus_lists"][4]["rows"][0]["Value_3"],5)
+        self.assertEqual(out["recipe_bonus_lists"][4]["rows"][0]["OrderIndex"],2)
         roots={r["tree_id"]:r for r in out["recipe_root_scopes"]}
         self.assertEqual(roots[100]["nested_bonus_ids_requiring_resolution"],[903])
         self.assertEqual(roots[100]["candidate_bonus_list_ids"],[901,902])
@@ -860,7 +862,17 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         self.assertEqual(rows[4]["recipe_root_ids"],[100,200])
         self.assertEqual(rows[2]["limit_source_scope"],"BASE_AND_ITEM_ROOT_ONLY")
         self.assertTrue(rows[1]["simple_item_root_options_observed"])
+        self.assertEqual(rows[1]["item_root_bonus_ids"],[800,801,802])
+        self.assertEqual(rows[1]["item_root_scaling_bonus_id"],801)
         self.assertFalse(rows[3]["simple_item_root_options_observed"])
+        original=paths["ItemBonusTreeNode"].read_text("utf8")
+        for invalid in (node(31,302,300,0,0,0),node(31,302,0,803,0,13)):
+            paths["ItemBonusTreeNode"].write_text(original+invalid,"utf8")
+            changed=build._project_crafted_variant_sources(scope,craft,self.wago/"ItemSparse.csv",paths,graph)
+            first=next(r for r in changed["items"] if r["item_id"]==1)
+            self.assertFalse(first["simple_item_root_options_observed"])
+            self.assertIsNone(first["item_root_scaling_bonus_id"])
+        paths["ItemBonusTreeNode"].write_text(original,"utf8")
         self.assertFalse(out["automatic_admission"])
         self.assertTrue(all(not r["variant_applicability_verified"] for r in rows.values()))
 

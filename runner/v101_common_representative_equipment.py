@@ -487,11 +487,17 @@ def inherent_crafted_input(row):
     """Internal sealed source marker. Never accepted from browser options."""
     proof=row.get("inherent_crafted_input") if isinstance(row,dict) else None
     if (not crafted_only_special_source(row) or not isinstance(proof,dict) or
-            set(proof)!={"basis","limit_category_id","equipment_quantity"} or
+            set(proof) not in ({"basis","limit_category_id","equipment_quantity"},
+                               {"basis","limit_category_id","equipment_quantity","required_bonus_id"}) or
             proof["basis"]!="SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL" or
             type(proof["limit_category_id"]) is not int or proof["limit_category_id"]<=0 or
             type(proof["equipment_quantity"]) is not int or not 1<=proof["equipment_quantity"]<=255):
         return None
+    if "required_bonus_id" in proof:
+        import re
+        value=proof["required_bonus_id"]
+        if type(value) is not str or re.fullmatch(r"[1-9][0-9]{0,9}",value) is None:
+            return None
     return proof
 
 
@@ -509,7 +515,9 @@ def validate_combined_inherent_embellishments(user,indexed,need):
         if not crafted_only_special_source(row):continue
         proof=inherent_crafted_input(row)
         need(proof is not None,"INHERENT_CRAFTED_INPUT_SOURCE_PENDING:"+selected["slot"])
-        need(set(options)<={"gem_id","enchant","enchant_id"},
+        need(set(options)<={"gem_id","enchant","enchant_id","bonus_id"} and
+             ("bonus_id" not in options or
+              options["bonus_id"]==proof.get("required_bonus_id")),
              "INHERENT_CRAFTED_INPUT_OPTION_CONFLICT:"+selected["slot"])
         categories.add(proof["limit_category_id"])
         cap=min(cap,proof["equipment_quantity"])
@@ -657,6 +665,12 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
     for raw in user["special_items"]:
         iid=int(raw["options"].get("redirected_base_stats",raw["item_id"]))
         required=product_gear.required_effect_options(indexed[iid])
+        inherent=inherent_crafted_input(indexed[iid])
+        if inherent is not None and "required_bonus_id" in inherent:
+            bonus=inherent["required_bonus_id"]
+            need(not required or required=={"bonus_id":bonus},
+                 "INHERENT_CRAFTED_INPUT_REQUIRED_BONUS_CONFLICT")
+            required={"bonus_id":bonus}
         if required:required_by_id[iid]=required
     return required_by_id
 

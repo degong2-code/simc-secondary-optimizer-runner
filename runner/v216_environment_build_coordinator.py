@@ -4560,28 +4560,48 @@ def _project_crafted_variant_sources(scope,craft_path,sparse_path,table_paths,gr
             reason="CRAFT_RECIPE_BONUS_TREE_UNRESOLVED"
         else:reason="CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING"
         own_roots=sorted(item_roots.get(iid,()))
-        simple_lists=set()
-        simple=bool(own_roots)
-        for t in own_roots:
-            tree_nodes=nodes.get(t,[])
-            if not tree_nodes:simple=False
-            for node in tree_nodes:
-                b=node["ChildItemBonusListID"]
-                if (node["ChildItemBonusTreeID"]!=0 or
-                        node["ChildItemBonusListGroupID"]!=0 or
-                        not isinstance(b,int) or b<=0 or
+        # Resolve unconditional child trees without dropping scaling.
+        # Ambiguous/contextual branches, cycles and repeated lists stay pending.
+        simple_lists=set();scaling_lists=set();seen_trees=set()
+        simple=bool(own_roots);todo=list(own_roots)
+        while simple and todo:
+            t=todo.pop()
+            if t in seen_trees or not nodes.get(t) or len(seen_trees)>=256:
+                simple=False;break
+            seen_trees.add(t)
+            for node in nodes[t]:
+                child=node["ChildItemBonusTreeID"];b=node["ChildItemBonusListID"]
+                if (node["ChildItemBonusListGroupID"]!=0 or
                         any(node[k]!=0 for k in review.NODE_CONTEXT_FIELDS) or
-                        not bonuses.get(b) or
-                        any(r["Type"] not in (4,35) or
-                            (r["Type"]==35 and (r["Value_0"] or 0)<=0)
-                            for r in bonuses[b])):
-                    simple=False
-                else:simple_lists.add(b)
+                        type(child) is not int or type(b) is not int or
+                        child<0 or b<0 or bool(child)==bool(b)):
+                    simple=False;break
+                if child:
+                    todo.append(child);continue
+                if b in simple_lists or not bonuses.get(b):
+                    simple=False;break
+                simple_lists.add(b)
+                for raw in bonuses[b]:
+                    kind=raw["Type"]
+                    if kind==0 and all(raw[k]==0 for k in
+                            ("Value_0","Value_1","Value_2","Value_3")):
+                        continue
+                    if kind==4:continue
+                    if kind==35 and type(raw["Value_0"]) is int and raw["Value_0"]>0:
+                        continue
+                    if (kind==49 and not scaling_lists and
+                            all(type(raw[k]) is int for k in
+                                ("Value_0","Value_1","Value_2","Value_3","OrderIndex")) and
+                            raw["Value_0"]>0):
+                        scaling_lists.add(b);continue
+                    simple=False;break
+                if not simple:break
         items.append({"item_id":iid,"source_category":pool_row["category"],
             "source_kinds":sorted({s["source"] for s in pool_row["acquisition_sources"]}),
             "direct_item_effect_record":pool_row.get("direct_item_effect_record") is True,
             "simple_item_root_options_observed":simple,
             "item_root_ids":own_roots,"item_root_bonus_ids":sorted(simple_lists),
+            "item_root_scaling_bonus_id":next(iter(scaling_lists)) if simple and scaling_lists else None,
             "physical_source":sp,"crafting_data_outputs":cr,"stat_mode":mode,
             "potential_limit_category_ids":categories,"limit_source_status":limit_status,
             "limit_source_scope":"BASE_AND_ITEM_ROOT_ONLY",
@@ -4674,8 +4694,10 @@ def _project_inherent_fixed_craft_inputs(craft,categories):
 
     Pinned SimC accepts an explicit ilevel, reads the base direct effect,
     and Type52 only changes level/crafting quality. Item-root Type4/35
-    lists carry description/limit metadata, not a new SimC effect. All
-    other shapes remain pending, not silently stripped or normalized.
+    lists carry description/limit metadata, not a new SimC effect.
+    Unconditional child trees and a zero-valued Type0 leaf are accepted;
+    an exact Type49 scaling list is preserved as a required input option.
+    Other shapes remain pending, not silently stripped or normalized.
     """
     roots={r["tree_id"]:r for r in craft["recipe_root_scopes"]}
     facts={r["limit_category_id"]:r for r in categories["categories"]}
@@ -4713,10 +4735,17 @@ def _project_inherent_fixed_craft_inputs(craft,categories):
                     "potential_recipe_limit_category_ids"))):
                 reason="CRAFT_RECIPE_OPTIONS_NOT_QUALITY_ONLY"
             else:
-                out.append({"item_id":iid,"inherent_crafted_input":{
-                    "basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",
+                marker={"basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",
                     "limit_category_id":semantic[0]["limit_category_id"],
-                    "equipment_quantity":semantic[0]["unconditional_equipment_quantity"]}})
+                    "equipment_quantity":semantic[0]["unconditional_equipment_quantity"]}
+                scaling=row.get("item_root_scaling_bonus_id")
+                if scaling is not None:
+                    if (type(scaling) is not int or not 0<scaling<10**10 or
+                            scaling not in row.get("item_root_bonus_ids",[])):
+                        pending.append({"item_id":iid,"reason":"CRAFT_SCALING_OPTION_UNRESOLVED"})
+                        continue
+                    marker["required_bonus_id"]=str(scaling)
+                out.append({"item_id":iid,"inherent_crafted_input":marker})
                 continue
         pending.append({"item_id":iid,"reason":reason})
     return {"rows":out,"pending":pending}

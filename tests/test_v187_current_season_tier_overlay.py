@@ -215,6 +215,15 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
         self.assertEqual(rows["finger1"]["ilevel"],334)
         self.assertNotIn("embellishment",rows["finger1"]["options"])
         self.assertNotIn("bonus_id",rows["finger1"]["options"])
+        scaled={**special,"inherent_crafted_input":{**proof,"required_bonus_id":"98765"}}
+        for options in ({},{"bonus_id":"98765"}):
+            u2,r2,g2=inputs();u2["special_items"][0]["options"]=options
+            apply(u2,r2,g2,[scaled])
+            self.assertEqual(r2["finger1"]["options"]["bonus_id"],"98765")
+            self.assertNotIn("embellishment",r2["finger1"]["options"])
+        u2,r2,g2=inputs();u2["special_items"][0]["options"]={"bonus_id":"123"}
+        with self.assertRaisesRegex(AssertionError,"INHERENT_CRAFTED_INPUT_OPTION_CONFLICT"):
+            apply(u2,r2,g2,[scaled])
         self.assertEqual(groups["finger1"],"special")
         self.assert_four(rows,groups)
         u,rows,groups=inputs();u["special_items"].append(
