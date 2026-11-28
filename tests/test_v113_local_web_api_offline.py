@@ -713,7 +713,11 @@ class LocalWebAPIOffline(unittest.TestCase):
         refresh={"candidate":candidate,"source_generation_sha256":"d"*64,
                  "supplementary_delve_status":"SUPPLEMENTARY_SOURCE_OBSERVED",
                  "bonus_effect_review":{"status":"POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED",
-                                        "selected_effect_option_count":1},
+                                        "selected_effect_option_count":1,
+                                        "equipment_limit_source_review":{
+                                            "status":"POTENTIAL_EQUIPMENT_LIMIT_LINKS_OBSERVED"},
+                                        "equipment_limit_category_review":{
+                                            "status":"EQUIPMENT_LIMIT_CATEGORY_SOURCE_PENDING"}},
                  "network_calls":1,"native_calls":0}
         partial={**refresh,"bonus_effect_review":{"status":"BONUS_EFFECT_SOURCE_PENDING"},
                  "network_calls":2}
@@ -733,6 +737,9 @@ class LocalWebAPIOffline(unittest.TestCase):
               mock.patch.object(web.official_ko_env,"read_names",return_value={}),
               mock.patch.object(web.environment_build,"refresh_existing_season_gear_source",
                  side_effect=[partial,refresh,missing_overlay,refresh]) as collect,
+              mock.patch.object(web.environment_build,"refresh_equipment_limit_categories",
+                 return_value={"status":"EQUIPMENT_LIMIT_CATEGORY_SOURCE_OBSERVED",
+                               "network_calls_by_stage":1,"native_calls":0}) as limits,
               mock.patch.object(web.environment_build,"read_sealed_selectable_gear_generation",
                  side_effect=[{**refresh,"network_calls":0}, {**refresh,"network_calls":0},
                               None, {**missing_overlay,"network_calls":0},
@@ -819,7 +826,13 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertFalse(report["budget_rebuilt"])
         self.assertEqual(report["native_calls_now"],0)
         self.assertEqual(report["network_calls_now"],1)
-        self.assertEqual(second.json()["network_calls_now"],0)
+        self.assertEqual(report["equipment_limit_category_source_status"],
+                         "EQUIPMENT_LIMIT_CATEGORY_SOURCE_PENDING")
+        self.assertEqual(second.json()["equipment_limit_category_source_status"],
+                         "EQUIPMENT_LIMIT_CATEGORY_SOURCE_OBSERVED")
+        self.assertEqual(second.json()["network_calls_now"],1)
+        limits.assert_called_once_with(root=docs.parent,build=game_build,
+            limit_review=refresh["bonus_effect_review"]["equipment_limit_source_review"])
         self.assertEqual(report["installed_manifest_sha256"],digest)
         self.assertEqual(install_path.read_text(),"{}")
         self.assertEqual(collect.call_count,4)

@@ -4395,7 +4395,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 # and an optional source failure must be retryable.
                 if (refreshed is None or not refreshed.get("explicit_refresh_complete") or
                         refreshed.get("bonus_effect_review",{}).get("status")!=
-                            "POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED"):
+                            "POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED" or
+                        refreshed.get("bonus_effect_review",{}).get(
+                            "equipment_limit_source_review",{}).get("status")==
+                            "EQUIPMENT_LIMIT_SOURCE_PENDING"):
                     root=jobs.root/"_fresh_season_sources"/("wago_"+game_build)
                     refreshed=environment_build.refresh_existing_season_gear_source(
                         stage_root=root,build=game_build)
