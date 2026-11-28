@@ -432,6 +432,11 @@ function renderSelectedSpecialControls(rows){
     wrap.dataset.itemId=itemId;
     const name=document.createElement("span");
     name.textContent=select.selectedOptions[0]?.textContent||"#"+itemId;
+    const set=seasonChoice("special_effect_gear_candidate",itemId)?.crafted_set_input;
+    if(set?.name&&Array.isArray(set.bonuses)&&Array.isArray(set.member_ids)){
+      const count=selected.filter(x=>set.member_ids.includes(Number(x.select.value))).length;
+      name.textContent+=" · "+set.name+" ("+count+"/"+Math.min(...set.bonuses.map(x=>x.threshold))+"세트)";
+    }
     const label=document.createElement("label");
     label.textContent="아이템 레벨";
     const input=document.createElement("input");
@@ -1066,6 +1071,8 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
       if(group==="special_effect_gear_candidate"&&
          (prior.inherent_crafted_input||item.inherent_crafted_input))
         next.inherent_crafted_input=item.inherent_crafted_input??null;
+      if(group==="special_effect_gear_candidate"&&(prior.crafted_set_input||item.crafted_set_input))
+        next.crafted_set_input=item.crafted_set_input??null;
       if(Object.entries(next).every(([k,v])=>JSON.stringify(prior[k])===JSON.stringify(v)))return;
       if(!corrections.has(group))corrections.set(group,new Map());
       corrections.get(group).set(item.item_id,{...prior,...next});

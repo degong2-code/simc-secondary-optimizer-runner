@@ -5052,9 +5052,8 @@ def _review_crafted_set_inputs(*,root,build,pool,gear_stage,bonus_stage,category
         # Bind the exact current non-set parent once; old pins keep their
         # existing parent, and a later parent can get its own attachment.
         parent=gear_stage["receipt_sha256"]
-        for reader in (_read_sealed_effect_option_overlay,):
-            view=reader(root,build,gear_stage,candidate)
-            if view is not None:candidate,parent=view
+        view=_read_sealed_effect_option_overlay(root,build,gear_stage,candidate)
+        if view is not None:candidate,parent=view
         for reader in (_read_sealed_inherent_craft_overlay,
                        _read_sealed_variable_craft_overlay):
             view=reader(root,build,gear_stage,candidate,parent)
@@ -5160,8 +5159,12 @@ def _read_sealed_crafted_set_overlay(root,build,stage,candidate,parent,
                      "CRAFT_SET_INPUT_ROW_DRIFT")
                 if old is not None:
                     need(all(old.get(k)==row.get(k) for k in (
-                        "category","class_id","subclass_id","inventory_type","item_set_id")),
-                        "CRAFT_SET_EXISTING_ITEM_DRIFT")
+                        "category","class_id","subclass_id","inventory_type","item_set_id",
+                        "allowed_class_mask","stat_modifier_codes","source_kinds","source_evidence"))
+                        and old.get("inherent_crafted_input",row["inherent_crafted_input"])==
+                            row["inherent_crafted_input"],"CRAFT_SET_EXISTING_ITEM_DRIFT")
+                    row={**old,"inherent_crafted_input":row["inherent_crafted_input"],
+                         "crafted_set_input":row["crafted_set_input"]}
                 indexed[iid]=row
             merged["items"]=sorted(indexed.values(),key=lambda r:r["item_id"])
             from collections import Counter

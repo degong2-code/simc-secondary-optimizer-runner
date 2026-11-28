@@ -94,7 +94,10 @@ def _project_user_equipment_compatibility(public, source_rows):
             row["source_allowed_class_mask"]=mask if type(mask) is int else None
             if role=="special_effect_gear_candidate":
                 proof=common.inherent_crafted_input(raw)
-                if proof is not None:row["inherent_crafted_input"]=dict(proof)
+                if proof is not None:
+                    row["inherent_crafted_input"]=dict(proof)
+                    if isinstance(raw.get("crafted_set_input"),dict):
+                        row["crafted_set_input"]=raw["crafted_set_input"]
                 slot=row["inventory_type"]
                 allowed_forms={form for form,rules in inventory.items()
                                if any(slot in types for types in rules.values())}
@@ -4441,6 +4444,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         refreshed.get("bonus_effect_review",{}).get(
                             "crafted_effect_variant_review",{}).get("status")==
                             "CRAFTED_EFFECT_VARIANT_SOURCE_PENDING" or
+                        refreshed.get("bonus_effect_review",{}).get(
+                            "crafted_set_input_review",{}).get("status")==
+                            "CRAFTED_SET_INPUT_SOURCE_PENDING" or
                         (refreshed.get("bonus_effect_review",{}).get(
                             "inherent_fixed_craft_input_review",{}).get("status")==
                             "INHERENT_FIXED_CRAFT_INPUT_SOURCE_PENDING" and
@@ -4590,6 +4596,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     "bonus_effect_review",{}).get("crafted_effect_variant_review",{}).get("status"),
                 inherent_fixed_craft_input_source_status=refreshed.get(
                     "bonus_effect_review",{}).get("inherent_fixed_craft_input_review",{}).get("status"),
+                crafted_set_input_source_status=refreshed.get(
+                    "bonus_effect_review",{}).get("crafted_set_input_review",{}).get("status"),
                 special_generation_verified=refreshed.get("special_generation_verified") is True,
                 bonus_effect_overlay_pending=refreshed.get("bonus_effect_overlay_pending") is True,
                 supplementary_delve_unresolved_count=refreshed.get(

@@ -299,6 +299,40 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
             apply(u,rows,groups,[fixed,variable])
         self.assertEqual(rows,before)
 
+    def test_crafted_combat_set_pair_keeps_four_tier_and_combined_limit(self):
+        import v167_product_season_gear_adapter as product_gear
+        gear=product_gear.read();tier=season.load_tier()
+        proof={"basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",
+               "limit_category_id":512,"equipment_quantity":2,"required_bonus_id":"12214"}
+        extras=[{"item_id":999990+i,"name":"Synthetic set member",
+                 "category":"special_effect_gear_candidate","inventory_type":inventory,
+                 "class_id":4,"subclass_id":1,"allowed_class_mask":-1,
+                 "stat_modifier_codes":[5,32,36],"item_set_id":777,
+                 "source_kinds":["crafted_fixed_gear"],
+                 "source_evidence":[{"source":"crafted_fixed_gear"}],
+                 "inherent_crafted_input":proof}
+                for i,inventory in enumerate((9,5,10))]
+        def apply(slots):
+            u,rows,groups=self.setup_rows()
+            u["special_items"]=[{"slot":slot,"item_id":999990+i,"options":{}}
+                                for i,slot in slots]
+            common.apply_user_equipment(("mage","frost"),rows,groups,u,334,
+                lambda valid,why:self.fail(why) if not valid else None,
+                tier_override=self.map,fifth_override=("chest",self.map["chest"],159257),
+                flexible_current_tier=True,season_source_gear=gear,season_source_tier=tier,
+                selected_refresh_rows=[extras[i] for i,slot in slots])
+            return rows,groups
+        for other in ((1,"chest"),(2,"hands")):
+            rows,groups=apply([(0,"wrists"),other])
+            self.assert_four(rows,groups)
+            self.assertEqual(rows["wrists"]["options"]["bonus_id"],"12214")
+            self.assertEqual(rows[other[1]]["options"]["bonus_id"],"12214")
+            self.assertEqual(groups["wrists"],"special")
+        with self.assertRaisesRegex(AssertionError,"COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"):
+            apply([(0,"wrists"),(1,"chest"),(2,"hands")])
+        with self.assertRaisesRegex(AssertionError,"FOUR_TIER|TIER"):
+            apply([(1,"chest"),(2,"hands")])
+
     def test_new_build_source_pair_and_build_mismatch_fail_closed(self):
         import v167_product_season_gear_adapter as product_gear
         gear=copy.deepcopy(product_gear.read())

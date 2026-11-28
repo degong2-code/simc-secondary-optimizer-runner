@@ -908,6 +908,88 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         self.assertEqual(project(c={**category,"name_enUS":None})["rows"],[])
         self.assertEqual(project(c={**category,"status":"CONDITIONAL_QUANTITY_UNRESOLVED"})["rows"],[])
 
+    def test_crafted_set_scope_membership_fixed_variant_and_exact_parent(self):
+        from copy import deepcopy
+        fields=["ID","Name_lang","RequiredSkill","RequiredSkillRank",
+                *[f"ItemID_{i}" for i in range(17)]]
+        def table(fields,rows):
+            buf=io.StringIO();w=csv.DictWriter(buf,fieldnames=fields)
+            w.writeheader();w.writerows(rows);return buf.getvalue().encode("utf8")
+        ids=[9001,9002,9003]
+        members=[{"item_id":iid,"item_set_id":777,"expansion_id":11,
+                  "inventory_type":slot,"category":"set_piece_unclassified",
+                  "direct_item_effect_record":True,"acquisition_sources":[{"source":"crafted_fixed_gear"}]}
+                 for iid,slot in zip(ids,[9,5,10])]
+        pool={"expansion_id":11,"items":members+[
+            {**members[0],"item_id":9004,"expansion_id":10},
+            {**members[0],"item_id":9005,"acquisition_sources":[{"source":"raid_journal"}]}]}
+        scope=build._crafted_set_scope(pool)
+        self.assertEqual(set(scope),set(ids))
+        setrow={**{f"ItemID_{i}":ids[i] if i<len(ids) else 0 for i in range(17)},
+                "ID":777,"Name_lang":"Fixture combat set","RequiredSkill":0,"RequiredSkillRank":0}
+        sf=["ItemSetID","ChrSpecID","SpellID","Threshold","TraitSubTreeID"]
+        spell={"ItemSetID":777,"ChrSpecID":0,"SpellID":888,"Threshold":2,"TraitSubTreeID":0}
+        def membership(row=setrow,bonus=spell):
+            return build._project_crafted_set_membership(scope,table(fields,[row]),table(sf,[bonus]))
+        matched=membership()
+        self.assertEqual(set(matched),set(ids))
+        self.assertEqual(matched[9001]["bonuses"],[{"threshold":2,"spell_id":888}])
+        self.assertEqual(membership(row={**setrow,"RequiredSkill":2911}),{})
+        self.assertEqual(membership(row={**setrow,"ItemID_2":9999}),{})
+        self.assertEqual(membership(bonus={**spell,"ChrSpecID":1}),{})
+        self.assertEqual(membership(bonus={**spell,"TraitSubTreeID":1}),{})
+        row={"reason":"CRAFT_SET_MEMBERSHIP_REQUIRES_RESOLUTION",
+             "source_category":"set_piece_unclassified","direct_item_effect_record":True,
+             "source_kinds":["crafted_fixed_gear"],"stat_mode":"FIXED_STAT_SOURCE",
+             "simple_item_root_options_observed":True,"item_root_scaling_bonus_id":12214,
+             "item_root_bonus_ids":[12214],"limit_source_status":"SINGLE_LIMIT_CATEGORY_SOURCE_OBSERVED",
+             "potential_limit_category_ids":[512],"recipe_root_ids":[1234],
+             "physical_source":{"ItemSet":777,"RequiredSkill":0,"RequiredSkillRank":0},
+             "crafting_data_outputs":[{"Type":0,"ItemBonusTreeID":1234}]}
+        craft={"items":[{**row,"item_id":iid} for iid in ids],
+               "recipe_root_scopes":[{"tree_id":1234,"observed_bonus_types":[52]}]}
+        quantity={"categories":[{"limit_category_id":512,"name_enUS":"Embellished",
+                    "status":"UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED",
+                    "unconditional_equipment_quantity":2}]}
+        before=deepcopy(craft)
+        marks=build._project_crafted_set_fixed_inputs(craft,quantity,matched)
+        self.assertEqual(len(marks),3)
+        self.assertEqual(craft,before)
+        self.assertEqual(build._project_crafted_set_fixed_inputs(
+            craft,quantity,membership(bonus={**spell,"Threshold":3})),[])
+        self.assertEqual(build._project_crafted_set_fixed_inputs(
+            {**craft,"items":[craft["items"][0]]},quantity,matched),[])
+        base=deepcopy(build.product_gear_db.read())
+        original=deepcopy(base)
+        source_rows=[{"item_id":iid,"category":"special_effect_gear_candidate","name":"Fixture",
+            "inventory_type":scope[iid]["inventory_type"],"class_id":4,"subclass_id":1,
+            "allowed_class_mask":-1,"stat_modifier_codes":[5,32,36],
+            "item_set_id":777,"source_kinds":["crafted_fixed_gear"],
+            "source_evidence":[{"source":"crafted_fixed_gear"}],**mark}
+            for iid,mark in zip(ids,marks)]
+        stage={"receipt_sha256":"a"*64};parent="b"*64
+        identity={"game_build":base["season_build"],"gear_receipt_sha256":"a"*64,
+             "parent_generation_sha256":parent,"projection_sha256":build._crafted_set_projection_sha()}
+        sid=build._derived_source_generation("season-crafted-set-input",identity)
+        rel="source/"+sid+".json"
+        def write():
+            build.stage_engine._atomic_write(self.root/rel,build.canonical({
+                "schema":"crafted_set_input_v1","source_identity":identity,
+                "rows":source_rows,"pending_ids":[]}).encode("utf8"))
+        build.stage_engine.execute_stage(root=self.root,stage_id=sid,
+            stage_version="crafted-set-input-v1",inputs=identity,outputs={"inputs":rel},execute=write)
+        view,pin=build._read_sealed_crafted_set_overlay(
+            self.root,base["season_build"],stage,base,parent)
+        self.assertEqual(base,original)
+        self.assertEqual([r for r in view["items"] if r["item_id"] in ids],source_rows)
+        self.assertEqual(build._read_sealed_crafted_set_overlay(
+            self.root,base["season_build"],stage,base,parent,generation_sha256=pin),(view,pin))
+        self.assertIsNone(build._read_sealed_crafted_set_overlay(
+            self.root,base["season_build"],stage,base,"c"*64))
+        (self.root/rel).write_text("{}",encoding="utf8")
+        self.assertIsNone(build._read_sealed_crafted_set_overlay(
+            self.root,base["season_build"],stage,base,parent))
+
     def test_variable_inherent_source_is_independent_and_keeps_craft_role(self):
         from copy import deepcopy
         row={"item_id":9002,"reason":"CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING",
