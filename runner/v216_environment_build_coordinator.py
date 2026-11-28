@@ -4751,6 +4751,24 @@ def _project_inherent_fixed_craft_inputs(craft,categories):
     return {"rows":out,"pending":pending}
 
 
+def _project_inherent_variable_craft_inputs(craft,categories):
+    """Same direct-effect/quantity/root proof, but retain variable stat ownership.
+
+    Keep the fixed projector bytes and its existing session pins unchanged.
+    Only proven current selectable-stat recipe rows are considered here.
+    """
+    rows=[{**r,"source_category":"special_effect_gear_candidate",
+           "stat_mode":"FIXED_STAT_SOURCE"} for r in craft["items"]
+          if r["source_category"]=="selectable_stat_craft" and
+             r["stat_mode"]=="VARIABLE_STAT_PLACEHOLDERS" and
+             set(r.get("source_kinds",[]))=={"selectable_stat_craft"}]
+    projected=_project_inherent_fixed_craft_inputs(
+        {**craft,"items":rows},categories)
+    return {"rows":[{**r,"inherent_crafted_input":{
+        **r["inherent_crafted_input"],"basis":"SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL"}}
+        for r in projected["rows"]],"pending":projected["pending"]}
+
+
 def _read_craft_input_stage(root,stage,key,family,version,schema,build):
     sid=stage["stage_id"];rel="source/"+sid+".json"
     need(sid.startswith(family+"-") and stage["output_paths"]=={key:rel},
@@ -4810,6 +4828,9 @@ def _seal_inherent_fixed_craft_inputs(*,root,build,gear_receipt,craft_review,cat
             stage_version="inherent-fixed-craft-input-v1",inputs=identity,
             outputs={"inputs":rel},execute=execute,validate=validate)
         doc=json.loads((root/rel).read_text("utf8"))
+        # Independently sealed variable proof; no mutation of the fixed
+        # projector, its stage identity, or installed numeric source.
+        variable=_seal_variable_craft_inputs(root,build,identity,craft,quantity)
         # The exact sealed projection already owns pending reasons. Expose
         # only compact classification facts from the authenticated variant
         # rows already in memory; never re-open raw CSVs or change the seal.
@@ -4819,7 +4840,8 @@ def _seal_inherent_fixed_craft_inputs(*,root,build,gear_receipt,craft_review,cat
             "stat_mode":facts[r["item_id"]]["stat_mode"]} for r in doc["pending"]]
         return {"status":"INHERENT_FIXED_CRAFT_INPUTS_REVIEWED",
                 "selected_count":len(doc["rows"]),"pending_count":len(pending_items),
-                "pending_items":pending_items,"source_stage":stage}
+                "pending_items":pending_items,"source_stage":stage,
+                "variable_craft_input_review":variable}
     except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
             OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
         reason=str(exc).split(":",1)[0]
@@ -4827,6 +4849,89 @@ def _seal_inherent_fixed_craft_inputs(*,root,build,gear_receipt,craft_review,cat
             "reason":reason if re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",reason)
                      else "INHERENT_FIXED_CRAFT_INPUT_SOURCE_UNAVAILABLE",
             "selected_count":0}
+
+
+def _variable_craft_projection_sha():
+    import inspect
+    return digest(canonical([inspect.getsource(_project_inherent_variable_craft_inputs),
+                             inspect.getsource(_project_inherent_fixed_craft_inputs)]).encode("utf8"))
+
+
+def _seal_variable_craft_inputs(root,build,fixed_identity,craft,quantity):
+    """Small additive source attachment, never a new A7 or G generation."""
+    identity={**fixed_identity,"projection_sha256":_variable_craft_projection_sha()}
+    sid=_derived_source_generation("season-variable-crafted-input",identity)
+    rel="source/"+sid+".json"
+    def execute():
+        doc={"schema":"inherent_variable_craft_input_v1","source_identity":identity,
+             **_project_inherent_variable_craft_inputs(craft,quantity)}
+        stage_engine._atomic_write(root/rel,(canonical(doc)+"\n").encode("utf8"))
+    def validate(files):
+        doc=json.loads(files["inputs"].read_text("utf8"))
+        return (doc.get("schema")=="inherent_variable_craft_input_v1" and
+                doc.get("source_identity")==identity and
+                type(doc.get("rows")) is list and type(doc.get("pending")) is list)
+    try:
+        stage=stage_engine.execute_stage(root=root,stage_id=sid,
+            stage_version="inherent-variable-craft-input-v1",inputs=identity,
+            outputs={"inputs":rel},execute=execute,validate=validate)
+        doc=json.loads((root/rel).read_text("utf8"))
+        return {"status":"INHERENT_VARIABLE_CRAFT_INPUTS_REVIEWED",
+                "selected_count":len(doc["rows"]),"pending_count":len(doc["pending"]),
+                "source_stage":stage}
+    except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
+            OSError,ValueError,KeyError,TypeError,AttributeError):
+        return {"status":"INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING","selected_count":0}
+
+
+def _read_sealed_variable_craft_overlay(root,build,stage,candidate,base_generation,
+                                       generation_sha256=None):
+    """Read only independently sealed variable proofs for the exact A7 parent.
+
+    The catalogue role stays selectable_stat_craft; this is not a fixed-L
+    special and does not enter the representative equipment source.
+    """
+    import v101_common_representative_equipment as common
+    paths=sorted((root/".stage_receipts").glob("season-variable-crafted-input-*.json"))
+    if len(paths)>64:return None
+    found={};code=_variable_craft_projection_sha()
+    for path in paths:
+        try:
+            sid=path.stem;rel="source/"+sid+".json";target=root/rel
+            if not target.is_file() or target.is_symlink() or target.stat().st_size>1_000_000:continue
+            doc=json.loads(target.read_text("utf8"));identity=doc["source_identity"]
+            if (doc["schema"]!="inherent_variable_craft_input_v1" or
+                identity["game_build"]!=build or
+                identity["gear_receipt_sha256"]!=stage["receipt_sha256"] or
+                identity["projection_sha256"]!=code or
+                sid!=_derived_source_generation("season-variable-crafted-input",identity)):
+                continue
+            receipt=stage_engine.verify_stage(root=root,stage_id=sid,
+                stage_version="inherent-variable-craft-input-v1",inputs=identity,
+                outputs={"inputs":rel})
+            generation=digest(canonical({"base":base_generation,
+                "variable_craft":receipt["receipt_sha256"]}).encode("utf8"))
+            if generation_sha256 is not None and generation!=generation_sha256:continue
+            marks={r["item_id"]:r["inherent_crafted_input"] for r in doc["rows"]}
+            if not marks or len(marks)!=len(doc["rows"]):continue
+            merged=copy.deepcopy(candidate);seen=set()
+            for row in merged["items"]:
+                iid=row["item_id"]
+                if iid not in marks:continue
+                row["inherent_crafted_input"]=marks[iid]
+                need(common.inherent_variable_crafted_input(row) is not None,
+                     "INHERENT_VARIABLE_CRAFTED_INPUT_ROW_DRIFT")
+                seen.add(iid)
+            need(seen==set(marks),"INHERENT_VARIABLE_CRAFTED_INPUT_ITEM_MISSING")
+            product_gear_db.validate(merged)
+            if generation_sha256 is not None:return merged,generation
+            key=digest(canonical(merged).encode("utf8"))
+            old=found.get(key)
+            if old is None or generation<old[1]:found[key]=(merged,generation)
+        except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
+                OSError,ValueError,TypeError,KeyError):
+            continue
+    return next(iter(found.values())) if len(found)==1 else None
 
 
 def _read_sealed_inherent_craft_overlay(root,build,stage,candidate,base_generation,
@@ -5333,6 +5438,17 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                         generation,generation_sha256=generation_sha256,
                         original_candidate=original_candidate)
                     if crafted is not None:candidate,generation=crafted
+                if generation_sha256!=generation:
+                    # A variable pin composes with the exact fixed parent.
+                    # Explicit older pins matched above and never take this path.
+                    if generation_sha256 is not None and crafted is None:
+                        fixed=_read_sealed_inherent_craft_overlay(
+                            root,build,stage,candidate,generation)
+                        if fixed is not None:candidate,generation=fixed
+                    variable=_read_sealed_variable_craft_overlay(
+                        root,build,stage,candidate,generation,
+                        generation_sha256=generation_sha256)
+                    if variable is not None:candidate,generation=variable
                 if generation_sha256 is not None and generation_sha256!=generation:continue
                 delve=json.loads((root/expected["delve"]).read_text("utf8"))
                 report=delve.get("report") or {}
@@ -5417,6 +5533,9 @@ def refresh_existing_season_gear_source(*,stage_root,build,transport=None):
     crafted=_read_sealed_inherent_craft_overlay(root,build,result["source_stage"],
         candidate,generation)
     if crafted is not None:candidate,generation=crafted
+    variable=_read_sealed_variable_craft_overlay(root,build,result["source_stage"],
+        candidate,generation)
+    if variable is not None:candidate,generation=variable
     return {"candidate":candidate,"bonus_effect_review":bonus_review,"source_generation_sha256":
                 generation,
             "selectable_source_extension":result.get("selectable_source_extension"),

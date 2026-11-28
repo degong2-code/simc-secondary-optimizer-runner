@@ -908,6 +908,54 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         self.assertEqual(project(c={**category,"name_enUS":None})["rows"],[])
         self.assertEqual(project(c={**category,"status":"CONDITIONAL_QUANTITY_UNRESOLVED"})["rows"],[])
 
+    def test_variable_inherent_source_is_independent_and_keeps_craft_role(self):
+        from copy import deepcopy
+        row={"item_id":9002,"reason":"CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING",
+             "source_category":"selectable_stat_craft","direct_item_effect_record":True,
+             "source_kinds":["selectable_stat_craft"],"stat_mode":"VARIABLE_STAT_PLACEHOLDERS",
+             "simple_item_root_options_observed":True,"item_root_scaling_bonus_id":12214,
+             "item_root_bonus_ids":[12214],"limit_source_status":"SINGLE_LIMIT_CATEGORY_SOURCE_OBSERVED",
+             "potential_limit_category_ids":[9876],"recipe_root_ids":[1234]}
+        craft={"items":[row],"recipe_root_scopes":[{"tree_id":1234,"observed_bonus_types":[52]}]}
+        categories={"categories":[{"limit_category_id":9876,"name_enUS":"Embellished",
+            "status":"UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED",
+            "unconditional_equipment_quantity":2}]}
+        before=deepcopy(craft)
+        self.assertEqual(build._project_inherent_fixed_craft_inputs(craft,categories)["rows"],[])
+        proof=build._project_inherent_variable_craft_inputs(craft,categories)["rows"][0]["inherent_crafted_input"]
+        self.assertEqual(proof,{"basis":"SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL",
+            "limit_category_id":9876,"equipment_quantity":2,"required_bonus_id":"12214"})
+        self.assertEqual(craft,before)
+        for bad in ({**row,"direct_item_effect_record":False},
+                    {**row,"simple_item_root_options_observed":False},
+                    {**row,"stat_mode":"FIXED_STAT_SOURCE"},
+                    {**row,"source_kinds":["raid_journal","selectable_stat_craft"]}):
+            self.assertEqual(build._project_inherent_variable_craft_inputs(
+                {**craft,"items":[bad]},categories)["rows"],[])
+        base=deepcopy(build.product_gear_db.read())
+        item=next(r for r in base["items"] if r["category"]=="selectable_stat_craft")
+        item["source_kinds"]=["selectable_stat_craft"]
+        item["source_evidence"]=[{"source":"selectable_stat_craft"}]
+        row["item_id"]=item["item_id"]
+        original=deepcopy(base)
+        identity={"game_build":base["season_build"],"gear_receipt_sha256":"a"*64,
+            "craft_receipt_sha256":"b"*64,"category_receipt_sha256":"c"*64,
+            "projection_sha256":"d"*64}
+        result=build._seal_variable_craft_inputs(self.root,base["season_build"],identity,craft,categories)
+        self.assertEqual(result["selected_count"],1)
+        view,pin=build._read_sealed_variable_craft_overlay(
+            self.root,base["season_build"],{"receipt_sha256":"a"*64},base,"e"*64)
+        self.assertEqual(base,original)
+        actual=next(r for r in view["items"] if r["item_id"]==item["item_id"])
+        self.assertEqual(actual["category"],"selectable_stat_craft")
+        self.assertEqual(actual["inherent_crafted_input"],proof)
+        self.assertEqual(build._read_sealed_variable_craft_overlay(
+            self.root,base["season_build"],{"receipt_sha256":"a"*64},base,"e"*64,
+            generation_sha256=pin),(view,pin))
+        self.assertIsNone(build._read_sealed_variable_craft_overlay(
+            self.root,base["season_build"],{"receipt_sha256":"a"*64},base,"f"*64,
+            generation_sha256=pin))
+
     def test_inherent_craft_overlay_sealed_restoration_and_exact_parent_pin(self):
         import inspect
         from collections import Counter

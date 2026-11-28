@@ -501,6 +501,24 @@ def inherent_crafted_input(row):
     return proof
 
 
+def inherent_variable_crafted_input(row):
+    """Separate sealed input on an unchanged selectable-stat craft role."""
+    if not isinstance(row,dict) or row.get("category")!="selectable_stat_craft":
+        return None
+    kinds=set(row.get("source_kinds") or ())
+    kinds.update(r.get("source") for r in row.get("source_evidence",[]))
+    proof=row.get("inherent_crafted_input")
+    if kinds!={"selectable_stat_craft"} or not isinstance(proof,dict) or \
+            proof.get("basis")!="SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL":
+        return None
+    # Reuse fixed marker shape validation, not fixed physical ownership.
+    fixed={**proof,"basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL"}
+    if inherent_crafted_input({**row,"category":"special_effect_gear_candidate",
+                              "inherent_crafted_input":fixed}) is None:
+        return None
+    return proof
+
+
 def validate_combined_inherent_embellishments(user,indexed,need):
     """Validate source-owned inherent effects together with added tokens.
 
