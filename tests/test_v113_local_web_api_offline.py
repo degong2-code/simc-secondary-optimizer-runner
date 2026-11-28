@@ -4268,6 +4268,73 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertFalse(recorded("BLOCKED_OR_PARTIAL",4)["result_saved"])
         self.assertTrue((result_dir/"V291_RESULT.json").is_file())
 
+    def test_v894_empty_longrun_pause_is_saved_state_not_dps_result(self):
+        """Real HTTP/status/result path; synthetic v291 report, no Native."""
+        sid=self.plan()["session_id"]
+        folder=self.root/"runs"/sid
+        lr=web.longrun_sessions
+        lr.durable.atomic(lr.config_path(folder),{
+            "schema":lr.SCHEMA,"native_budget":64,
+            "manifest_sha256":lr.source_identity(folder),"scout_iterations":56})
+        out=lr.stage_path(folder,64)/"simc_results"
+        out.mkdir(parents=True,exist_ok=True)
+        url="/api/v1/sessions/"+sid+"/longrun/"
+        result=out/"V291_RESULT.json"
+        progress=out/"V291_PROGRESS.json"
+        def record(status,n,summary):
+            lr.durable.atomic(result,{
+                "schema":lr.durable.SCHEMA,"status":status,
+                "completed_cases":n,"summary":summary,
+                "confidence_for_display":0.95,"no_global_optimum_proof":True,
+                "native_attempts_cumulative":n,
+                "verified_cache_cases_this_invocation":0,
+                "confirmed_selected_pair_95":None})
+            lr.durable.atomic(progress,{
+                "schema":lr.durable.SCHEMA,"status":status,
+                "completed_cases":n,"native_attempts_cumulative":n})
+            lr.state(folder,status)
+            return {p:p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        with mock.patch.object(web.subprocess,"Popen",
+                               side_effect=AssertionError("NO_NATIVE")):
+            for status in ("PAUSED_USER_CANCEL","PAUSED_ELAPSED_BUDGET",
+                           "PAUSED_CACHE_ONLY","PAUSED_INVOCATION_NATIVE_BUDGET"):
+                with self.subTest(status=status):
+                    summary=lr.durable._summary([],{"identity":{
+                        "base_B":3000,"oil_vector":dict.fromkeys(
+                            ("crit","haste","mastery","versatility"),0)}})
+                    self.assertIsNone(summary)
+                    before=record(status,0,summary)
+                    got=self.client.get(url+"status",headers=self.headers)
+                    self.assertEqual(got.status_code,200,got.text)
+                    doc=got.json()
+                    self.assertTrue(doc["result_file_saved"])
+                    self.assertFalse(doc["result_ready"])
+                    self.assertFalse(doc["active"])
+                    self.assertEqual(doc["progress"]["worker"]["status"],status)
+                    self.assertEqual(doc["progress"]["completed_jobs"],0)
+                    direct=self.client.get(url+"result",headers=self.headers)
+                    self.assertEqual(direct.status_code,422,direct.text)
+                    self.assertEqual(direct.json()["detail"]["code"],
+                                     "V293_RESULT_NO_OBSERVATIONS")
+                    self.assertEqual({p:p.read_bytes() for p in folder.rglob("*")
+                                      if p.is_file()},before)
+            # A paused session with an actual observation remains readable.
+            stats={"crit":700,"haste":800,"mastery":900,"versatility":600}
+            before=record("PAUSED_USER_CANCEL",1,{
+                "final_T":3000,"observed_best_T":stats,"underlying_B":3000,
+                "fixed_O":dict.fromkeys(stats,0),"observed_best_dps":123456.0,
+                "observed_best_sem":100.0,"observed_unique_targets":1,
+                "material_alternatives":[]})
+            got=self.client.get(url+"status",headers=self.headers)
+            self.assertTrue(got.json()["result_ready"])
+            direct=self.client.get(url+"result",headers=self.headers)
+            self.assertEqual(direct.status_code,200,direct.text)
+            self.assertEqual(direct.json()["user_result"]["confidence_level"],0.95)
+            self.assertEqual(direct.json()["user_result"]["observed_first_choice"][
+                "absolute_rating_T"],stats)
+            self.assertEqual({p:p.read_bytes() for p in folder.rglob("*")
+                              if p.is_file()},before)
+
     def test_result_reads_previous_six_case_user_result_without_native(self):
         sid=self.plan()["session_id"]
         folder=self.root/"runs"/sid

@@ -228,10 +228,15 @@ def read_status(folder, active=False):
     need(type(completed) is int and 0 <= completed <= budget and
          type(attempts) is int and 0 <= attempts <= budget,
          "V293_PROGRESS_BUDGET_DRIFT")
+    # v291 also seals a report on a zero-observation pause. Its existence
+    # alone cannot authorize a DPS result GET. Use the existing progress
+    # count, not a second result-file parse on every status poll.
+    result_file_saved=result_file.is_file()
     return {
         "enabled": True, "session_id": pathlib.Path(folder).name,
         "active": bool(active), "cancel_requested": (stage/"CANCEL").exists(),
-        "result_ready": result_file.is_file(),
+        "result_file_saved": result_file_saved,
+        "result_ready": result_file_saved and completed>0,
         "native_calls_now": 0,
         "native_budget": budget,
         "scout_iterations_per_CHMV":selected_scout_iterations(saved),
@@ -249,7 +254,11 @@ def read_status(folder, active=False):
 
 def user_result(report):
     """Only map v291 actual measurements to the existing v113 display."""
-    summary = report["summary"]
+    summary = report.get("summary")
+    need(type(summary) is dict,
+         "V293_RESULT_NO_OBSERVATIONS" if "summary" in report and
+         summary is None and report.get("completed_cases")==0 else
+         "V293_RESULT_SUMMARY_INVALID")
     need(report["confidence_for_display"] == 0.95 and
          report["no_global_optimum_proof"] is True,
          "V293_ONLY_REAL_95_NONOPTIMAL_RESULT")

@@ -4953,7 +4953,7 @@ function renderProgress(data) {
     worker==="BUDGET_EXHAUSTED" && data.result_ready===true;
   const paused=!data.active && state.longrunEnabled &&
     (worker==="PAUSED_ELAPSED_BUDGET"||
-     worker==="PAUSED_INVOCATION_NATIVE_BUDGET");
+     worker==="PAUSED_INVOCATION_NATIVE_BUDGET"||worker==="PAUSED_CACHE_ONLY");
   state.longrunCompleted=Boolean(finished);
   // After an interrupted Windows server/worker lifetime, the sealed worker
   // file can still say RUNNING or QUEUED while no OS worker is active.
@@ -4970,7 +4970,9 @@ function renderProgress(data) {
   showEnvironmentBuild(data?.environment_build);
   $("stage-text").textContent=data.active?"SimC에서 후보를 평가 중입니다. 현재 "+n+"회 완료 / 세션 상한 "+limit+"회 · 확정된 관측만 결과에 표시합니다.":
     interrupted?"작업자가 실행 중이지 않습니다 · 저장된 세션을 재개할 수 있습니다":
-    ({BUDGET_EXHAUSTED:"탐색 완료",PAUSED_USER_CANCEL:"중단됨 · 재개 가능",PAUSED_ELAPSED_BUDGET:"시간 제한 도달 · 재개 가능",PAUSED_INVOCATION_NATIVE_BUDGET:"중단된 계산 · 재개 가능",NOT_STARTED:"계산 대기"})[worker]||status;
+    ({BUDGET_EXHAUSTED:"탐색 완료",PAUSED_USER_CANCEL:"중단됨 · 재개 가능",PAUSED_ELAPSED_BUDGET:"시간 제한 도달 · 재개 가능",PAUSED_INVOCATION_NATIVE_BUDGET:"중단된 계산 · 재개 가능",PAUSED_CACHE_ONLY:"캐시 조회 완료 · 재개 가능",NOT_STARTED:"계산 대기"})[worker]||status;
+  if(state.longrunEnabled&&!data.active&&n===0&&(cancelled||paused))
+    $("stage-text").textContent+=" · 아직 완료한 후보가 없습니다.";
   if(previousResultOnly && data.result_ready)
     $("stage-text").textContent+=
       " · 이전 관측 파일은 보존되지만 이번 중단·차단 회차의 완료 결과는 아닙니다.";
@@ -5148,6 +5150,7 @@ async function loadRecentSessions() {
         PAUSED_USER_CANCEL:"사용자 중단 · 재개 가능",
         PAUSED_ELAPSED_BUDGET:"시간 제한 중단 · 재개 가능",
         PAUSED_INVOCATION_NATIVE_BUDGET:"회차 중단 · 재개 가능",
+        PAUSED_CACHE_ONLY:"캐시 조회 완료 · 재개 가능",
         BLOCKED_OR_PARTIAL:"실행 차단 · 결과 확인 필요",
         PARTIAL_OR_BLOCKED:"부분 실행 · 결과 확인 필요",
         BUDGET_EXHAUSTED:"탐색 상한 도달 · 결과 미확인"

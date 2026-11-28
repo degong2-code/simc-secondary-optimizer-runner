@@ -3023,6 +3023,31 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
  app.renderProgress(response);
  assert.strictEqual($("run-label").textContent,"회차 중단 · 재개 가능");
  assert.strictEqual(calls.filter(x=>x.endsWith("/longrun/result")).length,1);
+ // A real saved report may have summary=null before the first observation.
+ // Status must remain readable, no result GET, no fake result or completion.
+ for(const status of ["PAUSED_USER_CANCEL","PAUSED_ELAPSED_BUDGET",
+                      "PAUSED_CACHE_ONLY","PAUSED_INVOCATION_NATIVE_BUDGET"]){
+   calls.length=0;
+   response={...base,result_file_saved:true,result_ready:false,
+     progress:{status,completed_jobs:0,planned_jobs:64,progress_percent:0,
+               worker:{status}}};
+   assert.strictEqual((await app.readSession("abc")).result,null);
+   assert.deepStrictEqual(calls,["/api/v1/sessions/abc/longrun/status"]);
+   $("filled-result").hidden=false;
+   app.renderProgress(response);
+   assert.strictEqual($("filled-result").hidden,true);
+   assert.strictEqual($("empty-result").hidden,false);
+   assert($("stage-text").textContent.includes("아직 완료한 후보가 없습니다."));
+   assert($("run-label").textContent.includes("재개 가능"));
+   assert.strictEqual(state.longrunResultReady,false);
+   assert.strictEqual(state.longrunCompleted,false);
+ }
+ response={...response,result_ready:true,
+   progress:{...response.progress,completed_jobs:1,progress_percent:1.56}};
+ assert.strictEqual((await app.readSession("abc")).result.user_result.final_T,3000);
+ app.renderProgress(response);
+ assert(!$("stage-text").textContent.includes("아직 완료한 후보가 없습니다."));
+ assert.strictEqual(state.longrunResultReady,true);
  console.log("M3_STALE_BLOCKED_RESUME_RESULT_HIDDEN_WITH_NO_NATIVE_PASS");
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
