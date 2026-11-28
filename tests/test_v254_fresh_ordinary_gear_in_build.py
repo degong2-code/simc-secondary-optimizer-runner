@@ -680,6 +680,50 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         self.assertIsNone(build._resolve_selectable_generation({"a":{**pending,
             "supplementary_delve_status":"SUPPLEMENTARY_SOURCE_OBSERVED"},"b":ready}))
 
+    def test_equipment_limit_source_preserves_direct_and_conditional_links(self):
+        review=build.bonus_effect_review
+        fields="ID,ParentItemBonusTreeID,ChildItemBonusTreeID,ChildItemBonusListID,ChildItemBonusListGroupID,"+",".join(review.NODE_CONTEXT_FIELDS)+"\\n"
+        def node(n,t,child=0,bonus=0,group=0,context=0):
+            return ",".join(map(str,[n,t,child,bonus,group,context]+[0]*(len(review.NODE_CONTEXT_FIELDS)-1)))+"\\n"
+        raw={
+            "ItemXBonusTree":"ItemID,ItemBonusTreeID\\n1,100\\n2,200\\n3,300\\n4,400\\n5,500\\n99,100\\n",
+            "ItemBonusTreeNode":fields+node(1,100,bonus=701)+node(2,200,bonus=701,context=13)
+                +node(3,300,group=41)+node(4,400,child=401)+node(5,401,bonus=702)
+                +node(6,401,child=400),
+            "ItemBonusListGroupEntry":"ItemBonusListGroupID,ItemBonusListID\\n41,702\\n",
+            "ItemBonus":"ParentItemBonusListID,Type,Value_0\\n701,35,1234\\n702,50,701\\n701,50,702\\n"}
+        paths={}
+        for table,data in raw.items():
+            p=self.root/(table+".csv");p.write_text(data,"utf8");paths[table]=p
+        out=build._discover_equipment_limit_sources({1,2,3,4,5},paths)
+        self.assertEqual(out["reviewed_item_ids"],[1,2,3,4,5])
+        rows={r["item_id"]:r for r in out["items"]}
+        self.assertEqual(set(rows),{1,2,3,4})
+        self.assertEqual(rows[1]["direct_context_free_root_leaves"],[
+            {"root_tree_id":100,"bonus_id":701,"limit_category_id":1234,"node_id":1}])
+        for iid in (2,3,4):
+            self.assertEqual(rows[iid]["direct_context_free_root_leaves"],[])
+        for iid in (3,4):
+            self.assertEqual(rows[iid]["potential_links"],[
+                {"entry_bonus_id":702,"assigning_bonus_id":701,"limit_category_id":1234}])
+        self.assertFalse(out["absence_proves_unlimited"])
+        self.assertFalse(out["category_quantity_verified"])
+        self.assertFalse(out["variant_applicability_verified"])
+        self.assertFalse(out["automatic_admission"])
+        with mock.patch.object(build,"_discover_equipment_limit_sources",
+                               wraps=build._discover_equipment_limit_sources) as observe:
+            # inspect.getsource must see the actual function, not MagicMock.
+            with mock.patch("inspect.getsource",return_value="test-version"):
+                a=build._review_equipment_limit_sources(root=self.root,build=self.BUILD,
+                    ids={1,2,3,4,5},table_paths=paths,bonus_receipt="a"*64)
+                b=build._review_equipment_limit_sources(root=self.root,build=self.BUILD,
+                    ids={1,2,3,4,5},table_paths=paths,bonus_receipt="a"*64)
+            self.assertEqual(observe.call_count,1)
+        self.assertEqual(a["status"],"POTENTIAL_EQUIPMENT_LIMIT_LINKS_OBSERVED",a)
+        self.assertEqual(a["candidate_item_count"],4)
+        self.assertEqual(a["source_stage"]["receipt_sha256"],b["source_stage"]["receipt_sha256"])
+        self.assertEqual(b["network_calls_by_stage"],0)
+
     def test_bonus_raw_header_parser_accepts_multiline_and_rejects_invalid(self):
         validator=build.bonus_effect_review.valid_raw_table
         self.assertTrue(validator(b"ItemID,ItemBonusTreeID\r\n1,2\r\n3,4\r\n","ItemXBonusTree"))
@@ -950,6 +994,10 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         second=build._review_selectable_bonus_effects(**args)
         self.assertEqual(second["network_calls_by_stage"],0)
         self.assertEqual(second["candidate_path"],first["candidate_path"])
+        self.assertEqual(first["equipment_limit_source_review"]["status"],
+                         "POTENTIAL_EQUIPMENT_LIMIT_LINKS_OBSERVED")
+        self.assertEqual(second["equipment_limit_source_review"]["source_stage"]["receipt_sha256"],
+                         first["equipment_limit_source_review"]["source_stage"]["receipt_sha256"])
         self.assertEqual(len(calls),2)
         for k,v in raw.items():self.assertEqual((self.root/output[k]).read_bytes(),v)
         # Existing independently sealed same-build raw must also work

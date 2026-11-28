@@ -4039,6 +4039,133 @@ def _fresh_embellishment_source(*,stage_root,build,expansion_id,wago_stage,
         transport=transport,calls=calls)
 
 
+def _discover_equipment_limit_sources(item_ids,paths):
+    """Observe DB2 item-limit links, not variant legality or quantity.
+
+    Type 35 assigns an item-limit category; Type 50 links another bonus
+    list. Preserve possible group/tree/nested links separately from exact
+    context-free direct root leaves. Never infer no limit from no match.
+    Reuse the existing v706 bounded CSV readers and context contract.
+    """
+    from collections import defaultdict,deque
+    review=bonus_effect_review
+    wanted=set(item_ids)
+    need(0<len(wanted)<=review.MAX_ITEMS and
+         all(type(i) is int and i>0 for i in wanted),
+         "LIMIT_SOURCE_ITEM_SCOPE_INVALID")
+    need(set(paths)==set(review.COLUMNS),"LIMIT_SOURCE_TABLE_SCOPE_INVALID")
+    num=review.positive
+    def propagate(values,parents):
+        queue=deque((key,value) for key,vs in values.items() for value in vs)
+        count=len(queue)
+        need(count<=review.MAX_PROPAGATED_LINKS,"LIMIT_SOURCE_LINK_LIMIT")
+        while queue:
+            child,value=queue.popleft()
+            for parent in parents.get(child,()):
+                if value in values[parent]:continue
+                values[parent].add(value)
+                count+=1
+                need(count<=review.MAX_PROPAGATED_LINKS,"LIMIT_SOURCE_LINK_LIMIT")
+                queue.append((parent,value))
+    # Track the original assigning bonus even when another list applies it.
+    assignments=defaultdict(set); nested=defaultdict(set)
+    for r in review.rows(paths["ItemBonus"],"ItemBonus"):
+        bonus=num(r["ParentItemBonusListID"]);kind=num(r["Type"])
+        if not bonus or kind not in (35,50):continue
+        value=num(r["Value_0"])
+        if not value:continue
+        if kind==35:assignments[bonus].add((bonus,value))
+        else:nested[value].add(bonus)
+    propagate(assignments,nested)
+    groups=defaultdict(set)
+    for r in review.rows(paths["ItemBonusListGroupEntry"],"ItemBonusListGroupEntry"):
+        bonus=num(r["ItemBonusListID"]);group=num(r["ItemBonusListGroupID"])
+        if group and bonus in assignments:groups[group].add(bonus)
+    tree_links=defaultdict(set);parents=defaultdict(set);direct=defaultdict(set)
+    for r in review.rows(paths["ItemBonusTreeNode"],"ItemBonusTreeNode"):
+        tree=num(r["ParentItemBonusTreeID"]);child=num(r["ChildItemBonusTreeID"])
+        bonus=num(r["ChildItemBonusListID"]);group=num(r["ChildItemBonusListGroupID"])
+        if not tree:continue
+        if child:parents[child].add(tree)
+        for b in ({bonus} if bonus in assignments else set())|groups.get(group,set()):
+            tree_links[tree].update((b,source,category)
+                                    for source,category in assignments[b])
+        node=r.get("ID","")
+        if (bonus in assignments and not child and not group and
+                isinstance(node,str) and node.isdigit() and int(node)>0 and
+                r.get("ChildItemBonusTreeID")=="0" and
+                r.get("ChildItemBonusListGroupID")=="0" and
+                all(r.get(k)=="0" for k in review.NODE_CONTEXT_FIELDS)):
+            direct[tree].update((bonus,category,int(node))
+                for source,category in assignments[bonus] if source==bonus)
+    propagate(tree_links,parents)
+    found=defaultdict(set);proof=defaultdict(set)
+    for r in review.rows(paths["ItemXBonusTree"],"ItemXBonusTree"):
+        iid=num(r["ItemID"])
+        if iid not in wanted:continue
+        tree=num(r["ItemBonusTreeID"])
+        if tree not in tree_links:continue
+        found[iid].update(tree_links[tree])
+        proof[iid].update((tree,bonus,category,node)
+                           for bonus,category,node in direct.get(tree,()))
+    need(sum(map(len,found.values()))+sum(map(len,proof.values()))
+         <=review.MAX_PROPAGATED_LINKS,"LIMIT_SOURCE_ITEM_LINK_LIMIT")
+    return {"schema":"equipment_limit_bonus_source_v1",
+        "status":"POTENTIAL_EQUIPMENT_LIMIT_LINKS_OBSERVED",
+        "reviewed_item_count":len(wanted),
+        "reviewed_item_ids":sorted(wanted),
+        "items":[{"item_id":iid,
+            "potential_links":[{"entry_bonus_id":b,"assigning_bonus_id":s,
+                                 "limit_category_id":c}
+                                for b,s,c in sorted(links)],
+            "direct_context_free_root_leaves":[{"root_tree_id":t,"bonus_id":b,
+                "limit_category_id":c,"node_id":n}
+                for t,b,c,n in sorted(proof.get(iid,()))]}
+                 for iid,links in sorted(found.items())],
+        "category_quantity_verified":False,"variant_applicability_verified":False,
+        "absence_proves_unlimited":False,"automatic_admission":False,
+        "native_calls":0}
+
+
+def _review_equipment_limit_sources(*,root,build,ids,table_paths,bonus_receipt):
+    """Independent optional derived attachment; old effect/A7 seals unchanged."""
+    import inspect
+    try:
+        identity={"game_build":build,"bonus_review_receipt_sha256":bonus_receipt,
+            "review_ids_sha256":digest(canonical(sorted(ids)).encode("utf8")),
+            "projection_sha256":digest(inspect.getsource(
+                _discover_equipment_limit_sources).encode("utf8"))}
+        generation=_derived_source_generation("season-equipment-limit-review",identity)
+        relative="source/"+generation+".json"
+        def execute():
+            result=_discover_equipment_limit_sources(ids,table_paths)
+            result["source_identity"]=identity
+            stage_engine._atomic_write(root/relative,
+                (canonical(result)+"\\n").encode("utf8"))
+        def validate(outputs):
+            result=json.loads(outputs["review"].read_text("utf8"))
+            return (result.get("schema")=="equipment_limit_bonus_source_v1"
+                    and result.get("source_identity")==identity
+                    and result.get("automatic_admission") is False
+                    and result.get("native_calls")==0)
+        stage=stage_engine.execute_stage(root=root,stage_id=generation,
+            stage_version="equipment-limit-bonus-source-v1",inputs=identity,
+            outputs={"review":relative},execute=execute,validate=validate)
+        result=json.loads((root/relative).read_text("utf8"))
+        return {"status":result["status"],"reviewed_item_count":result["reviewed_item_count"],
+            "candidate_item_count":len(result["items"]),
+            "source_stage":{k:v for k,v in stage.items() if k!="result"},
+            "network_calls_by_stage":0,"native_calls":0}
+    except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
+            bonus_effect_review.BonusReviewBlocked,OSError,ValueError,
+            KeyError,TypeError,AttributeError) as exc:
+        reason=str(exc).split(":",1)[0]
+        return {"status":"EQUIPMENT_LIMIT_SOURCE_PENDING",
+            "reason":reason if re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",reason)
+                else "EQUIPMENT_LIMIT_SOURCE_UNAVAILABLE",
+            "network_calls_by_stage":0,"native_calls":0}
+
+
 def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
     """Review authenticated equipment using shared same-build bonus raw.
 
@@ -4159,7 +4286,10 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
             stage_version="bonus-effect-source-only-v1",inputs=inputs,
             outputs={"review":relative},execute=execute,validate=validate)
         result=json.loads((root/relative).read_text("utf8"))
+        limit_review=_review_equipment_limit_sources(root=root,build=build,
+            ids=ids,table_paths=table_paths,bonus_receipt=stage["receipt_sha256"])
         return {"status":result["status"],"candidate_item_count":result["candidate_item_count"],
+                "equipment_limit_source_review":limit_review,
                 "reviewed_item_count":result["reviewed_item_count"],
                 "context_free_effect_bonus_candidate_count":result.get("context_free_effect_bonus_candidate_count",0),
                 "conditional_or_mixed_bonus_candidate_count":result.get("conditional_or_mixed_bonus_candidate_count",0),
