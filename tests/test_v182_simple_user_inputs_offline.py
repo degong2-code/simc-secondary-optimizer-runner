@@ -533,7 +533,9 @@ const fixed={item_id:91,inherent_crafted_input:marker(42,2)};
 const strict={item_id:92,inherent_crafted_input:marker(42,1)};
 const other={item_id:93,inherent_crafted_input:marker(43,2)};
 const ordinary={item_id:94};
-const state={seasonGear:{choices:{special_effect_gear_candidate:[fixed,strict,other,ordinary]}}};
+const variable={item_id:95,inherent_crafted_input:marker(42,2)};
+const state={seasonGear:{choices:{special_effect_gear_candidate:[fixed,strict,other,ordinary],
+ selectable_stat_craft:[variable]}}};
 let specials=[],crafts=[];
 const note={textContent:""};
 const row=value=>({querySelector:()=>({value})});
@@ -555,6 +557,9 @@ check([91,91],[],[2,0,2,2,0,false],"two inherent count (slot duplicate validated
 check([92],["a"],[1,1,2,1,0,true],"source-specific smaller limit");
 check([91,93],[],[2,0,2,2,0,true],"category conflict");
 check([999],[],[0,0,0,2,2,false],"unknown not invented");
+check([],["inherent_craft_95"],[1,0,1,2,1,false],"variable inherent once");
+check([91],["inherent_craft_95"],[2,0,2,2,0,false],"variable and fixed");
+check([91],["inherent_craft_95","a"],[2,1,3,2,0,true],"variable fixed added over cap");
 assert(src.includes("!hasRequiredSelections()||oilPending||combined?.blocked===true"),"button preflight");
 assert(src.includes("if(combined?.blocked)throw Error(combined.reason)"),"request preflight");
 """

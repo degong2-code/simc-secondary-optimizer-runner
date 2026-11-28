@@ -101,7 +101,7 @@ def _project_user_equipment_compatibility(public, source_rows):
                 row["compatible_dps_specs"]=[
                     spec for spec in row["compatible_dps_specs"]
                     if forms.get(spec) in allowed_forms]
-    for row in choices["selectable_stat_craft"]:
+    for row in choices.get("selectable_stat_craft",[]):
         proof=common.inherent_variable_crafted_input(origin[row["item_id"]])
         if proof is not None:row["inherent_crafted_input"]=dict(proof)
     return public
@@ -112,9 +112,9 @@ def _merge_verified_variable_craft_choices(base,candidate,rows):
     import v101_common_representative_equipment as common
     approved={r["item_id"] for r in candidate["items"]
               if common.inherent_variable_crafted_input(r) is not None}
-    previous={r["item_id"]:r for r in base["choices"]["selectable_stat_craft"]}
+    previous={r["item_id"]:r for r in base["choices"].get("selectable_stat_craft",[])}
     out=[]
-    for row in rows["selectable_stat_craft"]:
+    for row in rows.get("selectable_stat_craft",[]):
         old=previous.get(row["item_id"])
         if (old is not None and row["item_id"] in approved and
             all(old.get(k)==row.get(k) for k in ("inventory_type","class_id","subclass_id"))):
