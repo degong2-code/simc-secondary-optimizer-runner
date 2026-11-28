@@ -1267,12 +1267,11 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
         with mock.patch.object(v216.stage_engine,"module_dependency_fingerprint",
                 wraps=v216.stage_engine.module_dependency_fingerprint) as imported:
             self.assertEqual(current(),baseline)
-            for call in imported.call_args_list:
-                entries=call.args[0]
-                self.assertNotIn(pathlib.Path(v216.__file__),entries)
-                closure=v216.stage_engine.module_dependency_fingerprint(entries)
-                self.assertNotIn("v216_environment_build_coordinator.py",closure["files"])
-            # Avoid iterating over newly added mock calls.
+            entries_by_call=[call.args[0] for call in imported.call_args_list]
+        for entries in entries_by_call:
+            self.assertNotIn(pathlib.Path(v216.__file__),entries)
+            closure=v216.stage_engine.module_dependency_fingerprint(entries)
+            self.assertNotIn("v216_environment_build_coordinator.py",closure["files"])
         def changed(owner):
             return lambda fn: original(fn)+("\\n# semantic revision" if fn is owner else "")
         with mock.patch.object(inspect,"getsource",
