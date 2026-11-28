@@ -273,8 +273,11 @@ class SimcProfileDefaultExtraction(unittest.TestCase):
                 return subprocess.CompletedProcess(argv,0,"Generating profiles","")
             receipt={}
             with mock.patch("subprocess.run",side_effect=generate) as run:
+                import v106_user_session_controller as sessions
                 observed=subject.extract_simc_profile_defaults(
-                    binary=binary,season=season,receipt=receipt)
+                    binary=binary,season=season,receipt=receipt,
+                    supported_specs=sessions.SUPPORTED,
+                    standard_controls=sessions.standard_controls)
             run.assert_called_once()
             self.assertEqual(len(observed),26)
             self.assertEqual(receipt["profile_generation_processes"],1)
@@ -287,9 +290,12 @@ class SimcProfileDefaultExtraction(unittest.TestCase):
             binary.touch()
             with mock.patch("subprocess.run") as run:
                 with self.assertRaises(subject.OptionalConsumableSourceBlocked):
+                    import v106_user_session_controller as sessions
                     subject.extract_simc_profile_defaults(binary=binary,
                         season={"character_level":90,"target_ilevel":334,
-                                "specializations":{}},receipt={})
+                                "specializations":{}},receipt={},
+                        supported_specs=sessions.SUPPORTED,
+                        standard_controls=sessions.standard_controls)
             run.assert_not_called()
 
     def test_quality_scope_does_not_depend_on_default_lookup(self):

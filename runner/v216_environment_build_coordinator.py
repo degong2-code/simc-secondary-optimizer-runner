@@ -11990,7 +11990,9 @@ def _fresh_v788_profile_default_observation(*, collected, compilation,
                 season={"character_level":None,"target_ilevel":target_ilevel,
                         "specializations":weapons["specializations"]}
                 observed=optional_source_join.extract_simc_profile_defaults(
-                    binary=exe,season=season,receipt=receipt,allow_partial=True)
+                    binary=exe,season=season,receipt=receipt,
+                    supported_specs=sessions.SUPPORTED,
+                    standard_controls=sessions.standard_controls,allow_partial=True)
                 doc={"schema":"v788_simc_default_observation_v1",
                      "game_build":build,"simc_revision":revision,
                      "binary_sha256":inputs["binary_sha256"],

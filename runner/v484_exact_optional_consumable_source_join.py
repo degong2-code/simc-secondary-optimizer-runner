@@ -45,21 +45,24 @@ def need(condition, code):
 
 
 
-def extract_simc_profile_defaults(*, binary, season, receipt, allow_partial=False):
+def extract_simc_profile_defaults(*, binary, season, receipt, supported_specs,
+                                  standard_controls, allow_partial=False):
     """Observe SimC's own defaults with caller-supplied representative weapons.
 
-    Caller owns exact binary identity, season/weapon provenance and caching.
+    Caller owns exact binary identity, season/weapon provenance, character
+    defaults and caching. Inject the existing session defaults rather than
+    importing the session/runtime dependency graph from this source owner.
     Profiles are ephemeral inputs, never executable user profiles.
     No DPS or item-effect admission. Preserve SimC diagnostics on failure.
     """
     import subprocess
     import tempfile
-    import v106_user_session_controller as sessions
-    import v139_pure_target_profile_composer as representative
+    import v143_specialization_contracts as contracts
+    import v055_simc_item_selection as items
 
     binary=pathlib.Path(binary).resolve()
     need(binary.is_file(),"V784_BINARY_MISSING")
-    full_roster={"/".join(k) for k in sessions.SUPPORTED}
+    full_roster={"/".join(k) for k in supported_specs}
     level=season.get("character_level")
     need((level is None or type(level) is int and 1<=level<=100) and
          type(season.get("target_ilevel")) is int and
@@ -80,13 +83,13 @@ def extract_simc_profile_defaults(*, binary, season, receipt, allow_partial=Fals
                "offline=1","threads=1"]
         files={}
         for n,(cls,spec) in enumerate(roster):
-            controls=sessions.standard_controls((cls,spec))
+            controls=standard_controls((cls,spec))
             actor="defaults_"+str(n)
             file=actor+".simc"
             key=cls+"/"+spec
-            contract=representative.contracts.lookup(cls,spec)
+            contract=contracts.lookup(cls,spec)
             info=season["specializations"][key]
-            hands=representative.contracts.WEAPON_FORMS[contract["weapon_form"]]
+            hands=contracts.WEAPON_FORMS[contract["weapon_form"]]
             need(set(info["weapons"])==set(hands),
                  "V785_REPRESENTATIVE_WEAPON_FORM_DRIFT")
             files[key]=(file,spec)
@@ -96,7 +99,7 @@ def extract_simc_profile_defaults(*, binary, season, receipt, allow_partial=Fals
                           "role="+contract["role"],"position="+contract["position"],
                           "flask=disabled","augmentation=disabled",
                           "temporary_enchant=disabled","save="+file])
-            lines.extend(representative.items.equipment_line(
+            lines.extend(items.equipment_line(
                 hand,info["weapons"][hand],season["target_ilevel"],
                 info.get("item_options",{}).get(hand,{})) for hand in hands)
         input_path=root/"defaults_input.simc"
