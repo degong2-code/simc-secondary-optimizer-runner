@@ -72,7 +72,7 @@ def _project_user_equipment_compatibility(public, source_rows):
     known_primary=set().union(*representative.PRIMARY_STAT_CODES.values())
     import v101_common_representative_equipment as common
     choices=public["choices"]
-    visible={row["item_id"] for role in ("trinket","special_effect_gear_candidate")
+    visible={row["item_id"] for role in choices
              for row in choices[role]}
     origin={row["item_id"]:row for row in source_rows if row["item_id"] in visible}
     # Installed provisional craft rows must not appear as ordinary specials.
@@ -101,7 +101,25 @@ def _project_user_equipment_compatibility(public, source_rows):
                 row["compatible_dps_specs"]=[
                     spec for spec in row["compatible_dps_specs"]
                     if forms.get(spec) in allowed_forms]
+    for row in choices["selectable_stat_craft"]:
+        proof=common.inherent_variable_crafted_input(origin[row["item_id"]])
+        if proof is not None:row["inherent_crafted_input"]=dict(proof)
     return public
+
+
+def _merge_verified_variable_craft_choices(base,candidate,rows):
+    """Only attach proof to an exact existing physical craft choice."""
+    import v101_common_representative_equipment as common
+    approved={r["item_id"] for r in candidate["items"]
+              if common.inherent_variable_crafted_input(r) is not None}
+    previous={r["item_id"]:r for r in base["choices"]["selectable_stat_craft"]}
+    out=[]
+    for row in rows["selectable_stat_craft"]:
+        old=previous.get(row["item_id"])
+        if (old is not None and row["item_id"] in approved and
+            all(old.get(k)==row.get(k) for k in ("inventory_type","class_id","subclass_id"))):
+            out.append({**old,"inherent_crafted_input":dict(row["inherent_crafted_input"])})
+    return out
 
 
 def _static_cache_bytes_equal(stored, requested):
@@ -4322,6 +4340,11 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         base["count"]+=len(new)
                         base[count_key]=len(new)
                         base["verified_ko_item_names"]+=sum("name_ko" in r for r in new)
+                    variable=_merge_verified_variable_craft_choices(base,candidate,rows)
+                    if variable:
+                        by_id={r["item_id"]:r for r in variable}
+                        base["choices"]["selectable_stat_craft"]=[
+                            by_id.get(r["item_id"],r) for r in base["choices"]["selectable_stat_craft"]]
                     base["source_generation_sha256"]=refreshed["source_generation_sha256"]
                 except (OSError,ValueError,TypeError,KeyError):
                     pass
@@ -4431,6 +4454,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     needs_special_seal=any(bootstrap.refreshed_special_source_eligible(
                             r,refreshed["candidate"].get("db2_display_season_id"))
                            for r in refreshed["candidate"]["items"])
+                    if not needs_special_seal:
+                        import v101_common_representative_equipment as common
+                        needs_special_seal=any(common.inherent_variable_crafted_input(r) is not None
+                                               for r in refreshed["candidate"]["items"])
                     if needs_special_seal:
                         sealed=environment_build.read_sealed_selectable_gear_generation(
                             stage_root=root,build=game_build)
@@ -4522,7 +4549,12 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             pending_specials=[]
             craft_review=refreshed.get("bonus_effect_review",{}).get(
                 "inherent_fixed_craft_input_review",{})
-            craft_pending=craft_review.get("pending_items")
+            variable_choices=(_merge_verified_variable_craft_choices(base,source,rows)
+                if refreshed.get("special_generation_verified") else [])
+            variable_ids={r["item_id"] for r in variable_choices}
+            pending=craft_review.get("pending_items")
+            craft_pending=([r for r in pending if r["item_id"] not in variable_ids]
+                           if pending is not None else None)
             craft_reasons={r["item_id"]:r["reason"] for r in (craft_pending or [])}
             # Hidden installed candidates are not admitted choices. Retain
             # their exact pending reasons instead of losing them from diagnostics.
@@ -4566,7 +4598,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                                    if r["item_id"] in special_ids],
                 new_special_pending_count=len(pending_specials),
                 new_special_pending_items=pending_specials,
-                inherent_crafted_pending_items=craft_pending)
+                inherent_crafted_pending_items=craft_pending,
+                inherent_variable_craft_items=variable_choices)
         except (stage_engine.StageExecutionBlocked,environment_build.EnvironmentBuildBlocked,
                 OSError,ValueError,TypeError,KeyError) as exc:
             # Optional choices are not a numeric environment requirement.

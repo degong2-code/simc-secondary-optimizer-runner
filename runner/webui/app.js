@@ -522,9 +522,13 @@ function refreshCombinedEmbellishmentStatus(){
     row.querySelector('[data-field="item_id"]')?.value).filter(Boolean);
   const byId=new Map((state.seasonGear?.choices?.special_effect_gear_candidate||[])
     .map(row=>[String(row.item_id),row]));
-  const added=rows("crafted-rows").filter(row=>
-    Boolean(row.querySelector('[data-field="embellishment"]')?.value)).length;
-  const status=combinedEmbellishmentStatus(selected.map(id=>byId.get(id)),added);
+  const craftRows=state.seasonGear?.choices?.selectable_stat_craft||[];
+  const tokens=rows("crafted-rows").map(row=>
+    row.querySelector('[data-field="embellishment"]')?.value).filter(Boolean);
+  const variable=tokens.filter(x=>/^inherent_craft_[1-9][0-9]*$/.test(x))
+    .map(token=>craftRows.find(r=>"inherent_craft_"+r.item_id===token));
+  const added=tokens.filter(x=>!/^inherent_craft_[1-9][0-9]*$/.test(x)).length;
+  const status=combinedEmbellishmentStatus([...selected.map(id=>byId.get(id)),...variable],added);
   const note=$("combined-embellishment-note");
   if(note)note.textContent="고유 장식 "+status.inherent+"개 · 추가 장식 "+status.added+
     "개 · 합계 "+status.total+"/"+status.cap+"개 · 추가 가능 "+status.remaining+"개"+
@@ -1088,6 +1092,16 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
     }
     for(const [group,rows] of corrections)
       gear.choices[group]=gear.choices[group].map(x=>rows.get(x.item_id)||x);
+    if(data.special_generation_verified===true&&Array.isArray(data.inherent_variable_craft_items)){
+      const proofs=new Map(data.inherent_variable_craft_items.map(x=>[x.item_id,x]));
+      gear.choices.selectable_stat_craft=(gear.choices.selectable_stat_craft||[]).map(prior=>{
+        const item=proofs.get(prior.item_id);
+        if(!item||!["class_id","subclass_id","inventory_type"].every(k=>prior[k]===item[k])||
+           item.inherent_crafted_input?.basis!=="SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")return prior;
+        return {...prior,inherent_crafted_input:item.inherent_crafted_input};
+      });
+      refreshCraftChoices();
+    }
     gear.trinket_source_refresh=data.supplementary_delve_status;
     gear.loot_spec_source_status=data.loot_spec_source_status;
     const rolesChanged=mergeTrinketRoleMetadata(
@@ -2464,7 +2478,16 @@ function craftSlot(item) {
   return null;
 }
 function craftMetadata() {
-  return state.seasonGear?.embellishments??state.options?.embellishments??{};
+  const result={...(state.seasonGear?.embellishments??state.options?.embellishments??{})};
+  // UI choice key only; it is never serialized as a SimC embellishment.
+  for(const item of state.seasonGear?.choices?.selectable_stat_craft||[]){
+    const proof=item.inherent_crafted_input;
+    if(proof?.basis!=="SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL"||
+       !item.compatible_dps_specs?.includes(field("spec")))continue;
+    result["inherent_craft_"+item.item_id]={name:(item.name_ko||item.name)+" (고유 장식)",
+      item_ids:[item.item_id],inherent:true};
+  }
+  return result;
 }
 function refreshCraftChoices(){
   for(const row of ($("crafted-rows")?.querySelectorAll(".gear-row")||[])){
@@ -2654,6 +2677,8 @@ function fillGearRows(nodeId, entries) {
         name==="ilevel"?String(entry.ilevel??""):
         name==="stat_a"?byCode[stats[0]]||"":
         name==="stat_b"?byCode[stats[1]]||"":
+        nodeId==="crafted-rows"&&name==="embellishment"&&!entry.options?.embellishment&&
+          entry.options?.crafted_stats?"inherent_craft_"+entry.item_id:
         String(entry.options?.[name]??"");
       if(nodeId==="special-rows"&&name==="item_id") {
         for(const opt of Array.from(input.options))
@@ -2911,8 +2936,10 @@ function selectedGear(nodeId, group) {
       if(!resolved)throw Error(fields.item_id?
         "지정한 제작장비 ItemID가 이번 시즌의 해당 직업·부위 후보 목록에 없습니다. 다른 장비로 대체하지 않습니다.":
         "이 직업·부위에 사용할 시즌 제작장비가 없습니다.");
-      const raw={"crafted_stats":craftStats[fields.stat_a]+"/"+
-                  craftStats[fields.stat_b],"embellishment":fields.embellishment};
+      const raw={"crafted_stats":craftStats[fields.stat_a]+"/"+craftStats[fields.stat_b]};
+      if(!meta.inherent)raw.embellishment=fields.embellishment;
+      else if(resolved.inherent_crafted_input?.basis!=="SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")
+        throw Error("고유 장식 제작장비 원본을 다시 확인해 주세요.");
       // Existing restored bonus IDs are kept only for the EXACT same item.
       if(fields.bonus_id&&Number(fields.item_id)===resolved.item_id)
         raw.bonus_id=fields.bonus_id;
