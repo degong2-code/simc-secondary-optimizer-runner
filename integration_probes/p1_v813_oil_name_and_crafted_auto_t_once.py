@@ -119,14 +119,15 @@ def safe_code(value):
     return code if re.fullmatch(r"[A-Z][A-Z0-9_]{3,140}",code) else None
 
 def run(args):
-    base_only=args.crafted_only or args.fury_only or args.source_owned_craft or args.inherent_craft
+    inherent_mode=args.inherent_craft or args.inherent_variable_craft
+    base_only=args.crafted_only or args.fury_only or args.source_owned_craft or inherent_mode
     out=Path(args.out).resolve()
     out.mkdir(parents=True,exist_ok=True)
     report={"status":"STARTED","build":BUILD,"revision":REV,
             "target_ilevel":TARGET,"full_product_e2e":"PENDING",
             "quality_equivalence_verified":False,"global_optimum_proven":False,
             "dps_native":0,"browser_actual":False,"builds":[],
-            "mode":"INHERENT_CRAFT" if args.inherent_craft else "SOURCE_OWNED_CRAFT" if args.source_owned_craft else "FURY_ONLY" if args.fury_only else "CRAFTED_ONLY" if args.crafted_only else "OIL_AND_CRAFTED"}
+            "mode":"INHERENT_VARIABLE_CRAFT" if args.inherent_variable_craft else "INHERENT_CRAFT" if args.inherent_craft else "SOURCE_OWNED_CRAFT" if args.source_owned_craft else "FURY_ONLY" if args.fury_only else "CRAFTED_ONLY" if args.crafted_only else "OIL_AND_CRAFTED"}
     if args.crafted_only:
         report["reused_historical_oil_registration"]={
             "run_id":46003074859,"job_id":140519373927,
@@ -199,7 +200,7 @@ def run(args):
         need(credentials.load() is not None,"V813_SOURCE_CREDENTIALS_MISSING")
         with tempfile.TemporaryDirectory(prefix="v813-") as tmp:
             root=Path(tmp)/"runs";root.mkdir()
-            if args.inherent_craft:
+            if inherent_mode:
                 # Only authentic public raw receipts, never an old candidate
                 # catalog, budget, installed manifest, or derived generation.
                 import v216_environment_build_coordinator as owner
@@ -413,12 +414,16 @@ def run(args):
                            "hunter/survival" in r.get("compatible_dps_specs",[])]
                     check("V854_MENU_COMPATIBLE_ITEM_COUNT",len(compatible),1)
                     report["embellishment_source"]["menu_verified"]=True
-                if args.inherent_craft:
+                if inherent_mode:
                     save("INHERENT_INSTALLED_MENU")
+                    role=("selectable_stat_craft" if args.inherent_variable_craft
+                          else "special_effect_gear_candidate")
+                    refresh_key=("inherent_variable_craft_items" if args.inherent_variable_craft
+                                 else "new_special_items")
                     menu_url="/api/v1/season-gear?game_build="+BUILD+                        "&target_ilevel="+str(TARGET)+"&installed_manifest_sha256="+base_sha
                     menu=api("GET",menu_url)
                     check("V879_MENU_INSTALL",menu.get("installed_manifest_sha256"),base_sha)
-                    marked=[r for r in menu["choices"]["special_effect_gear_candidate"]
+                    marked=[r for r in menu["choices"][role]
                             if r.get("inherent_crafted_input")]
                     # Explicit refresh exercises the same existing source owner,
                     # not a second Build. Re-read restored GET afterwards.
@@ -428,39 +433,46 @@ def run(args):
                     check("V879_REFRESH_BUDGET",refresh.get("budget_rebuilt"),False)
                     check("V879_REFRESH_STATUS",refresh.get("status"),"SEASON_TRINKET_SOURCE_REFRESHED")
                     restored=api("GET",menu_url)
-                    restored_marked=[r for r in restored["choices"]["special_effect_gear_candidate"]
+                    restored_marked=[r for r in restored["choices"][role]
                                      if r.get("inherent_crafted_input")]
                     report["inherent_menu"]={"initial_ids":sorted(r["item_id"] for r in marked),
                         "restored_ids":sorted(r["item_id"] for r in restored_marked),
-                        "refresh_ids":sorted(r["item_id"] for r in refresh.get("new_special_items",[])
+                        "refresh_ids":sorted(r["item_id"] for r in refresh.get(refresh_key,[])
                                              if r.get("inherent_crafted_input")),
                         "generation_sha":restored.get("source_generation_sha256"),
                         "pending":refresh.get("new_special_pending_items"),
                         "refresh_network":refresh.get("network_calls_now")}
                     save()
-                    key="hunter/survival"
-                    rules=restored["selected_slot_inventory"][restored["weapon_forms"][key]]
-                    choices=[(r,slot) for r in restored_marked
+                    keys=(sorted(restored["weapon_forms"]) if args.inherent_variable_craft
+                          else ["hunter/survival"])
+                    choices=[(r,slot,key) for r in restored_marked for key in keys
                              if key in r.get("compatible_dps_specs",[])
-                             for slot,types in rules.items()
+                             for slot,types in restored["selected_slot_inventory"][
+                                 restored["weapon_forms"][key]].items()
                              if r["inventory_type"] in types]
                     need(bool(choices),"V879_NO_ACTUAL_COMPATIBLE_INHERENT_CRAFT")
                     # Prefer non-tier, non-weapon slots to isolate the changed
                     # special input. Actual menu supplies item and proof.
-                    selected,slot=min(choices,key=lambda x:(
+                    selected,slot,selected_spec=min(choices,key=lambda x:(
                         x[1] not in ("back","wrists","waist","feet","finger1","finger2","neck"),
-                        x[0]["item_id"],x[1]))
+                        x[2]!="hunter/survival",x[0]["item_id"],x[1],x[2]))
                     proof=selected["inherent_crafted_input"]
                     report["inherent_selected"]={"item_id":selected["item_id"],"slot":slot,
-                        "proof":proof}
+                        "proof":proof,"spec":selected_spec}
                     save()
                 save(label+"_ONLY_AUTO_T_PREPARE")
                 # Same exact BASE install, no additional environment Build.
                 # Real HTTP/Native test, not a claim of browser crafting.
                 controls=web.sessions.standard_controls(
+                    tuple(selected_spec.split("/")) if args.inherent_variable_craft else
                     ("warrior","fury") if args.fury_only else ("hunter","survival"))
-                controls.update(race="human",oil_hands=[],final_T=None)
-                if args.inherent_craft:
+                controls.update(oil_hands=[],final_T=None)
+                if not args.inherent_variable_craft:controls["race"]="human"
+                if args.inherent_variable_craft:
+                    controls["special_items"]=[]
+                    controls["embellishments"]=[{"slot":slot,"item_id":selected["item_id"],
+                        "options":{"crafted_stats":"32/36"}}]
+                elif args.inherent_craft:
                     controls["special_items"]=[{"slot":slot,"item_id":selected["item_id"],
                                                  "options":{}}]
                     controls["embellishments"]=[]
@@ -502,8 +514,9 @@ def run(args):
                         weapon_ids.append(int(match.group(1)))
                     report["fury_weapon_ids"]=weapon_ids
                     save()
-                elif args.inherent_craft:
-                    check("V879_SELECTED_SPECIAL_COUNT",receipt.get("selected_special_count"),1)
+                elif inherent_mode:
+                    check("V879_SELECTED_SPECIAL_COUNT",receipt.get("selected_special_count"),
+                          0 if args.inherent_variable_craft else 1)
                     line=next((x for x in profile.read_text("utf8").splitlines()
                                if x.startswith(slot+"=")),"")
                     check("V879_EXACT_ITEM",bool(re.search(r"(?:^|,)id="+
@@ -514,7 +527,10 @@ def run(args):
                         check("V879_REQUIRED_BONUS",bool(match and
                               proof["required_bonus_id"] in match.group(1).split("/")),True)
                     check("V879_NO_DUPLICATE_EFFECT_TOKEN","embellishment=" in line,False)
-                    check("V879_NO_VARIABLE_STATS","crafted_stats=" in line,False)
+                    check("V884_VARIABLE_STAT_TOKEN","crafted_stats=32/36" in line,
+                          args.inherent_variable_craft)
+                    if not args.inherent_variable_craft:
+                        check("V879_NO_VARIABLE_STATS","crafted_stats=" in line,False)
                     report["inherent_profile_verified"]=True
                     save()
                 else:
@@ -627,7 +643,9 @@ def run(args):
                 need(best["observed_dps_mean"]>0 and best["simc_sem"]>=0,"V813_CRAFTED_DPS_OR_SEM_INVALID")
                 check("V813_NO_ADDITIONAL_BUILDS",len(report["builds"]),1 if base_only else 2)
                 check("V816_BASE_INSTALL_UNCHANGED_AFTER_CACHE",digest(base_path),base_bytes)
-                report.update(status=("PASS_REAL_INHERENT_CRAFT_TWO_DPS_CACHE" if args.inherent_craft else
+                report.update(status=("PASS_REAL_INHERENT_VARIABLE_CRAFT_TWO_DPS_CACHE"
+                    if args.inherent_variable_craft else
+                    "PASS_REAL_INHERENT_CRAFT_TWO_DPS_CACHE" if args.inherent_craft else
                     "PASS_REAL_FURY_AUTO_T_TWO_DPS_CACHE" if args.fury_only else
                     "PASS_REAL_SOURCE_OWNED_EMBELLISHMENT_TWO_DPS_CACHE" if args.source_owned_craft
                     else "PASS_REAL_CRAFTED_AUTO_T_TWO_DPS_CACHE" if args.crafted_only
@@ -657,6 +675,7 @@ if __name__=="__main__":
     modes.add_argument("--fury-only",action="store_true")
     modes.add_argument("--source-owned-craft",action="store_true")
     modes.add_argument("--inherent-craft",action="store_true")
+    modes.add_argument("--inherent-variable-craft",action="store_true")
     p.add_argument("--raw-reuse")
     p.add_argument("--category-reuse")
     raise SystemExit(run(p.parse_args()))
