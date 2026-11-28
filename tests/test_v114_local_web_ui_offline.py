@@ -645,9 +645,10 @@ const host=make(),level={value:"334",dispatchEvent(e){events.push(e.type)}};
 const events=[];let cleared=0,preview=0;
 const row={querySelector(q){return q===".gear-clear"?{click(){cleared++}}:level}};
 const select={value:"100",selectedOptions:[{textContent:"Special"}]};
+const state={};
 const render=Function("$","document","state","updateBudgetPreview","buttonState",
  "Event",raw.slice(a,b)+"\nreturn renderSelectedSpecialControls;")(
- ()=>host,{createElement:make},{},()=>preview++,()=>{},class{constructor(type){this.type=type}});
+ ()=>host,{createElement:make},state,()=>preview++,()=>{},class{constructor(type){this.type=type}});
 render([{row,select}]);
 assert(!host.hidden);assert.equal(host.children.length,1);
 const [name,label,button]=host.children[0].children;
@@ -656,6 +657,14 @@ assert.equal(input.value,"334");assert.equal(name.textContent,"Special");
 input.value="330";input.listeners.input();
 assert.equal(level.value,"330");assert.deepStrictEqual(events,["input"]);
 assert.equal(preview,1);button.listeners.click();assert.equal(cleared,1);
+const set={name:"Fixture set",member_ids:[100,101,102],bonuses:[{threshold:2,spell_id:900}]};
+state.seasonGear={choices:{special_effect_gear_candidate:[
+ {item_id:100,crafted_set_input:set},{item_id:101,crafted_set_input:set}]}};
+render([{row,select}]);
+assert.equal(host.children[0].children[0].textContent,"Special · Fixture set (1/2세트)");
+render([{row,select},{row,select:{value:"101",selectedOptions:[{textContent:"Other"}]}}]);
+assert.equal(host.children[0].children[0].textContent,"Special · Fixture set (2/2세트)");
+assert.equal(host.children[1].children[0].textContent,"Other · Fixture set (2/2세트)");
 render([{row,select:{value:""}}]);assert(host.hidden);assert.equal(host.children.length,0);
 console.log("V842_SELECTED_SPECIAL_CONTROL_PASS");
 """

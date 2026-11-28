@@ -432,7 +432,8 @@ function renderSelectedSpecialControls(rows){
     wrap.dataset.itemId=itemId;
     const name=document.createElement("span");
     name.textContent=select.selectedOptions[0]?.textContent||"#"+itemId;
-    const set=seasonChoice("special_effect_gear_candidate",itemId)?.crafted_set_input;
+    const set=state.seasonGear?.choices?.special_effect_gear_candidate
+      ?.find(item=>item.item_id===Number(itemId))?.crafted_set_input;
     if(set?.name&&Array.isArray(set.bonuses)&&Array.isArray(set.member_ids)){
       const count=selected.filter(x=>set.member_ids.includes(Number(x.select.value))).length;
       name.textContent+=" · "+set.name+" ("+count+"/"+Math.min(...set.bonuses.map(x=>x.threshold))+"세트)";
