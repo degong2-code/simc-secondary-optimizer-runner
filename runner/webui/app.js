@@ -4963,7 +4963,7 @@ function renderProgress(data) {
   const status=data.active?worker:
     cancelled?"사용자 요청으로 중단 · 완료한 후보 보존 · 같은 세션 재개 가능":
     worker==="BLOCKED_OR_PARTIAL"?
-      (p.worker?.reason||p.error||worker):
+      (p.worker?.status?(p.worker?.reason||worker):(p.worker?.reason||p.error||worker)):
       (p.error||p.worker?.reason||worker);
   const environment=data?.environment_manifest;
   const environmentText=environment?" · 환경 "+environment.status:"";

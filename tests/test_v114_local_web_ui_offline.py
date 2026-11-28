@@ -3061,6 +3061,10 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
    assert($("filled-result").hidden);
    assert.strictEqual(state.longrunCompleted,false);
  }
+ app.renderProgress({...base,progress:{...base.progress,error:"OLD_NATIVE_ERROR",
+   worker:{status:"BLOCKED_OR_PARTIAL"}},failure_diagnostic:{category:"UNKNOWN",stage:null,code:null}});
+ assert(!$("stage-text").textContent.includes("OLD_NATIVE_ERROR"));
+ assert($("stage-text").textContent.includes("최초 원인"));
  console.log("M3_STALE_BLOCKED_RESUME_RESULT_HIDDEN_WITH_NO_NATIVE_PASS");
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
