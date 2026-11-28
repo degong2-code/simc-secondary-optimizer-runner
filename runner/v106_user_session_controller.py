@@ -160,7 +160,7 @@ def validated_selected_gear(entries,group,limit):
             need(not(set(options)&{"embellishment","crafted_stats"}),
                  "SPECIAL_CANNOT_BE_CRAFTED")
         else:
-            need("embellishment" in options and
+            need(("embellishment" in options or "crafted_stats" in options) and
                  "redirected_base_stats" not in options,
                  "CRAFTED_NEEDS_EMBELLISHMENT_NOT_CATALYST")
         selected={"slot":slot,"item_id":item["item_id"],"options":options}

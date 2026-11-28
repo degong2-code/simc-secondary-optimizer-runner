@@ -2599,7 +2599,9 @@ def _selected_refresh_special_source(*,user,gear,stage_root,pinned=None):
         iid=int(origin) if origin is not None and str(origin).isdigit() else row["item_id"]
         if iid not in known or common.crafted_only_special_source(known[iid]):selected.add(iid)
         elif known[iid]["category"]=="plain_representative_candidate":plain_selected.add(iid)
-    if not selected and not plain_selected:
+    variable_selected={r["item_id"] for r in user.get("embellishments",[])
+                       if "embellishment" not in r["options"]}
+    if not selected and not plain_selected and not variable_selected:
         need(pinned is None,"SELECTED_REFRESH_SOURCE_UNEXPECTED")
         return [],None
     import v216_environment_build_coordinator as owner
@@ -2626,11 +2628,14 @@ def _selected_refresh_special_source(*,user,gear,stage_root,pinned=None):
                (r["item_id"] in plain_selected and
                 r.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION"))
            and refreshed_special_source_eligible(r,gear["db2_display_season_id"])]
+    found.extend(r for r in candidate["items"] if r["item_id"] in variable_selected and
+                 r["item_id"] in known and
+                 common.inherent_variable_crafted_input(r) is not None)
     found_ids={r["item_id"] for r in found}
     if not found:
         need(pinned is None,"SELECTED_REFRESH_PINNED_ITEM_UNAVAILABLE")
         return [],None
-    if not selected<=found_ids:
+    if not (selected|variable_selected)<=found_ids:
         need(pinned is None,"SELECTED_REFRESH_PINNED_ITEM_UNAVAILABLE")
         return [],None
     found.sort(key=lambda x:x["item_id"])
@@ -2869,7 +2874,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                 selected_user_item={"slot":slot,"item_id":item_id},
                 selected_enchant_id=enchant_id)
     refresh_rows,refresh_binding=([],None)
-    if installed_path is not None and user.get("special_items"):
+    if installed_path is not None and (user.get("special_items") or any(
+            "embellishment" not in r["options"] for r in user.get("embellishments",[]))):
         refresh_rows,refresh_binding=_selected_refresh_special_source(
             user=user,gear=docs["gear"],
             stage_root=pathlib.Path(originals["catalog"]).resolve().parent.parent,

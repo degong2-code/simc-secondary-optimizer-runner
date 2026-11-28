@@ -522,8 +522,8 @@ def inherent_variable_crafted_input(row):
 def validate_combined_inherent_embellishments(user,indexed,need):
     """Validate source-owned inherent effects together with added tokens.
 
-    Run before changing any physical rows. Only the sealed fixed-stat
-    target-ilevel input has been admitted; no guessed bonus or catalyst.
+    Run before changing any physical rows. Inherent variable crafts are
+    already counted in the crafted selection list, never counted twice.
     """
     count=len(user["embellishments"]);categories=set();cap=2
     for selected in user["special_items"]:
@@ -540,6 +540,17 @@ def validate_combined_inherent_embellishments(user,indexed,need):
         categories.add(proof["limit_category_id"])
         cap=min(cap,proof["equipment_quantity"])
         count+=1
+    for selected in user["embellishments"]:
+        options=selected["options"]
+        if "embellishment" in options:continue
+        proof=inherent_variable_crafted_input(indexed.get(selected["item_id"]))
+        need(proof is not None,"INHERENT_VARIABLE_CRAFTED_INPUT_SOURCE_PENDING:"+selected["slot"])
+        need("crafted_stats" in options and
+             set(options)<={"crafted_stats","gem_id","enchant","enchant_id","bonus_id"} and
+             ("bonus_id" not in options or options["bonus_id"]==proof.get("required_bonus_id")),
+             "INHERENT_VARIABLE_CRAFTED_INPUT_OPTION_CONFLICT:"+selected["slot"])
+        categories.add(proof["limit_category_id"])
+        cap=min(cap,proof["equipment_quantity"])
     need(len(categories)<=1,"INHERENT_EMBELLISHMENT_CATEGORY_CONFLICT")
     need(count<=cap,"COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED")
     return count
@@ -575,6 +586,11 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
                        all(indexed[r["item_id"]].get(k)==r.get(k)
                            for k in ("class_id","subclass_id","inventory_type"))))
                  and r.get("category")=="special_effect_gear_candidate"
+                 or (type(r) is dict and r.get("item_id") in indexed and
+                     indexed[r["item_id"]]["category"]=="selectable_stat_craft" and
+                     inherent_variable_crafted_input(r) is not None and
+                     all(indexed[r["item_id"]].get(k)==r.get(k)
+                         for k in ("class_id","subclass_id","inventory_type")))
                  for r in selected_refresh_rows) and
              len({r["item_id"] for r in selected_refresh_rows})==len(selected_refresh_rows),
              "CURRENT_SEASON_SELECTED_REFRESH_ROWS_INVALID")
@@ -595,7 +611,7 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
         for raw in selection:
             slot,item_id=raw["slot"],raw["item_id"]
             options=raw["options"]
-            if group=="crafted":
+            if group=="crafted" and "embellishment" in options:
                 if installed_embellishments is None:
                     choice_metadata.check_embellishment(
                         options.get("embellishment"),slot,need)
@@ -690,6 +706,11 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
                  "INHERENT_CRAFTED_INPUT_REQUIRED_BONUS_CONFLICT")
             required={"bonus_id":bonus}
         if required:required_by_id[iid]=required
+    for raw in user["embellishments"]:
+        if "embellishment" in raw["options"]:continue
+        proof=inherent_variable_crafted_input(indexed[raw["item_id"]])
+        if proof is not None and "required_bonus_id" in proof:
+            required_by_id[raw["item_id"]]={"bonus_id":proof["required_bonus_id"]}
     return required_by_id
 
 
@@ -746,7 +767,7 @@ def apply_user_equipment(key,rows,groups,user,ilevel,need,*,
                  "SELECTED_SLOT_INVALID_OR_DUPLICATE")
             taken.add(slot)
             opts=items.checked_options(raw["options"])
-            if group=="special":
+            if group=="special" or (group=="crafted" and "embellishment" not in opts):
                 origin=int(opts.get("redirected_base_stats",raw["item_id"]))
                 required=required_by_id.get(origin,{})
                 if "bonus_id" in required:
@@ -795,7 +816,8 @@ def apply_user_equipment(key,rows,groups,user,ilevel,need,*,
                          "CATALYST_REQUIRES_CLASS_TIER_SLOT")
             else:
                 need(not slot.startswith("trinket") and
-                     "embellishment" in opts and
+                     ("embellishment" in opts or
+                      (flexible_current_tier and "crafted_stats" in opts)) and
                      "redirected_base_stats" not in opts,
                      "EMBELLISHMENT_NOT_ON_CRAFTED_EQUIPMENT")
             rows[slot]={"slot":slot,"item_id":raw["item_id"],
