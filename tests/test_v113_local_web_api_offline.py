@@ -728,7 +728,8 @@ class LocalWebAPIOffline(unittest.TestCase):
                                         "equipment_limit_category_review":{
                                             "status":"EQUIPMENT_LIMIT_CATEGORY_SOURCE_PENDING"}},
                  "network_calls":1,"native_calls":0}
-        partial={**refresh,"bonus_effect_review":{"status":"BONUS_EFFECT_SOURCE_PENDING"},
+        partial={**refresh,"bonus_effect_review":{"status":"BONUS_EFFECT_SOURCE_PENDING",
+                 "reason":"SEASON_RAW_SOURCE_INVALID","source_table":"ItemBonusTreeNode"},
                  "network_calls":2}
         missing_overlay={**refresh,"candidate":{**candidate,
                          "items":[row,fresh_trinket,fresh_special,pending_special,
@@ -782,6 +783,9 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(pending.json()["network_calls_now"],2)
             self.assertEqual(pending.json()["bonus_effect_source_status"],
                              "BONUS_EFFECT_SOURCE_PENDING")
+            self.assertTrue(pending.json()["equipment_source_retry_pending"])
+            self.assertEqual(pending.json()["bonus_effect_reason"],"SEASON_RAW_SOURCE_INVALID")
+            self.assertEqual(pending.json()["bonus_effect_source_table"],"ItemBonusTreeNode")
             unresolved=self.client.post(url,headers=self.headers,json={})
             self.assertEqual(unresolved.status_code,200,unresolved.text)
             self.assertEqual(unresolved.json()["bonus_effect_source_status"],
@@ -802,9 +806,37 @@ class LocalWebAPIOffline(unittest.TestCase):
             # runtime selection, not reject the same complete candidate.
             first=self.client.post(url,headers=self.headers,json={})
             second=self.client.post(url,headers=self.headers,json={})
+            self.assertTrue(first.json()["equipment_source_retry_pending"])
+            self.assertFalse(second.json()["equipment_source_retry_pending"])
+            # A fixed source may be complete while its independent variable
+            # projection failed. A cached display must not suppress replay.
+            cached=self.app.state.jobs.season_gear_refresh_cache[game_build]
+            old_bonus=cached["bonus_effect_review"]
+            fixed=old_bonus["inherent_fixed_craft_input_review"]
+            cached["bonus_effect_review"]={**old_bonus,
+                "inherent_fixed_craft_input_review":{**fixed,
+                    "variable_craft_input_review":{
+                        "status":"INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING"}}}
+            recovered={**equivalent,"bonus_effect_review":{**old_bonus,
+                "inherent_fixed_craft_input_review":{**fixed,
+                    "variable_craft_input_review":{
+                        "status":"INHERENT_VARIABLE_CRAFT_INPUTS_REVIEWED"}}}}
+            collect.side_effect=None
+            collect.return_value=recovered
+            sealed.side_effect=None
+            sealed.return_value=recovered
+            third=self.client.post(url,headers=self.headers,json={})
+            self.assertEqual(third.status_code,200,third.text)
+            self.assertFalse(third.json()["equipment_source_retry_pending"])
+            self.assertEqual(third.json()["inherent_variable_craft_input_source_status"],
+                             "INHERENT_VARIABLE_CRAFT_INPUTS_REVIEWED")
+            self.assertEqual(third.json()["network_calls_now"],0)
+            fourth=self.client.post(url,headers=self.headers,json={})
+            self.assertFalse(fourth.json()["equipment_source_retry_pending"])
+            self.assertEqual(fourth.json()["new_special_items"],third.json()["new_special_items"])
             self.app.state.jobs.season_gear_refresh_cache.clear()
             get=self.client.get(url.replace("/refresh",""),headers=self.headers)
-            self.assertEqual(sealed.call_count,6)
+            self.assertEqual(sealed.call_count,7)
         self.assertEqual(get.status_code,200,get.text)
         self.assertEqual({r["item_id"] for r in get.json()["choices"]["trinket"]},
                          {269999,270000})
@@ -861,7 +893,7 @@ class LocalWebAPIOffline(unittest.TestCase):
             limit_review=refresh["bonus_effect_review"]["equipment_limit_source_review"])
         self.assertEqual(report["installed_manifest_sha256"],digest)
         self.assertEqual(install_path.read_text(),"{}")
-        self.assertEqual(collect.call_count,4)
+        self.assertEqual(collect.call_count,5)
         self.assertEqual(self.client.post(url,json={}).status_code,403)
 
     def test_verified_installed_oil_loadouts_are_read_only_and_empty(self):

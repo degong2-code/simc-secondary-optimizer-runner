@@ -2506,6 +2506,7 @@ let redraw=0,requests=0,stale=false,mode="trinket",specialSlots=0,mediaRefresh=0
 const refreshOfficialEquipmentIcons=async current=>{assert.strictEqual(state.seasonGear,current);mediaRefresh++};
 let roleStatus="TRINKET_LOOT_SPEC_SOURCE_OBSERVED",roleMetadata,embOptions,craftRedraw=0;
 let bonusStatus="POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED",overlayPending=false,compatibilityCorrection=false;
+let sourceRetryPending;
 const refreshCraftChoices=()=>{craftRedraw++};
 const role={source:"SAME_BUILD_DB2_EXPLICIT_LOOT_SPEC_OVERRIDE",
   status:"EXPLICIT_SHARED_WITH_DPS",roles:["DPS","HEALER"]};
@@ -2529,7 +2530,7 @@ const fetch=async(url,opts)=>{
     source_catalog_manifest_sha256:gear.source_catalog_manifest_sha256,
     supplementary_delve_status:"SUPPLEMENTARY_SOURCE_OBSERVED",
     bonus_effect_source_status:bonusStatus,special_generation_verified:true,
-    bonus_effect_overlay_pending:overlayPending,
+    bonus_effect_overlay_pending:overlayPending,equipment_source_retry_pending:sourceRetryPending,
     loot_spec_source_status:roleStatus,trinket_loot_spec_metadata:roleMetadata,
     native_calls_now:0,budget_rebuilt:false,
     new_trinkets:compatibilityCorrection?[{
@@ -2712,6 +2713,19 @@ const refresh=load("async function refreshExistingSeasonTrinkets(",
   assert.strictEqual(state.verifiedExistingBudget,budget);
   await refresh(pending,334,true,true);
   assert.strictEqual(redraw,previousRedraw+1);
+  // All legacy status flags look healthy; a dependent source still needs
+  // recovery. Follow the server retry contract, then stop after recovery.
+  compatibilityCorrection=false;
+  sourceRetryPending=true;
+  const beforeRetry=requests;
+  await refresh(pending,334,true,true);
+  assert.strictEqual(pending.special_source_refresh_pending,true);
+  sourceRetryPending=false;
+  await refresh(pending,334);
+  assert.strictEqual(pending.special_source_refresh_pending,false);
+  await refresh(pending,334);
+  assert.strictEqual(requests,beforeRetry+2);
+  assert.strictEqual(state.verifiedExistingBudget,budget);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
         result=subprocess.run([node,"-e",code,str(source)],capture_output=True,
@@ -2789,6 +2803,8 @@ const f=Function("state","field","$","verifiedInstalledGearScopeMatchesRun","spe
  const before=f.equipmentDiagnosticSnapshot();assert.equal(before.update,null);
  f.rememberEquipmentUpdate(gear,334,"12.1.5.70961",{status:"SEASON_TRINKET_SOURCE_REFRESHED",
   reason:"C:/private/path",new_trinkets:[{item_id:18}],new_special_items:[{item_id:20}],
+  bonus_effect_reason:"SEASON_RAW_SOURCE_INVALID",bonus_effect_source_table:"ItemBonusTreeNode",
+  equipment_source_retry_pending:true,inherent_variable_craft_input_source_status:"INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING",
   special_generation_verified:false,bonus_effect_overlay_pending:true,new_special_pending_count:1,api_key:"secret"});
  const snapshot=f.equipmentDiagnosticSnapshot();
  assert.deepEqual(snapshot.trinkets.catalog_ids,[17,18]);
@@ -2798,6 +2814,10 @@ const f=Function("state","field","$","verifiedInstalledGearScopeMatchesRun","spe
   inventory_type:12,class_id:4,subclass_id:0,allowed_class_mask:-1,primary_codes:[72],item_ids:[17,18]}]);
  assert.equal(snapshot.trinkets.search_active,true);
  assert.equal(snapshot.update.reason,null);
+ assert.equal(snapshot.update.bonus_effect_reason,"SEASON_RAW_SOURCE_INVALID");
+ assert.equal(snapshot.update.bonus_effect_source_table,"ItemBonusTreeNode");
+ assert.equal(snapshot.update.equipment_source_retry_pending,true);
+ assert.equal(snapshot.update.variable_craft_status,"INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING");
  assert.deepEqual(snapshot.update.new_special_ids,[20]);
  assert.equal(snapshot.update.special_pending_count,1);
  const text=JSON.stringify(snapshot);

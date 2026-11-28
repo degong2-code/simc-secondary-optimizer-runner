@@ -1047,7 +1047,8 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
       gear.special_source_refresh_pending=true;
       return data;
     }
-    gear.special_source_refresh_pending=
+    gear.special_source_refresh_pending=typeof data.equipment_source_retry_pending==="boolean"
+      ?data.equipment_source_retry_pending:
       data.bonus_effect_overlay_pending===true||
       (data.bonus_effect_source_status!==undefined&&
        data.bonus_effect_source_status!=="POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED")||
@@ -1177,6 +1178,11 @@ function rememberEquipmentUpdate(gear,level,build,data){
     reason:equipmentDiagnosticCode(data?.reason),
     delve_status:equipmentDiagnosticCode(data?.supplementary_delve_status),
     bonus_effect_status:equipmentDiagnosticCode(data?.bonus_effect_source_status),
+    bonus_effect_reason:equipmentDiagnosticCode(data?.bonus_effect_reason),
+    bonus_effect_source_table:typeof data?.bonus_effect_source_table==="string"&&
+      /^[A-Z][A-Za-z0-9]{0,63}$/.test(data.bonus_effect_source_table)?data.bonus_effect_source_table:null,
+    equipment_source_retry_pending:typeof data?.equipment_source_retry_pending==="boolean"?data.equipment_source_retry_pending:null,
+    variable_craft_status:equipmentDiagnosticCode(data?.inherent_variable_craft_input_source_status),
     loot_spec_status:equipmentDiagnosticCode(data?.loot_spec_source_status),
     special_generation_verified:typeof data?.special_generation_verified==="boolean"?data.special_generation_verified:null,
     bonus_effect_overlay_pending:typeof data?.bonus_effect_overlay_pending==="boolean"?data.bonus_effect_overlay_pending:null,

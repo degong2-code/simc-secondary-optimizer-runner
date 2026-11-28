@@ -60,6 +60,25 @@ WEB_ASSETS = pathlib.Path(__file__).resolve().parent / "webui"
 PUBLIC_STATIC = frozenset(("/", "/assets/app.js", "/assets/styles.css"))
 
 
+def _season_gear_review_needs_replay(review):
+    """Retry a failed dependent projection through its existing sealed owners.
+
+    Category-only recovery has its own narrow path below; completed reviews
+    with permanently withheld individual items do not require a replay.
+    """
+    fixed=review.get("inherent_fixed_craft_input_review",{})
+    return (review.get("status")!="POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED" or
+            review.get("equipment_limit_source_review",{}).get("status")==
+                "EQUIPMENT_LIMIT_SOURCE_PENDING" or
+            review.get("crafted_effect_variant_review",{}).get("status")==
+                "CRAFTED_EFFECT_VARIANT_SOURCE_PENDING" or
+            review.get("crafted_set_input_review",{}).get("status")==
+                "CRAFTED_SET_INPUT_SOURCE_PENDING" or
+            fixed.get("status")=="INHERENT_FIXED_CRAFT_INPUT_SOURCE_PENDING" or
+            fixed.get("variable_craft_input_review",{}).get("status")==
+                "INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING")
+
+
 def _project_user_equipment_compatibility(public, source_rows):
     """Reproject only public choice metadata, never the sealed season DB.
 
@@ -4436,22 +4455,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 # different: the former need not have attempted bonus raw,
                 # and an optional source failure must be retryable.
                 if (refreshed is None or not refreshed.get("explicit_refresh_complete") or
-                        refreshed.get("bonus_effect_review",{}).get("status")!=
-                            "POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED" or
-                        refreshed.get("bonus_effect_review",{}).get(
-                            "equipment_limit_source_review",{}).get("status")==
-                            "EQUIPMENT_LIMIT_SOURCE_PENDING" or
-                        refreshed.get("bonus_effect_review",{}).get(
-                            "crafted_effect_variant_review",{}).get("status")==
-                            "CRAFTED_EFFECT_VARIANT_SOURCE_PENDING" or
-                        refreshed.get("bonus_effect_review",{}).get(
-                            "crafted_set_input_review",{}).get("status")==
-                            "CRAFTED_SET_INPUT_SOURCE_PENDING" or
-                        (refreshed.get("bonus_effect_review",{}).get(
-                            "inherent_fixed_craft_input_review",{}).get("status")==
-                            "INHERENT_FIXED_CRAFT_INPUT_SOURCE_PENDING" and
-                         refreshed.get("bonus_effect_review",{}).get(
-                            "crafted_effect_variant_review",{}).get("candidate_item_count",0)>0)):
+                        _season_gear_review_needs_replay(
+                            refreshed.get("bonus_effect_review",{}))):
                     root=jobs.root/"_fresh_season_sources"/("wago_"+game_build)
                     refreshed=environment_build.refresh_existing_season_gear_source(
                         stage_root=root,build=game_build)
@@ -4522,6 +4527,17 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             "network_calls":limits["network_calls_by_stage"]}
                         jobs.season_gear_refresh_cache[game_build]={
                             **refreshed,"network_calls":0}
+                # A partial display cache is not a declaration of complete
+                # optional acquisition. Keep the browser's retry decision in
+                # sync with the same owner decisions, including category-only
+                # recovery and a nested variable-craft failure.
+                bonus=refreshed.get("bonus_effect_review",{})
+                retry_pending=(
+                    not jobs.season_gear_refresh_cache.get(game_build,{}).get(
+                        "explicit_refresh_complete") or
+                    _season_gear_review_needs_replay(bonus) or
+                    bonus.get("equipment_limit_category_review",{}).get("status")==
+                        "EQUIPMENT_LIMIT_CATEGORY_SOURCE_PENDING")
                 # Independent optional retry: do not repeat gear refresh
                 # merely because loot-spec metadata is missing.
                 role_review=environment_build.refresh_trinket_loot_spec_sources(
@@ -4586,7 +4602,14 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                        if reason=="CRAFTED_ONLY_SOURCE_NOT_ADMITTED" and
                        r["item_id"] in craft_reasons else {})})
             pending_specials.sort(key=lambda r:r["item_id"])
+            bonus_reason=bonus.get("reason")
+            bonus_table=bonus.get("source_table")
             result.update(status="SEASON_TRINKET_SOURCE_REFRESHED",
+                equipment_source_retry_pending=retry_pending,
+                bonus_effect_reason=bonus_reason if isinstance(bonus_reason,str) and
+                    re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",bonus_reason) else None,
+                bonus_effect_source_table=bonus_table if isinstance(bonus_table,str) and
+                    bonus_table in environment_build.bonus_effect_review.COLUMNS else None,
                 source_generation_sha256=refreshed["source_generation_sha256"],
                 supplementary_delve_status=refreshed["supplementary_delve_status"],
                 bonus_effect_source_status=refreshed.get("bonus_effect_review",{}).get("status"),
@@ -4598,6 +4621,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     "bonus_effect_review",{}).get("inherent_fixed_craft_input_review",{}).get("status"),
                 crafted_set_input_source_status=refreshed.get(
                     "bonus_effect_review",{}).get("crafted_set_input_review",{}).get("status"),
+                inherent_variable_craft_input_source_status=bonus.get(
+                    "inherent_fixed_craft_input_review",{}).get(
+                    "variable_craft_input_review",{}).get("status"),
                 special_generation_verified=refreshed.get("special_generation_verified") is True,
                 bonus_effect_overlay_pending=refreshed.get("bonus_effect_overlay_pending") is True,
                 supplementary_delve_unresolved_count=refreshed.get(
