@@ -1720,7 +1720,7 @@ function currentSeasonOptionalUseStatus(name) {
       "이번 시즌 "+label+" 선택을 준비하지 못했습니다. "+label+" 효과 없이 계산합니다.";
   if(selected?.dataset?.historic==="true" ||
      !approved[name].includes(chosen))
-    return "이전 시즌에 사용한 "+label+"입니다. 이번 시즌에서는 다시 선택해 주세요.";
+    return "현재 설치본에서 검증되지 않은 기존 "+label+" 선택입니다. 환경을 재확인하거나 다른 선택(미사용 포함)을 지정해 주세요.";
   // A future signed registration must be checked by the server's original
   // v218/v212 profile owner; rendering cannot authorize the SimC token.
   return "선택한 "+label+"으로 계산합니다. SimulationCraft에서 지원하지 않으면 실행 시 안내합니다.";
@@ -5425,7 +5425,6 @@ function syncInstalledOptionalConsumables(catalog){
     schema:"v113_current_season_optional_consumables_v1",
     source_default_simc_token:"disabled",
     diamond_id:[0],omnium_talents:["source_default"]};
-  const originalTokens=state.options.current_season_product_choices;
   state.options.current_season_product_choices=next;
   for(const name of ["food","potion","augmentation"]){
     const allowed=Array.isArray(next[name])&&
@@ -5437,12 +5436,26 @@ function syncInstalledOptionalConsumables(catalog){
            item.official_name_ko.trim()===item.official_name_ko&&
            item.official_name_ko.length>0&&item.official_name_ko.length<=200?
            item.official_name_ko:item.label)]));
-    const previously=field(name);
+    const node=$(name),previously=field(name);
+    const prior=node.selectedOptions?.[0];
+    const explicit=state.optionalAuto?.[name]!==true;
+    const priorLabel=prior?.dataset?.unverifiedLabel||prior?.textContent||previously;
     populateSelect(name,allowed,token=>
        token==="source_default"?(name==="augmentation"?
          "미사용 (이번 시즌 기본)":"미사용"):
        (names.get(token)||token.replace(/_/g," ")));
-    $(name).value=allowed.includes(previously)?previously:"source_default";
+    // Environment rebinding deliberately clears approval before the new
+    // catalogue arrives. Do not turn that transient gap into an explicit
+    // "off" choice. Keep unapproved intent display-only, never in `next`.
+    if(explicit&&previously&&previously!=="source_default"&&!allowed.includes(previously)){
+      const old=option(previously,priorLabel+" · 환경 재확인 필요");
+      old.dataset.historic="true";
+      old.dataset.unverifiedLabel=priorLabel;
+      old.disabled=true;
+      node.appendChild(old);
+    }
+    node.value=(allowed.includes(previously)||
+      (explicit&&previously&&previously!=="source_default"))?previously:"source_default";
   }
   refreshDefaultConsumableSummaries();
 }
