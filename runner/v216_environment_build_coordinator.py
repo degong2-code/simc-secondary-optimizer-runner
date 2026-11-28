@@ -5263,8 +5263,10 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
     """
     root=pathlib.Path(stage_root)
     attempted=[0]
+    source_table=None
     def pending(reason):
         return {"status":"BONUS_EFFECT_SOURCE_PENDING","reason":reason,
+                **({"source_table":source_table} if source_table is not None else {}),
                 "candidate_item_count":None,"network_calls_by_stage":attempted[0],
                 "native_calls":0,"automatic_bonus_attachment":False}
     if not gear.get("candidate_path"):return pending("GEAR_SOURCE_NOT_READY")
@@ -5328,11 +5330,13 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
             raw_identity["v250_receipt_sha256"]=receipt["receipt_sha256"]
         else:
             for table in raid_bonus.TABLES:
+                source_table=table
                 target,raw,sealed=_season_bonus_raw_table(
                     root=root,build=build,table=table,transport=transport,attempted=attempted)
                 table_paths[table]=target
                 raw_identity[table+"_receipt_sha256"]=sealed
                 del raw
+            source_table=None
         inputs={"game_build":build,**raw_identity,
             "gear_receipt_sha256":gear_stage["receipt_sha256"],
             "review_ids_sha256":digest(canonical(sorted(ids)).encode("utf8")),
@@ -5342,12 +5346,14 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
                  pathlib.Path(source_gear_pool.__file__),
                  pathlib.Path(stage_engine.__file__)])["sha256"]}
         for table in ("ItemBonusListGroupEntry","ItemBonus"):
+            source_table=table
             target,raw,sealed=_season_bonus_raw_table(
                 root=root,build=build,table=table,transport=transport,attempted=attempted)
             table_paths[table]=target
             inputs[table+"_sha256"]=digest(raw)
             inputs[table+"_receipt_sha256"]=sealed
             del raw
+        source_table=None
         generation=_derived_source_generation("season-bonus-effect-review",inputs)
         relative="source/"+generation+".json"
         def execute():
@@ -5595,6 +5601,26 @@ def refresh_existing_embellishments(*,stage_root,installed_manifest_sha256,trans
             re.fullmatch(r"[A-Z][A-Z0-9_]{1,119}",reason) else "EMBELLISHMENT_SOURCE_UNAVAILABLE")
 
 
+def _read_verified_compact_gear_json(stage, name, entry):
+    """Parse exactly the bounded bytes authenticated by the existing receipt.
+
+    Keep the v217 streaming owner unchanged for large DB2 artifacts.
+    """
+    relative,path=entry
+    stage_engine.need(path.is_file() and not path.is_symlink(),
+                      "STAGE_OUTPUT_MISSING_OR_INVALID:"+name)
+    stage_engine.need(path.stat().st_size<=12_000_000,
+                      "SELECTABLE_COMPACT_SOURCE_TOO_LARGE:"+name)
+    with path.open("rb") as stream:
+        raw=stream.read(12_000_001)
+    stage_engine.need(len(raw)<=12_000_000,
+                      "SELECTABLE_COMPACT_SOURCE_TOO_LARGE:"+name)
+    stage_engine.need(stage["outputs"].get(name)=={
+        "path":relative,"size":len(raw),"sha256":digest(raw)},
+        "STAGE_OUTPUT_HASH_MISMATCH:"+name)
+    return json.loads(raw.decode("utf8"))
+
+
 def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=None,
                                            _allow_crafted_sets=True):
     """Read an existing derived source plus its A7 proof; no HTTP or writes.
@@ -5642,13 +5668,10 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                 out=stage.get("output_paths",{})
                 if any(out.get(k)!=v for k,v in expected.items()):continue
                 files,_=stage_engine._safe_paths(root,sid,expected)
-                # No large DB2 scans. Only read the three consumed small
-                # outputs and compare their sealed byte identities.
-                if any(p.stat().st_size>12_000_000 for _,p in files.values()):continue
-                actual,_=stage_engine._snapshot(files)
-                if any(stage["outputs"].get(k)!=v for k,v in actual.items()):continue
-                source_sha=actual["expanded_source"]["sha256"]
-                candidate_sha=actual["candidate"]["sha256"]
+                # Check A7 first, then authenticate and parse each consumed
+                # compact output from the same bounded byte buffer.
+                source_sha=stage["outputs"]["expanded_source"]["sha256"]
+                candidate_sha=stage["outputs"]["candidate"]["sha256"]
                 audit_inputs={"game_build":build,"v163_sha256":source_sha,
                     "v167_sha256":candidate_sha,"v254_receipt_sha256":stage["receipt_sha256"],
                     "code_sha256":a7_code}
@@ -5664,9 +5687,9 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                     proof.get("parent_v163_sha256")!=parent_sha or
                     proof.get("original_v163_sha256")!=source_sha or
                     proof.get("v167_candidate_sha256")!=candidate_sha):continue
-                source=json.loads((root/expected["expanded_source"]).read_text("utf8"))
+                source=_read_verified_compact_gear_json(stage,"expanded_source",files["expanded_source"])
                 if source.get("parent_v163_sha256")!=parent_sha or source.get("build")!=build:continue
-                candidate=json.loads((root/expected["candidate"]).read_text("utf8"))
+                candidate=_read_verified_compact_gear_json(stage,"candidate",files["candidate"])
                 if candidate.get("season_build")!=build:continue
                 product_gear_db.validate(candidate)
                 original_candidate=candidate
@@ -5677,7 +5700,6 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                         generation_sha256=generation_sha256)
                     if overlay is not None:
                         candidate,generation=overlay
-                        candidate_sha=digest(canonical(candidate).encode("utf8"))
                 if generation_sha256!=generation:
                     # A newly pinned crafted overlay composes with the
                     # existing default effect view; old direct/effect pins
@@ -5709,9 +5731,8 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                         generation_sha256=generation_sha256)
                     if sets is not None:candidate,generation=sets
                 if generation_sha256 is not None and generation_sha256!=generation:continue
-                delve=json.loads((root/expected["delve"]).read_text("utf8"))
+                delve=_read_verified_compact_gear_json(stage,"delve",files["delve"])
                 report=delve.get("report") or {}
-                candidate_sha=digest(canonical(candidate).encode("utf8"))
                 record={"candidate":candidate,
                     "source_generation_sha256":generation,
                     "a7_source_receipt_sha256":audit["receipt_sha256"],
@@ -5720,6 +5741,7 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                     "selectable_source_extension":source.get("selectable_source_extension"),
                     "network_calls":0,"native_calls":0}
                 if generation_sha256 is not None:return record
+                candidate_sha=digest(canonical(candidate).encode("utf8"))
                 prior=found.get(candidate_sha)
                 if (prior is None or
                     (prior.get("supplementary_delve_status")=="SUPPLEMENTARY_SOURCE_PENDING"

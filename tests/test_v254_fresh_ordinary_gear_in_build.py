@@ -381,6 +381,7 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         self.assertEqual(first["network_calls"],4)
         self.assertEqual(first["native_calls"],0)
         self.assertEqual(first["bonus_effect_review"]["status"],"BONUS_EFFECT_SOURCE_PENDING")
+        self.assertEqual(first["bonus_effect_review"]["source_table"],"ItemBonusTreeNode")
         self.assertEqual(first["candidate"]["item_count"],1)
         fail_bonus[0]=False
         second=build.refresh_existing_season_gear_source(stage_root=self.root,
@@ -626,9 +627,17 @@ class FreshOrdinaryGearSource(unittest.TestCase):
             stage_id="fresh-v163-token-provenance",stage_version="test",
             inputs={"build":self.BUILD},outputs={"candidate":parent_rel},
             execute=write_parent)
-        restored=build.read_sealed_selectable_gear_generation(
-            stage_root=self.root,build=self.BUILD)
+        compact_paths={self.root/first["source_stage"]["output_paths"][name]:0
+                       for name in ("candidate","expanded_source","delve")}
+        original_open=Path.open
+        def counted_open(path,*args,**kwargs):
+            if path in compact_paths:compact_paths[path]+=1
+            return original_open(path,*args,**kwargs)
+        with mock.patch.object(Path,"open",counted_open):
+            restored=build.read_sealed_selectable_gear_generation(
+                stage_root=self.root,build=self.BUILD)
         self.assertIsNotNone(restored)
+        self.assertEqual(compact_paths,{path:1 for path in compact_paths})
         self.assertEqual(restored["candidate"],data)
         self.assertEqual(restored["network_calls"],0)
         self.assertEqual(restored["native_calls"],0)
@@ -648,6 +657,14 @@ class FreshOrdinaryGearSource(unittest.TestCase):
             user=user,gear=base,stage_root=self.root,pinned=binding),(selected,binding))
         self.assertEqual(bootstrap._selected_refresh_special_source(
             user={"special_items":[]},gear=base,stage_root=self.root),([],None))
+        # Every consumed compact file must still match its sealed bytes.
+        for name in ("expanded_source","delve"):
+            path=self.root/first["source_stage"]["output_paths"][name]
+            original=path.read_bytes()
+            path.write_bytes(b"{}")
+            self.assertIsNone(build.read_sealed_selectable_gear_generation(
+                stage_root=self.root,build=self.BUILD))
+            path.write_bytes(original)
         # A tampered candidate must never be added by a read-only GET.
         Path(first["candidate_path"]).write_bytes(b"{}")
         with self.assertRaisesRegex(bootstrap.UserScenarioBlocked,
