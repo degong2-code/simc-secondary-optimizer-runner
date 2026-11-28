@@ -438,7 +438,7 @@ jobs:
           if-no-files-found: warn
 
   v879-inherent-craft-once:
-    if: contains(github.event.head_commit.message, '[v879-inherent-craft-once]') || contains(github.event.head_commit.message, '[v884-variable-craft-once]')
+    if: contains(github.event.head_commit.message, '[v879-inherent-craft-once]') || contains(github.event.head_commit.message, '[v884-variable-craft-once]') || contains(github.event.head_commit.message, '[v887-crafted-set-once]')
     runs-on: windows-2022
     timeout-minutes: 40
     env:
@@ -492,15 +492,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest -v tests.test_v848_embellishment_recipe_source tests.test_v436_selected_v096_admission
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest -v tests.test_v254_fresh_ordinary_gear_in_build.FreshOrdinaryGearSource.test_crafted_set_scope_membership_fixed_variant_and_exact_parent tests.test_v187_current_season_tier_overlay.CurrentSeasonTierReconciliation.test_crafted_combat_set_pair_keeps_four_tier_and_combined_limit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: One actual inherent craft menu, selected profile, two DPS and cache
         run: |
-          $mode = '${{ contains(github.event.head_commit.message, '[v884-variable-craft-once]') && '--inherent-variable-craft' || '--inherent-craft' }}'
+          $mode = '${{ contains(github.event.head_commit.message, '[v887-crafted-set-once]') && '--crafted-set' || contains(github.event.head_commit.message, '[v884-variable-craft-once]') && '--inherent-variable-craft' || '--inherent-craft' }}'
           python -u integration_probes/p1_v813_oil_name_and_crafted_auto_t_once.py --simc .v618-simc-cache/simc.exe --identity .v618-simc-cache/identity.json --out out/v879 $mode --raw-reuse out/v879/prior-raw --category-reuse out/v879/prior-category
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: ${{ contains(github.event.head_commit.message, '[v884-variable-craft-once]') && 'p1-v884-inherent-variable-craft-compact' || 'p1-v879-inherent-craft-compact' }}
+          name: ${{ contains(github.event.head_commit.message, '[v887-crafted-set-once]') && 'p1-v887-crafted-combat-set-compact' || contains(github.event.head_commit.message, '[v884-variable-craft-once]') && 'p1-v884-inherent-variable-craft-compact' || 'p1-v879-inherent-craft-compact' }}
           path: out/v879/V813_OIL_NAME_CRAFTED_AUTO_T.json
           retention-days: 14
           if-no-files-found: warn
