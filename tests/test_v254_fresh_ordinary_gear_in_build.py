@@ -826,8 +826,8 @@ class FreshOrdinaryGearSource(unittest.TestCase):
              node(21,100,101,0,0,13)+node(22,101,100,0,0,0)+node(23,101,0,0,40,0)
              +node(24,200,0,900,0,0)+node(25,999,0,999,0,0)),
              "ItemBonusListGroupEntry":"ID,ItemBonusListGroupID,ItemBonusListID,PlayerConditionID,SequenceValue\n31,40,901,987,1\n32,40,902,0,2\n",
-             "ItemBonus":"ID,ParentItemBonusListID,Type,Value_0,Value_1,Value_2\n"
-                         "41,901,52,3,0,0\n42,902,50,903,0,0\n43,900,35,888,0,0\n"}
+             "ItemBonus":"ID,ParentItemBonusListID,Type,Value_0,Value_1,Value_2,Value_3,OrderIndex\n"
+                         "41,901,52,3,0,0,5,2\n42,902,50,903,0,0,0,1\n43,900,35,888,0,0,0,0\n"}
         paths={}
         for table,data in raw.items():
             p=self.root/(table+".csv");p.write_text(data,"utf8");paths[table]=p
@@ -850,6 +850,14 @@ class FreshOrdinaryGearSource(unittest.TestCase):
         self.assertEqual(out["recipe_groups"][0]["entries"][0]["PlayerConditionID"],987)
         self.assertEqual([r["bonus_id"] for r in out["recipe_bonus_lists"]],[900,901,902])
         self.assertEqual(out["recipe_bonus_lists"][2]["rows"][0]["Value_0"],903)
+        self.assertEqual(out["recipe_bonus_lists"][1]["rows"][0]["Value_3"],5)
+        self.assertEqual(out["recipe_bonus_lists"][1]["rows"][0]["OrderIndex"],2)
+        roots={r["tree_id"]:r for r in out["recipe_root_scopes"]}
+        self.assertEqual(roots[100]["nested_bonus_ids_requiring_resolution"],[903])
+        self.assertEqual(roots[100]["candidate_bonus_list_ids"],[901,902])
+        self.assertEqual(roots[200]["potential_recipe_limit_category_ids"],[888])
+        self.assertEqual(rows[4]["recipe_root_ids"],[100,200])
+        self.assertEqual(rows[2]["limit_source_scope"],"BASE_AND_ITEM_ROOT_ONLY")
         self.assertFalse(out["automatic_admission"])
         self.assertTrue(all(not r["variant_applicability_verified"] for r in rows.values()))
 

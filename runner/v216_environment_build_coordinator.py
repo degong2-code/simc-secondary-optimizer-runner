@@ -4480,7 +4480,32 @@ def _project_crafted_variant_sources(scope,craft_path,sparse_path,table_paths,gr
         bonus=review.positive(r["ParentItemBonusListID"])
         if bonus in bonus_ids:
             bonuses[bonus].append(fields(r,("ID","ParentItemBonusListID","Type",
-                                           "Value_0","Value_1","Value_2")))
+                                           "Value_0","Value_1","Value_2","Value_3","OrderIndex")))
+    # Keep recipe-root reachability distinct from the ItemXBonusTree
+    # limit graph. A recipe may add a different category or nested list.
+    recipe_scope={}
+    for root_tree in sorted(roots):
+        reachable=set();todo=[root_tree];lists=set();group_refs=set()
+        while todo:
+            tree=todo.pop()
+            if tree in reachable:continue
+            reachable.add(tree)
+            for node in nodes.get(tree,[]):
+                if (node["ChildItemBonusTreeID"] or 0)>0:todo.append(node["ChildItemBonusTreeID"])
+                if (node["ChildItemBonusListID"] or 0)>0:lists.add(node["ChildItemBonusListID"])
+                if (node["ChildItemBonusListGroupID"] or 0)>0:group_refs.add(node["ChildItemBonusListGroupID"])
+        lists.update(r["ItemBonusListID"] for group in group_refs
+                     for r in groups.get(group,[]) if r["ItemBonusListID"]>0)
+        observed_rows=[r for b in lists for r in bonuses.get(b,[])]
+        recipe_scope[root_tree]={"tree_id":root_tree,"reachable_tree_ids":sorted(reachable),
+            "group_ids":sorted(group_refs),"candidate_bonus_list_ids":sorted(lists),
+            "potential_recipe_limit_category_ids":sorted({
+                r["Value_0"] for r in observed_rows if r["Type"]==35 and (r["Value_0"] or 0)>0}),
+            "nested_bonus_ids_requiring_resolution":sorted({
+                r["Value_0"] for r in observed_rows if r["Type"]==50 and (r["Value_0"] or 0)>0}),
+            "missing_tree_ids":sorted(t for t in reachable if not nodes.get(t)),
+            "missing_group_ids":sorted(g for g in group_refs if not groups.get(g)),
+            "missing_bonus_list_ids":sorted(b for b in lists if not bonuses.get(b))}
     limit_rows={r["item_id"]:r for r in graph.get("items",[])}
     reviewed=set(graph["reviewed_item_ids"])
     items=[]
@@ -4527,9 +4552,14 @@ def _project_crafted_variant_sources(scope,craft_path,sparse_path,table_paths,gr
         items.append({"item_id":iid,"source_category":pool_row["category"],
             "physical_source":sp,"crafting_data_outputs":cr,"stat_mode":mode,
             "potential_limit_category_ids":categories,"limit_source_status":limit_status,
-            "direct_limit_root_leaves":direct,"reason":reason,
+            "limit_source_scope":"BASE_AND_ITEM_ROOT_ONLY",
+            "direct_limit_root_leaves":direct,
+            "recipe_root_ids":sorted({r["ItemBonusTreeID"] for r in valid
+                                      if r["ItemBonusTreeID"] in recipe_scope}),
+            "reason":reason,
             "variant_applicability_verified":False})
     return {"schema":"crafted_effect_variant_source_v1","items":items,
+        "recipe_root_scopes":[r for _,r in sorted(recipe_scope.items())],
         "recipe_trees":[{"tree_id":t,"nodes":rows} for t,rows in sorted(nodes.items())],
         "recipe_groups":[{"group_id":g,"entries":groups[g]} for g in sorted(group_ids)],
         "recipe_bonus_lists":[{"bonus_id":b,"rows":bonuses[b]} for b in sorted(bonus_ids)],
@@ -4547,8 +4577,12 @@ def _review_crafted_effect_variants(*,root,build,pool,review,limit_review,table_
         rel="source/"+sid+".json"
         files,p=stage_engine._safe_paths(root,sid,{"review":rel})
         receipt=stage_engine._read_receipt(p)
-        need(receipt["status"]=="COMPLETE" and receipt["receipt_sha256"]==
-             graph_stage["receipt_sha256"],"CRAFT_VARIANT_GRAPH_RECEIPT_DRIFT")
+        need(sid.startswith("season-equipment-limit-review-") and
+             receipt["status"]=="COMPLETE" and
+             receipt["stage_version"]=="equipment-limit-bonus-source-v1" and
+             receipt["output_paths"]=={"review":rel} and
+             receipt["receipt_sha256"]==graph_stage["receipt_sha256"],
+             "CRAFT_VARIANT_GRAPH_RECEIPT_DRIFT")
         stage_engine._verify_outputs(receipt,files)
         graph=json.loads((root/rel).read_text("utf8"))
         need(graph["schema"]=="equipment_limit_bonus_source_v1" and
