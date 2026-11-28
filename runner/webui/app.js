@@ -496,6 +496,41 @@ function eligibleEquipment(group){
   cached.set(group,{input,spec,items});
   return items;
 }
+// Advisory view of the v101 source-owned combined limit. No browser
+// item/season rule table; server preflight remains authoritative.
+function combinedEmbellishmentStatus(specialRows,added){
+  let inherent=0,cap=2;
+  const categories=new Set();
+  for(const row of specialRows){
+    const proof=row?.inherent_crafted_input;
+    if(!proof||!Number.isSafeInteger(proof.limit_category_id)||
+       proof.limit_category_id<=0||!Number.isSafeInteger(proof.equipment_quantity)||
+       proof.equipment_quantity<=0)continue;
+    inherent++;
+    categories.add(proof.limit_category_id);
+    cap=Math.min(cap,proof.equipment_quantity);
+  }
+  const total=inherent+added,conflict=categories.size>1;
+  return {inherent,added,total,cap,remaining:Math.max(0,cap-total),
+    blocked:conflict||total>cap,
+    reason:conflict?"서로 다른 고유 장식 장착 제한을 함께 적용할 수 없습니다.":
+      total>cap?"고유 장식과 추가 장식의 합계가 장착 한도를 초과했습니다. 장비 또는 장식을 선택 해제하세요.":""};
+}
+function refreshCombinedEmbellishmentStatus(){
+  const rows=id=>[...($(id)?.querySelectorAll?.(".gear-row")||[])];
+  const selected=rows("special-rows").map(row=>
+    row.querySelector('[data-field="item_id"]')?.value).filter(Boolean);
+  const byId=new Map((state.seasonGear?.choices?.special_effect_gear_candidate||[])
+    .map(row=>[String(row.item_id),row]));
+  const added=rows("crafted-rows").filter(row=>
+    Boolean(row.querySelector('[data-field="embellishment"]')?.value)).length;
+  const status=combinedEmbellishmentStatus(selected.map(id=>byId.get(id)),added);
+  const note=$("combined-embellishment-note");
+  if(note)note.textContent="고유 장식 "+status.inherent+"개 · 추가 장식 "+status.added+
+    "개 · 합계 "+status.total+"/"+status.cap+"개 · 추가 가능 "+status.remaining+"개"+
+    (status.reason?" · "+status.reason:"");
+  return status;
+}
 function refreshEquipmentSelectionUI(){
   for(const id of ["trinket1","trinket2"]){
     const select=$(id),btn=document.querySelector('[data-equip-select="'+id+'"]');
@@ -516,6 +551,7 @@ function refreshEquipmentSelectionUI(){
     btn.disabled=!state.seasonGear;
   }
   drawInlineEquipment();
+  if(typeof refreshCombinedEmbellishmentStatus==="function")refreshCombinedEmbellishmentStatus();
 }
 function equipmentKind(select){
   return ["trinket1","trinket2"].includes(select?.id)?
@@ -1023,6 +1059,9 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
         primary_source_observed:item.primary_source_observed,
         source_primary_codes:item.source_primary_codes,
         source_allowed_class_mask:item.source_allowed_class_mask};
+      if(group==="special_effect_gear_candidate"&&
+         (prior.inherent_crafted_input||item.inherent_crafted_input))
+        next.inherent_crafted_input=item.inherent_crafted_input??null;
       if(Object.entries(next).every(([k,v])=>JSON.stringify(prior[k])===JSON.stringify(v)))return;
       if(!corrections.has(group))corrections.set(group,new Map());
       corrections.get(group).set(item.item_id,{...prior,...next});
@@ -2479,9 +2518,15 @@ function gearInputs(nodeId, config) {
   const parent=$(nodeId),isSpecial=nodeId==="special-rows";
   const limit=isSpecial?8:2;
   const title=document.createElement("h3");
-  title.textContent=config.title+" · 최대 "+limit+"개";
+  title.textContent=isSpecial?config.title+" · 최대 "+limit+"개":config.title;
   const group=document.createElement("div");
   group.className="gear-group";group.appendChild(title);
+  if(!isSpecial){
+    const note=document.createElement("p");
+    note.id="combined-embellishment-note";note.className="hint";
+    note.setAttribute("aria-live","polite");
+    group.appendChild(note);
+  }
   for (let i=0;i<limit;i++) {
     const row=document.createElement("div");row.className="gear-row";
     if(isSpecial&&i>=2)row.hidden=true;
@@ -3172,6 +3217,9 @@ function buildRequest() {
       diamond_id:Number(field("diamond")),omnium_talents:field("omnium")
     }
   };
+  const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
+    refreshCombinedEmbellishmentStatus():null;
+  if(combined?.blocked)throw Error(combined.reason);
   if(source.class==="deathknight") {
     const runeByHand={};
     if(field("dk_rune_main"))runeByHand.main_hand=Number(field("dk_rune_main"));
@@ -3505,6 +3553,8 @@ function buttonState(active=false,ready=false) {
   const oilPending=!needsEnvironment &&
     typeof oilUseIntent==="boolean"&&oilUseIntent &&
     typeof selectedFullVerifiedOil==="function"&&!selectedFullVerifiedOil();
+  const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
+    refreshCombinedEmbellishmentStatus():null;
   const reason=busy?"다른 요청 처리 중입니다.":
     active?"최적화가 실행 중입니다. 중단하거나 완료한 뒤 다시 시작하세요.":
     !state.token?"로컬 서버 연결을 확인하고 다시 시작하세요.":
@@ -3519,10 +3569,10 @@ function buttonState(active=false,ready=false) {
       "같은 장신구를 두 칸에 중복 선택할 수 없습니다.":
     oilPending?
       "무기 기름 사용을 선택했지만 이 전문화의 검증된 손별 기름 조합이 없습니다. 환경 구성을 검증하거나 ‘미사용’으로 변경하세요.":
-    "";
+    combined?.blocked?combined.reason:"";
   $("start-btn").disabled=busy||active||!state.token||
     !validTargetIlevel()||(!needsEnvironment&&
-      (!hasRequiredSelections()||oilPending));
+      (!hasRequiredSelections()||oilPending||combined?.blocked));
   // Store the reason beside the button where a disabled button can be read
   // by keyboard, touch and screen-reader users alike; tooltip alone is not.
   const submitNote=$("optimizer-submit-note");
