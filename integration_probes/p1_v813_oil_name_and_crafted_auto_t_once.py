@@ -7,7 +7,7 @@ controls; reuse the BASE install for the previously untested automatic
 crafted G delta + bounded DPS. Do not repeat the v806 mixed-weapon proof.
 Only compact, allowlisted evidence leaves this isolated run.
 """
-import argparse,hashlib,json,re,tempfile
+import argparse,hashlib,json,re,tempfile,shutil
 from urllib.parse import quote
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException
@@ -119,14 +119,14 @@ def safe_code(value):
     return code if re.fullmatch(r"[A-Z][A-Z0-9_]{3,140}",code) else None
 
 def run(args):
-    base_only=args.crafted_only or args.fury_only or args.source_owned_craft
+    base_only=args.crafted_only or args.fury_only or args.source_owned_craft or args.inherent_craft
     out=Path(args.out).resolve()
     out.mkdir(parents=True,exist_ok=True)
     report={"status":"STARTED","build":BUILD,"revision":REV,
             "target_ilevel":TARGET,"full_product_e2e":"PENDING",
             "quality_equivalence_verified":False,"global_optimum_proven":False,
             "dps_native":0,"browser_actual":False,"builds":[],
-            "mode":"SOURCE_OWNED_CRAFT" if args.source_owned_craft else "FURY_ONLY" if args.fury_only else "CRAFTED_ONLY" if args.crafted_only else "OIL_AND_CRAFTED"}
+            "mode":"INHERENT_CRAFT" if args.inherent_craft else "SOURCE_OWNED_CRAFT" if args.source_owned_craft else "FURY_ONLY" if args.fury_only else "CRAFTED_ONLY" if args.crafted_only else "OIL_AND_CRAFTED"}
     if args.crafted_only:
         report["reused_historical_oil_registration"]={
             "run_id":46003074859,"job_id":140519373927,
@@ -199,6 +199,38 @@ def run(args):
         need(credentials.load() is not None,"V813_SOURCE_CREDENTIALS_MISSING")
         with tempfile.TemporaryDirectory(prefix="v813-") as tmp:
             root=Path(tmp)/"runs";root.mkdir()
+            if args.inherent_craft:
+                # Only authentic public raw receipts, never an old candidate
+                # catalog, budget, installed manifest, or derived generation.
+                import v216_environment_build_coordinator as owner
+                target=root/"_fresh_season_sources"/("wago_"+BUILD)
+                prior=Path(args.raw_reuse).resolve(strict=True)
+                category=Path(args.category_reuse).resolve(strict=True)/"source"
+                receipts={}
+                for origin in (prior,category):
+                    for path in sorted((origin/".stage_receipts").glob("*.json")):
+                        raw=owner.stage_engine._read_receipt(path)
+                        stage=path.stem
+                        need(stage=="fresh-wago-db2" or stage=="season-gear-effect-raw" or
+                             stage.startswith("season-bonus-raw-") or
+                             stage.startswith("season-limit-raw-"),"V879_RAW_STAGE_SCOPE")
+                        need(stage not in receipts and raw["status"]=="COMPLETE",
+                             "V879_RAW_STAGE_DUPLICATE_OR_INCOMPLETE")
+                        files={k:(v,origin/v) for k,v in raw["output_paths"].items()}
+                        owner.stage_engine._verify_outputs(raw,files)
+                        for _,(rel,src) in files.items():
+                            need(not Path(rel).is_absolute() and ".." not in Path(rel).parts,
+                                 "V879_RAW_OUTPUT_PATH")
+                            dest=target/rel;dest.parent.mkdir(parents=True,exist_ok=True)
+                            need(not dest.exists(),"V879_RAW_OUTPUT_DUPLICATE")
+                            shutil.copyfile(src,dest)
+                        dest=target/".stage_receipts"/path.name
+                        dest.parent.mkdir(parents=True,exist_ok=True)
+                        shutil.copyfile(path,dest)
+                        receipts[stage]=raw["receipt_sha256"]
+                need(len(receipts)==8,"V879_RAW_RECEIPT_COUNT")
+                report["reused_raw_receipts"]=receipts
+                save("VERIFIED_PUBLIC_RAW_REUSED")
             app=web.create_app(root=root,token="v813-local-only",
                                source_credential_store=credentials)
             jobs=app.state.jobs
@@ -381,13 +413,58 @@ def run(args):
                            "hunter/survival" in r.get("compatible_dps_specs",[])]
                     check("V854_MENU_COMPATIBLE_ITEM_COUNT",len(compatible),1)
                     report["embellishment_source"]["menu_verified"]=True
+                if args.inherent_craft:
+                    save("INHERENT_INSTALLED_MENU")
+                    menu_url="/api/v1/season-gear?game_build="+BUILD+                        "&target_ilevel="+str(TARGET)+"&installed_manifest_sha256="+base_sha
+                    menu=api("GET",menu_url)
+                    check("V879_MENU_INSTALL",menu.get("installed_manifest_sha256"),base_sha)
+                    marked=[r for r in menu["choices"]["special_effect_gear_candidate"]
+                            if r.get("inherent_crafted_input")]
+                    # Explicit refresh exercises the same existing source owner,
+                    # not a second Build. Re-read restored GET afterwards.
+                    refresh=api("POST",menu_url.replace("/season-gear?","/season-gear/refresh?")+
+                                "&refresh_embellishments=false",{})
+                    check("V879_REFRESH_NATIVE",refresh.get("native_calls_now"),0)
+                    check("V879_REFRESH_BUDGET",refresh.get("budget_rebuilt"),False)
+                    check("V879_REFRESH_STATUS",refresh.get("status"),"SEASON_TRINKET_SOURCE_REFRESHED")
+                    restored=api("GET",menu_url)
+                    restored_marked=[r for r in restored["choices"]["special_effect_gear_candidate"]
+                                     if r.get("inherent_crafted_input")]
+                    report["inherent_menu"]={"initial_ids":sorted(r["item_id"] for r in marked),
+                        "restored_ids":sorted(r["item_id"] for r in restored_marked),
+                        "refresh_ids":sorted(r["item_id"] for r in refresh.get("new_special_items",[])
+                                             if r.get("inherent_crafted_input")),
+                        "generation_sha":restored.get("source_generation_sha256"),
+                        "pending":refresh.get("new_special_pending_items"),
+                        "refresh_network":refresh.get("network_calls_now")}
+                    save()
+                    key="hunter/survival"
+                    rules=restored["selected_slot_inventory"][restored["weapon_forms"][key]]
+                    choices=[(r,slot) for r in restored_marked
+                             if key in r.get("compatible_dps_specs",[])
+                             for slot,types in rules.items()
+                             if r["inventory_type"] in types]
+                    need(bool(choices),"V879_NO_ACTUAL_COMPATIBLE_INHERENT_CRAFT")
+                    # Prefer non-tier, non-weapon slots to isolate the changed
+                    # special input. Actual menu supplies item and proof.
+                    selected,slot=min(choices,key=lambda x:(
+                        x[1] not in ("back","wrists","waist","feet","finger1","finger2","neck"),
+                        x[0]["item_id"],x[1]))
+                    proof=selected["inherent_crafted_input"]
+                    report["inherent_selected"]={"item_id":selected["item_id"],"slot":slot,
+                        "proof":proof}
+                    save()
                 save(label+"_ONLY_AUTO_T_PREPARE")
                 # Same exact BASE install, no additional environment Build.
                 # Real HTTP/Native test, not a claim of browser crafting.
                 controls=web.sessions.standard_controls(
                     ("warrior","fury") if args.fury_only else ("hunter","survival"))
                 controls.update(race="human",oil_hands=[],final_T=None)
-                if not args.fury_only:
+                if args.inherent_craft:
+                    controls["special_items"]=[{"slot":slot,"item_id":selected["item_id"],
+                                                 "options":{}}]
+                    controls["embellishments"]=[]
+                elif not args.fury_only:
                     controls["embellishments"]=[{"slot":"head","item_id":CRAFT,
                          "options":{"crafted_stats":"32/36","embellishment":selected_token}}]
                 request={"controls":controls,"binary":str(binary),"revision":REV,
@@ -408,7 +485,8 @@ def run(args):
                 check("V813_CRAFTED_PREPARE_STATUS",p.get("status"),
                       "LONGRUN_SOURCE_PREPARED_NO_DPS_NATIVE")
                 check("V813_CRAFTED_PREPARE_DPS",p.get("new_dps_native_calls"),0)
-                check("V813_CRAFTED_NO_LOCKED_L",p.get("static_L_native_calls_this_start"),0)
+                if not args.inherent_craft:
+                    check("V813_CRAFTED_NO_LOCKED_L",p.get("static_L_native_calls_this_start"),0)
                 sid=p["session_id"]
                 profile=root/sid/"generated"/"profile.simc"
                 if args.fury_only:
@@ -423,6 +501,21 @@ def run(args):
                         need(match is not None,"V817_FURY_WEAPON_ID_MISSING")
                         weapon_ids.append(int(match.group(1)))
                     report["fury_weapon_ids"]=weapon_ids
+                    save()
+                elif args.inherent_craft:
+                    check("V879_SELECTED_SPECIAL_COUNT",receipt.get("selected_special_count"),1)
+                    line=next((x for x in profile.read_text("utf8").splitlines()
+                               if x.startswith(slot+"=")),"")
+                    check("V879_EXACT_ITEM",bool(re.search(r"(?:^|,)id="+
+                          str(selected["item_id"])+r"(?:,|$)",line)),True)
+                    check("V879_EXACT_LEVEL","ilevel="+str(TARGET) in line,True)
+                    if proof.get("required_bonus_id"):
+                        match=re.search(r"(?:^|,)bonus_id=([^,]+)",line)
+                        check("V879_REQUIRED_BONUS",bool(match and
+                              proof["required_bonus_id"] in match.group(1).split("/")),True)
+                    check("V879_NO_DUPLICATE_EFFECT_TOKEN","embellishment=" in line,False)
+                    check("V879_NO_VARIABLE_STATS","crafted_stats=" in line,False)
+                    report["inherent_profile_verified"]=True
                     save()
                 else:
                     check("V813_CRAFTED_NO_SELECTED_SPECIAL",receipt.get("selected_special_count"),0)
@@ -534,7 +627,8 @@ def run(args):
                 need(best["observed_dps_mean"]>0 and best["simc_sem"]>=0,"V813_CRAFTED_DPS_OR_SEM_INVALID")
                 check("V813_NO_ADDITIONAL_BUILDS",len(report["builds"]),1 if base_only else 2)
                 check("V816_BASE_INSTALL_UNCHANGED_AFTER_CACHE",digest(base_path),base_bytes)
-                report.update(status=("PASS_REAL_FURY_AUTO_T_TWO_DPS_CACHE" if args.fury_only else
+                report.update(status=("PASS_REAL_INHERENT_CRAFT_TWO_DPS_CACHE" if args.inherent_craft else
+                    "PASS_REAL_FURY_AUTO_T_TWO_DPS_CACHE" if args.fury_only else
                     "PASS_REAL_SOURCE_OWNED_EMBELLISHMENT_TWO_DPS_CACHE" if args.source_owned_craft
                     else "PASS_REAL_CRAFTED_AUTO_T_TWO_DPS_CACHE" if args.crafted_only
                     else "PASS_REAL_OIL_NAME_REGISTRATION_CRAFTED_AUTO_T_TWO_DPS_CACHE"),
@@ -562,4 +656,7 @@ if __name__=="__main__":
     modes.add_argument("--crafted-only",action="store_true")
     modes.add_argument("--fury-only",action="store_true")
     modes.add_argument("--source-owned-craft",action="store_true")
+    modes.add_argument("--inherent-craft",action="store_true")
+    p.add_argument("--raw-reuse")
+    p.add_argument("--category-reuse")
     raise SystemExit(run(p.parse_args()))
