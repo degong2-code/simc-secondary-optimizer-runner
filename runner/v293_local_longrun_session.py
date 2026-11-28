@@ -194,7 +194,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     cancel_file=path["cancel_file"],
                     max_elapsed_seconds=max_elapsed_seconds,
                     recover_verified_partial=False,
-                    recover_completed_exit=True,
+                    recover_verified_journal_tail=True,
                     open_folder=False)
             state(folder, result["status"],
                   native_calls=result["new_native_this_invocation"])

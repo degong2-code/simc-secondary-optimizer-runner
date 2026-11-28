@@ -180,29 +180,59 @@ def _compact(req, native, source, plan):
     return row
 
 
-def _load_journal(path):
+def _read_journal_prefix(path, *, allow_torn_tail=False):
     if not path.exists():
-        return []
+        return [], b""
     need(path.stat().st_size <= 20_000_000,
          "JOURNAL_SIZE_LIMIT")
     result = []
     with path.open("rb") as reader:
         for line in reader:
-            need(line.endswith(b"\n") and len(line) < 12_000,
-                 "TORN_OR_OVERSIZED_JOURNAL_LINE")
+            need(len(line) < 12_000, "TORN_OR_OVERSIZED_JOURNAL_LINE")
+            if not line.endswith(b"\n"):
+                need(allow_torn_tail, "TORN_OR_OVERSIZED_JOURNAL_LINE")
+                return result, line
             doc = json.loads(line)
             need(type(doc) is dict and doc.get("index") == len(result),
                  "JOURNAL_INDEX_CONTIGUITY_DRIFT")
             result.append(doc)
-    return result
+    return result, b""
+
+
+def _load_journal(path):
+    return _read_journal_prefix(path)[0]
+
+
+def _journal_line(row):
+    return (json.dumps(row, sort_keys=True, separators=(",", ":"),
+                       allow_nan=False) + "\n").encode("utf8")
 
 
 def _append_journal(path, row):
     with path.open("ab") as writer:
-        writer.write((json.dumps(row, sort_keys=True, separators=(",", ":"),
-                                 allow_nan=False) + "\n").encode("utf8"))
+        writer.write(_journal_line(row))
         writer.flush()
         os.fsync(writer.fileno())
+
+
+def _finish_verified_journal_tail(path, tail, req, actual, plan):
+    """Complete only the exact pending row, never discard original bytes."""
+    # The torn prefix may already identify the original NEW_NATIVE source.
+    # Otherwise prefer the actual cached verification during recovery.
+    for source in ("CACHED_VERIFIED_NATIVE", "NEW_NATIVE"):
+        row = _compact(req, actual, source, plan)
+        encoded = _journal_line(row)
+        if encoded.startswith(tail) and len(encoded)>len(tail):
+            break
+    else:
+        raise LongRunBlocked("TORN_JOURNAL_TAIL_NOT_VERIFIED_PREFIX")
+    with path.open("r+b") as writer:
+        writer.seek(-len(tail), os.SEEK_END)
+        need(writer.read()==tail, "TORN_JOURNAL_TAIL_CHANGED")
+        writer.write(encoded[len(tail):])
+        writer.flush()
+        os.fsync(writer.fileno())
+    return row
 
 
 def _count_attempts(output):
@@ -278,7 +308,7 @@ def run(context, flask_vector, binary, output, *,
         max_native_calls, max_new_native_this_invocation=None,
         cache_only=False, cancel_file=None, max_elapsed_seconds=None,
         recover_verified_partial=False, open_folder=False,
-        recover_completed_exit=False,
+        recover_verified_journal_tail=False,
         percentage_grid_points=None, multiregion_percent_grid=False,
         nested_percent_grid=False, adaptive_region_resources=False,
         hybrid_region_grid_neighbors=False,
@@ -303,9 +333,8 @@ def run(context, flask_vector, binary, output, *,
     """
     binary = pathlib.Path(binary).resolve(strict=True)
     output = pathlib.Path(output).resolve()
-    need(type(recover_completed_exit) is bool and
-         not (recover_completed_exit and recover_verified_partial),
-         "PARTIAL_NATIVE_RECOVERY_MODES_EXCLUSIVE")
+    need(type(recover_verified_journal_tail) is bool,
+         "VERIFIED_JOURNAL_TAIL_RECOVERY_BOOL_REQUIRED")
     need(type(case_timing_trace) is bool,
          "V316_CASE_TIMING_TRACE_BOOL_REQUIRED")
     need(type(sem_precision_priority_optin) is bool,
@@ -679,7 +708,8 @@ def run(context, flask_vector, binary, output, *,
     progress_path = output / "V291_PROGRESS.json"
     report_path = output / "V291_RESULT.json"
     calibration = {"native_revision": identity["revision"]}
-    stored = _load_journal(journal_path)
+    stored, torn_tail = _read_journal_prefix(
+        journal_path, allow_torn_tail=recover_verified_journal_tail)
     need(len(stored) <= max_native_calls, "JOURNAL_EXCEEDS_SESSION_BUDGET")
     # Validation on resume is linear in existing case count, not a repeated
     # O(N^2) scan during each newly appended case.
@@ -788,6 +818,9 @@ def run(context, flask_vector, binary, output, *,
             observations,total=B,lower=lower,upper=upper,
             max_level=dense_nested_grid_max_level)
     pending = read_json(pending_path) if pending_path.exists() else None
+    if torn_tail:
+        need(pending is not None and pending.get("index")==len(stored),
+             "TORN_JOURNAL_PENDING_REQUIRED")
     if pending is not None and pending["index"] < len(stored):
         row = stored[pending["index"]]
         need(all(row[k] == pending[k] for k in
@@ -872,6 +905,25 @@ def run(context, flask_vector, binary, output, *,
     attempts = _count_attempts(output)
     need(attempts <= max_native_calls, "PREVIOUS_NATIVE_ATTEMPTS_EXCEED_BUDGET")
     need(attempts >= len(stored), "JOURNAL_WITHOUT_NATIVE_ATTEMPT")
+    if torn_tail:
+        # Existing product lock, exact pending and prior journal validation
+        # already hold. Reuse only the normal fully sealed Native receipt.
+        # Missing/unreceipted output is never a retry or a recovery candidate.
+        need(len(stored)<max_native_calls and attempts>len(stored),
+             "TORN_JOURNAL_NO_RECORDED_NATIVE_ATTEMPT")
+        req, folder = _request(context, flask_vector, output, pending)
+        marker = folder.parent/"V065_PROGRESS.json"
+        need(marker.is_file() and read_json(marker).get("native_attempts")==1
+             and (folder/"result.json").is_file()
+             and (folder/"native_receipt.json").is_file(),
+             "TORN_JOURNAL_VERIFIED_NATIVE_RECEIPT_REQUIRED")
+        actual, source = _verified_row(req, binary, folder, calibration, allow_cache=True)
+        need(source=="CACHED_VERIFIED_NATIVE", "TORN_JOURNAL_RECOVERY_NATIVE_FORBIDDEN")
+        row = _finish_verified_journal_tail(journal_path, torn_tail, req, actual, pending)
+        stored.append(row)
+        observations.append(row)
+        pending_path.unlink()
+        pending = None
     new_this_invocation = 0
     cached_this_invocation = len(stored)
     started = time.monotonic()
@@ -1029,7 +1081,7 @@ def run(context, flask_vector, binary, output, *,
             # authenticated recoverable result must never consume another
             # Native automatically.
             if prior_attempt and not cached_case and not (
-                    (recover_verified_partial or recover_completed_exit) and
+                    recover_verified_partial and
                     (folder / "result.json").is_file()):
                 raise LongRunBlocked("PARTIAL_NATIVE_NEEDS_EXPLICIT_RECOVERY")
             if not cached_case and not prior_attempt:
@@ -1054,8 +1106,7 @@ def run(context, flask_vector, binary, output, *,
             result = engine.execute_one(
                 req, calibration, binary, folder, progress,
                 cancel_file=cancel_file, cache_only=cache_only,
-                recover_verified_partial=recover_verified_partial,
-                **({"recover_completed_exit":True} if recover_completed_exit else {}))
+                recover_verified_partial=recover_verified_partial)
             native_elapsed = time.monotonic() - native_started
             ingest_started = (time.monotonic() if case_timing_trace else None)
             native = _accept_execution_result(

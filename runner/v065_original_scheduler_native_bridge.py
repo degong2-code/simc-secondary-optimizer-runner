@@ -82,16 +82,8 @@ def integration_plan(previous):
         observations.append(obs)
     return normalized,measured_budget,calibrated,ref,observations
 
-def _completed_exit_marker(req,raw):
-    """Small existing attempt checkpoint, only after the OS reports exit 0."""
-    return {"native_attempts":1,"status":"NATIVE_EXIT_OK",
-            "case_key":req["case_key"],"input_sha256":req["input_sha256"],
-            "native_json_sha256":hashlib.sha256(raw).hexdigest()}
-
-
 def execute_one(req,calibration,binary,case_folder,progress,cancel_file=None,
-                cache_only=False,*,recover_verified_partial=False,
-                recover_completed_exit=False):
+                cache_only=False,*,recover_verified_partial=False):
     """Persist before Native call; resume only when receipt and bytes verify."""
     case_folder=pathlib.Path(case_folder)
     case_folder.mkdir(parents=True,exist_ok=True)
@@ -100,14 +92,9 @@ def execute_one(req,calibration,binary,case_folder,progress,cancel_file=None,
     receipt_file=case_folder/"native_receipt.json"
     need(pathlib.Path(req["json2_location"]).resolve()==native_file.resolve(),
          "RESULT_DESTINATION_NOT_EQUAL_CASE")
-    need(not (recover_verified_partial and recover_completed_exit),
-         "PARTIAL_NATIVE_RECOVERY_MODES_EXCLUSIVE")
-    marker_file=case_folder.parent/"V065_PROGRESS.json"
     if native_file.exists() or receipt_file.exists():
-        if (native_file.is_file() and not receipt_file.exists() and
-                (recover_verified_partial or recover_completed_exit)):
-            # Research opt-in is unchanged. Product recovery requires a
-            # checkpoint of an actual successful exit bound to these bytes.
+        if native_file.is_file() and not receipt_file.exists() and recover_verified_partial:
+            # Only the explicitly receipt-authorized source-free pilot opts in.
             # Salvage a previously executed SimC output by applying ALL normal
             # Native validators to unchanged input bytes + original JSON2.
             # No subprocess, JSON2 rewriting or fabricated SimC observation.
@@ -119,16 +106,6 @@ def execute_one(req,calibration,binary,case_folder,progress,cancel_file=None,
             need(0<native_file.stat().st_size<50_000_000,
                  "PARTIAL_NATIVE_JSON2_INVALID_SIZE")
             raw=native_file.read_bytes()
-            if recover_completed_exit:
-                need(progress["native_attempts"]==1 and marker_file.is_file()
-                     and not marker_file.is_symlink() and
-                     marker_file.stat().st_size<=16384,
-                     "PARTIAL_NATIVE_EXIT_PROOF_MISSING")
-                proof=json.loads(marker_file.read_text(encoding="utf8"))
-                need(type(proof) is dict and proof.get("status")=="NATIVE_EXIT_OK",
-                     "PARTIAL_NATIVE_EXIT_PROOF_MISSING")
-                need(proof==_completed_exit_marker(req,raw),
-                     "PARTIAL_NATIVE_EXIT_PROOF_DRIFT")
             validated,parsed=evaluator.ingest_native_bytes(req,raw,calibration)
             validated["simc_seed"]=(parsed.get("sim") or {}).get("options",{}).get("seed")
             write_atomic(receipt_file,validated)
@@ -153,8 +130,6 @@ def execute_one(req,calibration,binary,case_folder,progress,cancel_file=None,
         raise PipelineBlocked("CACHE_ONLY_REFUSES_NEW_NATIVE")
     if cancel_file and pathlib.Path(cancel_file).exists():
         raise PipelineBlocked("USER_CANCEL_FILE_PRESENT")
-    need(not recover_completed_exit or progress["native_attempts"]==0,
-         "PARTIAL_NATIVE_NO_AUTOMATIC_RETRY")
     need(progress["native_attempts"]<NEW_NATIVE_MAX,"NATIVE_CALL_BUDGET_EXCEEDED")
     # Windows Path.write_text() converts LF to CRLF, violating the exact
     # Native request SHA. Recreate only the pre-Native input in byte mode;
@@ -175,10 +150,6 @@ def execute_one(req,calibration,binary,case_folder,progress,cancel_file=None,
     need(native_file.is_file() and 0<native_file.stat().st_size<50_000_000,
          "SIMC_JSON2_ABSENT_OR_TOO_LARGE")
     raw=native_file.read_bytes()
-    if recover_completed_exit:
-        # One small atomic update to the existing attempt marker, before
-        # receipt creation. No rewrite of input or Native JSON2 on recovery.
-        write_atomic(marker_file,_completed_exit_marker(req,raw))
     checked,doc=evaluator.ingest_native_bytes(req,raw,calibration)
     checked["simc_seed"]=(doc.get("sim") or {}).get("options",{}).get("seed")
     write_atomic(receipt_file,checked)
