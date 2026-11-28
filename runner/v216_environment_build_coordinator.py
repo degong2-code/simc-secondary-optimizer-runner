@@ -6640,6 +6640,34 @@ def _immutable_G_derived_stage_contract(root,contract):
                 for name,relative in outputs.items()}}
 
 
+def _physical_G_stage_code_sha256(*, probe=False):
+    """Scope code identity to actual local stage owners and imported engines.
+
+    Include the producer contract in the probe closure: the consumer
+    reconstructs it to verify the original producer. Keep explicit local
+    helper dependencies here when changing these stages. The transitive
+    module fingerprint still owns all imported compiler dependencies.
+    """
+    import inspect
+    owners=[EnvironmentBuildBlocked,need,canonical,digest,
+            _immutable_G_derived_stage_contract,_physical_G_stage_code_sha256,
+            _one_spec_representative_stage_contract,_one_spec_ordinary_simc_stage]
+    modules=[tier_simc_bridge,tier_simc_bridge.simc_tier,simc_source,
+             simc_representative,simc_representative.metadata,
+             simc_representative.chooser,product_gear_db,stage_engine,
+             season_budget_contract]
+    if probe:
+        owners.append(_one_spec_source_G_probe_stage)
+        modules.append(g_probe_profile)
+    imported=stage_engine.module_dependency_fingerprint(
+        [pathlib.Path(module.__file__) for module in modules])
+    return digest(canonical({
+        "schema":"physical_G_stage_code_identity_v1",
+        "owner_functions":{fn.__name__:digest(inspect.getsource(fn).encode("utf8"))
+                           for fn in owners},
+        "imported_modules_sha256":imported["sha256"]}).encode("utf8"))
+
+
 def _one_spec_representative_stage_contract(*, root, build, request, gear_bytes,
         tier_bytes, source_receipt_bytes, item_data):
     """Same exact v217 input identity for producer and downstream consumer."""
@@ -6653,18 +6681,9 @@ def _one_spec_representative_stage_contract(*, root, build, request, gear_bytes,
     one_spec_key=digest(canonical({"game_build":build,
         "request":request}).encode("utf8"))[:16]
     output="source/v265_one_spec_generic_G_representative_"+one_spec_key+".json"
-    # Include transitive source parser/chooser and the adapter itself.
-    # An implementation change must not silently reuse an old candidate.
-    code=stage_engine.module_dependency_fingerprint([
-        pathlib.Path(__file__),
-        pathlib.Path(tier_simc_bridge.__file__),
-        pathlib.Path(tier_simc_bridge.simc_tier.__file__),
-        pathlib.Path(simc_source.__file__),
-        pathlib.Path(simc_representative.__file__),
-        pathlib.Path(simc_representative.metadata.__file__),
-        pathlib.Path(simc_representative.chooser.__file__),
-        pathlib.Path(product_gear_db.__file__),
-        pathlib.Path(stage_engine.__file__)])
+    # Include the exact stage owners and transitive parser/chooser, not
+    # unrelated environment/UI/optional-source orchestration.
+    code_sha256=_physical_G_stage_code_sha256()
     return _immutable_G_derived_stage_contract(root,{
             "stage_id":"fresh-one-spec-generic-G-representative-"+one_spec_key,
             "stage_version":"v251-v232-generic-G-physical-v1",
@@ -6673,7 +6692,7 @@ def _one_spec_representative_stage_contract(*, root, build, request, gear_bytes,
                     "tier_sha256":digest(tier_bytes),
                     "seed_receipt_sha256":digest(source_receipt_bytes),
                     "simc_item_data_sha256":item_sha,
-                    "code_sha256":code["sha256"]},
+                    "code_sha256":code_sha256},
             "outputs":{"candidate":output}})
 
 
@@ -6941,12 +6960,7 @@ def _one_spec_source_G_probe_stage(*, stage_root, build, one_spec,
     outputs={"input":"source/v257_one_spec_G_probe_"+probe_key+".simc",
              "receipt":"source/v257_one_spec_G_probe_receipt_"+
                        probe_key+".json"}
-    code=stage_engine.module_dependency_fingerprint([
-        pathlib.Path(__file__),
-        pathlib.Path(g_probe_profile.__file__),
-        pathlib.Path(simc_representative.__file__),
-        pathlib.Path(tier_simc_bridge.__file__),
-        pathlib.Path(stage_engine.__file__)])
+    code_sha256=_physical_G_stage_code_sha256(probe=True)
     try:
         contract=_immutable_G_derived_stage_contract(root,{
             "stage_id":"fresh-one-spec-physical-G-probe-"+probe_key,
@@ -6960,7 +6974,7 @@ def _one_spec_source_G_probe_stage(*, stage_root, build, one_spec,
                         "source_stage",{}).get("receipt_sha256"),
                     "character":character,
                     "level_policy":"SIMC_COMPILED_DEFAULT_MAX_LEVEL",
-                    "code_sha256":code["sha256"]},
+                    "code_sha256":code_sha256},
             "outputs":outputs})
     except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
             OSError,ValueError,KeyError,TypeError) as exc:

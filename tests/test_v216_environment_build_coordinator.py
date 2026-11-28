@@ -1255,6 +1255,38 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
             build=BUILD,tier_bridge=physical,first_party=altered)["status"],
             "TIER_EXISTING_SOURCE_REUSE_PENDING")
 
+    def test_v891_G_stage_identity_tracks_only_relevant_owner_code(self):
+        import inspect
+        original=inspect.getsource
+        baseline=[v216._physical_G_stage_code_sha256(),
+                  v216._physical_G_stage_code_sha256(probe=True)]
+        self.assertNotEqual(*baseline)
+        def current():
+            return [v216._physical_G_stage_code_sha256(),
+                    v216._physical_G_stage_code_sha256(probe=True)]
+        with mock.patch.object(v216.stage_engine,"module_dependency_fingerprint",
+                wraps=v216.stage_engine.module_dependency_fingerprint) as imported:
+            self.assertEqual(current(),baseline)
+            for call in imported.call_args_list:
+                entries=call.args[0]
+                self.assertNotIn(pathlib.Path(v216.__file__),entries)
+                closure=v216.stage_engine.module_dependency_fingerprint(entries)
+                self.assertNotIn("v216_environment_build_coordinator.py",closure["files"])
+            # Avoid iterating over newly added mock calls.
+        def changed(owner):
+            return lambda fn: original(fn)+("\\n# semantic revision" if fn is owner else "")
+        with mock.patch.object(inspect,"getsource",
+                side_effect=changed(v216.refresh_existing_embellishments)):
+            self.assertEqual(current(),baseline)
+        with mock.patch.object(inspect,"getsource",
+                side_effect=changed(v216._one_spec_ordinary_simc_stage)):
+            self.assertTrue(all(a!=b for a,b in zip(current(),baseline)))
+        with mock.patch.object(inspect,"getsource",
+                side_effect=changed(v216._one_spec_source_G_probe_stage)):
+            after=current()
+            self.assertEqual(after[0],baseline[0])
+            self.assertNotEqual(after[1],baseline[1])
+
     def test_v233_G_probe_is_staged_reused_and_tamper_rejected_without_native(self):
         # Exercise actual v229 + v231 + v232 + v233 replay, not a new
         # equipment calculator. Only the existing v251 roster bridge is
