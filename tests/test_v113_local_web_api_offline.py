@@ -1391,6 +1391,28 @@ class LocalWebAPIOffline(unittest.TestCase):
                 "wrong installed F must fail before any v217/Native lookup")
             self.assertEqual(restore.call_count,1)
 
+    def test_v892_unqualified_variant_lookup_stops_after_proven_ambiguity(self):
+        jobs=self.app.state.jobs
+        build="12.2.0.99999"
+        docs=jobs.root/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
+        docs.mkdir(parents=True)
+        for letter in ("a","b","c"):
+            sha=letter*64
+            (docs/("v212_installed_"+sha[:20]+".json")).write_text(json.dumps({
+                "manifest_sha256":sha,"game_build":build,"target_ilevel":334,
+                "official_O_physical_source":None}),encoding="utf8")
+            (docs/("v113_profile_"+sha[:20]+".json")).write_text(
+                '{"environment_result":{}}',encoding="utf8")
+        with (mock.patch.object(web.environment_manifest,"verify_fresh_installed_environment"),
+              mock.patch.object(web.environment_build,"find_verified_installed_season_environment",
+                  return_value={"installed_manifest_sha256":"a"*64}) as finder,
+              mock.patch.object(jobs,"restore_verified_fresh_profile") as restore):
+            with self.assertRaisesRegex(web.environment_manifest.EnvironmentBlocked,
+                    "WEB_USER_VARIANT_NOT_INSTALLED_OR_AMBIGUOUS"):
+                jobs.load_fresh_profile_for_user(334,build,selected_oil_hands=[])
+            self.assertEqual(finder.call_count,2)
+            restore.assert_not_called()
+
     def test_v892_exact_install_restore_reuses_one_verified_scope_per_request(self):
         # Real v216 finder and v217 file seals. Stub semantic document
         # validators for the small synthetic source, not real season admission.

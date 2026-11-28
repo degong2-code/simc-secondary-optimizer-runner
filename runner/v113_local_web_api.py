@@ -1405,6 +1405,11 @@ class LocalJobs:
                             expected_installed_manifest_sha256=digest)
                         if verified is not None:
                             candidates.append((digest,verified))
+                            # Two authentic matches already prove ambiguity.
+                            # No need to retain more source summaries or scan
+                            # further installations in this read-only lookup.
+                            if len(candidates)>1:
+                                break
                     except (OSError,ValueError,TypeError,KeyError,
                             environment_manifest.EnvironmentBlocked):
                         continue
