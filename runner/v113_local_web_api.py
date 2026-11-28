@@ -4353,10 +4353,15 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     def _refreshed_special_ids(refreshed,old_ids,*,existing_special_ids=None):
         if not refreshed.get("special_generation_verified"):return set()
         candidate=refreshed["candidate"]
+        import v101_common_representative_equipment as common
+        # An installed candidate can exist without being selectable. Admit a
+        # newly proven variant through the same predicate as the profile owner,
+        # rather than treating every previously stored ID as already visible.
         return {r["item_id"] for r in candidate["items"]
                 if (r["item_id"] not in old_ids or
                     (existing_special_ids is not None and r["item_id"] not in existing_special_ids and
-                     r.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION")) and
+                     (r.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION" or
+                      common.inherent_crafted_input(r) is not None))) and
                 bootstrap.refreshed_special_source_eligible(
                     r,candidate.get("db2_display_season_id"))}
 
@@ -4515,7 +4520,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             # using the already loaded source rows, never another source scan.
             from v165_current_season_gear_pool import SPECIAL_INVENTORY_TYPES
             pending_specials=[]
-            known_ids=prior_ids|special_ids
+            # Hidden installed candidates are not admitted choices. Retain
+            # their exact pending reasons instead of losing them from diagnostics.
+            known_ids={r["item_id"] for r in base["choices"]["special_effect_gear_candidate"]}|special_ids
             for r in source["items"]:
                 if r["category"]!="special_effect_gear_candidate" or r["item_id"] in known_ids:
                     continue

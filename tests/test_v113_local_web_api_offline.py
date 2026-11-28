@@ -708,8 +708,17 @@ class LocalWebAPIOffline(unittest.TestCase):
                           "inventory_type":1,"slot_hint":"head",
                           "required_options":{"bonus_id":"12345"},
                           "season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION"}
+        installed_craft={**pending_special,"item_id":270004,"name":"Previously hidden craft"}
+        still_pending={**pending_special,"item_id":270005,"name":"Still hidden craft"}
+        inherent={**installed_craft,"inherent_crafted_input":{
+            "basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",
+            "limit_category_id":987,"equipment_quantity":2,"required_bonus_id":"56789"}}
+        catalog["catalog"]["gear"]["slot_groups"]["special_effect_gear_candidate"]=[
+            installed_craft,still_pending]
+        catalog["catalog"]["gear"]["count"]=3
         candidate={"season_build":game_build,"db2_display_season_id":47,
-                   "items":[row,fresh_trinket,fresh_special,pending_special,indirect_special]}
+                   "items":[row,fresh_trinket,fresh_special,pending_special,indirect_special,
+                            inherent,still_pending]}
         refresh={"candidate":candidate,"source_generation_sha256":"d"*64,
                  "supplementary_delve_status":"SUPPLEMENTARY_SOURCE_OBSERVED",
                  "bonus_effect_review":{"status":"POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED",
@@ -722,7 +731,8 @@ class LocalWebAPIOffline(unittest.TestCase):
         partial={**refresh,"bonus_effect_review":{"status":"BONUS_EFFECT_SOURCE_PENDING"},
                  "network_calls":2}
         missing_overlay={**refresh,"candidate":{**candidate,
-                         "items":[row,fresh_trinket,fresh_special,pending_special]}}
+                         "items":[row,fresh_trinket,fresh_special,pending_special,
+                                  installed_craft,still_pending]}}
         equivalent={**refresh,"source_generation_sha256":"e"*64,"network_calls":0}
         url=("/api/v1/season-gear/refresh?game_build="+game_build+
              "&target_ilevel=334&installed_manifest_sha256="+digest)
@@ -793,23 +803,29 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual({r["item_id"] for r in get.json()["choices"]["trinket"]},
                          {269999,270000})
         self.assertEqual([r["item_id"] for r in get.json()["choices"]["special_effect_gear_candidate"]],
-                         [270003,270001])
+                         [270003,270001,270004])
         self.assertEqual(get.json()["refreshed_trinket_count"],1)
-        self.assertEqual(get.json()["refreshed_special_count"],2)
+        self.assertEqual(get.json()["refreshed_special_count"],3)
+        self.assertEqual(get.json()["choices"]["special_effect_gear_candidate"][2]
+                         ["inherent_crafted_input"],inherent["inherent_crafted_input"])
         self.assertEqual(get.json()["source_generation_sha256"],"e"*64)
         self.assertEqual(first.status_code,200,first.text)
         self.assertEqual(second.status_code,200,second.text)
         report=first.json()
         self.assertEqual(report["status"],"SEASON_TRINKET_SOURCE_REFRESHED")
         self.assertEqual([r["item_id"] for r in report["new_trinkets"]],[270000])
-        self.assertEqual([r["item_id"] for r in report["new_special_items"]],[270001,270003])
-        self.assertEqual(report["new_special_pending_count"],1)
+        self.assertEqual([r["item_id"] for r in report["new_special_items"]],
+                         [270001,270003,270004])
+        self.assertEqual(report["new_special_items"][2]["inherent_crafted_input"],
+                         inherent["inherent_crafted_input"])
+        self.assertEqual(report["new_special_pending_count"],2)
         self.assertEqual(report["new_special_pending_items"],[{
-            "item_id":270002,"inventory_type":11,
+            "item_id":iid,"inventory_type":11,
             "source_kinds":["crafted_fixed_gear"],
-            "reason":"CRAFTED_ONLY_SOURCE_NOT_ADMITTED"}])
+            "reason":"CRAFTED_ONLY_SOURCE_NOT_ADMITTED"} for iid in (270002,270005)])
         unresolved_rows=unresolved.json()["new_special_pending_items"]
-        self.assertEqual({r["item_id"] for r in unresolved_rows},{270001,270002,270003})
+        self.assertEqual({r["item_id"] for r in unresolved_rows},
+                         {270001,270002,270003,270004,270005})
         self.assertTrue(all(r["reason"]=="SELECTABLE_GENERATION_UNVERIFIED"
                             for r in unresolved_rows))
         self.assertEqual(second.json()["new_special_pending_items"],
