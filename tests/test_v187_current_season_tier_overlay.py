@@ -274,6 +274,12 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
         apply(u,rows,groups,[fixed,variable])
         self.assertEqual(groups["head"],"crafted")
         self.assertEqual(groups["finger1"],"special")
+        u2,r2,g2=inputs()
+        u2["embellishments"][0]["options"]["embellishment"]="arcanoweave_lining"
+        before=copy.deepcopy(r2)
+        with self.assertRaisesRegex(AssertionError,"INHERENT_VARIABLE_CRAFTED_ADDED_EFFECT_CONFLICT"):
+            apply(u2,r2,g2,[fixed,variable])
+        self.assertEqual(r2,before)
         self.assertEqual(rows["head"]["options"]["crafted_stats"],"32/36")
         self.assertEqual(rows["head"]["options"]["bonus_id"],"12214")
         self.assertNotIn("embellishment",rows["head"]["options"])

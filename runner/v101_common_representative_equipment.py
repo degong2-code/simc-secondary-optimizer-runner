@@ -542,8 +542,10 @@ def validate_combined_inherent_embellishments(user,indexed,need):
         count+=1
     for selected in user["embellishments"]:
         options=selected["options"]
-        if "embellishment" in options:continue
         proof=inherent_variable_crafted_input(indexed.get(selected["item_id"]))
+        if "embellishment" in options:
+            need(proof is None,"INHERENT_VARIABLE_CRAFTED_ADDED_EFFECT_CONFLICT")
+            continue
         need(proof is not None,"INHERENT_VARIABLE_CRAFTED_INPUT_SOURCE_PENDING:"+selected["slot"])
         need("crafted_stats" in options and
              set(options)<={"crafted_stats","gem_id","enchant","enchant_id","bonus_id"} and

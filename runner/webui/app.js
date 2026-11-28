@@ -2509,6 +2509,8 @@ function chosenCraft(slot,exactItemId=null,token=null) {
   const valid=rows.filter(item=>{
     const meta=token?craftMetadata()[token]:null;
     if(token&&!meta)return false;
+    if(meta&&!meta.inherent&&
+       item.inherent_crafted_input?.basis==="SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")return false;
     if(meta?.item_ids){
       const spec=field("spec");
       const form=state.seasonGear?.weapon_forms?.[spec];
