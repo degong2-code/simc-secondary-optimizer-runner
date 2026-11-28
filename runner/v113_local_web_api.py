@@ -957,7 +957,8 @@ class LocalJobs:
         self._current_fresh_game_build = None
 
     def remember_verified_fresh_environment(self, result, *,
-                                           required_reference_G_track=None):
+                                           required_reference_G_track=None,
+                                           _verified_install=None):
         """Reuse only original v216/v212 installed READY, never user-supplied JSON."""
         compilation=(result.get("source_compilation")
                      if type(result) is dict else None)
@@ -987,11 +988,28 @@ class LocalJobs:
         physical_O=doc.get("official_O_physical_source")
         installed_oils=(physical_O.get("selected_oil_item_ids_by_hand")
                         if type(physical_O) is dict else {})
-        verified=environment_build.find_verified_installed_season_environment(
-            self.root,doc["target_ilevel"],
-            expected_game_build=doc["game_build"],
-            selected_oil_item_ids_by_hand=installed_oils,
-            expected_installed_manifest_sha256=doc["manifest_sha256"])
+        # A restore may carry the exact v216 verification performed earlier
+        # in this request. Never retain that proof across requests; still
+        # verify current v212/v213 bytes and the authenticated snapshot.
+        verified=_verified_install
+        if verified is None:
+            verified=environment_build.find_verified_installed_season_environment(
+                self.root,doc["target_ilevel"],
+                expected_game_build=doc["game_build"],
+                selected_oil_item_ids_by_hand=installed_oils,
+                expected_installed_manifest_sha256=doc["manifest_sha256"])
+        else:
+            expected=(self.root/"_fresh_season_sources"/("wago_"+doc["game_build"])/
+                      "fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json"))
+            if (path.resolve()!=expected.resolve() or
+                    verified.get("status")!="VERIFIED_INSTALLED_SAME_SEASON_SOURCE_REUSED" or
+                    verified.get("environment_ready") is not True or
+                    verified.get("environment_installed") is not True or
+                    verified.get("installed_source_game_build")!=doc["game_build"] or
+                    verified.get("target_ilevel")!=doc["target_ilevel"] or
+                    verified.get("selected_oil_item_ids_by_hand")!=installed_oils):
+                raise environment_manifest.EnvironmentBlocked(
+                    "WEB_FRESH_V217_ORIGINAL_RECEIPT_MISMATCH")
         if (verified is None or
             verified["installed_manifest_sha256"]!=doc["manifest_sha256"] or
             installed.get("manifest_sha256")!=doc["manifest_sha256"]):
@@ -1162,14 +1180,27 @@ class LocalJobs:
             self, *, target_ilevel, game_build,
             selected_oil_item_ids_by_hand=None, required_gem_layout=None,
             expected_installed_manifest_sha256=None,
-            required_reference_G_track="general"):
-        """Recover only the exact selected installed environment, no Native."""
-        found=environment_build.find_verified_installed_season_environment(
-            self.root,target_ilevel,expected_game_build=game_build,
-            selected_oil_item_ids_by_hand=selected_oil_item_ids_by_hand,
-            expected_installed_manifest_sha256=expected_installed_manifest_sha256,
-            **({"required_reference_G_track":required_reference_G_track}
-               if required_reference_G_track is not None else {}))
+            required_reference_G_track="general", _verified_install=None):
+        """Recover only the exact selected installed environment, no Native.
+
+        Internal candidate selection can pass its just-verified v216 result.
+        Public calls without that result always authenticate the original.
+        """
+        found=_verified_install
+        if found is None:
+            found=environment_build.find_verified_installed_season_environment(
+                self.root,target_ilevel,expected_game_build=game_build,
+                selected_oil_item_ids_by_hand=selected_oil_item_ids_by_hand,
+                expected_installed_manifest_sha256=expected_installed_manifest_sha256,
+                **({"required_reference_G_track":required_reference_G_track}
+                   if required_reference_G_track is not None else {}))
+        elif (expected_installed_manifest_sha256 is None or
+              found.get("installed_manifest_sha256")!=expected_installed_manifest_sha256 or
+              found.get("installed_source_game_build")!=game_build or
+              found.get("target_ilevel")!=target_ilevel or
+              found.get("selected_oil_item_ids_by_hand")!=(selected_oil_item_ids_by_hand or {})):
+            raise environment_manifest.EnvironmentBlocked(
+                "WEB_FRESH_PROFILE_INSTALLED_DOCUMENT_DRIFT")
         if found is None:
             return None
         digest=found["installed_manifest_sha256"]
@@ -1183,7 +1214,9 @@ class LocalJobs:
         environment_manifest.verify_fresh_installed_environment(doc)
         if (doc["manifest_sha256"]!=digest or
             doc["target_ilevel"]!=target_ilevel or
-            doc["game_build"]!=game_build):
+            doc["game_build"]!=game_build or
+            (required_reference_G_track is not None and
+             doc.get("official_G_reference_track","general")!=required_reference_G_track)):
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_INSTALLED_DOCUMENT_DRIFT")
         root,stage_id,out=self._verified_profile_stage(doc)
@@ -1234,7 +1267,9 @@ class LocalJobs:
                 # Reject mismatched legacy/special sockets without mutating
                 # this process's verified user profile.
                 return None
-        self.remember_verified_fresh_environment(original)
+        self.remember_verified_fresh_environment(
+            original,required_reference_G_track=required_reference_G_track,
+            _verified_install=found)
         if self._verified_fresh_profile_result["verified_target_ilevel"]!=target_ilevel:
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_TARGET_CHANGED")
@@ -1369,7 +1404,7 @@ class LocalJobs:
                             selected_oil_item_ids_by_hand=(selected_ids or {}),
                             expected_installed_manifest_sha256=digest)
                         if verified is not None:
-                            candidates.append(digest)
+                            candidates.append((digest,verified))
                     except (OSError,ValueError,TypeError,KeyError,
                             environment_manifest.EnvironmentBlocked):
                         continue
@@ -1384,8 +1419,9 @@ class LocalJobs:
             restored=self.restore_verified_fresh_profile(
                 target_ilevel=target_ilevel,game_build=game_build,
                 selected_oil_item_ids_by_hand=selected_ids,
-                expected_installed_manifest_sha256=candidates[0],
+                expected_installed_manifest_sha256=candidates[0][0],
                 required_gem_layout=required_gem_layout,
+                _verified_install=candidates[0][1],
                 **({"required_reference_G_track":required_reference_G_track}
                    if required_reference_G_track!="general" else {}))
         else:

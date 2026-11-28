@@ -1230,7 +1230,8 @@ class LocalWebAPIOffline(unittest.TestCase):
                 target_ilevel=334,game_build=build,
                 selected_oil_item_ids_by_hand=ids,
                 expected_installed_manifest_sha256="b"*64,
-                required_gem_layout=None)
+                required_gem_layout=None,
+                _verified_install={"installed_manifest_sha256":"b"*64})
             self.assertEqual(checked,["b"*64])
             restore.reset_mock()
             checked.clear()
@@ -1309,7 +1310,8 @@ class LocalWebAPIOffline(unittest.TestCase):
                 target_ilevel=334,game_build=build,
                 selected_oil_item_ids_by_hand={},
                 expected_installed_manifest_sha256="b"*64,
-                required_gem_layout=None)
+                required_gem_layout=None,
+                _verified_install={"installed_manifest_sha256":"b"*64})
             self.assertEqual(inspected,["b"*64])
         # One uniquely verified O=0 installation remains usable by default.
         (directory/("v212_installed_"+("a"*20)+".json")).unlink()
@@ -1388,6 +1390,113 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(verified,[],
                 "wrong installed F must fail before any v217/Native lookup")
             self.assertEqual(restore.call_count,1)
+
+    def test_v892_exact_install_restore_reuses_one_verified_scope_per_request(self):
+        # Real v216 finder and v217 file seals. Stub semantic document
+        # validators for the small synthetic source, not real season admission.
+        with tempfile.TemporaryDirectory() as td:
+            jobs=web.LocalJobs(pathlib.Path(td))
+            build="12.2.0.99999"
+            sha="a"*64
+            stage_sha="b"*64
+            root=jobs.root/"_fresh_season_sources"/("wago_"+build)
+            root.mkdir(parents=True)
+            docs=root/"fresh_source"
+            docs.mkdir()
+            catalog=docs/"v213_candidate_catalog.json"
+            catalog.write_text(json.dumps({"manifest_sha256":"c"*64,
+                "game_build":build,"simc_revision":"d"*40}),encoding="utf8")
+            raw_sha=web.stage_engine.digest(catalog.read_bytes())
+            staged={"manifest_sha256":stage_sha,"source_catalog_artifact_sha256":raw_sha,
+                "target_ilevel":334,"original_v216_preflight_sha256":"e"*64}
+            doc={"manifest_sha256":sha,"game_build":build,"target_ilevel":334,
+                "simc_revision":"d"*40,"source_catalog_artifact_sha256":raw_sha,
+                "source_catalog_manifest_sha256":"c"*64,
+                "staged_source_environment_sha256":stage_sha,
+                "trusted_budget_evidence_sha256":"f"*64,
+                "original_v196_prepared_options_sha256":"1"*64,
+                "official_G":2850,"official_J":92,"official_F":165,"official_O":0,
+                "official_B":3107,"official_T":3107,"published_verified_options":[],
+                "published_verified_option_count":0,"official_O_physical_source":None,
+                "official_F_physical_source":{"physical_item_id":241326}}
+            def seal(stage_id,version,inputs,outputs,payload):
+                name=next(iter(outputs.values()))
+                data=(web.stage_engine.canonical(payload)+"\n").encode("utf8")
+                return web.stage_engine.execute_stage(root=root,stage_id=stage_id,
+                    stage_version=version,inputs=inputs,outputs=outputs,
+                    execute=lambda:(root/name).write_bytes(data))
+            seal("fresh-v212-environment-"+stage_sha[:20],
+                 "v212-fresh-source-environment-1",
+                 {"manifest_sha256":stage_sha,"v216_preflight_sha256":"e"*64},
+                 {"environment":"fresh_source/v212_environment_"+stage_sha[:20]+".json"},staged)
+            install_rel="fresh_source/v212_installed_"+sha[:20]+".json"
+            seal("fresh-v212-installed-"+sha[:20],"v212-fresh-installed-environment-1",
+                 {"manifest_sha256":sha,"source_stage_sha256":stage_sha,
+                  "trusted_budget_evidence_sha256":"f"*64,"policy_A_prepared_sha256":"1"*64},
+                 {"environment":install_rel},doc)
+            keys=("status","source_catalog_path","stage_root","simc_revision",
+                  "v191_original_gear_tier_source_paths","v098_source_only_profile_inputs_unadmitted",
+                  "physical_gem_layout_unadmitted","physical_gem_J_arithmetic_unadmitted",
+                  "selected_v221_gem_item_relation_unadmitted","preflight_sha256",
+                  "verified_environment_install")
+            compilation=dict.fromkeys(keys)
+            compilation.update(source_catalog_path=str(catalog),stage_root=str(root),
+                simc_revision="d"*40,verified_environment_install={"environment_ready":True,
+                    "stage_output_path":str(root/install_rel),"manifest_sha256":sha},
+                physical_gem_layout_unadmitted={"schema":"v271_user_socket_gem_layout_stage_v1",
+                    "status":"PHYSICAL_GEMS_STAGED_SOURCE_AND_SOCKET_PROOFS_PENDING",
+                    "socket_total":4,"special_gem_id":None,"ordinary_gem_ids":[11,12,13,14]})
+            original={"normal_build_entry":True,"zero_history_build":{"environment_ready":True},
+                "source_compilation":compilation}
+            payload={"schema":"v113_verified_v212_profile_source_snapshot_v1",
+                "installed_manifest_sha256":sha,"source_catalog_artifact_sha256":raw_sha,
+                "environment_result":original}
+            profile_rel="fresh_source/v113_profile_"+sha[:20]+".json"
+            raw=(web.stage_engine.canonical(payload)+"\n").encode("utf8")
+            seal("fresh-v113-profile-"+sha[:20],"v113-fresh-v212-profile-snapshot-1",
+                 {"installed_manifest_sha256":sha,"source_catalog_artifact_sha256":raw_sha,
+                  "snapshot_sha256":web.stage_engine.digest(raw)}, {"snapshot":profile_rel},payload)
+            args=dict(target_ilevel=334,explicit_build=build,selected_oil_hands=[],
+                selected_flask_item_id=241326,expected_installed_manifest_sha256=sha,
+                required_gem_layout={"socket_total":4,"special_gem_id":None})
+            files={p:p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            with (mock.patch.object(web.environment_manifest,"verify_fresh_installed_environment"),
+                  mock.patch.object(web.environment_manifest,"verify_fresh_source_environment"),
+                  mock.patch.object(web.source_to_catalog,"verify_catalog"),
+                  mock.patch.object(web.environment_build,"find_verified_installed_season_environment",
+                      wraps=web.environment_build.find_verified_installed_season_environment) as finder,
+                  mock.patch.object(web.stage_engine,"verify_stage",wraps=web.stage_engine.verify_stage) as verify,
+                  mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE"))):
+                first=jobs.load_fresh_profile_for_user(**args)
+                self.assertEqual(finder.call_count,1)
+                self.assertEqual(verify.call_count,3)
+                self.assertEqual(first["verified_target_ilevel"],334)
+                self.assertEqual(first["source_compilation"]["verified_environment_install"]["manifest_sha256"],sha)
+                finder.reset_mock(); verify.reset_mock()
+                self.assertEqual(jobs.load_fresh_profile_for_user(**args),first)
+                self.assertEqual(finder.call_count,1)
+                self.assertEqual(verify.call_count,3)
+                finder.reset_mock()
+                with self.assertRaisesRegex(web.environment_manifest.EnvironmentBlocked,
+                    "WEB_USER_VARIANT_NOT_INSTALLED_OR_AMBIGUOUS"):
+                    jobs.load_fresh_profile_for_user(**dict(args,selected_flask_item_id=999999))
+                finder.assert_not_called()
+                self.assertEqual({p:p.read_bytes() for p in root.rglob("*") if p.is_file()},files)
+                altered={**payload,"environment_result":{**original,"untrusted":True}}
+                (root/profile_rel).write_text(web.stage_engine.canonical(altered)+"\n",encoding="utf8")
+                finder.reset_mock()
+                with self.assertRaises(web.stage_engine.StageExecutionBlocked):
+                    jobs.load_fresh_profile_for_user(**args)
+                self.assertEqual(finder.call_count,1)
+                (root/profile_rel).write_bytes(raw)
+                # A new request must reject a now-invalid original receipt.
+                installed_receipt=root/".stage_receipts"/("fresh-v212-installed-"+sha[:20]+".json")
+                installed_receipt.write_text("{}",encoding="utf8")
+                finder.reset_mock()
+                with self.assertRaisesRegex(web.environment_manifest.EnvironmentBlocked,
+                    "WEB_USER_VARIANT_NOT_INSTALLED_OR_AMBIGUOUS"):
+                    jobs.load_fresh_profile_for_user(**args)
+                self.assertEqual(finder.call_count,1)
 
     def test_m3_explicit_flask_install_does_not_read_previous_season_memory(self):
         """Pinned v212 F/J/O wins over a vanished older in-memory flask file."""
