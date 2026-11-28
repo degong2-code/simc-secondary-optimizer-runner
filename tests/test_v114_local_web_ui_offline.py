@@ -3048,6 +3048,19 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
  app.renderProgress(response);
  assert(!$("stage-text").textContent.includes("아직 완료한 후보가 없습니다."));
  assert.strictEqual(state.longrunResultReady,true);
+
+ for(const [category,expected] of [
+   ["NATIVE_EXIT","stderr.txt"],["UNVERIFIED_ATTEMPT","자동 반복하지 않습니다"],
+   ["CACHE_INTEGRITY","불일치 근거"],["SESSION_IDENTITY","무조건 시즌 환경"],
+   ["NATIVE_OUTPUT","JSON2"],["NATIVE_TIMEOUT","시간 제한"],
+   ["WORKER_LAUNCH","Python"],["UNKNOWN","최초 원인"]]){
+   app.renderProgress({...base,failure_diagnostic:{category,stage:"NATIVE_OR_REPLAY",code:"EXACT_CODE"}});
+   assert($("stage-text").textContent.includes(expected));
+   assert($("stage-text").textContent.includes("EXACT_NATIVE_ERROR"));
+   assert($("stage-text").textContent.includes("V293_WORKER.log"));
+   assert($("filled-result").hidden);
+   assert.strictEqual(state.longrunCompleted,false);
+ }
  console.log("M3_STALE_BLOCKED_RESUME_RESULT_HIDDEN_WITH_NO_NATIVE_PASS");
 })().catch(e=>{console.error(e);process.exitCode=1});
 """

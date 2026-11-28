@@ -4973,6 +4973,23 @@ function renderProgress(data) {
     ({BUDGET_EXHAUSTED:"탐색 완료",PAUSED_USER_CANCEL:"중단됨 · 재개 가능",PAUSED_ELAPSED_BUDGET:"시간 제한 도달 · 재개 가능",PAUSED_INVOCATION_NATIVE_BUDGET:"중단된 계산 · 재개 가능",PAUSED_CACHE_ONLY:"캐시 조회 완료 · 재개 가능",NOT_STARTED:"계산 대기"})[worker]||status;
   if(state.longrunEnabled&&!data.active&&n===0&&(cancelled||paused))
     $("stage-text").textContent+=" · 아직 완료한 후보가 없습니다.";
+  const diagnostic=data?.failure_diagnostic;
+  if(state.longrunEnabled&&!data.active&&diagnostic){
+    const stages={SESSION_PREPARE:"세션 준비",NATIVE_OR_REPLAY:"후보 실행·기존 결과 재검증",PORTABLE_IMPORT:"기존 결과 가져오기"};
+    const guidance={
+      WORKER_LAUNCH:"로컬 작업자 실행에 실패했습니다. Python 실행 환경과 작업자 로그를 확인하세요.",
+      UNVERIFIED_ATTEMPT:"실행 기록은 있으나 검증 가능한 완료 영수증이 부족합니다. 해당 후보의 원본을 보존하고 확인하세요. 같은 실행을 자동 반복하지 않습니다.",
+      CACHE_INTEGRITY:"기존 계산 기록과 입력 또는 결과가 일치하지 않습니다. 원본 세션을 보존하고 불일치 근거를 확인하세요.",
+      SESSION_IDENTITY:"저장된 실행 조건과 현재 조건이 다릅니다. 기존 세션의 SimC·프로필·예산을 확인하세요. 무조건 시즌 환경을 다시 구축하지 마세요.",
+      NATIVE_EXIT:"SimC가 오류 코드로 종료됐습니다. 해당 후보 폴더의 stderr.txt 및 작업자 로그에서 원문을 확인하세요.",
+      NATIVE_TIMEOUT:"SimC 프로세스가 실행 시간 제한을 넘겼습니다. 작업자 로그와 남은 후보 파일을 확인하세요. 완료 영수증 없는 실행은 자동 반복하지 않습니다.",
+      NATIVE_OUTPUT:"SimC 출력이 기존 검증 조건을 통과하지 못했습니다. JSON2·입력·작업자 로그를 확인하세요.",
+      UNKNOWN:"현재 오류만으로 최초 원인을 확정할 수 없습니다. 작업자 로그에서 원문을 확인하세요."
+    };
+    const detail=guidance[diagnostic.category]||guidance.UNKNOWN;
+    $("stage-text").textContent+=" · "+(stages[diagnostic.stage]?"실패 단계: "+stages[diagnostic.stage]+" · ":"")+
+      detail+(diagnostic.code?" · 코드: "+diagnostic.code:"")+" · 로컬 로그: V293_WORKER.log";
+  }
   if(previousResultOnly && data.result_ready)
     $("stage-text").textContent+=
       " · 이전 관측 파일은 보존되지만 이번 중단·차단 회차의 완료 결과는 아닙니다.";

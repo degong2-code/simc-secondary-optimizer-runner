@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
 import sys
 
 import v096_unified_product_entry as entry
@@ -142,10 +143,73 @@ def establish(folder, budget):
     return prepared
 
 
-def state(folder, status, *, reason=None, native_calls=None):
+FAILURE_STAGES = ("SESSION_PREPARE", "NATIVE_OR_REPLAY", "PORTABLE_IMPORT")
+# Exact observed product codes only. Unknown exceptions must remain unknown.
+FAILURE_CODES = {
+    "V293_WORKER_LAUNCH_FAILED_BEFORE_NATIVE": "WORKER_LAUNCH",
+    "PARTIAL_NATIVE_NEEDS_EXPLICIT_RECOVERY": "UNVERIFIED_ATTEMPT",
+    "PARTIAL_NATIVE_OUTPUT_REQUIRES_EXPLICIT_RECOVERY": "UNVERIFIED_ATTEMPT",
+    "TORN_JOURNAL_VERIFIED_NATIVE_RECEIPT_REQUIRED": "UNVERIFIED_ATTEMPT",
+    "TORN_JOURNAL_PENDING_REQUIRED": "CACHE_INTEGRITY",
+    "TORN_JOURNAL_TAIL_NOT_VERIFIED_PREFIX": "CACHE_INTEGRITY",
+    "TORN_JOURNAL_TAIL_CHANGED": "CACHE_INTEGRITY",
+    "TORN_OR_OVERSIZED_JOURNAL_LINE": "CACHE_INTEGRITY",
+    "CACHED_NATIVE_INPUT_MISSING_OR_MODIFIED": "CACHE_INTEGRITY",
+    "CACHE_NATIVE_BYTES_DIGEST_MISMATCH": "CACHE_INTEGRITY",
+    "CACHE_RESULT_CHANGED": "CACHE_INTEGRITY",
+    "CACHE_IDENTITY_MISMATCH": "CACHE_INTEGRITY",
+    "RECORDED_NATIVE_CASE_BYTES_OR_SUMMARY_DRIFT": "CACHE_INTEGRITY",
+    "SIMC_BINARY_SHA_CHANGED": "SESSION_IDENTITY",
+    "SEALED_SESSION_IDENTITY_DRIFT": "SESSION_IDENTITY",
+    "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT": "SESSION_IDENTITY",
+    "EXACT_ADAPTIVE_CONTEXT_IDENTITY_DRIFT": "SESSION_IDENTITY",
+    "SOURCE_LOCKED_REQUEST_DRIFT": "SESSION_IDENTITY",
+    "APPROVED_B_CHANGED": "SESSION_IDENTITY",
+    "FLASK_F_NOT_SCENARIO": "SESSION_IDENTITY",
+    "SIMC_JSON2_ABSENT_OR_TOO_LARGE": "NATIVE_OUTPUT",
+    "SIMC_REPORT_VERSION": "NATIVE_OUTPUT",
+    "SIMC_REVISION_CHANGED": "NATIVE_OUTPUT",
+    "DPS_SAMPLE_COUNT": "NATIVE_OUTPUT",
+    "DPS_MEAN_SEM_MISSING": "NATIVE_OUTPUT",
+    "FINAL_NUMERIC_RATING_MISMATCH": "NATIVE_OUTPUT",
+    "STATIC_C_COMPONENT_SUM_MISMATCH": "NATIVE_OUTPUT",
+}
+
+
+def failure_diagnostic(worker, progress, active):
+    """Bounded classification of current failure; never authorize a retry.
+
+    Older state files need no migration. Never attribute old progress errors
+    to a newer blocked worker. Full original errors stay in existing logs.
+    """
+    if active or (worker.get("status") or progress.get("status")) not in (
+            "BLOCKED_OR_PARTIAL", "PARTIAL_OR_BLOCKED"):
+        return None
+    reason = (worker.get("reason") if worker.get("status") else progress.get("error"))
+    stage = worker.get("failure_stage")
+    code = None
+    category = "UNKNOWN"
+    if isinstance(reason, str):
+        # Worker exceptions have TypeName:CODE[:details]; launch uses CODE.
+        kind, sep, message = reason.partition(":")
+        candidate = message.split(":", 1)[0] if sep else kind
+        if candidate in FAILURE_CODES:
+            code, category = candidate, FAILURE_CODES[candidate]
+        elif re.fullmatch(r"SIMC_NATIVE_EXIT_-?\d{1,10}_SEE_UNMODIFIED_STDERR", candidate):
+            code, category = candidate, "NATIVE_EXIT"
+        elif kind == "TimeoutExpired" and sep and stage == "NATIVE_OR_REPLAY":
+            code, category = "NATIVE_PROCESS_TIMEOUT", "NATIVE_TIMEOUT"
+    return {"category": category, "code": code,
+            "stage": stage if stage in FAILURE_STAGES else None,
+            "local_log": "V293_WORKER.log"}
+
+
+def state(folder, status, *, reason=None, native_calls=None, failure_stage=None):
     item = {"schema": SCHEMA, "status": status}
     if reason is not None:
         item["reason"] = str(reason)[:500]
+    if failure_stage in FAILURE_STAGES:
+        item["failure_stage"] = failure_stage
     if native_calls is not None:
         item["new_native_this_invocation"] = native_calls
     durable.atomic(worker_state_path(folder), item)
@@ -167,6 +231,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
     need(not portable_archive or (cache_only and batch == 0),
          "V293_IMPORT_MUST_BE_ZERO_NATIVE")
     acquired = False
+    failure_stage = "SESSION_PREPARE"
     try:
         with sessions.worker_lock(folder):
             acquired = True
@@ -178,6 +243,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
             path = prepared["paths"]
             output = path["output_dir"]
             if portable_archive:
+                failure_stage = "PORTABLE_IMPORT"
                 import v292_portable_native_case_cache as portable
                 result = portable.import_verified_archive(
                     prepared["context"], prepared["flask"],
@@ -185,6 +251,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     portable_archive, portable_sha256,
                     max_native_calls=budget)
             else:
+                failure_stage = "NATIVE_OR_REPLAY"
                 result = durable.run(
                     prepared["context"], prepared["flask"],
                     path["native_binary"], output,
@@ -204,7 +271,8 @@ def run_worker(folder, budget, batch, *, cache_only=False,
         # running status or cancel marker when this invocation is rejected.
         if acquired:
             state(folder, "BLOCKED_OR_PARTIAL",
-                  reason=type(exc).__name__+":"+str(exc))
+                  reason=type(exc).__name__+":"+str(exc),
+                  failure_stage=failure_stage)
         print("V293_LONGRUN_BLOCKED:",type(exc).__name__,str(exc),
               file=sys.stderr,flush=True)
         return 3
@@ -239,6 +307,7 @@ def read_status(folder, active=False):
         "result_file_saved": result_file_saved,
         "result_ready": result_file_saved and completed>0,
         "native_calls_now": 0,
+        "failure_diagnostic": failure_diagnostic(worker, progress, active),
         "native_budget": budget,
         "scout_iterations_per_CHMV":selected_scout_iterations(saved),
         "progress": {

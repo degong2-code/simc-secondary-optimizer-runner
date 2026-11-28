@@ -4381,6 +4381,64 @@ class LocalWebAPIOffline(unittest.TestCase):
                     self.assertTrue(run.call_args.kwargs['recover_verified_journal_tail'])
                     self.assertFalse(run.call_args.kwargs['recover_verified_partial'])
 
+    def test_v896_current_worker_diagnostic_preserves_original_failure(self):
+        """Real worker/status files; simulated upstream preparation and execution."""
+        import subprocess
+        import v291_durable_multiscale_native_runner as d
+        import v065_original_scheduler_native_bridge as e
+        lr=web.longrun_sessions
+        sid=self.plan()["session_id"]
+        folder=self.root/"runs"/sid
+        lr.durable.atomic(lr.config_path(folder),{
+            "schema":lr.SCHEMA,"native_budget":64,
+            "manifest_sha256":lr.source_identity(folder)})
+        out=lr.stage_path(folder,64)/"simc_results"
+        out.mkdir(parents=True,exist_ok=True)
+        lr.durable.atomic(out/"V291_PROGRESS.json",{
+            "status":"PARTIAL_OR_BLOCKED","completed_cases":3,
+            "native_attempts_cumulative":4,
+            "error":"PipelineBlocked:SIMC_NATIVE_EXIT_9_SEE_UNMODIFIED_STDERR"})
+        prepared={"context":{},"flask":{},"paths":{
+            "native_binary":self.binary,"output_dir":out,"cancel_file":folder/"CANCEL"}}
+        cases=[
+            (e.PipelineBlocked("SIMC_NATIVE_EXIT_1_SEE_UNMODIFIED_STDERR"),"NATIVE_EXIT"),
+            (d.LongRunBlocked("PARTIAL_NATIVE_NEEDS_EXPLICIT_RECOVERY"),"UNVERIFIED_ATTEMPT"),
+            (d.LongRunBlocked("TORN_JOURNAL_TAIL_NOT_VERIFIED_PREFIX"),"CACHE_INTEGRITY"),
+            (d.LongRunBlocked("SIMC_BINARY_SHA_CHANGED"),"SESSION_IDENTITY"),
+            (e.PipelineBlocked("SIMC_JSON2_ABSENT_OR_TOO_LARGE"),"NATIVE_OUTPUT"),
+            (subprocess.TimeoutExpired(["private-path"],240),"NATIVE_TIMEOUT"),
+            (ValueError("private secret path"),"UNKNOWN")]
+        url="/api/v1/sessions/"+sid+"/longrun/status"
+        for exc,category in cases:
+            with self.subTest(category=category):
+                with (mock.patch.object(lr,"prepare",return_value=prepared),
+                      mock.patch.object(d,"run",side_effect=exc)):
+                    self.assertEqual(lr.run_worker(folder,64,0,cache_only=True),3)
+                before={p:p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+                status=self.client.get(url,headers=self.headers)
+                self.assertEqual(status.status_code,200,status.text)
+                doc=status.json()
+                diag=doc["failure_diagnostic"]
+                self.assertEqual(diag["category"],category)
+                self.assertEqual(diag["stage"],"NATIVE_OR_REPLAY")
+                self.assertEqual(doc["progress"]["completed_jobs"],3)
+                self.assertEqual(doc["progress"]["worker"]["reason"],
+                                 type(exc).__name__+":"+str(exc))
+                self.assertNotIn("private",json.dumps(diag))
+                self.assertIsNone(lr.read_status(folder,active=True)["failure_diagnostic"])
+                self.assertEqual(before,{p:p.read_bytes() for p in before})
+        with mock.patch.object(lr,"prepare",side_effect=lr.LocalLongRunBlocked(
+                "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")):
+            self.assertEqual(lr.run_worker(folder,64,0,cache_only=True),3)
+        self.assertEqual(lr.read_status(folder)["failure_diagnostic"]["stage"],
+                         "SESSION_PREPARE")
+        lr.state(folder,"BLOCKED_OR_PARTIAL",reason="V293_WORKER_LAUNCH_FAILED_BEFORE_NATIVE")
+        self.assertEqual(lr.read_status(folder)["failure_diagnostic"]["category"],"WORKER_LAUNCH")
+        lr.state(folder,"BLOCKED_OR_PARTIAL")
+        self.assertEqual(lr.read_status(folder)["failure_diagnostic"]["category"],"UNKNOWN")
+        lr.state(folder,"PAUSED_USER_CANCEL")
+        self.assertIsNone(lr.read_status(folder)["failure_diagnostic"])
+
     def test_v894_empty_longrun_pause_is_saved_state_not_dps_result(self):
         """Real HTTP/status/result path; synthetic v291 report, no Native."""
         sid=self.plan()["session_id"]
