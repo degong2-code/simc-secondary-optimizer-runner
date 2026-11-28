@@ -4810,9 +4810,16 @@ def _seal_inherent_fixed_craft_inputs(*,root,build,gear_receipt,craft_review,cat
             stage_version="inherent-fixed-craft-input-v1",inputs=identity,
             outputs={"inputs":rel},execute=execute,validate=validate)
         doc=json.loads((root/rel).read_text("utf8"))
+        # The exact sealed projection already owns pending reasons. Expose
+        # only compact classification facts from the authenticated variant
+        # rows already in memory; never re-open raw CSVs or change the seal.
+        facts={r["item_id"]:r for r in craft["items"]}
+        pending_items=[{"item_id":r["item_id"],"reason":r["reason"],
+            "source_category":facts[r["item_id"]]["source_category"],
+            "stat_mode":facts[r["item_id"]]["stat_mode"]} for r in doc["pending"]]
         return {"status":"INHERENT_FIXED_CRAFT_INPUTS_REVIEWED",
-                "selected_count":len(doc["rows"]),"pending_count":len(doc["pending"]),
-                "source_stage":stage}
+                "selected_count":len(doc["rows"]),"pending_count":len(pending_items),
+                "pending_items":pending_items,"source_stage":stage}
     except (stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked,
             OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
         reason=str(exc).split(":",1)[0]

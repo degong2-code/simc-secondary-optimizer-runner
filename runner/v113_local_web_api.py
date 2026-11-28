@@ -4520,6 +4520,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             # using the already loaded source rows, never another source scan.
             from v165_current_season_gear_pool import SPECIAL_INVENTORY_TYPES
             pending_specials=[]
+            craft_review=refreshed.get("bonus_effect_review",{}).get(
+                "inherent_fixed_craft_input_review",{})
+            craft_pending=craft_review.get("pending_items")
+            craft_reasons={r["item_id"]:r["reason"] for r in (craft_pending or [])}
             # Hidden installed candidates are not admitted choices. Retain
             # their exact pending reasons instead of losing them from diagnostics.
             known_ids={r["item_id"] for r in base["choices"]["special_effect_gear_candidate"]}|special_ids
@@ -4537,7 +4541,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     reason="CURRENT_LOOT_ORIGIN_NOT_ADMITTED"
                 pending_specials.append({"item_id":r["item_id"],
                     "inventory_type":r["inventory_type"],"source_kinds":kinds,
-                    "reason":reason})
+                    "reason":reason,
+                    **({"source_reason":craft_reasons[r["item_id"]]}
+                       if reason=="CRAFTED_ONLY_SOURCE_NOT_ADMITTED" and
+                       r["item_id"] in craft_reasons else {})})
             pending_specials.sort(key=lambda r:r["item_id"])
             result.update(status="SEASON_TRINKET_SOURCE_REFRESHED",
                 source_generation_sha256=refreshed["source_generation_sha256"],
@@ -4558,7 +4565,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 new_special_items=[r for r in rows["special_effect_gear_candidate"]
                                    if r["item_id"] in special_ids],
                 new_special_pending_count=len(pending_specials),
-                new_special_pending_items=pending_specials)
+                new_special_pending_items=pending_specials,
+                inherent_crafted_pending_items=craft_pending)
         except (stage_engine.StageExecutionBlocked,environment_build.EnvironmentBuildBlocked,
                 OSError,ValueError,TypeError,KeyError) as exc:
             # Optional choices are not a numeric environment requirement.

@@ -37,6 +37,15 @@ assert.strictEqual(equipmentDiagnosticPendingItems([row,row],2),null);
 assert.strictEqual(equipmentDiagnosticPendingItems([{...row,source_kinds:["PRIVATE"]}],1),null);
 assert.strictEqual(equipmentDiagnosticPendingItems(undefined,0),null);
 assert.deepStrictEqual(equipmentDiagnosticPendingItems([],0),[]);
+const detail="CRAFT_SKILL_REQUIREMENT_REQUIRES_RESOLUTION";
+assert.equal(equipmentDiagnosticPendingItems([{...row,source_reason:detail}],1)[0].source_reason,detail);
+assert(!("source_reason" in equipmentDiagnosticPendingItems([{...row,source_reason:"C:/PRIVATE"}],1)[0]));
+const craft={item_id:270006,reason:"CRAFT_DIRECT_FIXED_EFFECT_SCOPE_PENDING",
+  source_category:"selectable_stat_craft",stat_mode:"VARIABLE_STAT_PLACEHOLDERS"};
+assert.deepStrictEqual(equipmentDiagnosticCraftPending([{...craft,private_path:"DO_NOT_EXPORT"}]),[craft]);
+assert.strictEqual(equipmentDiagnosticCraftPending([{...craft,reason:"/private/path"}]),null);
+assert.strictEqual(equipmentDiagnosticCraftPending([craft,craft]),null);
+assert.strictEqual(equipmentDiagnosticCraftPending(undefined),null);
 """
         result=subprocess.run([node,"-e",js[a:b]+probe],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)

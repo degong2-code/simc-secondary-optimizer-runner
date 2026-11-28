@@ -1161,6 +1161,7 @@ function rememberEquipmentUpdate(gear,level,build,data){
     special_pending_count:Number.isSafeInteger(data?.new_special_pending_count)?data.new_special_pending_count:null,
     special_pending_items:equipmentDiagnosticPendingItems(data?.new_special_pending_items,
       data?.new_special_pending_count),
+    inherent_crafted_pending_items:equipmentDiagnosticCraftPending(data?.inherent_crafted_pending_items),
     new_trinket_ids:equipmentDiagnosticIds(data?.new_trinkets),
     new_special_ids:equipmentDiagnosticIds(data?.new_special_items)
   });
@@ -1181,8 +1182,28 @@ function equipmentDiagnosticPendingItems(rows,count){
        !Number.isSafeInteger(r.inventory_type)||!reasons.has(r.reason)||
        !Array.isArray(r.source_kinds)||r.source_kinds.some(x=>!kinds.has(x)))return null;
     ids.add(r.item_id);
+    const detail=equipmentDiagnosticCraftReason(r.source_reason);
     result.push({item_id:r.item_id,inventory_type:r.inventory_type,
-      source_kinds:[...new Set(r.source_kinds)].sort(),reason:r.reason});
+      source_kinds:[...new Set(r.source_kinds)].sort(),reason:r.reason,
+      ...(r.reason==="CRAFTED_ONLY_SOURCE_NOT_ADMITTED"&&detail?{source_reason:detail}:{})});
+  }
+  return result.sort((a,b)=>a.item_id-b.item_id);
+}
+function equipmentDiagnosticCraftReason(value){
+  return typeof value==="string"&&/^CRAFT_[A-Z0-9_]{1,100}$/.test(value)?value:null;
+}
+function equipmentDiagnosticCraftPending(rows){
+  if(!Array.isArray(rows)||rows.length>2000)return null;
+  const result=[],ids=new Set();
+  const modes=new Set(["FIXED_STAT_SOURCE","VARIABLE_STAT_PLACEHOLDERS","STAT_SOURCE_UNRESOLVED"]);
+  const categories=new Set(["special_effect_gear_candidate","selectable_stat_craft","set_piece_unclassified",
+    "crafted_fixed_gear","plain_representative_candidate"]);
+  for(const r of rows){
+    const reason=equipmentDiagnosticCraftReason(r?.reason);
+    if(!Number.isSafeInteger(r?.item_id)||r.item_id<=0||ids.has(r.item_id)||
+       !reason||!modes.has(r.stat_mode)||!categories.has(r.source_category))return null;
+    ids.add(r.item_id);
+    result.push({item_id:r.item_id,reason,stat_mode:r.stat_mode,source_category:r.source_category});
   }
   return result.sort((a,b)=>a.item_id-b.item_id);
 }

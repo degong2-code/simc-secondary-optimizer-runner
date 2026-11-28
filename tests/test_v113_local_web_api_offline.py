@@ -733,6 +733,12 @@ class LocalWebAPIOffline(unittest.TestCase):
         missing_overlay={**refresh,"candidate":{**candidate,
                          "items":[row,fresh_trinket,fresh_special,pending_special,
                                   installed_craft,still_pending]}}
+        craft_pending=[{"item_id":270005,"reason":"CRAFT_SKILL_REQUIREMENT_REQUIRES_RESOLUTION",
+                        "source_category":"special_effect_gear_candidate","stat_mode":"FIXED_STAT_SOURCE"},
+                       {"item_id":270006,"reason":"CRAFT_DIRECT_FIXED_EFFECT_SCOPE_PENDING",
+                        "source_category":"selectable_stat_craft","stat_mode":"VARIABLE_STAT_PLACEHOLDERS"}]
+        refresh["bonus_effect_review"]["inherent_fixed_craft_input_review"]={
+            "status":"INHERENT_FIXED_CRAFT_INPUTS_REVIEWED","pending_items":craft_pending}
         equivalent={**refresh,"source_generation_sha256":"e"*64,"network_calls":0}
         url=("/api/v1/season-gear/refresh?game_build="+game_build+
              "&target_ilevel=334&installed_manifest_sha256="+digest)
@@ -822,7 +828,11 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(report["new_special_pending_items"],[{
             "item_id":iid,"inventory_type":11,
             "source_kinds":["crafted_fixed_gear"],
-            "reason":"CRAFTED_ONLY_SOURCE_NOT_ADMITTED"} for iid in (270002,270005)])
+            "reason":"CRAFTED_ONLY_SOURCE_NOT_ADMITTED",
+            **({"source_reason":craft_pending[0]["reason"]} if iid==270005 else {})}
+            for iid in (270002,270005)])
+        self.assertEqual(report["inherent_crafted_pending_items"],craft_pending)
+        self.assertEqual(second.json()["inherent_crafted_pending_items"],craft_pending)
         unresolved_rows=unresolved.json()["new_special_pending_items"]
         self.assertEqual({r["item_id"] for r in unresolved_rows},
                          {270001,270002,270003,270004,270005})
