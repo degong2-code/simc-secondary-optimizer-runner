@@ -71,6 +71,59 @@ class ExactConsumableSourceJoin(unittest.TestCase):
                  "source":"SIMC_GENERATED_ITEM_DATA_EXACT_ROW"}],
         }
 
+    def test_v890_v680_failed_projection_is_retryable_not_empty_complete(self):
+        import v216_environment_build_coordinator as coordinator
+        physical=self.root/"physical.json"
+        handler=self.root/"handler.json"
+        physical.write_text(json.dumps({"game_build":BUILD,"source_only":True,
+            "items":[{"item_id":101,"kind":"food",
+                      "source_status":"EXACT_DB2_ITEM_TO_ON_USE_SPELL_SOURCE_ONLY",
+                      "on_use_spell_ids":[123]}]}),encoding="utf8")
+        handler.write_text(json.dumps({"schema":subject.source_handlers.SCHEMA,
+            "source":{"commit":REV},"candidates":{"food":[{"implemented":True,
+                "minimum_game_version":[12,0,0],"handler":"consumables::test",
+                "spell_ids":[123]}]}}),encoding="utf8")
+        collected={"expected_game_build":BUILD,
+            "fresh_optional_food_potion_wago_effects":{
+                "status":"FOOD_POTION_WAGO_USE_SPELLS_SOURCE_READY",
+                "candidate_path":str(physical),"source_stage":{"receipt_sha256":"a"*64}},
+            "fresh_food_potion_item_sources":{
+                "simc_effect_source_receipt_path":str(handler),
+                "source_stage":{"receipt_sha256":"b"*64}},
+            "fresh_lazy_full_pinned_simc_item_source":{
+                "source_dir":str(self.seed),"receipt_sha256":"c"*64}}
+        compilation={"stage_root":str(self.root),"simc_revision":REV}
+        item=self.doc["items"][0]
+        meta={**self.doc,"selection_mode":"EXACT_REQUESTED_IDS_ALLOW_MISSING",
+              "items":[item],"consumable_parser_name_rows":[item]}
+        run=coordinator._fresh_v680_source_owned_food_potion
+        self.assertIs(run,subject._fresh_v680_source_owned_food_potion)
+        identity=stages.module_dependency_fingerprint([pathlib.Path(subject.__file__)])
+        self.assertNotIn("v216_environment_build_coordinator.py",identity["files"])
+        with mock.patch.object(subject.item_metadata,"from_seed",
+                               side_effect=[OSError("interrupted"),meta]) as read:
+            self.assertIsNone(run(collected=collected,compilation=compilation))
+            receipts=list((self.root/".stage_receipts").glob("fresh-v680-simc-consumable-options-*.json"))
+            self.assertEqual(len(receipts),1)
+            self.assertEqual(stages._read_receipt(receipts[0])["status"],"RUNNING")
+            self.assertFalse(list((self.root/"source").glob("v680_source_owned_options_*.json")))
+            recovered=run(collected=collected,compilation=compilation)
+            self.assertEqual([row["physical_item_id"] for row in recovered["rows"]],[101])
+            self.assertEqual(stages._read_receipt(receipts[0])["status"],"COMPLETE")
+            self.assertEqual(run(collected=collected,compilation=compilation),recovered)
+            self.assertEqual(read.call_count,2)
+        # An actually observed empty set is valid and must be reusable.
+        physical.write_text(json.dumps({"game_build":BUILD,"source_only":True,
+                                       "items":[]}),encoding="utf8")
+        collected["fresh_optional_food_potion_wago_effects"]["source_stage"]={
+            "receipt_sha256":"e"*64}
+        with mock.patch.object(subject.item_metadata,"from_seed",
+                               side_effect=AssertionError("NO_ITEM_SCAN")):
+            empty=run(collected=collected,compilation=compilation)
+            self.assertEqual(empty["rows"],[])
+            self.assertEqual(run(collected=collected,compilation=compilation),empty)
+        self.assertEqual(stages._read_receipt(receipts[0])["status"],"COMPLETE")
+
     def match(self,ids=(101,102),stage=None,simc=None):
         with mock.patch.object(subject.item_metadata,"from_seed",
                                return_value=copy.deepcopy(
