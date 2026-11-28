@@ -504,7 +504,6 @@ const run=Function("state","$","field","installedConsumableScopeMatches",
                               text=True,encoding="utf8",timeout=20)
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
 
-if __name__=="__main__":unittest.main()
 
 
 class CombinedEmbellishmentUI(unittest.TestCase):
@@ -547,9 +546,11 @@ check([91,91],[],[2,0,2,2,0,false],"two inherent count (slot duplicate validated
 check([92],["a"],[1,1,2,1,0,true],"source-specific smaller limit");
 check([91,93],[],[2,0,2,2,0,true],"category conflict");
 check([999],[],[0,0,0,2,2,false],"unknown not invented");
-assert(src.includes("!hasRequiredSelections()||oilPending||combined?.blocked"),"button preflight");
+assert(src.includes("!hasRequiredSelections()||oilPending||combined?.blocked===true"),"button preflight");
 assert(src.includes("if(combined?.blocked)throw Error(combined.reason)"),"request preflight");
 """
         result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
                               text=True,encoding="utf8",timeout=20)
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+
+if __name__=="__main__":unittest.main()

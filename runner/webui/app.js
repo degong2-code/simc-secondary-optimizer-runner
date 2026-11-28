@@ -3572,7 +3572,7 @@ function buttonState(active=false,ready=false) {
     combined?.blocked?combined.reason:"";
   $("start-btn").disabled=busy||active||!state.token||
     !validTargetIlevel()||(!needsEnvironment&&
-      (!hasRequiredSelections()||oilPending||combined?.blocked));
+      (!hasRequiredSelections()||oilPending||combined?.blocked===true));
   // Store the reason beside the button where a disabled button can be read
   // by keyboard, touch and screen-reader users alike; tooltip alone is not.
   const submitNote=$("optimizer-submit-note");
