@@ -3297,9 +3297,7 @@ class LocalJobs:
                     re.fullmatch(r"\d+(?:\.\d+){3}",build) is None):
                     raise sessions.SessionBlocked(
                         "FRESH_V212_SESSION_BUILD_INVALID")
-                source_path=(self.root/"_fresh_season_sources"/
-                    ("wago_"+build)/"fresh_source"/"v213_candidate_catalog.json")
-                package_path=None
+                source_path,package_path=sessions._installed_source_paths(recorded,folder)
                 if environment_summary is None:
                     environment_summary=self._read_environment_summary(folder)
                 if (type(environment_summary) is not dict or
@@ -3954,12 +3952,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                       ("wago_"+game_build)/"fresh_source")
                 installed_path=docs/("v212_installed_"+
                                      installed_manifest_sha256[:20]+".json")
-                source_path=docs/"v213_candidate_catalog.json"
                 if (docs.is_symlink() or
                     installed_path.is_symlink() or
-                    source_path.is_symlink() or
-                    not installed_path.is_file() or
-                    not source_path.is_file()):
+                    not installed_path.is_file()):
                     raise environment_manifest.EnvironmentBlocked(
                         "INSTALLED_SEASON_OPTION_SOURCE_MISSING")
                 sealed,_=environment_manifest.read_json(
@@ -3973,22 +3968,17 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 physical=sealed.get("official_O_physical_source")
                 oils=(physical.get("selected_oil_item_ids_by_hand")
                       if type(physical) is dict else {})
-                receipt=environment_build.find_verified_installed_season_environment(
+                matched=environment_build.find_verified_installed_season_environment(
                     jobs.root,target_ilevel,expected_game_build=game_build,
                     selected_oil_item_ids_by_hand=oils,
-                    expected_installed_manifest_sha256=installed_manifest_sha256)
-                if (receipt is None or
-                    receipt["installed_manifest_sha256"]!=installed_manifest_sha256):
+                    expected_installed_manifest_sha256=installed_manifest_sha256,
+                    exact_catalog_documents=True)
+                if matched is None or matched[0]!=sealed:
                     raise environment_manifest.EnvironmentBlocked(
                         "INSTALLED_SEASON_OPTION_STAGE_RECEIPT_CHANGED")
-                source,raw_sha=environment_manifest.read_json(source_path)
-                source_to_catalog.verify_catalog(source)
-                if (raw_sha!=sealed["source_catalog_artifact_sha256"] or
-                    source["manifest_sha256"]!=
-                        sealed["source_catalog_manifest_sha256"] or
-                    source["game_build"]!=game_build):
-                    raise environment_manifest.EnvironmentBlocked(
-                        "INSTALLED_SEASON_OPTION_SOURCE_SHA_CHANGED")
+                sealed,source=matched
+                source_path=environment_build.installed_source_catalog_path(
+                    docs.parent,source)
             else:
                 source_path=(pathlib.Path(compilation["source_catalog_path"])
                              if type(compilation) is dict and

@@ -231,20 +231,31 @@ def _verified_manifest(path):
         return None
 
 
+def installed_source_catalog_path(root,catalog):
+    """Path projection only from an already authenticated catalog document."""
+    partial="optional_permanent_enchants_status" in catalog
+    return pathlib.Path(root)/fresh_stage.generation_paths(partial)["v213"][1]
+
+
 def _read_exact_installed_source_catalog(root,installed):
     """Only the two known immutable compiler generations, exact stored SHA."""
     for partial in (False,True):
         relative=fresh_stage.generation_paths(partial)["v213"][1]
         path=root/relative
         if path.is_symlink() or not path.is_file():continue
-        catalog,raw_sha=environment_manifest.read_json(path)
-        if raw_sha!=installed["source_catalog_artifact_sha256"]:continue
-        source_to_catalog.verify_catalog(catalog)
-        if (catalog["manifest_sha256"]==installed["source_catalog_manifest_sha256"] and
-            catalog["game_build"]==installed["game_build"] and
-            catalog["simc_revision"]==installed["simc_revision"] and
-            partial==("optional_permanent_enchants_status" in catalog)):
-            return catalog,raw_sha
+        try:
+            catalog,raw_sha=environment_manifest.read_json(path)
+            if raw_sha!=installed["source_catalog_artifact_sha256"]:continue
+            source_to_catalog.verify_catalog(catalog)
+            if (catalog["manifest_sha256"]==installed["source_catalog_manifest_sha256"] and
+                catalog["game_build"]==installed["game_build"] and
+                catalog["simc_revision"]==installed["simc_revision"] and
+                partial==("optional_permanent_enchants_status" in catalog)):
+                return catalog,raw_sha
+        except (OSError,ValueError,TypeError,KeyError):
+            # Corruption of an unrelated generation must not suppress the
+            # exact still-valid installed generation. Never accept bad bytes.
+            continue
     return None
 
 

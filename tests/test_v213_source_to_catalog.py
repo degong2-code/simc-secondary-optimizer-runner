@@ -642,6 +642,46 @@ class SourceToCatalogTests(unittest.TestCase):
             exact_catalog_documents=True)
         self.assertIsNotNone(old)
         self.assertEqual(old[1]["manifest_sha256"],catalog["manifest_sha256"])
+        # v909: original web GET and worker/session source resolution must
+        # keep using the partial generation, even after the full appears.
+        import v106_user_session_controller as worker
+        import v113_local_web_api as web
+        from fastapi.testclient import TestClient
+        session=sessions_root/"0123456789abcdef0123"
+        session.mkdir()
+        identity={"current_season_source_catalog":
+                    worker.source_catalog_identity(path,REV),
+                  "fresh_v212_installed_manifest_sha256":installed["manifest_sha256"],
+                  "simc_revision":REV}
+        self.assertEqual(worker._installed_source_paths(identity,session),(path,None))
+        app=web.create_app(root=sessions_root,token="v909-offline")
+        client=TestClient(app,base_url="http://127.0.0.1:8765")
+        headers={"x-simc-local-token":"v909-offline","origin":"http://127.0.0.1:8765"}
+        query={"game_build":BUILD,"target_ilevel":334,
+               "installed_manifest_sha256":installed["manifest_sha256"]}
+        response=client.get("/api/v1/season-option-catalog",params=query,headers=headers)
+        self.assertEqual(response.status_code,200,response.text)
+        body=response.json()
+        self.assertEqual(body["source_scope"],"VERIFIED_INSTALLED_V212_OPTION_CATALOG")
+        self.assertEqual(body["source_catalog"]["manifest_sha256"],catalog["manifest_sha256"])
+        self.assertEqual(body["enchant_candidates"]["selectable_count"],0)
+        # A corrupt unrelated full catalog cannot mask the exact valid
+        # partial install. Conversely corrupt exact bytes cannot fall back.
+        full_path=pathlib.Path(full["source_catalog_path"])
+        full_bytes=full_path.read_bytes()
+        full_path.write_bytes(b"invalid unrelated generation")
+        self.assertEqual(worker._installed_source_paths(identity,session),(path,None))
+        self.assertIsNotNone(coordinator.find_verified_installed_season_environment(
+            sessions_root,334,expected_game_build=BUILD,
+            expected_installed_manifest_sha256=installed["manifest_sha256"]))
+        full_path.write_bytes(full_bytes)
+        path.write_bytes(b"invalid exact generation")
+        with self.assertRaises(worker.SessionBlocked):
+            worker._installed_source_paths(identity,session)
+        self.assertIsNone(coordinator.find_verified_installed_season_environment(
+            sessions_root,334,expected_game_build=BUILD,
+            expected_installed_manifest_sha256=installed["manifest_sha256"]))
+        path.write_bytes(raw)
         # No fake ordinary complete catalog can have zero candidates.
         fake=copy.deepcopy(catalog);fake.pop("optional_permanent_enchants_status")
         fake["manifest_sha256"]=v213.sha(v213.canonical({

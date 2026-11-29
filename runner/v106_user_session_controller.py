@@ -902,11 +902,22 @@ def _installed_source_paths(identity, folder=None):
              "V106_FRESH_INSTALLED_WORKER_SOURCE_IDENTITY_INVALID")
         root=pathlib.Path(folder).resolve().parent
         scope=root/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
-        source=scope/"v213_candidate_catalog.json"
-        need(not scope.is_symlink() and
-             not source.is_symlink() and source.is_file(),
+        need(not scope.is_symlink() and not scope.parent.is_symlink(),
              "V106_FRESH_INSTALLED_WORKER_CATALOG_MISSING")
-        return source,None
+        # A partial optional catalog and the subsequently recovered full
+        # catalog are distinct immutable generations. The saved session
+        # must resolve its exact original source, never the latest file.
+        for name in ("v213_candidate_catalog.json",
+                     "v213_candidate_catalog_optional_pending.json"):
+            source=scope/name
+            if source.is_symlink() or not source.is_file():continue
+            if not 0<source.stat().st_size<=25_000_000:continue
+            try:
+                if source_catalog_identity(source,identity.get("simc_revision"))==bound:
+                    return source,None
+            except (SessionBlocked,OSError,ValueError,TypeError,KeyError):
+                continue
+        raise SessionBlocked("V106_FRESH_INSTALLED_WORKER_CATALOG_MISSING")
     root=pathlib.Path(__file__).resolve().parents[1]
     source=root/"data"/"current_season_source_to_catalog.json"
     package=(root/"V181_PACKAGE_MANIFEST.json"
