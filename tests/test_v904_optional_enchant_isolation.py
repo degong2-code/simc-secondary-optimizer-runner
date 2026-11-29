@@ -1,0 +1,137 @@
+"""Real v216 E recovery, v217 receipt and v220 policy; synthetic source/Native outputs."""
+import copy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"runner"))
+import v216_environment_build_coordinator as v216
+
+BUILD="13.1.0.99999"
+REV="a"*40
+MANIFEST="b"*64
+ITEM=100001
+LEVEL=334
+ACTION="REUSE_EXACT_NATIVE_PAIR_OR_MEASURE_SELECTED_ITEM"
+RECOVER=v216._fresh_source_owner_recover_permanent_enchant_scaled_E
+POLICY=v216.auto_admission
+ZERO=dict.fromkeys(v216.season_budget_contract.STATS,0)
+
+
+def preflight(ids):
+    return {"game_build":BUILD,"simc_revision":REV,
+        "source_catalog_manifest_sha256":MANIFEST,"enchant_candidates":len(ids),
+        "optional_policy_A_evidence_unadmitted":{"static_E_repair_plan_unadmitted":{
+            "items":[{"enchant_id":eid,"next_action":ACTION} for eid in ids]}}}
+
+
+def identity(eid):
+    return {"kind":"permanent_enchant","exact_id":eid,
+        "simc_token":"enchant_ring__fixture_"+str(eid),"slot":"finger1/finger2",
+        "game_build":BUILD,"simc_revision":REV,"catalog_sha256":MANIFEST}
+
+
+def proofs(eid,*,complete=False):
+    parts={k:{"identity":identity(eid),"status":v,"evidence_sha256":"c"*64}
+        for k,v in POLICY.PROOF_STATUSES.items() if k!="chmv_budget" or complete}
+    if complete:parts["chmv_budget"].update(no_double_count=True,unknown_static_chmv=False,fixed_E=dict(ZERO))
+    return parts
+
+
+class OptionalEIsolation(unittest.TestCase):
+    def test_large_optional_worklist_does_not_abort_or_measure(self):
+        ids=list(range(1000,1129));original={**{i:proofs(i) for i in ids},42:proofs(42,complete=True)}
+        before=copy.deepcopy(original)
+        with patch.object(v216.permanent_enchant_native_E,"measure",side_effect=AssertionError("NO_NATIVE")), \
+             patch.object(v216.environment_manifest,"read_json",side_effect=AssertionError("NO_SOURCE_READ")):
+            got,report=RECOVER(preflight=preflight(ids),compilation={},collected={},original_receipts=original,binary="fixture",target_ilevel=LEVEL)
+        self.assertEqual(got,before);self.assertEqual(original,before)
+        self.assertEqual(report["status"],"OPTIONAL_ENCHANT_WORKLIST_LIMIT_PENDING")
+        self.assertEqual(report["native_E_pending"],[{"enchant_id":i,"reason":"V632_OPTIONAL_ENCHANT_WORKLIST_UNBOUNDED"} for i in ids])
+        self.assertEqual(report["new_native_calls"],0)
+        self.assertEqual(report["attempted_enchant_ids"],[])
+        self.assertEqual(report["native_E_registered"],0)
+
+    def test_missing_optional_workspace_keeps_original_receipts(self):
+        ids=list(range(1000,1128));original={42:proofs(42,complete=True)}
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(v216.permanent_enchant_native_E,"measure",side_effect=AssertionError("NO_NATIVE")):
+                got,report=RECOVER(preflight=preflight(ids),compilation={"stage_root":str(Path(td)/"missing")},collected={},original_receipts=original,binary="fixture",target_ilevel=LEVEL)
+        self.assertEqual(got,original);self.assertEqual(report["status"],"OPTIONAL_ENCHANT_ORIGINAL_SOURCE_NOT_REUSABLE")
+        self.assertEqual([r["enchant_id"] for r in report["native_E_pending"]],ids)
+        self.assertEqual(report["new_native_calls"],0)
+
+    def test_scoped_native_proof_rejection_is_per_option_not_base(self):
+        # Real source reads, sealed representative, actual application-mask
+        # predicate and v220 decisions. v230 metadata and v632 Native outputs
+        # are synthetic boundary inputs, no real binary run or v212 install.
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);folder=root/"source";folder.mkdir()
+            ids=[1001,1002,1003,1004]
+            original={**{i:proofs(i) for i in ids},42:proofs(42,complete=True)}
+            # One otherwise exact Native pair does not meet the existing
+            # product proof status. v220 must reject it independently.
+            original[1002]["product_input"]["status"]="PENDING"
+            before=copy.deepcopy(original)
+            catalog={"manifest_sha256":MANIFEST,"game_build":BUILD,"simc_revision":REV,
+                "catalog":{"enchants":{"items":[{"enchant_id":i,"item_class":4,
+                    "inventory_type_mask":1<<11,"item_subclass_mask":0} for i in ids]}},
+                "enchant_classification":{"rows":[{"enchant_id":i,"unknown_components":[],
+                    "static_chmv_rating_present_in_dbc":True,"budget_policy":
+                    "STATIC_E_REQUIRES_EXACT_MATCHED_NATIVE_PROFILE_AND_IS_FIXED_INSIDE_G",
+                    "static_chmv_stats":["haste_rating"]} for i in ids]}}
+            catalog_path=folder/"catalog.json";catalog_path.write_text(json.dumps(catalog),encoding="utf8")
+            rep={"game_build":BUILD,"simc_revision":REV,"target_ilevel":LEVEL,
+                "selected_G_slot_ids":{"finger1":ITEM},"receipt_sha256":"d"*64,
+                "item_data_sha256":"e"*64,"source_seed_receipt_sha256":"f"*64}
+            relative="source/rep.json";rep_path=root/relative
+            stage=v216.stage_engine.execute_stage(root=root,stage_id="test-representative",stage_version="fixture",
+                inputs={"scope":"fixture"},outputs={"candidate":relative},
+                execute=lambda:rep_path.write_text(json.dumps(rep),encoding="utf8"))
+            profile=folder/"profile.simc";profile.write_text("fixture profile only\n",encoding="utf8")
+            profile_sha=v216.digest(profile.read_bytes())
+            profile_receipt=folder/"profile.json"
+            profile_receipt.write_text(json.dumps({"status":"EXACT_SIMC_SOURCE_PROFILE_PREPARED_NOT_EXECUTED",
+                "physical_profile_sha256":profile_sha,"selected_G_slot_ids":rep["selected_G_slot_ids"],
+                "source_candidate_receipt_sha256":rep["receipt_sha256"],"receipt_sha256":"1"*64,
+                "game_build_declared_by_simc_source":BUILD,"target_ilevel":LEVEL}),encoding="utf8")
+            collected={"fresh_one_spec_simc_representative":{"source_stage":stage,"candidate_path":str(rep_path)},
+                "fresh_one_spec_physical_G_probe":{"profile_path":str(profile),"profile_receipt_path":str(profile_receipt)},
+                "fresh_lazy_full_pinned_simc_item_source":{"source_dir":str(folder)}}
+            pre={**preflight(ids),"source_artifact_sha256":v216.digest(catalog_path.read_bytes())}
+            compilation={"stage_root":str(root),"source_catalog_path":str(catalog_path)}
+            metadata={"game_build":BUILD,"simc_revision":REV,"source_sha256":"e"*64,"source_receipt_sha256":"f"*64,
+                "items":[{"item_id":ITEM,"class_id":4,"subclass_id":0,"inventory_type":11}]}
+            def measure(**args):
+                eid=args["enchant_id"]
+                return {"status":"SIMC_PERMANENT_ENCHANT_EXACT_INITIAL_GEAR_E_UNADMITTED",
+                    "fixed_E_unadmitted":{**ZERO,"haste_rating":30},"new_native_calls":1 if eid==1001 else 0,
+                    "enchant_id":9999 if eid==1001 else eid,"item_id":ITEM,"slot":"finger1",
+                    "target_ilevel":LEVEL,"game_build":BUILD,"simc_revision":REV,
+                    "source_profile_sha256":profile_sha,"binary_sha256":"2"*64,
+                    "native_case_receipt_sha256":["3"*64,"4"*64],
+                    "unbuffed_initial_gear_stats_from_simc":True,"gear_override_used":False,
+                    "only_selected_item_enchant_changed":True}
+            with patch.object(v216.simc_item_metadata,"from_seed",return_value=metadata), \
+                 patch.object(v216.permanent_enchant_native_E,"measure",side_effect=measure) as mocked:
+                got,report=RECOVER(preflight=pre,compilation=compilation,collected=collected,
+                    original_receipts=original,binary="fixture",target_ilevel=LEVEL)
+            self.assertEqual(mocked.call_count,4);self.assertEqual(original,before)
+            self.assertEqual(report["status"],"OPTIONAL_ENCHANT_SCALED_E_PARTIAL_PENDING")
+            self.assertEqual(report["native_E_pending"],[
+                {"enchant_id":1001,"reason":"V632_INTERNAL_EXACT_SCOPED_NATIVE_PROOF_DRIFT"},
+                {"enchant_id":1002,"reason":"V632_EXACT_NATIVE_POLICY_A_DECISION_NOT_ELIGIBLE"}])
+            self.assertEqual(report["native_E_registered"],2)
+            self.assertEqual(report["new_native_calls"],1) # mock accounting retained despite rejection
+            self.assertEqual(got[1001],before[1001]);self.assertEqual(got[1002],before[1002]);self.assertEqual(got[42],before[42])
+            for eid in (1003,1004):
+                self.assertEqual(got[eid]["chmv_budget"]["fixed_E"],{**ZERO,"haste_rating":30})
+                candidate={**identity(eid),"slot_status":"RING_HAND_SELECTED_BY_FINAL_USER_EQUIPMENT"}
+                self.assertTrue(POLICY.decide(candidate,got[eid])["eligible"])
+
+
+if __name__=="__main__":unittest.main()

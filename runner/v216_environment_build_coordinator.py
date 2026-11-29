@@ -11745,12 +11745,18 @@ def _fresh_source_owner_recover_permanent_enchant_scaled_E(
             {"enchant_id":item["enchant_id"],
              "reason":"SIMC_BINARY_REQUIRED"} for item in targets]
         return original_receipts,result
-    # Do not silently limit the accepted catalog to a hard-coded 38 IDs.
-    # Bounded optional work per Build: a much larger future catalog can be
-    # resumed on its unchanged source/cache rather than blanket Native.
-    need(len(targets)<=128,"V632_OPTIONAL_ENCHANT_WORKLIST_UNBOUNDED")
-    root=pathlib.Path(compilation["stage_root"]).resolve(strict=True)
+    # Preserve the existing bounded optional Native work policy. Exceeding
+    # that bound is not missing G/J/F/O evidence: defer the unresolved E
+    # worklist, without dropping any already verified option receipts.
+    if len(targets)>128:
+        result["status"]="OPTIONAL_ENCHANT_WORKLIST_LIMIT_PENDING"
+        result["native_E_pending"]=[{
+            "enchant_id":item["enchant_id"],
+            "reason":"V632_OPTIONAL_ENCHANT_WORKLIST_UNBOUNDED"}
+            for item in targets]
+        return original_receipts,result
     try:
+        root=pathlib.Path(compilation["stage_root"]).resolve(strict=True)
         source,sha=environment_manifest.read_json(
             compilation["source_catalog_path"])
         need(sha==preflight["source_artifact_sha256"] and
@@ -11897,68 +11903,73 @@ def _fresh_source_owner_recover_permanent_enchant_scaled_E(
                 "enchant_id":eid,
                 "reason":observed.get("reason",observed["status"])})
             continue
-        identity=existing["source_relation"]["identity"]
-        need(existing["simc_input"].get("identity")==identity
-             and existing["product_input"].get("identity")==identity
-             and identity.get("exact_id")==eid
-             and identity.get("game_build")==source["game_build"]
-             and identity.get("simc_revision")==source["simc_revision"]
-             and identity.get("catalog_sha256")==source["manifest_sha256"]
-             and observed["enchant_id"]==eid
-             and observed["item_id"]==item_id
-             and observed["slot"]==slot
-             and observed["target_ilevel"]==target_ilevel
-             and observed["game_build"]==source["game_build"]
-             and observed["simc_revision"]==source["simc_revision"]
-             and observed["source_profile_sha256"]==
-                profile_receipt["physical_profile_sha256"]
-             and observed["unbuffed_initial_gear_stats_from_simc"] is True
-             and observed["gear_override_used"] is False
-             and observed["only_selected_item_enchant_changed"] is True,
-             "V632_INTERNAL_EXACT_SCOPED_NATIVE_PROOF_DRIFT")
-        payload={
-            "identity":identity,
-            "source_artifact_sha256":preflight["source_artifact_sha256"],
-            "source_catalog_sha256":source["manifest_sha256"],
-            "v232_source_receipt_sha256":stage["receipt_sha256"],
-            "v233_profile_receipt_sha256":profile_receipt["receipt_sha256"],
-            "v230_item_data_sha256":metadata["source_sha256"],
-            "original_simc_binary_sha256":observed["binary_sha256"],
-            "original_simc_profile_sha256":observed["source_profile_sha256"],
-            "original_native_pair_receipt_sha256":
-                observed["native_case_receipt_sha256"],
-            "scope":{"slot":slot,"item_id":item_id,
-                     "target_ilevel":target_ilevel},
-            "static_E":E}
-        budget={
-            "identity":identity,
-            "status":auto_admission.PROOF_STATUSES["chmv_budget"],
-            "evidence_sha256":digest(canonical(payload).encode("utf8")),
-            "no_double_count":True,
-            "unknown_static_chmv":False,
-            "fixed_E":dict(E),
-            "static_E_evidence_owner":
-                "SIMC_EXACT_INITIAL_GEAR_NATIVE_TWO_CASE_STATIC_RATING",
-            "gameplay_or_native_effect_attested":False}
-        # Existing v220 and v196 must still check all four exact receipt
-        # families before v212 can atomically publish the option.
-        need(auto_admission.decide({
-            "kind":"permanent_enchant",
-            "exact_id":eid,
-            "simc_token":identity["simc_token"],
-            "slot":identity["slot"],
-            "slot_status":("SOURCE_MASK_RESOLVED"
-                           if "/" not in identity["slot"] and
-                           not identity["slot"].startswith("WEAPON_SUBCLASS_")
-                           else
-                           "RING_HAND_SELECTED_BY_FINAL_USER_EQUIPMENT"
-                           if identity["slot"]=="finger1/finger2" else
-                           "WEAPON_HAND_SELECTED_BY_FINAL_USER_EQUIPMENT"),
-            "game_build":identity["game_build"],
-            "simc_revision":identity["simc_revision"],
-            "catalog_sha256":identity["catalog_sha256"]},
-            {**existing,"chmv_budget":budget})["eligible"],
-            "V632_EXACT_NATIVE_POLICY_A_DECISION_NOT_ELIGIBLE")
+        try:
+            identity=existing["source_relation"]["identity"]
+            need(existing["simc_input"].get("identity")==identity
+                 and existing["product_input"].get("identity")==identity
+                 and identity.get("exact_id")==eid
+                 and identity.get("game_build")==source["game_build"]
+                 and identity.get("simc_revision")==source["simc_revision"]
+                 and identity.get("catalog_sha256")==source["manifest_sha256"]
+                 and observed["enchant_id"]==eid
+                 and observed["item_id"]==item_id
+                 and observed["slot"]==slot
+                 and observed["target_ilevel"]==target_ilevel
+                 and observed["game_build"]==source["game_build"]
+                 and observed["simc_revision"]==source["simc_revision"]
+                 and observed["source_profile_sha256"]==
+                    profile_receipt["physical_profile_sha256"]
+                 and observed["unbuffed_initial_gear_stats_from_simc"] is True
+                 and observed["gear_override_used"] is False
+                 and observed["only_selected_item_enchant_changed"] is True,
+                 "V632_INTERNAL_EXACT_SCOPED_NATIVE_PROOF_DRIFT")
+            payload={
+                "identity":identity,
+                "source_artifact_sha256":preflight["source_artifact_sha256"],
+                "source_catalog_sha256":source["manifest_sha256"],
+                "v232_source_receipt_sha256":stage["receipt_sha256"],
+                "v233_profile_receipt_sha256":profile_receipt["receipt_sha256"],
+                "v230_item_data_sha256":metadata["source_sha256"],
+                "original_simc_binary_sha256":observed["binary_sha256"],
+                "original_simc_profile_sha256":observed["source_profile_sha256"],
+                "original_native_pair_receipt_sha256":
+                    observed["native_case_receipt_sha256"],
+                "scope":{"slot":slot,"item_id":item_id,
+                         "target_ilevel":target_ilevel},
+                "static_E":E}
+            budget={
+                "identity":identity,
+                "status":auto_admission.PROOF_STATUSES["chmv_budget"],
+                "evidence_sha256":digest(canonical(payload).encode("utf8")),
+                "no_double_count":True,
+                "unknown_static_chmv":False,
+                "fixed_E":dict(E),
+                "static_E_evidence_owner":
+                    "SIMC_EXACT_INITIAL_GEAR_NATIVE_TWO_CASE_STATIC_RATING",
+                "gameplay_or_native_effect_attested":False}
+            # Existing v220 and v196 must still check all four exact receipt
+            # families before v212 can atomically publish the option.
+            need(auto_admission.decide({
+                "kind":"permanent_enchant",
+                "exact_id":eid,
+                "simc_token":identity["simc_token"],
+                "slot":identity["slot"],
+                "slot_status":("SOURCE_MASK_RESOLVED"
+                               if "/" not in identity["slot"] and
+                               not identity["slot"].startswith("WEAPON_SUBCLASS_")
+                               else
+                               "RING_HAND_SELECTED_BY_FINAL_USER_EQUIPMENT"
+                               if identity["slot"]=="finger1/finger2" else
+                               "WEAPON_HAND_SELECTED_BY_FINAL_USER_EQUIPMENT"),
+                "game_build":identity["game_build"],
+                "simc_revision":identity["simc_revision"],
+                "catalog_sha256":identity["catalog_sha256"]},
+                {**existing,"chmv_budget":budget})["eligible"],
+                "V632_EXACT_NATIVE_POLICY_A_DECISION_NOT_ELIGIBLE")
+        except (ValueError,KeyError,TypeError,AttributeError) as exc:
+            result["native_E_pending"].append({
+                "enchant_id":eid,"reason":str(exc).split(":",1)[0]})
+            continue
         merged[eid]={**existing,"chmv_budget":budget}
         result["native_E_registered"]+=1
     result["status"]=(
