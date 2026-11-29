@@ -2059,7 +2059,7 @@ async function chooseInstalledFlask() {
       installed_manifest_sha256:sha,
       user:{target:{ilevel:level}}});
   }catch{
-    renderSeasonOptionCatalog(null); // optional runes stay unselected
+    renderSeasonOptionCatalog(null); // revoke approval, retain explicit intent
   }
   updateBudgetPreview();
   $("season-verified-flask-status").textContent=
@@ -2478,12 +2478,16 @@ function runeCompatibility() {
   const key=field("spec");
   const isDK=key.startsWith("deathknight/");
   $("dk-runeforge-panel").hidden=!isDK;
-  const dual=state.seasonGear?.weapon_forms?.[key]==="dual_one_hand";
+  const form=state.seasonGear?.weapon_forms?.[key];
+  const dual=form==="dual_one_hand";
   const sourceReady=state.dkRuneIds.size>0;
-  $("dk_rune_main").disabled=!isDK||!sourceReady;
-  $("dk_rune_off").disabled=!isDK||!dual||!sourceReady;
-  if(!isDK)$("dk_rune_main").value="";
-  if(!dual)$("dk_rune_off").value="";
+  const main=$("dk_rune_main"),off=$("dk_rune_off");
+  if(!isDK)main.value="";
+  if(!isDK||(form&&!dual))off.value="";
+  main.disabled=!isDK||(!sourceReady&&!main.value);
+  // An unavailable gear catalogue is not evidence of a single weapon.
+  // Preserve an unresolved off-hand intent for clearing/rechecking only.
+  off.disabled=!isDK||(!dual&&!off.value)||(!sourceReady&&!off.value);
 }
 function craftSlot(item) {
   if(item.slot_hint)return item.slot_hint;
@@ -2783,10 +2787,11 @@ function fillSessionInputs(payload) {
       if(prior.dataset.historic==="true")prior.remove();
     if(value&&!Array.from(node.options).some(x=>x.value===value)) {
       const old=option(value,"이전 세션 룬 #"+value+" · 새 선택은 시즌 검증 필요");
-      old.dataset.historic="true";node.appendChild(old);
+      old.dataset.historic="true";old.disabled=true;node.appendChild(old);
     }
     node.value=value;
   }
+  runeCompatibility();
   const choices=u.consumable_choices||{};
   // Restoration is explicit historical intent, not a new-session default.
   state.optionalAuto={food:false,potion:false};
@@ -2825,12 +2830,11 @@ function fillSessionInputs(payload) {
   fillGearRows("special-rows",u.special_items||[]);
   fillGearRows("crafted-rows",u.embellishments||[]);
   const restoredId=u.selected_season_enchants?.finger1;
-  const restoredEagle=[7967,8025,7965].includes(restoredId);
   const restoredSignedE0=state.installedE0Ids?.has(restoredId)===true;
   const savedEnchant=$("season_enchant_finger1");
   for(const previous of Array.from(savedEnchant.options))
     if(previous.dataset?.historic==="true")previous.remove();
-  if(restoredEagle&&!restoredSignedE0&&
+  if(restoredId&&!restoredSignedE0&&
      !state.exactUserEnchantIds.has(restoredId)&&
      !(restoredId===7967&&state.eagleApproved)) {
     // History is display-only until the same original v212 + Native scope
@@ -2838,10 +2842,11 @@ function fillSessionInputs(payload) {
     const historical=option(String(restoredId),
       "이전 마부 #"+restoredId+" · 새 최적화는 원본 검증 필요");
     historical.dataset.historic="true";
+    historical.disabled=true;
     savedEnchant.appendChild(historical);
   }
-  savedEnchant.value=(restoredSignedE0||restoredEagle)?
-    String(restoredId):"";
+  savedEnchant.value=restoredId?String(restoredId):"";
+  if(savedEnchant.value)savedEnchant.disabled=false;
   // History stays visible without permitting a new finger2 SimC session.
   const restoredFinger2=u.selected_season_enchants?.finger2;
   const savedFinger2=$("season_enchant_finger2");
@@ -2850,59 +2855,36 @@ function fillSessionInputs(payload) {
   if(restoredFinger2&&!state.installedE0Ids?.has(restoredFinger2)) {
     const old=option(String(restoredFinger2),
       "이전 반지 2 마부 #"+restoredFinger2+" · 새 최적화는 원본 검증 필요");
-    old.dataset.historic="true";savedFinger2.appendChild(old);
+    old.dataset.historic="true";old.disabled=true;savedFinger2.appendChild(old);
   }
   savedFinger2.value=restoredFinger2?String(restoredFinger2):"";
-  // A saved old option is displayed, never accepted without current v212.
-  const savedOthers=Object.entries(u.selected_season_enchants||{}).filter(
-    ([slot])=>!["finger1","finger2"].includes(slot));
-  const savedOther=savedOthers[0];
+  if(savedFinger2.value)savedFinger2.disabled=false;
+  // Restore every saved physical slot, even if only one was selected.
+  // The hidden legacy field is a mirror of an approved single selection.
+  const savedOthers=new Map(Object.entries(u.selected_season_enchants||{}));
   const otherNode=$("season_enchant_other");
   for(const old of Array.from(otherNode.options))
     if(old.dataset?.historic==="true")old.remove();
-  if(savedOthers.length>1) {
-    // Restore each signed physical armor slot without inventing approval.
-    otherNode.value="";
-    const selected=new Map(savedOthers.map(
-      ([slot,eid])=>[slot,slot+":"+eid]));
-    for(const [slot,id] of [["head","env-enchant-helm"],["neck","env-enchant-neck"],
+  const active=[];
+  for(const [slot,id] of [["head","env-enchant-helm"],["neck","env-enchant-neck"],
     ["shoulders","env-enchant-shoulders"],["back","env-enchant-back"],
     ["chest","env-enchant-chest"],["wrists","env-enchant-wrists"],
     ["hands","env-enchant-hands"],["waist","env-enchant-waist"],
     ["legs","env-enchant-legs"],["feet","env-enchant-boots"],
     ["main_hand","env-enchant-weapon"],["off_hand","env-enchant-offhand"]]) {
-      const node=$(id),key=selected.get(slot)||"";
-      if(key && !Array.from(node.options).some(opt=>opt.value===key)) {
-        const historic=option(key,
-          "이전 마부 "+key+" · 새 최적화는 원본 검증 필요");
-        historic.dataset.historic="true";
-        node.appendChild(historic);
-      }
-      node.value=key;
+    const node=$(id),eid=savedOthers.get(slot),key=eid?slot+":"+eid:"";
+    for(const old of Array.from(node.options))
+      if(old.dataset?.historic==="true")old.remove();
+    if(key&&!Array.from(node.options).some(opt=>opt.value===key)){
+      const historical=option(key,"이전 마부 "+key+" · 새 최적화는 원본 검증 필요");
+      historical.dataset.historic="true";historical.disabled=true;
+      node.appendChild(historical);
     }
-  } else if(savedOther) {
-    const key=savedOther[0]+":"+savedOther[1];
-    if(!state.installedOtherE0Choices?.has(key)) {
-      const prior=option(key,"이전 일반 마부 "+key+" · 새 최적화는 원본 검증 필요");
-      prior.dataset.historic="true";otherNode.appendChild(prior);
-    }
-    otherNode.value=key;
-    for(const id of ["env-enchant-helm","env-enchant-neck","env-enchant-shoulders",
-      "env-enchant-back","env-enchant-chest","env-enchant-wrists",
-      "env-enchant-hands","env-enchant-waist","env-enchant-legs",
-      "env-enchant-boots","env-enchant-weapon","env-enchant-offhand"]) {
-      const node=$(id);
-      node.value=state.installedOtherE0Choices?.has(key) &&
-        Array.from(node.options).some(opt=>opt.value===key&&!opt.disabled)?
-        key:"";
-    }
-  } else {
-    otherNode.value="";
-    for(const id of ["env-enchant-helm","env-enchant-neck","env-enchant-shoulders",
-      "env-enchant-back","env-enchant-chest","env-enchant-wrists",
-      "env-enchant-hands","env-enchant-waist","env-enchant-legs",
-      "env-enchant-boots","env-enchant-weapon","env-enchant-offhand"]) $(id).value="";
+    node.value=key;
+    if(key){node.disabled=false;active.push(key);}
   }
+  otherNode.value=active.length===1&&Array.from(otherNode.options).some(o=>
+    o.value===active[0]&&!o.disabled)?active[0]:"";
   // Recover the exact local inputs from this machine's saved session only.
   // No talent strings or OS file paths are stored in browser localStorage.
   $("binary").value=payload.binary;
@@ -3289,7 +3271,12 @@ function buildRequest() {
     if(field("dk_rune_main"))runeByHand.main_hand=Number(field("dk_rune_main"));
     if(field("dk_rune_off"))runeByHand.off_hand=Number(field("dk_rune_off"));
     if(Object.keys(runeByHand).length) {
-      if(!Object.values(runeByHand).every(id=>state.dkRuneIds.has(id)))
+      if(!Object.entries(runeByHand).every(([hand,id])=>{
+        const node=$(hand==="main_hand"?"dk_rune_main":"dk_rune_off");
+        return state.dkRuneIds.has(id)&&!node.disabled&&
+          (hand!=="off_hand"||state.seasonGear?.weapon_forms?.[spec]==="dual_one_hand")&&
+          Array.from(node.options).some(o=>o.value===String(id)&&!o.disabled);
+      }))
         throw Error("설치된 SimC에서 확인된 죽음의 기사 룬만 새 세션에 적용할 수 있습니다.");
       controls.runeforge_by_hand=runeByHand;
     }
@@ -5325,19 +5312,15 @@ function refreshExactEnchantAvailability() {
   if(!state.exactUserEnchantIds.size&&!hasE0)return;
   const selector=$("season_enchant_finger1");
   const second=$("season_enchant_finger2");
-  second.disabled=!hasE0;
-  if(!hasE0)second.value="";
+  second.disabled=!hasE0&&!second.value;
   const permitted=state.exactUserEnchantIds.size &&
     exactUserEnchantInputsMatch();
-  selector.disabled=!permitted&&!hasE0;
+  selector.disabled=!permitted&&!hasE0&&!selector.value;
   for(const opt of selector.options) {
     const id=Number(opt.value);
     if(state.exactUserEnchantIds.has(id)&&
        !state.installedE0Ids?.has(id))opt.disabled=!permitted;
   }
-  if(!permitted&&selector.value&&
-     !state.installedE0Ids?.has(Number(selector.value)))
-    selector.value="";
 }
 
 /* v665: use source-identified enchant names, never the raw technical ID as
@@ -5459,7 +5442,62 @@ function syncInstalledOptionalConsumables(catalog){
   }
   refreshDefaultConsumableSummaries();
 }
+function restoreCatalogueSelection(node,prior){
+  if(!prior?.value)return;
+  const current=Array.from(node.options).find(o=>o.value===prior.value);
+  if(!current){
+    const old=option(prior.value,prior.label+" · 환경 재확인 필요");
+    old.dataset.historic="true";
+    old.dataset.unverifiedLabel=prior.label;
+    old.disabled=true;
+    node.appendChild(old);
+  }
+  node.value=prior.value;
+  // Keep the empty choice available even when the only saved selection
+  // is unapproved. The option itself stays disabled; approval is unchanged.
+  node.disabled=false;
+}
 function renderSeasonOptionCatalog(catalog) {
+  const directSlotSelectors=Object.fromEntries([["head","env-enchant-helm"],["neck","env-enchant-neck"],
+    ["shoulders","env-enchant-shoulders"],["back","env-enchant-back"],
+    ["chest","env-enchant-chest"],["wrists","env-enchant-wrists"],
+    ["hands","env-enchant-hands"],["waist","env-enchant-waist"],
+    ["legs","env-enchant-legs"],["feet","env-enchant-boots"],
+    ["main_hand","env-enchant-weapon"],["off_hand","env-enchant-offhand"]]);
+  const ids=["dk_rune_main","dk_rune_off","season_enchant_finger1",
+    "season_enchant_finger2",...Object.values(directSlotSelectors)];
+  const snapshot=id=>{
+    const node=$(id),value=node.value;
+    if(!value)return null;
+    const selected=Array.from(node.options).find(o=>o.value===value);
+    return {value,label:selected?.dataset?.unverifiedLabel||selected?.textContent||value};
+  };
+  const prior=new Map(ids.map(id=>[id,snapshot(id)]));
+  // Older sessions may use only the hidden single-slot mirror. Recover
+  // that intent into the visible physical slot, not a second enchant.
+  const legacy=snapshot("season_enchant_other");
+  const legacySlot=legacy&&directSlotSelectors[legacy.value.split(":")[0]];
+  if(legacySlot&&!prior.get(legacySlot))prior.set(legacySlot,legacy);
+  renderSeasonOptionCatalogChoices(catalog,directSlotSelectors);
+  for(const id of ids){
+    const saved=prior.get(id);
+    if(!saved)continue;
+    if(id.startsWith("dk_rune_")){
+      const spec=field("spec");
+      const form=state.seasonGear?.weapon_forms?.[spec];
+      if(!spec.startsWith("deathknight/")||
+         (id==="dk_rune_off"&&form&&form!=="dual_one_hand"))continue;
+    }
+    restoreCatalogueSelection($(id),saved);
+  }
+  const active=Object.values(directSlotSelectors).map(id=>$(id).value).filter(Boolean);
+  const mirror=$("season_enchant_other");
+  // Only mirror a single currently offered slot. An unapproved visible
+  // selection is already blocked by the existing physical-slot guard.
+  mirror.value=active.length===1&&Array.from(mirror.options).some(o=>
+    o.value===active[0]&&!o.disabled)?active[0]:"";
+}
+function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors) {
   if(typeof syncInstalledOptionalConsumables==="function")
     syncInstalledOptionalConsumables(catalog);
   const runeSource=catalog?.verified_weapon_enhancements?.dk_runeforges;
@@ -5500,14 +5538,8 @@ function renderSeasonOptionCatalog(catalog) {
   second.disabled=true;
   other.replaceChildren(option("","마법부여 없음 (검증 대기)"));
   other.disabled=true;
-  // The dedicated visible slot controls are mirrors of the EXISTING
-  // signed, exactly-one generic E0 user input, not a new approval route.
-  const directSlotSelectors=Object.fromEntries([["head","env-enchant-helm"],["neck","env-enchant-neck"],
-    ["shoulders","env-enchant-shoulders"],["back","env-enchant-back"],
-    ["chest","env-enchant-chest"],["wrists","env-enchant-wrists"],
-    ["hands","env-enchant-hands"],["waist","env-enchant-waist"],
-    ["legs","env-enchant-legs"],["feet","env-enchant-boots"],
-    ["main_hand","env-enchant-weapon"],["off_hand","env-enchant-offhand"]]);
+  // The visible controls are the physical-slot owners. The legacy
+  // single-select is only a compatibility mirror.
   for(const id of Object.values(directSlotSelectors)) {
     const node=$(id);
     node.replaceChildren(option("","선택 없음 (검증 대기)"));

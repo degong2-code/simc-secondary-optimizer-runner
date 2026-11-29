@@ -3074,6 +3074,66 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
         self.assertIn("M3_STALE_BLOCKED_RESUME_RESULT_HIDDEN_WITH_NO_NATIVE_PASS",
                       result.stdout)
 
+    def test_v898_enchant_rune_selection_rebind_and_history(self):
+        """Actual catalogue renderer, physical-slot/rune guards and history restoration."""
+        import shutil,subprocess
+        node=shutil.which("node")
+        if node is None:self.skipTest("node unavailable")
+        source=ROOT/"runner/webui/app.js"
+        script=r"""
+const fs=require('fs'),assert=require('assert');
+const raw=fs.readFileSync(process.argv[1],'utf8');
+function part(a,b){const i=raw.indexOf(a),j=raw.indexOf(b,i+1);assert(i>=0&&j>i,a);return raw.slice(i,j);}
+function exercise(raw,document,$,assert){
+ function part(a,b){const i=raw.indexOf(a),j=raw.indexOf(b,i+1);assert(i>=0&&j>i,a);return raw.slice(i,j);}
+ const spec='deathknight/frost';
+ const state={dkRuneIds:new Set(),exactUserEnchantIds:new Set(),installedE0Ids:new Set(),seasonGear:{weapon_forms:{[spec]:'dual_one_hand'}}};
+ $('spec').appendChild(Object.assign(document.createElement('option'),{value:spec,textContent:spec}));$('spec').value=spec;
+ const field=id=>$(id).value.trim();
+ const option=(value,label)=>Object.assign(document.createElement('option'),{value:String(value),textContent:label});
+ let exactScope=false;
+ const guard=part('  if(source.class==="deathknight") {','  if(!Number.isInteger(controls.ilevel)');
+ const history=part('  const restoredId=u.selected_season_enchants?.finger1;','  // Recover the exact local inputs');
+ const runeHistory=part('  // Saved historical choices remain legible','  const choices=u.consumable_choices||{};');
+ const app=Function('state','$','document','field','option','exactUserEnchantInputsMatch',part('function runeCompatibility() {','function craftSlot(')+part('function refreshExactEnchantAvailability() {','// The installed season is the only optional-consumable option owner.')+part('function '+(raw.includes('function restoreCatalogueSelection(')?'restoreCatalogueSelection(node,prior)':'renderSeasonOptionCatalog(catalog)'),'function installOptions(options)')+'\nfunction collect(){const source={class:"deathknight"},spec=field("spec"),controls={};'+guard+'\nreturn controls;}\nfunction restore(u){'+history+'}\nfunction restoreRunes(u){'+runeHistory+'}\nreturn {renderSeasonOptionCatalog,collect,restore,restoreRunes,runeCompatibility,refreshExactEnchantAvailability};')(state,$,document,field,option,()=>exactScope);
+ const E={crit_rating:0,haste_rating:30,mastery_rating:0,versatility_rating:0};
+ const row=(enchant_id,slot)=>({enchant_id,slot,simc_token:'enchant_test__fixture_'+enchant_id,verified_fixed_E:E,chmv_budget_receipt_sha256:'f'.repeat(64),highest_verified_quality_rank:3});
+ const ring=row(89999,'finger1/finger2'),boots=row(91234,'feet'),chest=row(91235,'chest'),weapon=row(91236,'WEAPON_SUBCLASS_NOT_YET_USER_SLOT_CERTIFIED');
+ const rune=(enchant_id,weapon_hands)=>({enchant_id,class:'deathknight',display_name:'Rune '+enchant_id,weapon_hands});
+ const catalog=(sha,items,runes)=>({schema:'v196_current_season_ui_catalog_v1',status:'FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY',source_scope:'VERIFIED_INSTALLED_V212_OPTION_CATALOG',installed_manifest_sha256:sha,enchant_candidates:{items:[]},verified_installed_enchant_registrations:{status:'INSTALLED_POLICY_A_REGISTRATIONS_RUNTIME_BINDING_PENDING',runtime_selectable:false,new_approval_granted:false,installed_manifest_sha256:sha,items,installed_E0_final_finger_candidates:items.filter(i=>i.slot==='finger1/finger2')},verified_weapon_enhancements:{dk_runeforges:{status:'PINNED_DK_RUNES_INSTALLED',items:runes}}});
+ const A=catalog('a'.repeat(64),[ring,boots,chest,weapon],[rune(3370,['main_hand']),rune(3371,['off_hand'])]);
+ const B=catalog('b'.repeat(64),[ring,boots,chest,weapon],[rune(3370,['main_hand']),rune(3371,['off_hand'])]);
+ const R=app.renderSeasonOptionCatalog;
+ const choose=(id,v)=>{$(id).value=v;assert.strictEqual($(id).value,v);};
+ const values={'season_enchant_finger1':'89999','season_enchant_finger2':'89999','env-enchant-boots':'feet:91234','env-enchant-chest':'chest:91235','dk_rune_main':'3370','dk_rune_off':'3371'};
+ R(A);for(const [id,v] of Object.entries(values))choose(id,v);assert.deepStrictEqual(app.collect(),{runeforge_by_hand:{main_hand:3370,off_hand:3371},enchant_choices:{finger1:89999,finger2:89999,chest:91235,feet:91234}});
+ R(null);for(const [id,v] of Object.entries(values)){assert.strictEqual($(id).value,v,'LOST_INTENT_'+id);assert($(id).selectedOptions[0].disabled);assert(!$(id).disabled);}
+ assert(!state.installedE0Ids.size&&!state.installedOtherE0Choices.size&&!state.dkRuneIds.size);assert.throws(app.collect,/룬만/);
+ const label=$('env-enchant-boots').selectedOptions[0].textContent;R(null);assert.strictEqual($('env-enchant-boots').selectedOptions[0].textContent,label);assert.strictEqual(Array.from($('env-enchant-boots').options).filter(o=>o.value==='feet:91234').length,1);
+ R(B);assert.deepStrictEqual(app.collect(),{runeforge_by_hand:{main_hand:3370,off_hand:3371},enchant_choices:{finger1:89999,finger2:89999,chest:91235,feet:91234}});
+ // Wrong hand remains selected but cannot be submitted even though ID is in the union.
+ R(catalog('c'.repeat(64),[ring,boots,chest],[rune(3370,['main_hand']),rune(3371,['main_hand'])]));assert.strictEqual($('dk_rune_off').value,'3371');assert(state.dkRuneIds.has(3371));assert.throws(app.collect,/룬만/);choose('dk_rune_off','');assert(app.collect().runeforge_by_hand.main_hand===3370);
+ R(B);choose('dk_rune_off','3371');state.seasonGear=null;R(null);app.runeCompatibility();assert.strictEqual($('dk_rune_off').value,'3371');R(B);assert.throws(app.collect,/룬만/);state.seasonGear={weapon_forms:{[spec]:'dual_one_hand'}};R(B);assert.strictEqual(app.collect().runeforge_by_hand.off_hand,3371);
+ // Known incompatible form follows existing reset policy.
+ state.seasonGear.weapon_forms[spec]='two_hand';R(B);assert.strictEqual($('dk_rune_off').value,'');assert($('dk_rune_off').disabled);
+ choose('dk_rune_main','');R(null);assert.throws(app.collect,/UNVERIFIED_ENCHANT/);for(const id of Object.keys(values).filter(x=>!x.startsWith('dk_')))choose(id,'');assert.deepStrictEqual(app.collect(),{});
+ // Hidden mirror cannot create a second slot. Legacy-only intent migrates to actual visible slot.
+ R(A);choose('season_enchant_other','feet:91234');R(null);assert.strictEqual($('env-enchant-boots').value,'feet:91234');assert.strictEqual($('season_enchant_other').value,'');assert.throws(app.collect,/UNVERIFIED_ENCHANT/);R(B);assert.strictEqual($('season_enchant_other').value,'feet:91234');assert.deepStrictEqual(app.collect().enchant_choices,{feet:91234});choose('env-enchant-chest','chest:91235');R(B);assert.strictEqual($('season_enchant_other').value,'');assert.deepStrictEqual(app.collect().enchant_choices,{chest:91235,feet:91234});
+ // History restoration: unknown arbitrary ring and one ordinary slot stay visible, not hidden or approved.
+ R(null);app.restore({selected_season_enchants:{finger1:123456,feet:654321}});assert.strictEqual($('season_enchant_finger1').value,'123456');assert.strictEqual($('env-enchant-boots').value,'feet:654321');assert.strictEqual($('season_enchant_other').value,'');assert($('env-enchant-boots').selectedOptions[0].disabled);assert(!$('env-enchant-boots').disabled);assert.throws(app.collect,/UNVERIFIED_ENCHANT/);app.restore({selected_season_enchants:{finger2:123457,chest:654322}});assert.strictEqual($('env-enchant-boots').value,'');assert(!Array.from($('env-enchant-boots').options).some(o=>o.dataset.historic));assert.strictEqual($('env-enchant-chest').value,'chest:654322');assert.strictEqual($('season_enchant_finger1').value,'');
+ app.restore({selected_season_enchants:{}});assert.deepStrictEqual(app.collect(),{});
+ // Exact legacy scope no longer clears intent when input changes; existing build guard still rejects.
+ R(null);const exact=$('season_enchant_finger1');exact.appendChild(option('7967','exact'));state.exactUserEnchantIds.add(7967);choose('season_enchant_finger1','7967');exactScope=true;app.refreshExactEnchantAvailability();assert.deepStrictEqual(app.collect().enchant_choices,{finger1:7967});exactScope=false;app.refreshExactEnchantAvailability();assert.strictEqual(exact.value,'7967');assert(exact.selectedOptions[0].disabled);assert(!exact.disabled);assert.throws(app.collect,/UNVERIFIED_ENCHANT/);choose('season_enchant_finger1','');assert.deepStrictEqual(app.collect(),{});
+ return 'V898_SELECTION_REBIND_PASS';
+}
+function mock(){const nodes={};function element(tag){return {tag,dataset:{},disabled:false,children:[],options:[],textContent:'',value:'',get selectedOptions(){return this.options.filter(o=>o.value===this.value)},replaceChildren(...items){this.children=[];this.options=[];this.value='';for(const x of items)this.appendChild(x)},appendChild(x){this.children.push(x);if(x.tag==='option'){this.options.push(x);x.parent=this;if(this.options.length===1)this.value=x.value;}},remove(){if(this.parent){this.parent.options=this.parent.options.filter(x=>x!==this);if(this.parent.value===this.value)this.parent.value=this.parent.options[0]?.value||'';}}};}return {document:{createElement:element},$:id=>nodes[id]??=element('select')};}
+const {document,$}=mock();console.log(exercise(raw,document,$,assert));
+"""
+        result=subprocess.run([node,"-e",script,str(source)],
+            capture_output=True,text=True,timeout=20,check=False)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("V898_SELECTION_REBIND_PASS",result.stdout)
+
     def test_v897_explicit_optional_intent_survives_catalog_rebind(self):
         """Actual JS source: revocation is not a user decision to disable an effect."""
         import shutil,subprocess
