@@ -5713,7 +5713,8 @@ def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
         if "optional_permanent_enchants_status" not in base:
             return result("PERMANENT_ENCHANT_SOURCE_ALREADY_COMPLETE",full=base)
         root=pathlib.Path(sessions_root).resolve()/"_fresh_season_sources"/("wago_"+game_build)
-        registration=environment_manifest.read_recovered_enchant_registration(root,installed)
+        registration=environment_manifest.read_recovered_enchant_registration(
+            root,installed,retry_incomplete=True)
         if registration is not None:
             return result("PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED",full=registration["catalog"],
                 preparation={"status":"RECOVERED_ENCHANT_POLICY_A_REGISTERED",

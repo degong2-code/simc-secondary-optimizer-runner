@@ -748,7 +748,8 @@ class SourceToCatalogTests(unittest.TestCase):
         self.assertEqual(prepared["new_options_registered"],1)
         self.assertEqual(prepared["status"],"PERMANENT_ENCHANT_RECOVERED_OPTIONS_REGISTERED")
         from v212_environment_manifest import (
-            read_recovered_enchant_registration,preview_installed_selected_enchant_budget)
+            read_recovered_enchant_registration,preview_installed_selected_enchant_budget,
+            preview_installed_selected_enchants_budget)
         import v096_unified_product_entry as entry
         install_path=pathlib.Path(installed["stage_output_path"])
         old_install_raw=install_path.read_bytes()
@@ -762,6 +763,16 @@ class SourceToCatalogTests(unittest.TestCase):
         self.assertEqual(auto["fixed_E"]["haste_rating"],30)
         manual=preview_installed_selected_enchant_budget(**budget_args,manual_final_T=3200)
         self.assertEqual(manual["final_T"],3200)
+        both=[{"slot":"finger1","item_id":268266,"enchant_id":91001},
+              {"slot":"finger2","item_id":268267,"enchant_id":91001}]
+        double=preview_installed_selected_enchants_budget(
+            document=original_doc,selected=both,installed_path=install_path)
+        self.assertEqual(double["base_B"],3170)
+        self.assertEqual(double["fixed_E"]["haste_rating"],60)
+        double_manual=preview_installed_selected_enchants_budget(
+            document=original_doc,selected=both,installed_path=install_path,manual_final_T=3200)
+        self.assertEqual(double_manual["final_T"],3200)
+        self.assertEqual(double_manual["fixed_E"]["haste_rating"],60)
         # A legacy direct-document preview must not discover a sibling
         # registration by guessing paths, nor change its old failure code.
         with self.assertRaisesRegex(EnvironmentBlocked,"EXACT_INSTALLED_REGISTRATION_REQUIRED"):
@@ -790,6 +801,23 @@ class SourceToCatalogTests(unittest.TestCase):
         self.assertEqual(repeat["status"],"PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED")
         self.assertEqual(repeat["policy_A_preparation"]["prepared_options_sha256"],
                          prepared["policy_A_preparation"]["prepared_options_sha256"])
+        # Simulate the existing v217 interrupted-write boundary: intent
+        # persisted, registry bytes present, final COMPLETE not yet written.
+        sid="permanent-enchant-install-"+original_doc["manifest_sha256"]
+        receipt_path=root/".stage_receipts"/(sid+".json")
+        saved=stages._read_receipt(receipt_path)
+        intent=stages._seal({k:v for k,v in saved.items() if k not in
+            ("receipt_sha256","outputs","recovered_from_interruption","status")}|
+            {"status":"RUNNING"})
+        stages._atomic_write(receipt_path,(stages.canonical(intent)+"\n").encode("utf8"))
+        with self.assertRaises(ValueError):read_recovered_enchant_registration(root,original_doc)
+        resumed=coordinator.refresh_existing_permanent_enchant_source(
+            **retry_args,transport=no_simc_http,quality_transport=no_simc_http)
+        self.assertEqual(resumed["status"],"PERMANENT_ENCHANT_RECOVERED_OPTIONS_REGISTERED",resumed)
+        self.assertEqual(resumed["network_calls"],0)
+        self.assertEqual(read_recovered_enchant_registration(root,original_doc)["registry_sha256"],
+                         attached["registry_sha256"])
+        self.assertTrue(stages._read_receipt(receipt_path)["recovered_from_interruption"])
         # Exact saved install lookup continues to resolve the partial bytes
         # even after the full catalog appears.
         old=coordinator.find_verified_installed_season_environment(

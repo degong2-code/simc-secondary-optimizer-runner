@@ -1171,15 +1171,25 @@ def _recovered_enchant_scope(root,document,registry):
          "RECOVERED_ENCHANT_SCROLL_IDENTITY_INVALID")
     return full
 
-def read_recovered_enchant_registration(root,document):
-    """Exact sealed compact registration; no HTTP, Native, or budget rewrite."""
+def read_recovered_enchant_registration(root,document,*,retry_incomplete=False):
+    """Exact sealed compact registration; no HTTP, Native, or budget rewrite.
+
+    Only explicit Build recovery may continue an original RUNNING stage.
+    GET and selected-profile replay never publish incomplete registrations.
+    """
     import v217_stage_execution_engine as stages
     root=Path(root)
     sid,outputs,paths,receipt_path=_recovered_enchant_location(root,document)
     path=paths["registry"][1]
     if not path.exists() and not receipt_path.exists():return None
-    registry,raw_sha=read_json(path,1_000_000)
     receipt=stages._read_receipt(receipt_path)
+    if retry_incomplete and receipt.get("status")=="RUNNING":
+        need(receipt.get("stage_id")==sid and
+             receipt.get("stage_version")==RECOVERED_ENCHANT_VERSION and
+             receipt.get("output_paths")==outputs,
+             "RECOVERED_ENCHANT_REGISTRATION_INTERRUPTED_SCOPE_DRIFT")
+        return None
+    registry,raw_sha=read_json(path,1_000_000)
     need(receipt.get("status")=="COMPLETE" and
          receipt.get("outputs",{}).get("registry")=={
              "path":outputs["registry"],"size":path.stat().st_size,"sha256":raw_sha},
