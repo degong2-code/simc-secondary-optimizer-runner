@@ -487,13 +487,12 @@ class LocalWebAPIOffline(unittest.TestCase):
         url=("/api/v1/season-option-catalog?game_build="+build+
              "&target_ilevel=334&installed_manifest_sha256="+digest)
         with (mock.patch.object(web.environment_manifest,"read_json",
-                 side_effect=[(doc,"ignored"),(catalog,"c"*64)]),
+                 return_value=(doc,"ignored")),
               mock.patch.object(web.environment_manifest,
                  "verify_fresh_installed_environment"),
               mock.patch.object(web.environment_build,
                  "find_verified_installed_season_environment",
-                 return_value={"installed_manifest_sha256":digest}) as found,
-              mock.patch.object(web.source_to_catalog,"verify_catalog"),
+                 return_value=(doc,catalog)) as found,
               mock.patch.object(web.ui_catalog,"public_options",
                  return_value=published) as options,
               mock.patch.object(web.subprocess,"Popen",

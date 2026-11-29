@@ -662,7 +662,7 @@ class SourceToCatalogTests(unittest.TestCase):
         response=client.get("/api/v1/season-option-catalog",params=query,headers=headers)
         self.assertEqual(response.status_code,200,response.text)
         body=response.json()
-        self.assertEqual(body["source_scope"],"VERIFIED_INSTALLED_V212_OPTION_CATALOG")
+        self.assertEqual(body.get("source_scope"),"VERIFIED_INSTALLED_V212_OPTION_CATALOG",body)
         self.assertEqual(body["source_catalog"]["manifest_sha256"],catalog["manifest_sha256"])
         self.assertEqual(body["enchant_candidates"]["selectable_count"],0)
         # A corrupt unrelated full catalog cannot mask the exact valid

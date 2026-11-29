@@ -3965,12 +3965,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     sealed["target_ilevel"]!=target_ilevel):
                     raise environment_manifest.EnvironmentBlocked(
                         "INSTALLED_SEASON_OPTION_IDENTITY_MISMATCH")
-                physical=sealed.get("official_O_physical_source")
-                oils=(physical.get("selected_oil_item_ids_by_hand")
-                      if type(physical) is dict else {})
                 matched=environment_build.find_verified_installed_season_environment(
                     jobs.root,target_ilevel,expected_game_build=game_build,
-                    selected_oil_item_ids_by_hand=oils,
                     expected_installed_manifest_sha256=installed_manifest_sha256,
                     exact_catalog_documents=True)
                 if matched is None or matched[0]!=sealed:
