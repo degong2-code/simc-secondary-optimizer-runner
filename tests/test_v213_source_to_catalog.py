@@ -575,6 +575,23 @@ class SourceToCatalogTests(unittest.TestCase):
             if req.full_url.endswith("/permanent_enchant.inc"):
                 raise OSError("optional permanent source unavailable")
             return fixture.fetch(req,timeout)
+        # v911: one synthetic ring has exact unscaled E=30. Keep the
+        # weapon's scaled/proc row unchanged. Update the fixture Git blob
+        # owner, never change bytes after the compiler seals them.
+        dbc_path=producer.COMPILER_INPUTS["spell_item_enchantment.inc"]
+        dbc=fixture.remote[dbc_path]
+        lines=dbc.splitlines(keepends=True)
+        ring=next(i for i,line in enumerate(lines) if b"{ 91001," in line)
+        lines[ring]=lines[ring].replace(b", -7, 0,",b", 0, 0,",1).replace(
+            b"{ 5, 0, 0 }, { 0, 0, 0 }",b"{ 5, 0, 0 }, { 30, 0, 0 }",1).replace(
+            b"0.8623f",b"0.0000f",1)
+        updated_dbc=b"".join(lines)
+        self.assertNotEqual(updated_dbc,dbc)
+        fixture.remote[dbc_path]=updated_dbc
+        for entries in fixture.trees.values():
+            for entry in entries:
+                if entry.get("sha")==seed.git_blob(dbc):
+                    entry.update(sha=seed.git_blob(updated_dbc),size=len(updated_dbc))
         collect_args=dict(stage_root=root,build=BUILD,pinned_simc=fixture.pin,
                           consumables=fixture.consumables)
         partial=producer.collect(**collect_args,transport=missing)
@@ -667,6 +684,74 @@ class SourceToCatalogTests(unittest.TestCase):
         full_cat=json.loads(pathlib.Path(full["source_catalog_path"]).read_bytes())
         self.assertNotIn("optional_permanent_enchants_status",full_cat)
         self.assertEqual(full_cat["catalog"]["enchants"]["count"],2)
+        # v911: recover physical quality from the original sealed raw
+        # owners. These are synthetic Wago CSVs, not a new live source.
+        from tests.test_v583_permanent_enchant_physical_source import csv_bytes, Resp
+        expansion=full_cat["expansion_id"]
+        def save(relative,raw):
+            path=root/relative;path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(raw)
+            return relative
+        wago={
+            "Item":csv_bytes(("ID","ClassID","SubclassID"),
+                [{"ID":990001,"ClassID":8,"SubclassID":0}]),
+            "ItemSparse":csv_bytes(("ID","ExpansionID","Display_lang"),
+                [{"ID":990001,"ExpansionID":expansion,"Display_lang":"Synthetic ring enchant"}]),
+            "CraftingData":csv_bytes(("ID","Type"),[{"ID":9001,"Type":3}])}
+        snapshot={"source":"wago.tools/db2","build":BUILD,
+                  "tables":{k:{"sha256":adapter.sha(v),"bytes":len(v)} for k,v in wago.items()}}
+        seal_inputs("fresh-wago-db2",{
+            **{k:save("wago/"+k+".csv",raw) for k,raw in wago.items()},
+            "receipt":save("wago/receipt.json",json.dumps(snapshot).encode())})
+        relation=csv_bytes(("ItemID","ItemEffectID"),[{"ItemID":990001,"ItemEffectID":100}])
+        effect=csv_bytes(("ID","SpellID","TriggerType"),[{"ID":100,"SpellID":777,"TriggerType":5}])
+        spell=csv_bytes(("SpellID","Effect","EffectIndex","EffectMiscValue_0","DifficultyID"),
+            [{"SpellID":777,"Effect":301,"EffectIndex":0,"EffectMiscValue_0":9001,"DifficultyID":0}])
+        quality=csv_bytes(("ID","Rank","SpellItemEnchantmentID","ItemID","CraftingDataID"),
+            [{"ID":1,"Rank":14,"SpellItemEnchantmentID":91001,"ItemID":990001,"CraftingDataID":9001}])
+        seal_inputs("fresh-ordinary-gear-source-candidates",
+                    {"effect":save("source/v911_ItemXItemEffect.csv",relation)})
+        item_doc={"source":physical["source"],"item_use_spell_join":{
+            "schema":coordinator.item_spell_bridge.SCHEMA,"game_build":BUILD,
+            "relation_sha256":adapter.sha(relation),"item_effect_sha256":adapter.sha(effect)}}
+        spell_doc={**item_doc,"simc_relation_source":{
+            "schema":coordinator.consumable_simc_relation.SCHEMA,"game_build":BUILD}}
+        seal_inputs("fresh-consumable-item-use-spell-source",{
+            "item_effect":save("source/v911_ItemEffect.csv",effect),
+            "candidate":save("source/v911_item.json",json.dumps(item_doc).encode())})
+        spell_path=save("source/v911_SpellEffect.csv",spell)
+        seal_inputs("fresh-consumable-simc-spell-effect-source",{
+            "spell_effect":spell_path,
+            "candidate":save("source/v911_spell.json",json.dumps(spell_doc).encode())})
+        quality_calls=[]
+        def fetch_quality(req,timeout):
+            self.assertIn("CraftingDataEnchantQuality",req.full_url)
+            quality_calls.append(req.full_url)
+            return Resp(quality)
+        def no_simc_http(*a,**kw):self.fail("NO_REPEAT_SIMC_HTTP")
+        # Same-size raw corruption must not create a new physical proof.
+        (root/spell_path).write_bytes(spell.replace(b"777",b"778"))
+        blocked=coordinator.refresh_existing_permanent_enchant_source(
+            **retry_args,transport=no_simc_http,quality_transport=fetch_quality)
+        self.assertEqual(blocked["policy_A_preparation"]["status"],
+                         "RECOVERED_ENCHANT_POLICY_A_PREPARATION_PENDING",blocked)
+        self.assertEqual(blocked["policy_A_preparation"]["reason"],
+                         "V583_RECOVERED_UPSTREAM_BYTES_DRIFT",blocked)
+        self.assertEqual(blocked["new_options_registered"],0)
+        (root/spell_path).write_bytes(spell)
+        prepared=coordinator.refresh_existing_permanent_enchant_source(
+            **retry_args,transport=no_simc_http,quality_transport=fetch_quality)
+        self.assertEqual(prepared["policy_A_preparation"]["status"],
+                         "RECOVERED_ENCHANT_POLICY_A_PREPARED_NOT_INSTALLED",prepared)
+        self.assertEqual(prepared["policy_A_preparation"]["prepared_option_count"],1,prepared)
+        self.assertEqual(len(quality_calls),1)
+        self.assertEqual(prepared["new_options_registered"],0)
+        self.assertFalse(prepared["budget_rebuilt"])
+        repeat=coordinator.refresh_existing_permanent_enchant_source(
+            **retry_args,transport=no_simc_http,quality_transport=no_simc_http)
+        self.assertEqual(repeat["network_calls"],0)
+        self.assertEqual(repeat["policy_A_preparation"]["prepared_options_sha256"],
+                         prepared["policy_A_preparation"]["prepared_options_sha256"])
         # Exact saved install lookup continues to resolve the partial bytes
         # even after the full catalog appears.
         old=coordinator.find_verified_installed_season_environment(

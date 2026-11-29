@@ -5568,6 +5568,7 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
         # The v280/v281 compact documents share the original physical
         # ItemXItemEffect relation and Wago build. Do not mix generations.
         pair=None
+        registration=full["source_provenance"]["v191"]["source_artifacts"]["v189"]["source_sha256"]
         for suffix in ("-other",""):
             item_id="fresh-consumable-item-use-spell-source"+suffix
             spell_id="fresh-consumable-simc-spell-effect-source"+suffix
@@ -5582,6 +5583,8 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
             if (info.get("schema")!=item_spell_bridge.SCHEMA
                 or info.get("game_build")!=build
                 or item_doc.get("source",{}).get("wago_snapshot_build")!=build
+                or item_doc["source"].get("simc_revision")!=rev
+                or item_doc["source"].get("simc_registration_sha256")!=registration
                 or spell_doc.get("source")!=item_doc.get("source")
                 or spell_doc.get("item_use_spell_join")!=info
                 or spell_doc.get("simc_relation_source",{}).get("schema")!=
@@ -5644,9 +5647,13 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
             public_rows=ui["enchant_candidates"]["items"],
             physical_enchant_source=physical)
         prepared=user_catalog.prepare_verified_fresh_choices(full,ui,proofs)
-        return {"status":"RECOVERED_ENCHANT_POLICY_A_PREPARED_NOT_INSTALLED",
-                "reason":None,"physical_source":physical["status"],
-                "prepared_option_count":len(prepared["verified_option_inputs_unpublished"]),
+        environment_manifest._validate_fresh_prepared_option_sources(prepared,full)
+        count=len(prepared["verified_option_inputs_unpublished"])
+        return {"status":("RECOVERED_ENCHANT_POLICY_A_PREPARED_NOT_INSTALLED" if count
+                          else "RECOVERED_ENCHANT_POLICY_A_PREPARATION_PENDING"),
+                "reason":None if count else "POLICY_A_ITEM_PROOFS_PENDING",
+                "physical_source":physical["status"],
+                "prepared_option_count":count,
                 "prepared_options_sha256":prepared["prepared_options_sha256"],
                 "network_calls":calls}
     except (OSError,ValueError,TypeError,KeyError,AttributeError,
