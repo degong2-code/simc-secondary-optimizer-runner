@@ -180,7 +180,8 @@ def inventory_options(entry):
     # enchant slot enum. Unrestricted 0 means we CANNOT infer a slot list.
     return [i for i in range(1,31) if mask&(1<<i)] if mask else []
 
-def compile_catalog(gear,tier,budget,effects,consumables,generated,*,event):
+def compile_catalog(gear,tier,budget,effects,consumables,generated,*,event,
+                    optional_permanent_pending=False):
     need(event in ("mid_patch","season_change","expansion_change"),
          "UPDATE_EVENT_NOT_EXPLICIT")
     # The same source compiler must work when new-season J/F is unknown.
@@ -207,7 +208,10 @@ def compile_catalog(gear,tier,budget,effects,consumables,generated,*,event):
          and consumables["source"]["simc_registration_sha256"]==
              effects["source"]["sha256"],
          "SIMC_AND_DB2_PROVENANCE_MISMATCH")
-    need(all(k in generated for k in GENERATED),"SIMC_GENERATED_FILES_MISSING")
+    need(type(optional_permanent_pending) is bool and
+         (budget_pending and set(generated)==set(GENERATED)-{"permanent_enchant"}
+          if optional_permanent_pending else all(k in generated for k in GENERATED)),
+         "SIMC_GENERATED_FILES_MISSING")
     builds={k:v["source_build"] for k,v in generated.items()}
     # Independent native DBC snapshot is often a different *build* from
     # current Wago CSV; this is material and must remain in the receipt.
@@ -220,12 +224,13 @@ def compile_catalog(gear,tier,budget,effects,consumables,generated,*,event):
     need(all(len(v)==5 for v in tiers.values())
          and len({v for record in tiers.values() for v in record.values()})==65,
          "SIXTY_FIVE_UNIQUE_TIER_IDS_REQUIRED")
-    permanent=highest_known_quality(
-        generated["permanent_enchant"]["rows"],"permanent_enchant")
+    permanent_source=generated.get("permanent_enchant")
+    permanent=[] if optional_permanent_pending else highest_known_quality(
+        permanent_source["rows"],"permanent_enchant")
     temporary=highest_known_quality(
         generated["temporary_enchant"]["rows"],"temporary_enchant")
-    season_enchants=current_season_enchant_candidates(
-        generated["permanent_enchant"])
+    season_enchants=[] if optional_permanent_pending else current_season_enchant_candidates(
+        permanent_source)
     for item in permanent:
         item["inventory_type_options"]=inventory_options(item)
         item["user_selectable"]=False
@@ -274,6 +279,8 @@ def compile_catalog(gear,tier,budget,effects,consumables,generated,*,event):
     }
     return {
       "schema":SCHEMA,"status":"SOURCE_COMBINED_NOT_YET_USER_SELECTABLE",
+      **({"optional_permanent_enchants_status":"OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING"}
+         if optional_permanent_pending else {}),
       "update_event":event,"game_build":build,"expansion_id":gear["expansion_id"],
       "simc_revision":effects["source"]["commit"],"simc_generated_builds":builds,
       "simc_generated_sources":{
@@ -333,10 +340,12 @@ def compile_catalog(gear,tier,budget,effects,consumables,generated,*,event):
                     "highest_rank_candidates":season_enchants,
                     "count":len(season_enchants),
                     "quality_effect_equivalence_verified":False,
-                    "stage":("SIMC_CURRENT_BUILD_TOKEN_AND_SLOT_MASK_CANDIDATE_NOT_NATIVE_UI"
+                    "stage":("OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING"
+                             if optional_permanent_pending else
+                             "SIMC_CURRENT_BUILD_TOKEN_AND_SLOT_MASK_CANDIDATE_NOT_NATIVE_UI"
                              if budget_pending else
                              "SIMC_MIDNIGHT_TOKEN_AND_SLOT_MASK_CANDIDATE_NOT_NATIVE_UI")},
-                  "permanent":{"source_rows":generated["permanent_enchant"]["declared_rows"],
+                  "permanent":{"source_rows":None if optional_permanent_pending else permanent_source["declared_rows"],
                     "highest_rank_candidates":permanent,
                     "source_records":[
                         {**{k:row[k] for k in (
@@ -345,9 +354,11 @@ def compile_catalog(gear,tier,budget,effects,consumables,generated,*,event):
                             "simc_token")},
                          "effect_magnitude":row.get(
                              "effect_magnitude","UNRESOLVED")}
-                        for row in generated["permanent_enchant"]["rows"]],
+                        for row in (permanent_source["rows"] if permanent_source else [])],
                     "quality_effect_equivalence_verified":False,
-                    "stage":"SIMC_ENCHANT_SLOT_MASK_KNOWN_SEASON_EFFECT_UNVERIFIED"},
+                    "stage":("OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING"
+                             if optional_permanent_pending else
+                             "SIMC_ENCHANT_SLOT_MASK_KNOWN_SEASON_EFFECT_UNVERIFIED")},
                   "temporary":{"source_rows":generated["temporary_enchant"]["declared_rows"],
                     "highest_rank_candidates":temporary,
                     "quality_effect_equivalence_verified":False,
@@ -379,16 +390,22 @@ def main(argv=None):
     group.add_argument("--fresh-budget-pending",action="store_true")
     p.add_argument("--event",choices=("mid_patch","season_change","expansion_change"),
                    required=True)
+    p.add_argument("--optional-permanent-pending",action="store_true")
     args=p.parse_args(argv)
+    need(not args.optional_permanent_pending or args.fresh_budget_pending,
+         "OPTIONAL_PERMANENT_PENDING_FRESH_ONLY")
     inputs={}
     for key in ("gear","tier","v189","v190"):
         inputs[key]=load_json(getattr(args,key))[0]
     inputs["budget"]=load_json(args.budget)[0] if args.budget else None
     src={}
     for key,filename in GENERATED.items():
+        if args.optional_permanent_pending and key=="permanent_enchant":
+            continue
         src[key]=parse_generated(key,read_small(args.simc_generated_folder/filename))
     out=compile_catalog(inputs["gear"],inputs["tier"],inputs["budget"],
-                        inputs["v189"],inputs["v190"],src,event=args.event)
+                        inputs["v189"],inputs["v190"],src,event=args.event,
+                        optional_permanent_pending=args.optional_permanent_pending)
     out["sha256_by_input"]={key:load_json(getattr(args,key))[1]
                              for key in ("gear","tier","v189","v190")}
     out["sha256_by_input"]["budget"]=load_json(args.budget)[1] if args.budget else None

@@ -951,6 +951,43 @@ def _fresh_static_quality_source_only(season,candidates,permanent,dbc_text,enums
             "ui_selectable":False,"native_calls":0}
 
 
+def compile_pending_optional_permanent(season,*,shared_record,shared_receipt_sha256):
+    """No optional bundle: retain the mandatory original DBC identity only.
+    Called by v241 after exact v275 receipt/bytes verification. No inferred
+    absence of enchant effects, no input-route proof, no E measurement.
+    """
+    status="OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING"
+    need(season.get("schema")==V191_SCHEMA and
+         season.get("optional_permanent_enchants_status")==status and
+         season.get("source_budget_state")=="NEW_SEASON_J_F_EVIDENCE_PENDING" and
+         season.get("enchants",{}).get("current_season",{}).get("count")==0 and
+         season["enchants"]["current_season"].get("highest_rank_candidates")==[] and
+         season.get("enchants",{}).get("permanent",{}).get("source_rows","MISSING") is None and
+         set(season.get("simc_generated_sources",{}))=={"temporary_enchant","gem_property"} and
+         type(shared_receipt_sha256) is str and HASH64.fullmatch(shared_receipt_sha256) and
+         type(shared_record) is dict and
+         shared_record.get("source_path")==FRESH_FIXED_PATHS["spell_item_enchantment.inc"],
+         "FRESH_OPTIONAL_PERMANENT_PENDING_SOURCE_INVALID")
+    return {"schema":SCHEMA,
+        "status":"SOURCE_CLASSIFIED_NOT_GENERAL_NATIVE_ACCEPTANCE_OR_UI_PROMOTION",
+        "optional_permanent_enchants_status":status,
+        "season_game_build":season["game_build"],"simc_commit":season["simc_revision"],
+        "source_files":{"spell_item_enchantment.inc":{
+            "path":shared_record["source_path"],"size_bytes":shared_record["size_bytes"],
+            "sha256":shared_record["sha256"],"git_blob_sha1":shared_record["git_blob_sha1"]}},
+        "simc_item_enchant_pipeline":None,
+        "candidate_source_artifact_id":None,"candidate_source_schema":V191_SCHEMA,
+        "counts":dict.fromkeys(("total","static_chmv_rating","static_nonchmv_only_or_mixed",
+            "spell_effects","native_E_measured","user_selectable_existing_scope",
+            "developer_only_exact_scope","locked"),0),
+        "native_calls":0,"network_calls_by_classifier":0,
+        "automatic_ui_promotion":False,"simc_effect_reimplemented":False,
+        "rows":[],"source_manifest_sha256":shared_receipt_sha256,
+        "source_retrieval_independently_authenticated_here":False,
+        "J_F_O_G_not_calculated":True,
+        "limitations":["Optional permanent enchant source coverage unknown; no candidates observed or approved."]}
+
+
 def compile_fresh_season(season,source_dir,manifest):
     """New season source-bound classification, without old 38/native E pins.
 
