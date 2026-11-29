@@ -291,7 +291,7 @@ class ExistingBudgetReadOnlyBrowser(unittest.TestCase):
         node=shutil.which("node")
         if node is None:
             self.skipTest("Node needed for browser JS execution")
-        harness=r""
+        harness=r"""
 const fs=require('fs'),assert=require('assert');
 const src=fs.readFileSync(process.argv[1],'utf8');
 const a=src.indexOf('async function prepareSelectedExistingEnvironment() {');
