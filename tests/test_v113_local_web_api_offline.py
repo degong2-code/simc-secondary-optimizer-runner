@@ -1622,9 +1622,20 @@ class LocalWebAPIOffline(unittest.TestCase):
                 finder.assert_not_called()
                 self.assertEqual({p:p.read_bytes() for p in root.rglob("*") if p.is_file()},files)
                 altered={**payload,"environment_result":{**original,"untrusted":True}}
-                (root/profile_rel).write_text(web.stage_engine.canonical(altered)+"\n",encoding="utf8")
+                # Keep the altered fixture in canonical LF form so that
+                # the receipt check (not platform newline conversion) rejects it.
+                (root/profile_rel).write_bytes(
+                    (web.stage_engine.canonical(altered)+"\n").encode("utf8"))
                 finder.reset_mock()
                 with self.assertRaises(web.stage_engine.StageExecutionBlocked):
+                    jobs.load_fresh_profile_for_user(**args)
+                self.assertEqual(finder.call_count,1)
+                # A sealed snapshot with noncanonical raw bytes must still
+                # fail at the original content check, on every platform.
+                (root/profile_rel).write_bytes(raw.replace(b"\n",b"\r\n"))
+                finder.reset_mock()
+                with self.assertRaisesRegex(web.environment_manifest.EnvironmentBlocked,
+                    "WEB_FRESH_PROFILE_SNAPSHOT_CONTENT_INVALID"):
                     jobs.load_fresh_profile_for_user(**args)
                 self.assertEqual(finder.call_count,1)
                 (root/profile_rel).write_bytes(raw)
@@ -4036,6 +4047,18 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(h.snapshot(root,cache),target)
             self.assertEqual(load.call_count,1)
             replace.assert_not_called()
+        self.assertTrue(pointer_bytes.endswith(b"\n"))
+        self.assertNotIn(b"\r\n",pointer_bytes)
+        # The old Windows writer produced exactly this advisory pointer.
+        # Reusing the same snapshot must not rewrite it or its source bytes.
+        legacy_pointer=pointer_bytes.replace(b"\n",b"\r\n")
+        pointer.write_bytes(legacy_pointer)
+        with mock.patch.object(h.os,"replace",wraps=h.os.replace) as replace:
+            self.assertEqual(h.snapshot(root,cache),target)
+            replace.assert_not_called()
+        self.assertEqual(pointer.read_bytes(),legacy_pointer)
+        self.assertEqual(target.read_bytes(),source_bytes)
+        pointer_bytes=legacy_pointer
         staged={"schema":"v208_exact_current_special_static_source_v1",
                 "native_calls":0,"special_rows":[row]}
         result={"native_new_calls":0,"cache_reused":1}

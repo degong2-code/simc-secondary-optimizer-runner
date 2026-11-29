@@ -336,6 +336,14 @@ def write_start_receipt(session_folder,receipt):
             **({"selected_G_delta":receipt["selected_G_delta"]}
                if "selected_G_delta" in receipt else {})}
 
+def _same_generated_lf_or_legacy_crlf(actual,expected_lf):
+    """Only these local v208 generated files used the old text-mode writer.
+
+    Accept its exact Windows CRLF serialization without changing old bytes.
+    Never apply this to sealed source/receipt or arbitrary profile identities.
+    """
+    return actual==expected_lf or actual==expected_lf.replace(b"\n",b"\r\n")
+
 def snapshot(root,cache):
     """Append-only immutable content-addressed snapshots, old session files stable."""
     folder=pathlib.Path(root).resolve().parent/"static-item-caches"
@@ -352,17 +360,17 @@ def snapshot(root,cache):
          "EXISTING_STATIC_L_SNAPSHOT_DRIFT" if existing else
          "NEW_STATIC_L_SNAPSHOT_NOT_EQUAL")
     pointer=folder/"latest.json"
-    value=json.dumps({"schema":SCHEMA,"filename":name},sort_keys=True)+"\n"
-    # The advisory is not an identity owner. Avoid an identical atomic write.
+    value=(json.dumps({"schema":SCHEMA,"filename":name},sort_keys=True)+"\n").encode("utf8")
+    # Advisory only; preserve an exact old Windows pointer and avoid fsync.
     if pointer.is_file() and not pointer.is_symlink():
         try:
-            if pointer.read_bytes()==value.encode("utf8"):
+            if _same_generated_lf_or_legacy_crlf(pointer.read_bytes(),value):
                 return target
         except OSError:
             pass
     fd,temp=tempfile.mkstemp(prefix=".static-L-latest-",dir=folder)
     try:
-        with os.fdopen(fd,"w",encoding="utf8") as f:
+        with os.fdopen(fd,"wb") as f:
             f.write(value);f.flush();os.fsync(f.fileno())
         os.replace(temp,pointer)
     finally:
@@ -407,12 +415,14 @@ def _native_batch(root,binary,revision,timeout,profile,source_rows,missing):
     probe_dir=root.parent/"static-item-probes"/sha(canonical(ident))[:24]
     probe_dir.mkdir(parents=True,exist_ok=True)
     case=probe_dir/"native.json"
-    native_input=physical_input(profile,case,source_rows,missing)
+    native_input=physical_input(profile,case,source_rows,missing).encode("utf8")
     source_file=probe_dir/"physical.simc"
     if source_file.is_file():
-        need(source_file.read_bytes()==native_input.encode("utf8"),
+        # Old Windows text-mode writes changed LF to CRLF. Require either
+        # exact generated representation, not arbitrary newline stripping.
+        need(_same_generated_lf_or_legacy_crlf(source_file.read_bytes(),native_input),
              "EXISTING_STATIC_INPUT_BYTES_DRIFT")
-    else:source_file.write_text(native_input,encoding="utf8")
+    else:source_file.write_bytes(native_input)
     calls=0
     if not case.is_file():
         # One physical Native resolves every missing special in the SAME

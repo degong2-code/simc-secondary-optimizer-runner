@@ -100,6 +100,43 @@ class OneExactSpecialHydration(unittest.TestCase):
                              ["native_json2"]["sha256"],
                              receipt["selected_specials"][0]["native_json2"]["sha256"])
 
+    def test_v917_exact_generated_static_probe_lf_and_legacy_crlf_reuse(self):
+        staged=hydrate.bootstrap.build(
+            self.user,self.root/"unwritten",self.binary,"710c2408bf",
+            static_special_probe_only=True,current_season_product=True)
+        rows=staged["special_rows"]
+        missing=hydrate._missing_rows(cache.empty_cache(),rows)
+        args=(self.root.resolve()/"runs",self.binary.resolve(),"710c2408bf",
+              10,staged["profile"],rows,missing)
+        with mock.patch.object(hydrate.subprocess,"run",side_effect=self.fake_native):
+            records,calls,digest=hydrate._native_batch(*args)
+        self.assertEqual(calls,1)
+        self.assertEqual(self.calls,1)
+        sources=list((self.root/"static-item-probes").glob("*/physical.simc"))
+        self.assertEqual(len(sources),1)
+        source=sources[0]
+        native_raw=source.with_name("native.json").read_bytes()
+        lf=source.read_bytes()
+        self.assertNotIn(b"\r\n",lf)
+        self.assertGreater(lf.count(b"\n"),1)
+        with mock.patch.object(hydrate.subprocess,"run",
+                               side_effect=AssertionError("NO_NATIVE")):
+            for raw in (lf,lf.replace(b"\n",b"\r\n")):
+                source.write_bytes(raw)
+                again,count,again_digest=hydrate._native_batch(*args)
+                self.assertEqual((again,count,again_digest),(records,0,digest))
+                self.assertEqual(source.read_bytes(),raw)
+                self.assertEqual(source.with_name("native.json").read_bytes(),native_raw)
+            for altered in (lf.replace(b"\n",b"\r\n",1),
+                            lf.replace(b"iterations=1",b"iterations=2")):
+                self.assertNotEqual(altered,lf)
+                source.write_bytes(altered)
+                with self.assertRaisesRegex(hydrate.StaticLBlocked,
+                                            "EXISTING_STATIC_INPUT_BYTES_DRIFT"):
+                    hydrate._native_batch(*args)
+                self.assertEqual(source.read_bytes(),altered)
+                self.assertEqual(source.with_name("native.json").read_bytes(),native_raw)
+
     def test_verified_environment_probe_uses_same_source_preview_and_cache(self):
         staged=hydrate.bootstrap.build(
             self.user,self.root/"unwritten",self.binary,"710c2408bf",
