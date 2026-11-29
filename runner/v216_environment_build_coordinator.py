@@ -7217,6 +7217,7 @@ def _collect_consumable_relation_from_existing_temp_source(*,stage_root,build,
     sid=("fresh-consumable-simc-spell-effect-source-other" if corrected
          else "fresh-consumable-simc-spell-effect-source")
     # Existing v275-bound receipts keep the original fast path.
+    legacy=None
     if full_available and (root/".stage_receipts"/(sid+".json")).is_file():
         legacy=collect(full)
         if legacy.get("reason")!="STAGE_INPUT_FINGERPRINT_MISMATCH":
@@ -7224,6 +7225,10 @@ def _collect_consumable_relation_from_existing_temp_source(*,stage_root,build,
     pinned=pinned_generated or {}
     stage=pinned.get("source_stage") or {}
     if stage.get("status") not in consumable_simc_relation.STAGED:
+        # Do not repeat a rejected legacy attempt when neither source can
+        # reproduce the existing stage identity.
+        if legacy is not None:
+            return legacy
         return collect(full) if full_available else consumable_simc_relation.pending(
             "V281_ORIGINAL_TEMP_ENCHANT_SOURCE_PENDING")
     try:
