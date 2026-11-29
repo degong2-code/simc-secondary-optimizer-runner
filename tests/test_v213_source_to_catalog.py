@@ -269,7 +269,9 @@ class SourceToCatalogTests(unittest.TestCase):
             line for line in generated["spell_item_enchantment.inc"].splitlines()
             if not line.startswith("{ 91001,"))+"\n"
         with tempfile.TemporaryDirectory() as td:
-            root=pathlib.Path(td); src=root/"sources";src.mkdir()
+            sessions_root=pathlib.Path(td)
+            root=sessions_root/"_fresh_season_sources"/("wago_"+BUILD)
+            src=root/"sources";src.mkdir(parents=True)
             manifest=put_sources(src,generated)
             manifest_path=root/"manifest.json"
             manifest_path.write_text(json.dumps(manifest),encoding="utf8")
@@ -321,6 +323,64 @@ class SourceToCatalogTests(unittest.TestCase):
             self.assertEqual(adapter.compile_fresh_candidate(**kwargs)[
                 "v213_stage"]["status"],"REUSED_VERIFIED")
             self.assertEqual(path.read_bytes(),raw)
+            # Continue through the original v216 preflight/staging and v212
+            # install/reuse with synthetic, explicitly trusted budget inputs.
+            # This is not a test of game-source or Native measurement.
+            from v222_season_budget_contract import (
+                SCHEMA as BUDGET_SCHEMA, STATS, explicit_no_oil_component)
+            preflight=coordinator.preflight_new_season_source(
+                source_catalog_path=path,expected_game_build=BUILD,
+                expected_simc_revision=REV,target_ilevel=334,
+                policy_A_v217_stages={"stage_root":str(root),
+                    "v191_stage":first,"v211_stage":result["v211_stage"],
+                    "v213_stage":result["v213_stage"]})
+            compilation={**result,
+                "status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+                "v191_stage":first,"simc_revision":REV,
+                "stage_root":str(root),"preflight_sha256":preflight["preflight_sha256"],
+                "environment_ready":False}
+            staged=coordinator._stage_source_environment_only(
+                compilation=compilation,preflight=preflight,target_ilevel=334)
+            def component(value,kind):
+                return {"rating":value,"game_build":BUILD,
+                    "source_catalog_manifest_sha256":catalog["manifest_sha256"],
+                    "source_sha256":kind*64,
+                    "source_verification":"VALID_SAME_SEASON_SOURCE"}
+            zeros=dict.fromkeys(STATS,0)
+            trusted_budget={"schema":BUDGET_SCHEMA,"game_build":BUILD,
+                "simc_revision":REV,"target_ilevel":334,
+                "source_catalog_manifest_sha256":catalog["manifest_sha256"],
+                "source_catalog_artifact_sha256":adapter.sha(raw),
+                "components":{"G":component(2800,"4"),"J":component(140,"5"),
+                    "F":component(170,"6"),"O":explicit_no_oil_component(
+                        game_build=BUILD,source_catalog_manifest_sha256=catalog["manifest_sha256"],
+                        selected_oil_item_ids_by_hand={})},
+                "fixed_L":zeros,"fixed_E":zeros,
+                "G_reference_excludes_selected_E":True}
+            install_args=dict(compilation=compilation,staged=staged,
+                target_ilevel=334,trusted_policy_A_receipts_by_id=proofs)
+            # A missing mandatory budget is still not installable.
+            missing={k:v for k,v in trusted_budget["components"].items() if k!="J"}
+            from v212_environment_manifest import EnvironmentBlocked
+            with self.assertRaisesRegex(EnvironmentBlocked,
+                        "FRESH_INSTALL_OFFICIAL_GJFO_RECONCILIATION_BLOCKED"):
+                coordinator._install_verified_fresh_environment_only(
+                    **install_args,trusted_budget_evidence={
+                        **trusted_budget,"components":missing})
+            installed=coordinator._install_verified_fresh_environment_only(
+                **install_args,trusted_budget_evidence=trusted_budget)
+            self.assertTrue(installed["environment_ready"])
+            self.assertEqual(installed["official_T"],3110)
+            self.assertEqual(installed["published_verified_option_count"],0)
+            self.assertEqual(coordinator._install_verified_fresh_environment_only(
+                **install_args,trusted_budget_evidence=trusted_budget)[
+                    "stage_status"],"REUSED_VERIFIED")
+            reuse=coordinator.find_verified_installed_season_environment(
+                sessions_root,334,expected_game_build=BUILD)
+            self.assertIsNotNone(reuse)
+            self.assertEqual(reuse["installed_manifest_sha256"],
+                             installed["manifest_sha256"])
+            self.assertEqual(reuse["network_calls"],0)
             # Mandatory numeric callers still require every exact requested ID.
             with self.assertRaisesRegex(classifier.SourceBlocked,"COVERAGE_MISMATCH"):
                 classifier.parse_dbc_rows(generated["spell_item_enchantment.inc"],{91001})
