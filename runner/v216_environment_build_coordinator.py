@@ -6110,19 +6110,28 @@ def _fresh_consumable_item_source_stage(*, stage_root, wago_folder,
         "v189":prefix+"v189_handlers.json",
         "candidate":prefix+"v190_items.json"}
     files={k:root/v for k,v in outputs.items()}
+    # Preserve the existing Midnight receipt inputs and one-fetch path.
+    # A different game major selects its actual registered SimC source;
+    # the legacy output filename is only a local compatibility alias.
+    dynamic_expansion=build.split(".")[0]!="12"
     code=stage_engine.module_dependency_fingerprint([
         pathlib.Path(simc_effect_candidates.__file__),
         pathlib.Path(consumable_item_candidates.__file__),
-        pathlib.Path(stage_engine.__file__)])
+        pathlib.Path(stage_engine.__file__),
+        *([pathlib.Path(pinned_compiler_source.__file__)] if dynamic_expansion else [])])
     calls=[0]
     def execute():
         def fetch(req,timeout):
             calls[0]+=1
             return (simc_effect_candidates.urlopen
                     if transport is None else transport)(req,timeout=timeout)
-        raw=simc_effect_candidates.read_source(
-            commit=revision,transport=fetch)
-        first=simc_effect_candidates.discover(raw,revision)
+        if dynamic_expansion:
+            raw,first=pinned_compiler_source.discover_expansion_handlers(
+                revision=revision,build=build,transport=fetch)
+        else:
+            raw=simc_effect_candidates.read_source(
+                commit=revision,transport=fetch)
+            first=simc_effect_candidates.discover(raw,revision)
         second=consumable_item_candidates.build(
             first,db2root,expected_build=build,expansion_id=expansion,
             verified_tables=trusted_pair)
@@ -6133,13 +6142,23 @@ def _fresh_consumable_item_source_stage(*, stage_root, wago_folder,
                 ensure_ascii=False,indent=2,allow_nan=False)+"\n",
                 encoding="utf8")
     def validate(checked):
+        # A RUNNING dynamic stage lacks the completed dispatcher/blob proof.
+        # Only that unfinished source request is replayed; COMPLETE receipts
+        # still reuse through v217 with zero HTTP.
+        if dynamic_expansion and not calls[0]:return False
         first=json.loads(checked["v189"].read_text("utf8"))
         second=json.loads(checked["candidate"].read_text("utf8"))
+        source_raw=checked["simc_source"].read_bytes()
+        if dynamic_expansion:
+            path=first.get("source",{}).get("path")
+            if (type(path) is not str or first!=pinned_compiler_source._discover_versioned_handlers(
+                    source_raw,path,revision,build)):
+                return False
         return (
             first.get("schema")==simc_effect_candidates.SCHEMA
             and first.get("source",{}).get("commit")==revision
             and first["source"].get("sha256")==
-                digest(checked["simc_source"].read_bytes())
+                digest(source_raw)
             and first["source"].get("bytes")==
                 checked["simc_source"].stat().st_size
             and first.get("auto_promote_to_user_ui") is False
@@ -6183,6 +6202,8 @@ def _fresh_consumable_item_source_stage(*, stage_root, wago_folder,
             outputs=outputs,execute=execute,validate=validate)
     except (stage_engine.StageExecutionBlocked,
             simc_effect_candidates.DiscoveryBlocked,
+            pinned_compiler_source.SimCCompilerInputBlocked,
+            simc_source.SimCSourceBlocked,
             consumable_item_candidates.ConsumableJoinBlocked,
             ValueError,KeyError,TypeError,OSError) as exc:
         return {**pending,"status":"FRESH_CONSUMABLE_HANDLER_OR_DB2_JOIN_PENDING",

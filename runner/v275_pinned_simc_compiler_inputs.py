@@ -8,6 +8,7 @@ season engine, no native/quality claims, no installed-season reference.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.request import Request
 
@@ -53,6 +54,145 @@ def safe_file(root,relative):
          p.resolve().is_relative_to(root),
          "V275_SOURCE_FILE_MISSING_OR_SYMLINK")
     return p
+
+# An expansion label is not derivable from the major version or ExpansionID.
+# Discover only files registered by the pinned SimC dispatcher; the source's
+# literal version_min declaration is the authority for its expansion scope.
+HANDLER_PATH=re.compile(r"engine/player/unique_gear_([a-z0-9_]+)\.cpp\Z")
+VERSION_MIN=re.compile(r"(?m)^\s*wowv_t\s+version_min\s*=\s*\{\s*(\d+)(?:\s*,\s*(\d+)\s*,\s*(\d+))?\s*\}\s*;")
+VERSION_MAX=re.compile(r"(?m)^\s*wowv_t\s+version_max\s*=\s*\{\s*UINT8_MAX\s*\}\s*;")
+RESET_BODY=re.compile(r"void\s+reset_version_check\s*\(\s*\)\s*\{\s*version_min\s*=\s*\{\s*(\d+)(?:\s*,\s*(\d+)\s*,\s*(\d+))?\s*\}\s*;\s*version_max\s*=\s*\{\s*UINT8_MAX\s*\}\s*;\s*\}")
+
+
+def declared_handler_version(raw,path):
+    match=HANDLER_PATH.fullmatch(path)
+    need(match is not None,"V902_HANDLER_SOURCE_PATH_INVALID")
+    source=raw.decode("utf8")
+    declarations=VERSION_MIN.findall(re.sub(r"/\*.*?\*/|//[^\n]*","",source,flags=re.S))
+    if not declarations:
+        return None  # older source without this literal expansion contract
+    need(len(declarations)==1 and re.search(
+        r"(?m)^\s*namespace\s+unique_gear::"+re.escape(match[1])+r"\s*$",source),
+        "V902_HANDLER_EXPANSION_DECLARATION_AMBIGUOUS")
+    version=tuple(int(x or 0) for x in declarations[0])
+    need(0<version[0]<=255 and all(0<=x<=255 for x in version),
+         "V902_HANDLER_VERSION_INVALID")
+    return version
+
+
+def _discover_versioned_handlers(raw,path,revision,build):
+    version=declared_handler_version(raw,path)
+    target=tuple(int(x) for x in build.split(".")[:3])
+    need(version is not None and version[0]==target[0] and version<=target,
+         "V902_HANDLER_BUILD_SCOPE_MISMATCH")
+    source=raw.decode("utf8")
+    resets=RESET_BODY.findall(source)
+    need(len(VERSION_MAX.findall(source))==1 and len(resets)==1 and
+         tuple(int(x or 0) for x in resets[0])==version,
+         "V902_HANDLER_VERSION_RESET_UNSUPPORTED")
+    # Keep v189's registration, category, ID and ambiguity checks. Its
+    # historical default minimum is 12.0.0; project the actual source
+    # control flow through the three existing regions for new expansions.
+    report=handlers.discover(raw,revision)
+    registry=source[source.index("void register_special_effects()"):]
+    regions=(("food","  // Food\n","  // Flasks\n"),
+             ("potion","  // Potions\n","  // Oils\n"),
+             ("embellishment_or_darkmoon","  // Embellishments & Tinkers\n","  // Trinkets\n"))
+    spans={kind:(registry.index(start)+len(start),registry.index(end))
+           for kind,start,end in regions}
+    positions={kind:0 for kind,_,_ in regions}
+    current=version
+    bounded=False
+    offset=0
+    for line in registry[:spans["embellishment_or_darkmoon"][1]].splitlines(keepends=True):
+        kind=next((k for k,(lo,hi) in spans.items() if lo<=offset<hi),None)
+        offset+=len(line)
+        code=line.split("//",1)[0].strip()
+        if not code:continue
+        minimum=handlers.MIN_VERSION.search(code) or handlers.MIN_VERSION_STRING.search(code)
+        maximum_code=code.replace("set_max_version","set_min_version",1)
+        maximum=(handlers.MIN_VERSION.search(maximum_code) or handlers.MIN_VERSION_STRING.search(maximum_code)) if "set_max_version" in code else None
+        reset=handlers.RESET_VERSION.search(code)
+        if minimum or maximum or reset:
+            need("register_special_effect" not in code and sum(bool(x) for x in (minimum,maximum,reset))==1,
+                 "V902_HANDLER_VERSION_CONTROL_UNSUPPORTED")
+            if minimum:current=tuple(int(minimum.group(i)) for i in (1,2,3))
+            elif maximum:bounded=True
+            else:current=version;bounded=False
+            continue
+        need(not re.search(r"\b(?:set_min_version|set_max_version|reset_version_check)\s*\(",code),
+             "V902_HANDLER_VERSION_CONTROL_UNSUPPORTED")
+        if kind is None or "register_special_effect" not in code:continue
+        # Existing optional-source consumers only understand a minimum.
+        # Do not reinterpret a bounded registration as unconditionally active.
+        need(not bounded,"V902_HANDLER_BOUNDED_REGISTRATION_UNSUPPORTED")
+        rows=report["candidates"][kind]
+        index=positions[kind]
+        need(index<len(rows),"V902_HANDLER_REGISTRY_ALIGNMENT_DRIFT")
+        rows[index]["minimum_game_version"]=list(current)
+        positions[kind]+=1
+    need(all(positions[k]==len(report["candidates"][k]) for k in positions),
+         "V902_HANDLER_REGISTRY_ALIGNMENT_DRIFT")
+    report["source"]["path"]=path
+    return report
+
+
+def discover_expansion_handlers(*,revision,build,transport):
+    """New-major path only; exact pinned tree + bounded registered sources."""
+    need(type(revision) is str and seed.REV.fullmatch(revision) and
+         type(build) is str and seed.BUILD.fullmatch(build),
+         "V902_HANDLER_EXACT_BUILD_REVISION_REQUIRED")
+    cursor=revision
+    def tree(sha):
+        doc=seed._http_json(seed.BASE+sha,transport=transport)
+        need(type(doc) is dict and doc.get("truncated") is not True and
+             type(doc.get("tree")) is list,"V902_HANDLER_TREE_INCOMPLETE")
+        return doc["tree"]
+    for part in ("engine","player"):
+        rows=[r for r in tree(cursor) if r.get("path")==part and r.get("type")=="tree"]
+        need(len(rows)==1 and seed.HEX.fullmatch(rows[0].get("sha", "")),
+             "V902_HANDLER_TREE_DIRECTORY_MISSING:"+part)
+        cursor=rows[0]["sha"]
+    rows=tree(cursor)
+    def raw_file(name):
+        found=[r for r in rows if r.get("path")==name and r.get("type")=="blob"]
+        need(len(found)==1 and seed.HEX.fullmatch(found[0].get("sha","")) and
+             type(found[0].get("size")) is int and 0<found[0]["size"]<=handlers.MAX_SOURCE,
+             "V902_HANDLER_PINNED_BLOB_INVALID:"+name)
+        entry=found[0]
+        path="engine/player/"+name
+        with transport(Request(seed.RAW_BASE+revision+"/"+path,headers={
+                "User-Agent":"SIMC-Secondary-expansion-source/1.0"}),timeout=30) as response:
+            need(response.status==200,"V902_HANDLER_HTTP_INVALID:"+name)
+            raw=response.read(entry["size"]+1)
+        need(len(raw)==entry["size"] and seed.git_blob(raw)==entry["sha"],
+             "V902_HANDLER_GIT_BLOB_MISMATCH:"+name)
+        return raw,path
+    dispatcher,_=raw_file("unique_gear.cpp")
+    code=re.sub(r"/\*.*?\*/|//[^\n]*","",dispatcher.decode("utf8"),flags=re.S)
+    start="void unique_gear::register_special_effects()"
+    end="void unique_gear::unregister_special_effects()"
+    need(code.count(start)==1 and code.count(end)==1 and code.index(start)<code.index(end),
+         "V902_HANDLER_DISPATCHER_UNSUPPORTED")
+    namespaces=re.findall(r"(?m)^\s*([a-z0-9_]+)::register_special_effects\(\s*\)\s*;",
+                          code[code.index(start):code.index(end)])
+    names=["unique_gear_"+n+".cpp" for n in namespaces]
+    available={r.get("path") for r in rows if r.get("type")=="blob"}
+    candidates=[n for n in names if n in available]
+    need(0<len(candidates)<=16 and len(candidates)==len(set(candidates)),
+         "V902_HANDLER_REGISTERED_SOURCE_SCOPE_INVALID")
+    target_major=int(build.split(".")[0])
+    chosen=None
+    for name in candidates:
+        raw,path=raw_file(name)
+        version=declared_handler_version(raw,path)
+        if version is None or version[0]!=target_major:continue
+        need(chosen is None,"V902_HANDLER_EXPANSION_SOURCE_AMBIGUOUS")
+        chosen=(raw,path)
+    need(chosen is not None,"V902_HANDLER_EXPANSION_SOURCE_NOT_FOUND")
+    raw,path=chosen
+    return raw,_discover_versioned_handlers(raw,path,revision,build)
+
 
 def original_sources(*,stage_root,pinned,consumables,build):
     """Read only original v217-sealed metadata; do not mutate v229/v189."""
@@ -101,10 +241,16 @@ def original_sources(*,stage_root,pinned,consumables,build):
          discovered.get("source",{}).get("commit")==revision and
          discovered["source"].get("sha256")==seed.digest(unique),
          "V275_V189_ORIGINAL_HANDLER_BYTES_OR_REVISION_DRIFT")
-    need(handlers.SOURCE.startswith("engine/player/unique_gear_") and
-         handlers.SOURCE.endswith(".cpp"),
+    handler_path=discovered["source"].get("path")
+    need(type(handler_path) is str and HANDLER_PATH.fullmatch(handler_path),
          "V275_SIMC_UNIQUE_GEAR_SOURCE_PATH_INVALID")
-    return root,revision,reused,unique
+    if build.split(".")[0]!="12":
+        version=declared_handler_version(unique,handler_path)
+        need(version is not None and version[0]==int(build.split(".")[0]),
+             "V902_HANDLER_BUILD_SCOPE_MISMATCH")
+    else:
+        need(handler_path==handlers.SOURCE,"V275_SIMC_UNIQUE_GEAR_SOURCE_PATH_INVALID")
+    return root,revision,reused,unique,handler_path
 
 def pinned_git_blobs(*,revision,paths,transport):
     """The existing v229 Git tree protocol with shared directory reads."""
@@ -143,7 +289,7 @@ def pinned_git_blobs(*,revision,paths,transport):
                      "size":rows[0]["size"]}
     return found
 
-def reuse_verified_first_party_bytes(*,root,revision,build,reused,unique):
+def reuse_verified_first_party_bytes(*,root,revision,build,reused,unique,handler_path):
     """Reuse v275's prior verified Git blobs if only the DB2 item scope grew.
 
     v279/v282 change only v190 physical candidate scope, not the pinned SimC
@@ -182,7 +328,8 @@ def reuse_verified_first_party_bytes(*,root,revision,build,reused,unique):
                             .read_text("utf8"))
         classifier.load_fresh_sources(
             folder,manifest,game_build=build,simc_revision=revision)
-        need((folder/"unique_gear.cpp").read_bytes()==unique
+        need(manifest["files"]["unique_gear.cpp"]["source_path"]==handler_path and
+             (folder/"unique_gear.cpp").read_bytes()==unique
              and all((folder/name).read_bytes()==raw
                      for name,raw in reused.items()),
              "V275_HISTORICAL_SIMC_INPUT_BYTES_DIFFER")
@@ -211,19 +358,19 @@ def reuse_verified_first_party_bytes(*,root,revision,build,reused,unique):
 def collect(*,stage_root,build,pinned_simc,consumables,transport=None):
     """One incremental v217 stage; return PENDING for missing producers.
 
-    Current v189 only knows unique_gear_midnight.cpp; other expansion
-    registrations require source-producer work, never guessed from names.
+    The original v189 producer owns known Midnight receipts. New majors
+    use the pinned registered source path from discover_expansion_handlers.
     """
     if not (type(pinned_simc) is dict and
             pinned_simc.get("source_dir") and
             type(consumables) is dict and consumables.get("candidate_path")):
         return pending("V275_V229_OR_V189_SOURCE_PRODUCER_PENDING")
-    root,revision,reused,unique=original_sources(
+    root,revision,reused,unique,handler_path=original_sources(
         stage_root=stage_root,pinned=pinned_simc,
         consumables=consumables,build=build)
     cached=reuse_verified_first_party_bytes(
         root=root,revision=revision,build=build,
-        reused=reused,unique=unique)
+        reused=reused,unique=unique,handler_path=handler_path)
     if cached is not None:
         return cached
     # Fresh v279 physical candidate scope is a successor receipt, never
@@ -239,7 +386,7 @@ def collect(*,stage_root,build,pinned_simc,consumables,transport=None):
                       if corrected else "v275-git-tree-reuse-four-class-v1"
                       if newer else "v275-git-tree-reuse-v1")
     source_paths={**COMPILER_INPUTS,
-                  "unique_gear.cpp":handlers.SOURCE}
+                  "unique_gear.cpp":handler_path}
     code=stages.module_dependency_fingerprint([
         Path(__file__),Path(seed.__file__),Path(classifier.__file__),
         Path(season.__file__),Path(stages.__file__)])

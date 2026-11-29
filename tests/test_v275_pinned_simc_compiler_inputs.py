@@ -66,7 +66,7 @@ class PinnedSimcInputs(unittest.TestCase):
         (self.effect_root/"unique_gear_midnight.cpp").write_bytes(self.unique)
         handler_doc={"schema":handler.SCHEMA,
                      "source":{"sha256":v229.digest(self.unique),
-                               "commit":REV}}
+                               "commit":REV,"path":handler.SOURCE}}
         (self.effect_root/"v189.json").write_text(
             json.dumps(handler_doc),encoding="utf8")
         self.consumables={
