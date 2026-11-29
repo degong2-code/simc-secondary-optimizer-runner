@@ -5842,22 +5842,57 @@ def _db2_first_tier_stage(*,stage_root,wago_folder,build,linked,
     # independent of WCL/Blizzard auth and independent of season selection.
     # Missing live scope means ALL observed expansions are candidate-only.
     scope=linked.get("source_scope") or {}
+    # Keep the original v245 output/receipt identity. Its transport is only
+    # invoked on a cache miss or incomplete stage. Seal each acquired raw
+    # table independently so failure of the next one does not lose it.
+    import csv
+    import io
+    attempted=[0]
+    root=pathlib.Path(stage_root)
+    urls={"https://wago.tools/db2/"+table+"/csv?"+urlencode(
+        {"build":build,"locale":"enUS"}):table for table in tier_db.TABLES}
+    columns={"ItemSet":{"ID","Name_lang",*[f"ItemID_{i}" for i in range(17)]},
+             "ItemSetSpell":{"ItemSetID","ChrSpecID","SpellID","Threshold"},
+             "ChrSpecialization":{"ID","ClassID"}}
+    class SealedRawReader(io.BytesIO):
+        status=200
+    def shared_reader(req,timeout):
+        table=urls.get(req.full_url)
+        need(table is not None,"TIER_DB2_RAW_REQUEST_SCOPE_INVALID")
+        def tracked_transport(request,timeout):
+            attempted[0]+=1
+            return (tier_db.urlopen if transport is None else transport)(
+                request,timeout=timeout)
+        def valid_raw(raw):
+            # Only raw-source schema, not tier admission. The original v245
+            # parser still checks the complete table, joins and roster.
+            if not 0<len(raw)<=tier_db.MAX_SOURCE_BYTES[table]:return False
+            try:
+                header=raw.split(b"\n",1)[0].decode("utf-8-sig")
+                return columns[table]<=set(next(csv.reader([header]),[]))
+            except (UnicodeError,csv.Error):return False
+        _,raw,_=_sealed_season_raw_source(
+            root=root,source_id="season-tier-raw-"+table,build=build,
+            url=req.full_url,relative="source/raw_"+table+".csv",
+            obtain=lambda:tier_db.fetch_table(table,build,transport=tracked_transport),
+            validate_bytes=valid_raw)
+        return SealedRawReader(raw)
     try:
-        return tier_db.build_stage(
+        result=tier_db.build_stage(
             stage_root=stage_root,wago_folder=wago_folder,build=build,
             expansion_id=scope.get("expansion_id"),
             wago_receipt_sha256=wago_receipt_sha256,
-            transport=transport)
-    except (tier_db.TierDBBlocked,tier_db.physical.TierBlocked) as exc:
+            transport=shared_reader)
+        return {**result,"network_calls_by_stage":attempted[0]}
+    except (tier_db.TierDBBlocked,tier_db.physical.TierBlocked,
+            stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked) as exc:
         return {"status":"TIER_DB2_STRUCTURAL_CANDIDATES_PENDING",
                 "reason":str(exc).split(":",1)[0],
                 "candidate_path":None,
-                "network_calls_by_stage":getattr(
-                    exc,"network_calls_attempted",0),
+                "network_calls_by_stage":attempted[0],
                 "network_attempts_recorded":True,
                 "source_season_verified":False,
                 "environment_installed":False}
-
 
 def _raid_correlated_tier_stage(*,stage_root,build,linked,fresh_tier,
                                 transport=None):
