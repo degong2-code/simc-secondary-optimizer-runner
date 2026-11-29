@@ -422,7 +422,14 @@ def public_options(path=DEFAULT, *, trusted_internal_receipts_by_id=None):
                      "LOCKED_PENDING_CURRENT_SEASON_ITEM_EFFECT_PROOF" and
                  classified["native_E_evidence"]["static_E"] is None,
                  "FRESH_SEASON_UNAUTHORIZED_ENCHANT_APPROVAL_OR_NATIVE_E")
-            item["blocked_reason"]="NEW_SEASON_ITEM_EFFECT_QUALITY_AND_CHMV_PROOF_PENDING"
+            item["blocked_reason"]=(
+                "OPTIONAL_PERMANENT_ENCHANT_DBC_ID_PENDING"
+                if classified.get("effect_source_status")==
+                    "OPTIONAL_PERMANENT_ENCHANT_DBC_ID_PENDING"
+                else "NEW_SEASON_ITEM_EFFECT_QUALITY_AND_CHMV_PROOF_PENDING")
+        pending_dbc=sum(r.get("effect_source_status")==
+                        "OPTIONAL_PERMANENT_ENCHANT_DBC_ID_PENDING"
+                        for r in classification)
         # Reuse the SAME v220 policy decision that will be used for
         # future exact evidence.  The normal new-season source contains
         # candidates only, so each remains unapproved until trusted
@@ -460,9 +467,13 @@ def public_options(path=DEFAULT, *, trusted_internal_receipts_by_id=None):
             "proven_armor_embellishments":{},
             "enchant_candidates":{"total":len(enchants),"groups":counts,
                                   "items":enchants,"selectable_count":0,
-                                  "source_classified_count":len(classification),
-                                  "effect_classification_status":
-                                      "NEW_BUILD_SOURCE_ONLY_NOT_NATIVE_E_OR_USER_ADMITTED"},
+                                  "source_classified_count":len(classification)-pending_dbc,
+                                  **({"pending_dbc_count":pending_dbc}
+                                     if pending_dbc else {}),
+                                  "effect_classification_status":(
+                                      "NEW_BUILD_OPTIONAL_DBC_PARTIAL_PENDING"
+                                      if pending_dbc else
+                                      "NEW_BUILD_SOURCE_ONLY_NOT_NATIVE_E_OR_USER_ADMITTED")},
             "budget_effect_contract":{
                 "fixed_enchant_E_part_of":"GEAR_G_ALREADY_INSIDE_FINAL_T",
                 "no_extra_T_or_O_increment":True,

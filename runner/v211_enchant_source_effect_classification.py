@@ -84,7 +84,7 @@ def ints(raw):
     return [int(x.strip(),0) for x in raw.split(",")]
 def floats(raw):
     return [float(x.strip().removesuffix("f")) for x in raw.split(",")]
-def parse_dbc_rows(text,target_ids):
+def parse_dbc_rows(text,target_ids,*,allow_missing_optional_ids=False):
     rows={}
     for line in text.splitlines():
         if not line.lstrip().startswith("{"):continue
@@ -103,7 +103,10 @@ def parse_dbc_rows(text,target_ids):
              "id_spell":int(vals[13]),"dbc_name":vals[14]}
         need(eid not in rows,"SIMC_ITEM_ENCHANTMENT_DUPLICATE_ID")
         rows[eid]=row
-    need(set(rows)==set(target_ids),
+    # The shared numeric J/O readers retain exact coverage. Only the
+    # fresh permanent-enchant catalogue may retain an absent optional ID.
+    # Malformed or duplicate rows for a requested ID still fail closed.
+    need(allow_missing_optional_ids or set(rows)==set(target_ids),
          "SIMC_ITEM_ENCHANTMENT_TARGET_COVERAGE_MISMATCH")
     return rows
 def primary_gem_quality_projection(candidate_rows):
@@ -972,7 +975,8 @@ def compile_fresh_season(season,source_dir,manifest):
                  and p["item_subclass_mask"]==row["item_subclass_mask"]]
         need(len(matches)==1,
              "FRESH_V191_SIMC_PERMANENT_ENCHANT_NOT_EXACT:"+str(eid))
-    dbc=parse_dbc_rows(sources["spell_item_enchantment.inc"],ids)
+    dbc=parse_dbc_rows(sources["spell_item_enchantment.inc"],ids,
+                       allow_missing_optional_ids=True)
     enums=parse_enums(sources["data_enums.hh"])
     # Optional static rank comparison never blocks fresh-season base inputs.
     # The prior code referenced this output without ever computing it in
@@ -995,9 +999,37 @@ def compile_fresh_season(season,source_dir,manifest):
          "case ITEM_ENCHANTMENT_EQUIP_SPELL:" in sources["enchants.cpp"] and
          "passive_enchant" in sources["enchants.cpp"],
          "FRESH_SIMC_ENCHANT_PIPELINE_MISSING")
-    rows=[classify_row(row,dbc[row["enchant_id"]],enums,spells,
-                       handlers,{})
-          for row in sorted(candidates,key=lambda r:r["enchant_id"])]
+    rows=[]
+    for row in sorted(candidates,key=lambda r:r["enchant_id"]):
+        if row["enchant_id"] in dbc:
+            rows.append(classify_row(row,dbc[row["enchant_id"]],enums,
+                                     spells,handlers,{}))
+        else:
+            # Preserve the exact v191/permanent table identity; absence of
+            # this optional DBC ID is not an observation of zero static E.
+            # The existing v213 join can retain the physical candidate,
+            # but v216 must not issue a SimC-input or static-E proof for it.
+            rows.append({
+                **{k:row[k] for k in ("token","enchant_id","quality_rank",
+                     "item_class","inventory_type_mask","item_subclass_mask")},
+                "dbc_name":None,
+                "kind":row["token"].split("__",1)[0].replace("enchant_",""),
+                "static_components":[],"spell_effects":[],
+                "unknown_components":[{"reason":
+                    "OPTIONAL_PERMANENT_ENCHANT_DBC_ID_ABSENT"}],
+                "effect_family":"unclassified_source_effect",
+                "effect_summary":"마부 원본 효과 정보 미확정",
+                "static_chmv_rating_present_in_dbc":None,
+                "static_chmv_stats":[],
+                "dynamic_chmv_proc_present_in_spell_text":None,
+                "dynamic_chmv_proc_roles":[],
+                "simc_effect_owner":"SIMC",
+                "simc_effect_reimplemented":False,
+                "simc_custom_handlers":[],
+                "simc_generic_or_unregistered_spell_count":None,
+                "budget_policy":"OPTIONAL_PERMANENT_ENCHANT_DBC_ID_PENDING",
+                "effect_source_status":"OPTIONAL_PERMANENT_ENCHANT_DBC_ID_PENDING",
+            })
     # Existing id7967/8025 approvals, E measurements and semantics are
     # strictly scope-specific; do NOT transfer old evidence to a new build.
     for row in rows:
@@ -1010,7 +1042,7 @@ def compile_fresh_season(season,source_dir,manifest):
             row["effect_summary"]="기존 시즌 치명 효과 설명 미승격; 새 빌드 원본·SimC 확인 필요"
     counts={"total":len(rows),
             "static_chmv_rating":sum(
-                x["static_chmv_rating_present_in_dbc"] for x in rows),
+                x["static_chmv_rating_present_in_dbc"] is True for x in rows),
             "static_nonchmv_only_or_mixed":sum(
                 bool(x["static_components"]) and
                 not x["static_chmv_rating_present_in_dbc"] for x in rows),

@@ -2410,6 +2410,8 @@ def _v217_policy_A_source_relation_receipts(*, catalog, artifact_sha256,
                 **family}
         classified_row=v211_by_id.get(row["enchant_id"])
         if (input_route_verified and type(classified_row) is dict
+            and classified_row.get("effect_source_status")!=(
+                "OPTIONAL_PERMANENT_ENCHANT_DBC_ID_PENDING")
             and item.get("classification")==classified_row
             and all(classified_row.get(k)==item.get(k)
                     for k in ("enchant_id","token","quality_rank",

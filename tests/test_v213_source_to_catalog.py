@@ -243,6 +243,93 @@ class SourceToCatalogTests(unittest.TestCase):
         self.assertEqual(ui["native_calls_now"], 0)
         self.assertFalse(ui["optimizer_or_cache_mutated"])
 
+    def test_v905_optional_missing_dbc_id_preserves_catalog_and_blocks_proof(self):
+        # Actual v241/v217/v211/v213/v196 and v216 original proof owner;
+        # synthetic same-build source documents, not a real game build.
+        import v211_enchant_source_effect_classification as classifier
+        import v216_environment_build_coordinator as coordinator
+        import v217_stage_execution_engine as stages
+        import v241_fresh_source_stage_adapter as adapter
+        from tests.test_v239_v211_fresh_season_dynamic_classifier import (
+            BUILD, REV, fixture_source, put_sources)
+        season,_=self.build_inputs()
+        fresh,generated=fixture_source()
+        season.update(game_build=BUILD,simc_revision=REV,
+                      source_budget_state="NEW_SEASON_J_F_EVIDENCE_PENDING")
+        season["sha256_by_input"]["budget"]=None
+        for key in ("flask","general_gems"):
+            season["consumables"][key]["reference"]=None
+        for row in season["simc_generated_sources"].values():
+            row["source_build"]=BUILD
+        season["source_artifacts"]["v189"]["simc_commit"]=REV
+        season["source_artifacts"]["v190"].update(
+            game_build=BUILD,simc_revision=REV)
+        season["enchants"].update(fresh["enchants"])
+        generated["spell_item_enchantment.inc"]="\n".join(
+            line for line in generated["spell_item_enchantment.inc"].splitlines()
+            if not line.startswith("{ 91001,"))+"\n"
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); src=root/"sources";src.mkdir()
+            manifest=put_sources(src,generated)
+            manifest_path=root/"manifest.json"
+            manifest_path.write_text(json.dumps(manifest),encoding="utf8")
+            relative="fresh_source/v191_candidate.json"
+            season_path=root/relative
+            def write_season():
+                season_path.parent.mkdir(parents=True,exist_ok=True)
+                season_path.write_text(json.dumps(season),encoding="utf8")
+            first=stages.execute_stage(
+                root=root,stage_id="fresh-v191",stage_version="1",
+                inputs={"synthetic_fixture":True},outputs={"candidate":relative},
+                execute=write_season,
+                validate=lambda paths: json.loads(
+                    paths["candidate"].read_text("utf8"))==season)
+            kwargs=dict(stage_root=root,simc_source_dir=src,
+                        simc_manifest_path=manifest_path,
+                        expected_game_build=BUILD,expected_simc_revision=REV,
+                        v191_path=season_path)
+            result=adapter.compile_fresh_candidate(**kwargs)
+            path=pathlib.Path(result["source_catalog_path"])
+            raw=path.read_bytes()
+            catalog=json.loads(raw)
+            self.assertTrue(v213.verify_catalog(catalog))
+            self.assertEqual(catalog["catalog"]["gear"]["count"],
+                             season["gear"]["count"])
+            self.assertEqual(catalog["catalog"]["tier"]["piece_count"],65)
+            self.assertEqual(catalog["catalog"]["consumables"],
+                             season["consumables"])
+            rows={r["enchant_id"]:r for r in catalog["enchant_classification"]["rows"]}
+            pending=rows[91001]
+            self.assertEqual(pending["effect_source_status"],
+                             "OPTIONAL_PERMANENT_ENCHANT_DBC_ID_PENDING")
+            self.assertIsNone(pending["static_chmv_rating_present_in_dbc"])
+            self.assertIsNone(pending["native_E_evidence"]["static_E"])
+            self.assertEqual(rows[91002]["dynamic_chmv_proc_roles"],
+                             ["TEMPORARY_HASTE_RATING_PROC"])
+            ui=v196.public_options(path)
+            self.assertEqual(ui["enchant_candidates"]["source_classified_count"],1)
+            self.assertEqual(ui["enchant_candidates"]["pending_dbc_count"],1)
+            self.assertEqual(ui["enchant_candidates"]["selectable_count"],0)
+            proofs=coordinator._v217_policy_A_source_relation_receipts(
+                catalog=catalog,artifact_sha256=adapter.sha(raw),
+                catalog_path=path,
+                stage_attestations={"stage_root":str(root),"v191_stage":first,
+                    "v211_stage":result["v211_stage"],"v213_stage":result["v213_stage"]},
+                public_rows=ui["enchant_candidates"]["items"])
+            self.assertEqual(set(proofs[91001]),{"source_relation"})
+            self.assertIn("simc_input",proofs[91002])
+            self.assertEqual(adapter.compile_fresh_candidate(**kwargs)[
+                "v213_stage"]["status"],"REUSED_VERIFIED")
+            self.assertEqual(path.read_bytes(),raw)
+            # Mandatory numeric callers still require every exact requested ID.
+            with self.assertRaisesRegex(classifier.SourceBlocked,"COVERAGE_MISMATCH"):
+                classifier.parse_dbc_rows(generated["spell_item_enchantment.inc"],{91001})
+            # An absent entire shared file is not an optional row gap.
+            (src/"spell_item_enchantment.inc").unlink()
+            with self.assertRaisesRegex(stages.StageExecutionBlocked,
+                                       "INPUT_MISSING_OR_TOO_LARGE"):
+                adapter.compile_fresh_candidate(**kwargs)
+
     def test_required_effect_option_survives_installed_candidate_projection(self):
         import v167_product_season_gear_adapter as gear
         season,classification=self.build_inputs()
