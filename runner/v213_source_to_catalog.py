@@ -192,7 +192,11 @@ def _compile_enchants(season, classification):
     candidates = source.get("highest_rank_candidates")
     rows = classification.get("rows")
     n = source.get("count")
-    need(type(n) is int and 1 <= n <= (1000 if fresh else 38) and
+    pending=(fresh and season.get("optional_permanent_enchants_status")==
+             "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING" and
+             classification.get("optional_permanent_enchants_status")==
+             "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING")
+    need(type(n) is int and (n==0 if pending else 1 <= n <= (1000 if fresh else 38)) and
          (fresh or n == 38) and type(candidates) is list and
          len(candidates) == n,
          "V191_CURRENT_SEASON_ENCHANT_COUNT_INVALID")
@@ -323,6 +327,8 @@ def _compile_enchants(season, classification):
          "V211_CLASSIFIER_SIDE_EFFECT_OR_PROMOTION_INVALID")
     return {
         "count": len(joined),
+        **({"source_status":"OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING"}
+           if pending else {}),
         "group_counts": {key: len(value) for key, value in sorted(groups.items())},
         "items": sorted(joined, key=lambda x: x["enchant_id"]),
         "groups": {key: sorted(value, key=lambda x: x["enchant_id"])
@@ -511,6 +517,12 @@ def _source_join_audit(catalog):
         }
         if pending:
             pending_codes.append("SOURCE_JOIN_PENDING:" + code)
+    if catalog["enchants"].get("source_status")=="OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING":
+        families["permanent_enchant_slot"].update(
+            source_rows=None,source_resolved_rows=0,pending_rows=None,
+            status="OPTIONAL_SOURCE_UNAVAILABLE",
+            pending_code="OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING")
+        pending_codes.append("SOURCE_JOIN_PENDING:OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING")
     return {
         "schema": "v213_source_join_audit_v1",
         "families": families,
@@ -562,8 +574,20 @@ def compile_catalog(season, season_sha, classification, classification_sha):
              for key,value in input_hashes.items()),
          "V191_INPUT_SOURCE_SHA256_MISSING_OR_INVALID")
     generated_sources = season.get("simc_generated_sources", {})
+    pending=(season.get("optional_permanent_enchants_status")==
+             "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING")
+    need((pending and budget_pending and
+          classification.get("optional_permanent_enchants_status")==
+             "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING" and
+          classification.get("simc_item_enchant_pipeline") is None and
+          set(classification.get("source_files",{}))=={"spell_item_enchantment.inc"}
+          or not pending and "optional_permanent_enchants_status" not in season and
+          "optional_permanent_enchants_status" not in classification),
+         "V213_OPTIONAL_SOURCE_PENDING_SCOPE_INVALID")
+    expected_generated={"temporary_enchant","gem_property"}
+    if not pending:expected_generated.add("permanent_enchant")
     need(type(generated_sources) is dict and set(generated_sources) ==
-         {"permanent_enchant","temporary_enchant","gem_property"} and
+         expected_generated and
          all(type(row) is dict and row.get("source_build") == build and
              type(row.get("declared_rows")) is int and row["declared_rows"] > 0 and
              type(row.get("sha256")) is str and len(row["sha256"]) == 64 and
@@ -674,6 +698,8 @@ def compile_catalog(season, season_sha, classification, classification_sha):
     payload = {
         "schema": SCHEMA,
         "status": "SOURCE_TO_CATALOG_JOINED_NOT_USER_PUBLISHED",
+        **({"optional_permanent_enchants_status":"OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING"}
+           if pending else {}),
         "game_build": build,
         "expansion_id": season.get("expansion_id"),
         "simc_revision": revision,
@@ -766,7 +792,26 @@ def verify_catalog(document):
     rows = source.get("rows")
     items = document.get("catalog", {}).get("enchants", {}).get("items")
     expected = document.get("catalog", {}).get("enchants", {}).get("count")
-    need(type(expected) is int and 1 <= expected <= 1000 and
+    pending=(document.get("optional_permanent_enchants_status")==
+             "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING")
+    if pending:
+        provenance=document.get("source_provenance",{})
+        need(document["catalog"]["enchants"].get("source_status")==
+             "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING" and
+             set(provenance.get("v191",{}).get("simc_generated_sources",{}))==
+             {"temporary_enchant","gem_property"} and
+             set(provenance.get("v211",{}).get("source_files",{}))==
+             {"spell_item_enchantment.inc"} and
+             provenance["v211"].get("simc_item_enchant_pipeline") is None and
+             document.get("enchant_classification",{}).get("rows")==[] and
+             type(document["enchant_classification"].get("source_manifest_sha256")) is str and
+             len(document["enchant_classification"]["source_manifest_sha256"])==64,
+             "V213_OPTIONAL_SOURCE_PENDING_PROVENANCE_DRIFT")
+    else:
+        need("optional_permanent_enchants_status" not in document and
+             "source_status" not in document.get("catalog",{}).get("enchants",{}),
+             "V213_OPTIONAL_SOURCE_PENDING_STATUS_INVALID")
+    need(type(expected) is int and (expected==0 if pending else 1 <= expected <= 1000) and
          type(rows) is list and type(items) is list and
          len(rows) == len(items) == expected,
          "V213_V196_ENCHANT_PROJECTION_COUNT_INVALID")

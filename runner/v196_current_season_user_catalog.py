@@ -49,7 +49,9 @@ def read(path=DEFAULT):
           "manifest_sha256":document["manifest_sha256"],
           "summary":document["catalog_summary"],
           "related_source_counts":document["related_source_counts"],
-          "source_provenance":document["source_provenance"]
+          "source_provenance":document["source_provenance"],
+          **({"optional_permanent_enchants_status":document["optional_permanent_enchants_status"]}
+             if "optional_permanent_enchants_status" in document else {})
         }
         document=dict(document["v196_enchant_source"])
         document["_v211_classification_rows"]=source_classification_rows
@@ -86,8 +88,10 @@ def read(path=DEFAULT):
              "EVIDENCE_ONLY_NO_NEW_USER_OPTIONS",
              "PINNED_SEASON_SOURCE_COUNTS_MISMATCH")
     rows=document.get("rows")
+    partial=(fresh and source_catalog.get("optional_permanent_enchants_status")==
+             "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING")
     need(type(rows) is list and
-         (1<=len(rows)<=1000 if fresh else len(rows)==38),
+         (len(rows)==0 if partial else 1<=len(rows)<=1000 if fresh else len(rows)==38),
          "CURRENT_SEASON_ENCHANT_COUNT_INVALID")
     names=set();ids=set();group_counts=Counter();clean=[]
     for r in rows:
@@ -471,6 +475,8 @@ def public_options(path=DEFAULT, *, trusted_internal_receipts_by_id=None):
                                   **({"pending_dbc_count":pending_dbc}
                                      if pending_dbc else {}),
                                   "effect_classification_status":(
+                                      "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING"
+                                      if source_catalog.get("optional_permanent_enchants_status") else
                                       "NEW_BUILD_OPTIONAL_DBC_PARTIAL_PENDING"
                                       if pending_dbc else
                                       "NEW_BUILD_SOURCE_ONLY_NOT_NATIVE_E_OR_USER_ADMITTED")},
