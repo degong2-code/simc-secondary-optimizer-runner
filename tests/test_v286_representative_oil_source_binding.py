@@ -145,7 +145,9 @@ class RepresentativeOilSource(unittest.TestCase):
         stub={"schema":wiring.SCHEMA,
               "status":"COLLECTED_COMPILER_INPUTS_COMPLETE",
               "inputs":{"ready":True,"stage_root":self.root,
-                        "expected_simc_revision":"a"*40},"missing":[]}
+                        "expected_simc_revision":"a"*40},"missing":[],
+              "available":list(wiring.NEEDED),
+              "compiler_input_impact":wiring.compiler_input_impact([])}
         compiler_result={
             "source_catalog_path":str(self.root/"catalog.json"),
             "v191_stage":{"status":"EXECUTED_AND_SEALED"},
@@ -154,6 +156,11 @@ class RepresentativeOilSource(unittest.TestCase):
         with mock.patch.object(wiring,"discover",return_value=stub):
             done=wiring.compile_collected(
                 self.source,compiler=lambda **_:compiler_result)
+        self.assertEqual(done["missing"],[])
+        self.assertEqual(done["available"],list(wiring.NEEDED))
+        self.assertEqual(done["compiler_input_impact"],
+                         wiring.compiler_input_impact([]))
+        self.assertFalse(done["environment_installed"])
         matched=done["representative_oil_source_options_unadmitted"]
         self.assertEqual(matched["source_mask_matches"],1)
         self.assertFalse(done["environment_ready"])

@@ -463,32 +463,65 @@ const block=(a,b)=>{
  assert(start>=0&&end>start,"missing JS block: "+a);return src.slice(start,end);
 };
 const sections=[
+ block("function validTargetIlevel()","function hasRequiredSelections()"),
+ block("function oilNeedsOffhand()","function syncOilUseToggle()"),
+ block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),
  block("function chooseOilPreparationCandidate(hand) {","function renderInstalledOilLoadouts(data)"),
+ block("function matchingInstalledGemVariants(","function renderVerifiedGemChoices()"),
+ block("async function reuseVerifiedGemVariant()","async function chooseVerifiedGem()"),
+ block("function verifiedInstalledGearScopeMatchesRun(","function verifiedExistingBudgetScopeMatchesRun()"),
  block("function explicitOilPreparationRequested() {","function buildRequest()")
 ].join("\n");
-const nodes={},$=id=>nodes[id]??=( {value:"",checked:false} );
-const field=id=>String($(id).value).trim();
-const sha="a".repeat(64);
-const state={seasonGearTargetIlevel:334,verifiedExistingBudget:{sha},
- verifiedBaseFlaskInstalls:[],oilCatalog:{oil_preparation_source:{
- status:"OIL_PREPARATION_SOURCE_IDENTIFIED",items:[{physical_item_id:243734,
- status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false}]}}};
+const nodes={},$=id=>nodes[id]??=({value:"",checked:false});
+const field=id=>String($(id).value).trim(),valueInt=id=>Number(field(id));
+const sha="a".repeat(64),newSha="b".repeat(64),wrongSha="c".repeat(64),build="12.1.5.70961";
+const base={installed_manifest_sha256:sha,flask_item_id:241324,
+ reference_G_track:"general",socket_total:4,special_gem_id:null,
+ selected_oil_item_ids_by_hand:{}};
+const oil={...base,installed_manifest_sha256:newSha,
+ selected_oil_item_ids_by_hand:{main_hand:243734}};
+const gear=id=>({installed_manifest_sha256:id,season_build:build,
+ status:"CURRENT_SEASON_CANDIDATE_SELECTION_ONLY",
+ source_scope:"VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",
+ reference_G_track:"general",weapon_forms:{"mage/frost":"one_hand"}});
+const state={seasonGearTargetIlevel:334,seasonGear:gear(sha),
+ verifiedExistingBudget:{sha},verifiedBaseFlaskInstalls:[],oilLoadouts:[],
+ oilCatalog:{schema:"v113_verified_installed_oil_loadouts_v1",game_build:build,
+ target_ilevel:334,verified_gem_installs:[base],
+ oil_preparation_source:{status:"OIL_PREPARATION_SOURCE_IDENTIFIED",
+ items:[{physical_item_id:243734,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+ user_selectable:false}]}}};
+$("season-game-build").value=build;
+$("spec").value="mage/frost";
 $("season-verified-budget").value=sha;
 $("season-selected-flask-id").value="241324";
 $("oil-preparation-main").value="243734";
 $("ilevel").value="334";
 $("season-target-socket-count").value="4";
-const calls=[];let reusable=false,match=false,valid=true;
-const run=Function("state","$","field","installedConsumableScopeMatches",
- "oilNeedsOffhand","syncOilUseToggle","updateBudgetPreview","buttonState",
- "setNotice","reuseVerifiedGemVariant","buildSeasonEnvironment",
- "prepareSelectedExistingEnvironment","validTargetIlevel",
- "verifiedInstalledGearScopeMatchesRun","switchView",
- "let oilUseIntent=true;"+sections+"\nreturn {chooseOilPreparationCandidate,prepareUserSelectedEnvironment,prepareSeasonBeforeOptimizerStart};"
-)(state,$,field,()=>valid,()=>false,()=>{},()=>{},()=>{},()=>{},
- async()=>{calls.push("reuse");if(reusable)match=true;return reusable;},
- async selected=>{calls.push("build:"+selected);match=true;return {web_environment_scope:{environment_ready:true,environment_installed:true}};},
- async()=>{calls.push("old-budget");match=true;},()=>true,()=>match,()=>{});
+const calls=[];let buildMode="exact",bindMode="exact";
+const bind=id=>{state.seasonGear=gear(id);state.seasonGearTargetIlevel=334;};
+const run=Function("state","$","field","valueInt","syncOilUseToggle",
+ "updateBudgetPreview","buttonState","setNotice","buildSeasonEnvironment",
+ "prepareSelectedExistingEnvironment","bindExactInstalledGearVariant","switchView",
+ "let oilUseIntent=true;"+sections+"\nreturn {chooseOilPreparationCandidate,prepareSeasonBeforeOptimizerStart,optimizerNeedsSeasonPreparation,matchingInstalledGemVariants};"
+)(state,$,field,valueInt,()=>{},()=>{},()=>{},()=>{},
+ async selected=>{
+   calls.push("build:"+selected);
+   // A READY response alone is not enough: model the subsequent exact
+   // gear binding and refreshed independently verified F/J/O rows.
+   if(buildMode==="exact"){
+     state.oilCatalog.verified_gem_installs=[base,oil];
+     state.oilLoadouts=[oil];bind(newSha);
+   }else bind(wrongSha);
+   return {web_environment_scope:{environment_ready:true,environment_installed:true}};
+ },
+ async()=>{throw Error("UNEXPECTED_OLD_BUDGET");},
+ async ({sha,stillMatches})=>{
+   calls.push("bind:"+sha);
+   assert(stillMatches(),"exact variant predicate");
+   if(bindMode==="stale")return false;
+   bind(sha);return true;
+ },()=>{});
 (async()=>{
  run.chooseOilPreparationCandidate("main");
  assert.equal(field("optimizer-oil-main-id"),"243734","physical oil intent");
@@ -497,16 +530,37 @@ const run=Function("state","$","field","installedConsumableScopeMatches",
  assert.equal(field("season-verified-budget"),"","old O=0 SHA cleared");
  assert.equal(state.verifiedExistingBudget,null,"old budget object cleared");
  assert.equal(state.seasonGearTargetIlevel,null,"old ready scope revoked");
+ assert.deepStrictEqual(run.matchingInstalledGemVariants({allowPendingOil:true}),[],
+   "explicit unverified oil cannot borrow O=0");
  assert.equal(await run.prepareSeasonBeforeOptimizerStart(),true);
- assert.deepStrictEqual(calls,["reuse","build:true"],"selected-only Build on real miss");
- calls.length=0;match=false;reusable=true;
+ assert.deepStrictEqual(calls,["build:true"],"selected-only Build on real miss");
+ assert.equal(state.seasonGear.installed_manifest_sha256,newSha);
+ assert.equal(run.optimizerNeedsSeasonPreparation(),false);
+ calls.length=0;
+ assert.equal(await run.prepareSeasonBeforeOptimizerStart(),false,"already bound");
+ assert.deepStrictEqual(calls,[],"no repeated Build or binding");
+ state.seasonGearTargetIlevel=null;
  assert.equal(await run.prepareSeasonBeforeOptimizerStart(),true);
- assert.deepStrictEqual(calls,["reuse"],"exact existing layout, no Build");
- calls.length=0;match=false;valid=false;
+ assert.deepStrictEqual(calls,["bind:"+newSha],"exact existing layout, no Build");
+ // Stale scope during the read must not become an expensive cache miss.
+ calls.length=0;state.seasonGearTargetIlevel=null;bindMode="stale";
+ await assert.rejects(()=>run.prepareSeasonBeforeOptimizerStart(),/보석 구성 조회 중 선택 조건/);
+ assert.deepStrictEqual(calls,["bind:"+newSha],"no Build after stale bind");
+ bindMode="exact";
+ // READY receipt with wrong installed identity must fail closed.
+ calls.length=0;state.seasonGearTargetIlevel=null;
+ state.oilCatalog.verified_gem_installs=[base];state.oilLoadouts=[];
+ buildMode="wrong";
+ await assert.rejects(()=>run.prepareSeasonBeforeOptimizerStart(),/SEASON_INITIAL_USER_BUILD_READY_REQUIRED/);
+ assert.deepStrictEqual(calls,["build:true"]);
+ assert.equal(run.optimizerNeedsSeasonPreparation(),true);
+ // A stale catalogue must not alter previously chosen physical intent.
+ calls.length=0;state.oilCatalog.game_build="12.1.5.70960";
  $("oil-preparation-main").value="999999";
  run.chooseOilPreparationCandidate("main");
  assert.equal(field("optimizer-oil-main-id"),"243734","stale catalog cannot replace intent");
  assert.deepStrictEqual(calls,[]);
+ console.log("V916_EXACT_SELECTED_OIL_ROUTING_PASS");
 })().catch(e=>{console.error(e.stack);process.exit(1)});
 """
         result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
