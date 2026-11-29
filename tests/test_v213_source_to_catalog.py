@@ -434,7 +434,7 @@ class SourceToCatalogTests(unittest.TestCase):
             args=dict(stage_root=root,build=BUILD,consumables=src,
                 pinned_generated=pinned,compiler_source={},
                 full_simc_item_source=full,transport=transport)
-            with mock.patch.object(relation,"_full_seed_identity",return_value="f"*64), \\
+            with mock.patch.object(relation,"_full_seed_identity",return_value="f"*64), \
                  mock.patch.object(relation,"_flask_from_sealed_item_data",
                                    return_value=(FLASK,"EXACT","f"*64)):
                 collect=coordinator._collect_consumable_relation_from_existing_temp_source
