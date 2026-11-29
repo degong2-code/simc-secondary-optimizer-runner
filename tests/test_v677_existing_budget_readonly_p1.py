@@ -291,16 +291,17 @@ class ExistingBudgetReadOnlyBrowser(unittest.TestCase):
         node=shutil.which("node")
         if node is None:
             self.skipTest("Node needed for browser JS execution")
-        harness=r"""
+        harness=r""
 const fs=require('fs'),assert=require('assert');
 const src=fs.readFileSync(process.argv[1],'utf8');
 const a=src.indexOf('async function prepareSelectedExistingEnvironment() {');
 const b=src.indexOf('function optimizerNeedsSeasonPreparation() {',a);
 assert(a>=0&&b>a);
+function part(start,end){const i=src.indexOf(start),j=src.indexOf(end,i+1);assert(i>=0&&j>i);return src.slice(i,j);}
 const nodes=Object.create(null),calls=[],notices=[];
 const $=id=>(nodes[id]??={value:'',textContent:'',checked:false});
 const field=id=>String($(id).value||'');
-const A='a'.repeat(64);
+const A='a'.repeat(64),B='b'.repeat(64);
 $('season-verified-budget').value=A;
 $('season-game-build').value='12.1.5.70961';
 $('ilevel').value='334';$('season-target-socket-count').value='4';
@@ -317,14 +318,19 @@ const report={
   current_retail_build_verified:false,native_calls_now:0,
   G:2850,J:92,F:165,O,B:3107,T:3107
 };
+const base={flask_item_id:241320,special_gem_id:null,socket_total:4,
+  selected_oil_item_ids_by_hand:{},reference_G_track:'general'};
 const state={
  verifiedBaseFlaskInstalls:[{installed_manifest_sha256:A,
    flask_item_id:241320,individually_verified:true}],
+ oilCatalog:{schema:'v113_verified_installed_oil_loadouts_v1',
+   game_build:'12.1.5.70961',target_ilevel:334,
+   verified_gem_installs:[{...base,installed_manifest_sha256:A},{...base,installed_manifest_sha256:B}]},
  seasonGear:{installed_manifest_sha256:A},
  seasonGearTargetIlevel:334,verifiedInstalledBuildFromThisPage:null,
  verifiedExistingBudget:null
 };
-let oilUseIntent=false, native=0, previews=0;
+let oilUseIntent=false, native=0, previews=0, binds=0;
 const api=async url=>{
   calls.push(url);
   assert(url.startsWith('/api/v1/environment/installed-budget?'));
@@ -344,11 +350,16 @@ const funcs=Function('state','field','$','oilUseIntent',
  'seasonBuildInputScope','api','verifiedInstalledGearScopeMatchesRun',
  'chooseInstalledFlask','verifiedExistingBudgetScopeMatchesRun',
  'updateBudgetPreview','number','setNotice','buildSeasonEnvironment',
+ 'valueInt','bindExactInstalledGearVariant',
+ part('function installedConsumableScopeMatches(data) {','function renderInstalledFlaskChoices')+
+ part('function matchingInstalledGemVariants(','function renderVerifiedGemChoices')+
+ part('async function reuseVerifiedGemVariant(){','async function chooseVerifiedGem')+
  src.slice(a,b)+'\nreturn {prepareUserSelectedEnvironment};')(
  state,field,$,oilUseIntent,seasonBuildInputScope,api,
  verifiedInstalledGearScopeMatchesRun,async()=>{throw Error('NO_GEAR_REPEAT')},
  verifiedExistingBudgetScopeMatchesRun,()=>previews++,n=>String(n),
- msg=>notices.push(msg),async()=>{native++;throw Error('NO_NATIVE_BUILD');});
+ msg=>notices.push(msg),async()=>{native++;throw Error('NO_NATIVE_BUILD');},
+ id=>Number(field(id)),async args=>{assert.equal(args.sha,A);assert(args.stillMatches());binds++;return true;});
 (async()=>{
  await funcs.prepareUserSelectedEnvironment();
  assert.equal(calls.length,1);
@@ -357,13 +368,20 @@ const funcs=Function('state','field','$','oilUseIntent',
  assert.equal(state.verifiedExistingBudget.T,3107);
  assert($('user-variant-status').textContent.includes('신규 Native 0회'));
  assert(!calls[0].includes('season-build'));
- // Missing exact choice: never trigger Native by default.
+ // Explicit physical F with the already bound exact variant can reuse it.
  $('season-verified-budget').value='';
- await funcs.prepareUserSelectedEnvironment().then(
-  ()=>{throw Error('SHOULD_FAIL')},
-  err=>assert(err.message.includes('먼저 선택')));
+ assert(await funcs.prepareUserSelectedEnvironment());
+ assert.equal(binds,1);
+ // No explicit F or exact choice: never trigger Native by default.
+ $('season-selected-flask-id').value='';
+ await assert.rejects(funcs.prepareUserSelectedEnvironment(),/먼저 선택/);
+ // Same F with two exact receipts and no active identity cannot be guessed.
+ $('season-selected-flask-id').value='241320';
+ state.seasonGear.installed_manifest_sha256='c'.repeat(64);
+ await assert.rejects(funcs.prepareUserSelectedEnvironment(),/여러 개/);
  assert.equal(native,0);
  assert.equal(calls.length,1);
+ assert.equal(binds,1);
  console.log('V677_EXISTING_INSTALL_BUTTON_NATIVE0_PASS');
 })().catch(e=>{console.error(e.stack||e);process.exitCode=1});
 """
@@ -442,7 +460,8 @@ const funcs=Function("state","field","valueInt","$","oilUseIntent",
     def test_optimizer_and_UI_hooks_use_read_only_selected_source(self):
         s=(ROOT/"runner/webui/app.js").read_text(encoding="utf8")
         self.assertIn('"user-variant-prepare-btn").addEventListener("click",()=>withBusy(prepareUserSelectedEnvironment)',s)
-        self.assertIn("await prepareSelectedExistingEnvironment();",s)
+        self.assertIn("return prepareSelectedExistingEnvironment();",s)
+        self.assertIn("await prepareUserSelectedEnvironment():await buildSeasonEnvironment(false);",s)
         self.assertIn("/api/v1/environment/installed-budget?",s)
         self.assertIn("verifiedExistingBudgetScopeMatchesRun()",s)
         self.assertIn("state.verifiedExistingBudget=null;",s)
