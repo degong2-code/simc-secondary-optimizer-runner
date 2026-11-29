@@ -456,6 +456,9 @@ def find_verified_installed_season_environment(
             "published_verified_options":doc["published_verified_options"],
             "published_verified_option_count":
                 doc["published_verified_option_count"],
+            **({"optional_permanent_enchants_status":
+                    catalog["optional_permanent_enchants_status"]}
+               if "optional_permanent_enchants_status" in catalog else {}),
             "active_season_reverified_in_this_lookup":False,
             "runtime_simc_version_does_not_invalidate_static_source":True,
             "network_calls":0,"native_calls":0,"cache_mutations":0,
@@ -5520,6 +5523,155 @@ def _resolve_selectable_generation(found):
         return all(newer.get(r["item_id"])==r for r in b["items"])
     preferred=[new for new in rows if all(new is old or recovers(new,old) for old in rows)]
     return preferred[0] if len(preferred)==1 else None
+
+
+def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
+        target_ilevel,installed_manifest_sha256,transport=None):
+    """Retry only the original optional compiler bundle for a partial install.
+
+    The installed v212 identity remains the budget owner. Full v213 is a
+    separate source-only generation; recovering it is not Policy A admission.
+    Resolve original v191 inputs by their sealed byte SHA, not newest file,
+    guessed game IDs, or a new collection of the mandatory game tables.
+    """
+    calls=0
+    def result(status,reason=None,full=None):
+        return {"status":status,"reason":reason,
+                "candidate_count":full["catalog"]["enchants"]["count"] if full else None,
+                "source_catalog_manifest_sha256":full["manifest_sha256"] if full else None,
+                "network_calls":calls,"native_calls":0,"budget_rebuilt":False,
+                "new_options_registered":0}
+    try:
+        matched=find_verified_installed_season_environment(
+            sessions_root,target_ilevel,expected_game_build=game_build,
+            expected_installed_manifest_sha256=installed_manifest_sha256,
+            exact_catalog_documents=True)
+        if matched is None:return result("PERMANENT_ENCHANT_SOURCE_PENDING","ORIGINAL_INSTALL_UNAVAILABLE")
+        installed,base=matched
+        if "optional_permanent_enchants_status" not in base:
+            return result("PERMANENT_ENCHANT_SOURCE_ALREADY_COMPLETE",full=base)
+        root=pathlib.Path(sessions_root).resolve()/"_fresh_season_sources"/("wago_"+game_build)
+        receipts=root/".stage_receipts"
+        need(receipts.is_dir() and not receipts.is_symlink(),
+             "OPTIONAL_ENCHANT_ORIGINAL_STAGE_ROOT_REQUIRED")
+        rev=base["simc_revision"]
+        def sealed(stage_id,keys,*,receipt=None):
+            doc=receipt if receipt is not None else stage_engine._read_receipt(receipts/(stage_id+".json"))
+            need(doc.get("status")=="COMPLETE" and doc.get("stage_id")==stage_id,
+                 "OPTIONAL_ENCHANT_ORIGINAL_STAGE_NOT_COMPLETE")
+            outputs={k:doc["output_paths"][k] for k in keys}
+            paths,_=stage_engine._safe_paths(root,stage_id,outputs)
+            need(all(0<path.stat().st_size<=enchant_classifier.MAX_SOURCE
+                     for _,path in paths.values()),"OPTIONAL_ENCHANT_ORIGINAL_SOURCE_SIZE")
+            actual,_=stage_engine._snapshot(paths)
+            need(all(doc["outputs"].get(k)==value for k,value in actual.items()),
+                 "OPTIONAL_ENCHANT_ORIGINAL_OUTPUT_SHA_DRIFT")
+            return {k:path for k,(_,path) in paths.items()}, {**doc,"status":"REUSED_VERIFIED"}
+        old_id,old_rel=fresh_stage.generation_paths(True)["v191"]
+        original_paths,old_stamp=sealed(old_id,("candidate",))
+        need(original_paths["candidate"]==root/old_rel and
+             old_stamp["receipt_sha256"]==installed["original_v217_stage_receipts"]["v191_stage"] and
+             old_stamp["outputs"]["candidate"]["sha256"]==base["source_provenance"]["v191"]["sha256"],
+             "OPTIONAL_ENCHANT_ORIGINAL_V191_IDENTITY_DRIFT")
+        original,_=environment_manifest.read_json(original_paths["candidate"])
+        expected=original["sha256_by_input"]
+        need(expected==base["source_provenance"]["v191"]["sha256_by_input"] and
+             original["game_build"]==game_build and original["simc_revision"]==rev and
+             expected["budget"] is None,
+             "OPTIONAL_ENCHANT_ORIGINAL_COMPILER_INPUT_DRIFT")
+        # The exact recovered full generation may already be available
+        # after a previous retry. Verify only compact source artifacts;
+        # no repeated Git fetch, raw DB2 hashing or classifier execution.
+        def recovered():
+            generation=fresh_stage.generation_paths(False)
+            path=root/generation["v213"][1]
+            if not path.exists():return None
+            stamps={}
+            for name,key in (("v191","candidate"),("v211","classification"),("v213","candidate")):
+                sid,rel=generation[name]
+                files,stamp=sealed(sid,(key,))
+                need(files[key]==root/rel and stamp["stage_version"]=="1",
+                     "OPTIONAL_ENCHANT_RECOVERED_STAGE_PATH_DRIFT")
+                stamps[name]=stamp["outputs"][key]["sha256"]
+            full,raw_sha=environment_manifest.read_json(path)
+            source_to_catalog.verify_catalog(full)
+            need(raw_sha==stamps["v213"] and
+                 full["source_provenance"]["v191"]["sha256"]==stamps["v191"] and
+                 full["source_provenance"]["v211"]["sha256"]==stamps["v211"] and
+                 full["game_build"]==game_build and full["simc_revision"]==rev and
+                 "optional_permanent_enchants_status" not in full and
+                 full["source_provenance"]["v191"]["sha256_by_input"]==expected and
+                 all(full["source_provenance"]["v191"]["simc_generated_sources"][k]==v
+                     for k,v in base["source_provenance"]["v191"]["simc_generated_sources"].items()) and
+                 all(full["catalog"][k]==base["catalog"][k]
+                     for k in ("gear","tier","consumables","embellishments","temporary_enchants","gem_properties")),
+                 "OPTIONAL_ENCHANT_RECOVERED_CORE_SCOPE_DRIFT")
+            return full
+        full=recovered()
+        if full is not None:
+            return result("PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING",full=full)
+        # Read only receipt metadata until a matching original input SHA
+        # is found. Verify only those exact small source outputs.
+        paths={}
+        for file in sorted(receipts.glob("*.json")):
+            if file.is_symlink():continue
+            try:doc=stage_engine._read_receipt(file)
+            except (OSError,ValueError,TypeError):continue
+            if doc.get("status")!="COMPLETE" or doc.get("stage_id")!=file.stem:continue
+            for field in ("gear","tier","v190"):
+                if field in paths:continue
+                meta=doc.get("outputs",{}).get("candidate",{})
+                if meta.get("sha256")!=expected[field]:continue
+                actual,_=sealed(file.stem,("candidate",),receipt=doc)
+                paths[field]=actual["candidate"]
+            if len(paths)==3:break
+        need(set(paths)=={"gear","tier","v190"},
+             "OPTIONAL_ENCHANT_ORIGINAL_COMPILER_INPUT_PENDING")
+        seed_paths,seed_stage=sealed("fresh-v229-pinned-simc-generated",
+            (simc_source.RECEIPT,"temporary_enchant.inc","gem_data.inc"))
+        seed_doc,_=environment_manifest.read_json(seed_paths[simc_source.RECEIPT])
+        need(seed_doc.get("simc_revision")==rev and seed_doc.get("simc_generated_build")==game_build,
+             "OPTIONAL_ENCHANT_ORIGINAL_SEED_SCOPE_DRIFT")
+        pinned={"source_dir":str(seed_paths[simc_source.RECEIPT].parent),
+                "simc_receipt_sha256":seed_doc["receipt_sha256"],"source_stage":seed_stage}
+        consumables=None
+        # Use the exact v189 owner of the interrupted v275 stage. Never
+        # relabel a different RUNNING fingerprint or mutate its receipt.
+        for sid,compiler_id in (
+            ("fresh-v189-v190-consumable-physical-other","fresh-pinned-v211-from-other-consumables"),
+            ("fresh-v189-v190-consumable-physical-four-class","fresh-pinned-v211-from-four-subclass-consumables"),
+            ("fresh-v189-v190-consumable-source","fresh-pinned-v211-and-permanent-inputs")):
+            if not (receipts/(compiler_id+".json")).is_file():continue
+            if not (receipts/(sid+".json")).is_file():continue
+            doc=stage_engine._read_receipt(receipts/(sid+".json"))
+            if doc.get("outputs",{}).get("v189",{}).get("sha256")!=expected["v189"]:continue
+            original_files,stamp=sealed(sid,("v189","simc_source","candidate"),receipt=doc)
+            paths["v189"]=original_files["v189"]
+            consumables={"candidate_path":str(original_files["candidate"]),"source_stage":stamp}
+            break
+        need(consumables is not None,"OPTIONAL_ENCHANT_ORIGINAL_HANDLER_STAGE_PENDING")
+        def fetch(req,timeout):
+            nonlocal calls
+            calls+=1
+            return (simc_source.urlopen if transport is None else transport)(req,timeout=timeout)
+        recovered_source=pinned_compiler_source.collect(stage_root=root,build=game_build,
+            pinned_simc=pinned,consumables=consumables,transport=fetch)
+        if recovered_source.get("status")!="PINNED_V211_AND_GENERATED_SOURCES_SEALED":
+            return result("PERMANENT_ENCHANT_SOURCE_PENDING",recovered_source.get("reason"))
+        fresh_stage.compile_fresh_candidate(stage_root=root,
+            simc_source_dir=recovered_source["source_dir"],
+            simc_manifest_path=recovered_source["manifest_path"],
+            expected_game_build=game_build,expected_simc_revision=rev,
+            fresh_v191_inputs={**paths,"event":original["update_event"],
+                "simc_generated_folder":recovered_source["source_dir"]})
+        full=recovered()
+        need(full is not None,"OPTIONAL_ENCHANT_RECOVERED_CATALOG_PENDING")
+        return result("PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING",full=full)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,
+            stage_engine.StageExecutionBlocked,environment_manifest.EnvironmentBlocked) as exc:
+        reason=str(exc).split(":",1)[0]
+        return result("PERMANENT_ENCHANT_SOURCE_PENDING",reason if
+            re.fullmatch(r"[A-Z][A-Z0-9_]{1,119}",reason) else "OPTIONAL_ENCHANT_SOURCE_UNAVAILABLE")
 
 
 def refresh_existing_embellishments(*,stage_root,installed_manifest_sha256,transport=None,

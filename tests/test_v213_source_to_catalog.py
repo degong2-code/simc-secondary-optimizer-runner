@@ -555,6 +555,22 @@ class SourceToCatalogTests(unittest.TestCase):
         gear_path=root/"source/gear.json";gear_path.write_text(json.dumps(gear),encoding="utf8")
         tier_path=root/"source/tier.json";tier_path.write_text(json.dumps(tier),encoding="utf8")
         (root/"wago").mkdir();(root/"wago/receipt.json").write_text("{}")
+        # Authenticate original compiler input fixtures via actual v217.
+        # The recovered compiler must locate those exact SHA-bound bytes
+        # without a new DB2 collection or guessed source paths.
+        def seal_inputs(sid,outputs):
+            saved={k:(root/v).read_bytes() for k,v in outputs.items()}
+            for v in outputs.values():(root/v).unlink()
+            def write():
+                for k,v in outputs.items():(root/v).write_bytes(saved[k])
+            return stages.execute_stage(root=root,stage_id=sid,stage_version="fixture-v1",
+                inputs={"fixture":True},outputs=outputs,execute=write)
+        fixture.consumables["source_stage"]=seal_inputs(
+            "fresh-v189-v190-consumable-source",{
+                **fixture.consumables["source_stage"]["output_paths"],
+                "candidate":"source/v258_same_season_consumable/v190.json"})
+        gear_stage=seal_inputs("fresh-fixture-gear",{"candidate":"source/gear.json"})
+        tier_stage=seal_inputs("fresh-fixture-tier",{"candidate":"source/tier.json"})
         def missing(req,timeout):
             if req.full_url.endswith("/permanent_enchant.inc"):
                 raise OSError("optional permanent source unavailable")
@@ -625,10 +641,21 @@ class SourceToCatalogTests(unittest.TestCase):
         self.assertEqual(installed["official_T"],3110)
         # Optional bundle recovers; original full compiler gets its own
         # immutable paths, not a rewrite of the installed partial artifact.
-        complete=producer.collect(**collect_args,transport=fixture.fetch)
-        self.assertEqual(complete["status"],"PINNED_V211_AND_GENERATED_SOURCES_SEALED")
-        collected["fresh_pinned_v211_source"]=complete
-        full=wiring.compile_collected(collected,compiler=adapter.compile_fresh_candidate)
+        retry_args=dict(sessions_root=sessions_root,game_build=BUILD,target_ilevel=334,
+                        installed_manifest_sha256=installed["manifest_sha256"])
+        before=fixture.calls["raw"]
+        recovered=coordinator.refresh_existing_permanent_enchant_source(
+            **retry_args,transport=fixture.fetch)
+        self.assertEqual(recovered["status"],"PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING",recovered)
+        self.assertEqual(fixture.calls["raw"]-before,4)
+        self.assertFalse(recovered["budget_rebuilt"])
+        self.assertEqual(recovered["native_calls"],0)
+        self.assertEqual(recovered["new_options_registered"],0)
+        again=coordinator.refresh_existing_permanent_enchant_source(
+            **retry_args,transport=lambda *a,**kw:self.fail("NO_REPEAT_HTTP"))
+        self.assertEqual(again["network_calls"],0)
+        self.assertEqual(again["source_catalog_manifest_sha256"],recovered["source_catalog_manifest_sha256"])
+        full={"source_catalog_path":str(root/adapter.generation_paths(False)["v213"][1])}
         self.assertNotEqual(full["source_catalog_path"],str(path))
         self.assertEqual(path.read_bytes(),raw)
         full_cat=json.loads(pathlib.Path(full["source_catalog_path"]).read_bytes())

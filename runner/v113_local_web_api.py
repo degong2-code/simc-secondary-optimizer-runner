@@ -1809,16 +1809,23 @@ class LocalJobs:
                     # source choices. The original installed SHA/profile/GJFO
                     # stay unchanged, and normal GET/restore remains read-only.
                     optional_emb={}
+                    optional_enchants={}
                     if type(digest) is str:
                         with self.season_source_lock:
                             optional_emb=environment_build.refresh_existing_embellishments(
                                 stage_root=self.root/"_fresh_season_sources"/("wago_"+game_build),
                                 installed_manifest_sha256=digest)
-                    total_network=version_network_calls+optional_emb.get("network_calls",0)
+                            if prior.get("optional_permanent_enchants_status"):
+                                optional_enchants=environment_build.refresh_existing_permanent_enchant_source(
+                                    sessions_root=self.root,game_build=game_build,target_ilevel=target_ilevel,
+                                    installed_manifest_sha256=digest)
+                    total_network=(version_network_calls+optional_emb.get("network_calls",0)
+                                   +optional_enchants.get("network_calls",0))
                     return self._with_verified_ko_localization(
                         game_build,target_ilevel,{**prior,
                     "verified_v113_profile_source_restored":snapshot is not None,
                     **({"optional_embellishment_refresh":optional_emb} if optional_emb else {}),
+                    **({"optional_permanent_enchant_refresh":optional_enchants} if optional_enchants else {}),
                     "network_calls":total_network,
                     "web_environment_scope":{
                     "schema":"v113_web_season_environment_build_scope_v1",
