@@ -2352,9 +2352,13 @@ function matchingInstalledGemVariants({allowPendingOil=false}={}) {
     // Never substitute O=0 for an explicitly requested unverified oil.
     if(!verified && (!allowPendingOil||explicitOilPreparationRequested()))return [];
     if(verified)
-      for(const [hand,id] of [["main_hand","optimizer-oil-main-id"],
-                              ["off_hand","optimizer-oil-off-id"]])
+      for(const [hand,id,advanced] of [["main_hand","optimizer-oil-main-id","season-oil-main-id"],
+                                      ["off_hand","optimizer-oil-off-id","season-oil-off-id"]]){
+        // A pending advanced preparation ID cannot be silently replaced by
+        // an older runtime oil ID on the same physical hand.
+        if(field(advanced)&&field(advanced)!==field(id))return [];
         if(field(id))oils[hand]=Number(field(id));
+      }
   }
   const track=field("spec")==="warrior/fury"&&!$("manual-t-mode").checked?
     "fury_dual_2h":"general";
@@ -2362,9 +2366,13 @@ function matchingInstalledGemVariants({allowPendingOil=false}={}) {
     const ids=v.selected_oil_item_ids_by_hand||{};
     const selectedSpec=field("spec");
     const exactTrack=v.socket_profile_spec==="warrior/fury"?"fury_dual_2h":track;
+    // Manual T does not require switching an already bound Fury G track.
+    // Do not widen candidate selection to another ambiguous installed SHA.
+    const activeManualFury=selectedSpec==="warrior/fury"&&$("manual-t-mode").checked&&
+      v.reference_G_track==="fury_dual_2h"&&v.installed_manifest_sha256===active?.installed_manifest_sha256;
     return /^[a-f0-9]{64}$/.test(v.installed_manifest_sha256||"") &&
       (!v.socket_profile_spec||v.socket_profile_spec===selectedSpec) &&
-      v.flask_item_id===flask && v.reference_G_track===exactTrack &&
+      v.flask_item_id===flask && (v.reference_G_track===exactTrack||activeManualFury) &&
       Number.isSafeInteger(v.socket_total)&&v.socket_total>=4&&v.socket_total<=64 &&
       (v.special_gem_id===null ||
        Number.isSafeInteger(v.special_gem_id)&&v.special_gem_id>0&&v.socket_total>=5) &&
@@ -3111,9 +3119,18 @@ function activeExpandedGemLayout() {
     v.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256):null;
   return Boolean(active&&(active.special_gem_id!==null||active.socket_total!==4));
 }
+function activeOilRequiresPreparation() {
+  const rows=state.oilCatalog?.verified_gem_installs;
+  const active=Array.isArray(rows)?rows.find(v=>
+    v.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256):null;
+  return Boolean(active&&!oilUseIntent&&
+    installedConsumableScopeMatches(state.oilCatalog)&&
+    Object.keys(active.selected_oil_item_ids_by_hand||{}).length);
+}
 function explicitSelectedEnvironmentRequested() {
   return explicitOilPreparationRequested()||explicitGemPreparationRequested()||
-    (activeExpandedGemLayout()&&!field("season-verified-budget"));
+    Boolean(field("season-selected-flask-id")||field("season-verified-budget"))||
+    activeExpandedGemLayout()||activeOilRequiresPreparation();
 }
 async function prepareUserSelectedEnvironment() {
   // An ordinary O=0/four-gem SHA cannot authorize a changed physical layout.
@@ -3129,14 +3146,19 @@ async function prepareUserSelectedEnvironment() {
   }
   if(field("season-verified-budget"))
     return prepareSelectedExistingEnvironment();
+  // An explicit F-only change also has an exact F/J/O installation path.
   // Returning to four ordinary gems must not use the prior expanded SHA.
-  if(activeExpandedGemLayout()&&typeof reuseVerifiedGemVariant==="function" &&
+  const explicitFlask=field("season-selected-flask-id");
+  if((explicitFlask||activeExpandedGemLayout()||activeOilRequiresPreparation())&&
+     typeof reuseVerifiedGemVariant==="function" &&
      await reuseVerifiedGemVariant())return true;
   // No accidental Native run simply because a valid ordinary installation
   // has not been chosen yet. Advanced variants retain explicit Build consent.
   if(!oilUseIntent && Number(field("season-target-socket-count"))===4 &&
      !field("season-existing-special-gem-id") &&
+     installedConsumableScopeMatches(state.oilCatalog) &&
      state.verifiedBaseFlaskInstalls.some(x=>
+       (!explicitFlask||String(x.flask_item_id)===explicitFlask) &&
        (x.reference_G_track||"general")===
        (field("spec")==="warrior/fury"&&!$("manual-t-mode").checked?
          "fury_dual_2h":"general")))
@@ -3150,10 +3172,13 @@ function optimizerNeedsSeasonPreparation() {
   // A temporarily invalid ilvl is not a verified installed season scope.
   if(!validTargetIlevel())return true;
   if(!verifiedInstalledGearScopeMatchesRun(build,Number(field("ilevel"))))return true;
-  // The gear list alone proves neither the physical gem layout nor its spec.
-  // Only an exact installed variant from the existing verified catalogue
-  // can authorize a non-default layout (or a return from one).
-  if(explicitGemPreparationRequested()||activeExpandedGemLayout()){
+  // The gear list alone proves neither the selected F/J/O configuration
+  // nor its physical layout. Compare the same installed SHA against the
+  // already-read verified variant list, not merely the build and ilvl.
+  const selectedBudget=field("season-verified-budget");
+  if(selectedBudget&&!explicitOilPreparationRequested()&&!explicitGemPreparationRequested()&&
+     selectedBudget!==state.seasonGear?.installed_manifest_sha256)return true;
+  if(explicitSelectedEnvironmentRequested()){
     const special=field("season-existing-special-gem-id");
     const sockets=Number(field("season-target-socket-count"));
     return !(typeof matchingInstalledGemVariants==="function" &&
@@ -3177,12 +3202,6 @@ async function prepareSeasonBeforeOptimizerStart() {
   if(!optimizerNeedsSeasonPreparation())return false;
   // Exact selected sources must not invoke Native Build from optimizer entry.
   const selectedVariant=explicitSelectedEnvironmentRequested();
-  if(!selectedVariant && /^[a-f0-9]{64}$/.test(field("season-verified-budget")) &&
-     typeof oilUseIntent==="boolean" && !oilUseIntent){
-    await prepareSelectedExistingEnvironment();
-    setNotice("기존 설치본 연결 완료 · 장신구·특성을 확인한 뒤 최적 스탯 찾기를 다시 눌러 주세요.");
-    return true;
-  }
   const report=selectedVariant?
     await prepareUserSelectedEnvironment():await buildSeasonEnvironment(false);
   if(report===null)return true; // cancellation or stale response
@@ -6463,7 +6482,10 @@ function registerHandlers() {
     });
   $("season-selected-flask-id").addEventListener("input",()=>{
     $("season-verified-flask").value="";
+    $("season-verified-budget").value="";
+    state.verifiedExistingBudget=null;
     refreshDefaultConsumableSummaries();
+    buttonState(state.running,state.longrunResultReady);
   });
   for(const hand of ["main","off"])
     $("oil-preparation-"+hand)?.addEventListener("change",()=>{
@@ -6486,9 +6508,11 @@ function registerHandlers() {
       syncOilUseToggle();
       $("optimizer-oil-loadout").value="";
       if(!$(check).checked)$(id).value="";
+      buttonState(state.running,state.longrunResultReady);
     });
     $(id).addEventListener("input",()=>{
       $("optimizer-oil-loadout").value="";
+      buttonState(state.running,state.longrunResultReady);
     });
   }
   $("class-choice").addEventListener("change",()=>{

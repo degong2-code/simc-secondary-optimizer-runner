@@ -3074,6 +3074,53 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
         self.assertIn("M3_STALE_BLOCKED_RESUME_RESULT_HIDDEN_WITH_NO_NATIVE_PASS",
                       result.stdout)
 
+    def test_v899_ready_scope_uses_exact_selected_fjo_variant(self):
+        """Actual browser preparation dispatch, synthetic verified receipts; no HTTP/Native."""
+        import shutil,subprocess
+        node=shutil.which("node")
+        if node is None:self.skipTest("node unavailable")
+        source=ROOT/"runner/webui/app.js"
+        script=r"""
+const fs=require('fs'),assert=require('assert');
+const raw=fs.readFileSync(process.argv[1],'utf8');
+function cut(a,b){const i=raw.indexOf(a),j=raw.indexOf(b,i+1);assert(i>=0&&j>i,a);return raw.slice(i,j)+'\n';}
+const build='12.1.5.70961',A='a'.repeat(64),B='b'.repeat(64),C='c'.repeat(64),D='d'.repeat(64),E='e'.repeat(64),F='f'.repeat(64);
+const nodes={},$=id=>nodes[id]??={value:'',checked:false,disabled:false,textContent:''};
+const field=id=>String($(id).value).trim(),valueInt=id=>Number(field(id));
+const set=(id,v)=>$(id).value=String(v);
+const calls=[];const state={verifiedInstalledBuildFromThisPage:build,verifiedBaseFlaskInstalls:[],token:'fixture',seasonGearTargetIlevel:334};
+const variant=(sha,flask,oils={},extra={})=>({installed_manifest_sha256:sha,flask_item_id:flask,special_gem_id:null,socket_total:4,selected_oil_item_ids_by_hand:oils,reference_G_track:'general',...extra});
+const a=variant(A,101),b=variant(B,102),c=variant(C,101,{main_hand:201}),d=variant(D,101,{}, {socket_total:5,special_gem_id:301,socket_profile_spec:'hunter/survival'}),e=variant(E,101,{}, {reference_G_track:'fury_dual_2h'}),f=variant(F,101,{main_hand:201,off_hand:201},{reference_G_track:'fury_dual_2h'});
+const bind=(sha)=>{state.seasonGear={status:'CURRENT_SEASON_CANDIDATE_SELECTION_ONLY',source_scope:'VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES',season_build:build,installed_manifest_sha256:sha,reference_G_track:state.oilCatalog.verified_gem_installs.find(v=>v.installed_manifest_sha256===sha)?.reference_G_track||'general',weapon_forms:{'hunter/survival':'two_hand','warrior/fury':'dual_two_hand'}};state.seasonGearTargetIlevel=334;};
+function reset(){for(const n of Object.values(nodes)){n.value='';n.checked=false;}
+ set('ilevel',334);set('season-game-build',build);set('spec','hunter/survival');set('season-target-socket-count',4);state.verifiedBaseFlaskInstalls=[{flask_item_id:101,reference_G_track:'general'},{flask_item_id:102,reference_G_track:'general'}];state.oilCatalog={schema:'v113_verified_installed_oil_loadouts_v1',game_build:build,target_ilevel:334,verified_gem_installs:[a,b,c,d,e,f]};state.oilLoadouts=[c,f];bind(A);calls.length=0;app.setOil(false);}
+const code=[cut('function validTargetIlevel() {','function hasRequiredSelections'),cut('function oilNeedsOffhand() {','function syncOilUseToggle()'),cut('function installedConsumableScopeMatches(data) {','function renderInstalledFlaskChoices'),cut('function matchingInstalledGemVariants(','function renderVerifiedGemChoices'),cut('async function reuseVerifiedGemVariant(){','async function chooseVerifiedGem'),cut('function verifiedInstalledGearScopeMatchesRun(','function verifiedExistingBudgetScopeMatchesRun'),cut('function explicitOilPreparationRequested()','function buildRequest()')].join('\n');
+const app=Function('state','$','field','valueInt','calls','bind','assert',
+ 'let oilUseIntent=false;const setNotice=()=>{},switchView=()=>{};async function bindExactInstalledGearVariant({sha,build,level,stillMatches}){assert(stillMatches());calls.push(["read-only-bind",sha]);bind(sha);return true;} async function buildSeasonEnvironment(selected){calls.push(["Build",selected,field("season-selected-flask-id")]);return null;} async function prepareSelectedExistingEnvironment(){calls.push(["exact-budget",field("season-verified-budget")]);bind(field("season-verified-budget"));return true;}'+code+'return {setOil:v=>oilUseIntent=v,optimizerNeedsSeasonPreparation,prepareSeasonBeforeOptimizerStart,matchingInstalledGemVariants};')(state,$,field,valueInt,calls,bind,assert);
+(async()=>{
+ const needs=app.optimizerNeedsSeasonPreparation,prepare=app.prepareSeasonBeforeOptimizerStart;
+ reset();assert(!needs(),'DEFAULT_READY');assert.strictEqual(await prepare(),false);assert.deepStrictEqual(calls,[]);
+ set('season-selected-flask-id',102);assert(needs(),'EXPLICIT_F_SHA_MISMATCH');assert.strictEqual(await prepare(),true);assert.deepStrictEqual(calls,[['read-only-bind',B]]);assert(!needs());assert.strictEqual(await prepare(),false);assert.strictEqual(calls.length,1);
+ reset();set('season-selected-flask-id',999);assert(needs());assert.strictEqual(await prepare(),true);assert.deepStrictEqual(calls,[['Build',true,'999']],'F_ONLY_BUILD_MUST_NOT_DROP_F');
+ reset();set('season-selected-flask-id',102);state.seasonGearTargetIlevel=null;assert(needs());assert.strictEqual(await prepare(),true);assert.deepStrictEqual(calls,[['read-only-bind',B]],'F_ONLY_MISSING_GEAR_REUSE');
+ reset();set('season-selected-flask-id',102);state.oilCatalog.verified_gem_installs.push(variant('1'.repeat(64),102));await assert.rejects(prepare,/여러 개/);assert.deepStrictEqual(calls,[],'AMBIGUITY_NO_BUILD');
+ reset();set('season-selected-flask-id',102);set('season-verified-budget',B);assert(needs());await prepare();assert.deepStrictEqual(calls,[['exact-budget',B]]);assert(!needs());
+ reset();app.setOil(true);$('oil_main').checked=true;set('optimizer-oil-main-id',201);assert(needs(),'EXPLICIT_O_SHA_MISMATCH');await prepare();assert.deepStrictEqual(calls,[['read-only-bind',C]]);assert(!needs());
+ set('season-oil-main-id',999);assert(needs(),'ADVANCED_O_CONFLICT_NOT_READY');assert.deepStrictEqual(app.matchingInstalledGemVariants({allowPendingOil:true}),[]);
+ reset();bind(C);assert(needs(),'O_OFF_FROM_POSITIVE_SHA');await prepare();assert.deepStrictEqual(calls,[['read-only-bind',A]]);assert(!needs());
+ reset();app.setOil(true);assert(!needs(),'DEFAULT_O_PENDING_NO_FORCED_BUILD');
+ reset();set('season-target-socket-count',5);set('season-existing-special-gem-id',301);assert(needs());await prepare();assert.deepStrictEqual(calls,[['read-only-bind',D]]);assert(!needs());set('season-target-socket-count',4);set('season-existing-special-gem-id','');assert(needs());await prepare();assert.deepStrictEqual(calls,[['read-only-bind',D],['read-only-bind',A]]);assert(!needs());
+ reset();set('spec','warrior/fury');$('manual-t-mode').checked=true;bind(E);set('season-selected-flask-id',101);assert(!needs(),'MANUAL_FURY_ACTIVE_TRACK_MUST_REMAIN_READY');assert.strictEqual(await prepare(),false);assert.deepStrictEqual(calls,[]);
+ reset();set('ilevel','');assert(needs(),'INVALID_ILEVEL');
+ reset();set('season-selected-flask-id',102);state.oilCatalog.target_ilevel=333;assert(needs(),'STALE_CATALOG_NOT_READY');
+ console.log('V899_READY_SCOPE_PREPARE_ROUTING_PASS');
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        result=subprocess.run([node,"-e",script,str(source)],
+            capture_output=True,text=True,timeout=20,check=False)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("V899_READY_SCOPE_PREPARE_ROUTING_PASS",result.stdout)
+
     def test_v898_enchant_rune_selection_rebind_and_history(self):
         """Actual catalogue renderer, physical-slot/rune guards and history restoration."""
         import shutil,subprocess
