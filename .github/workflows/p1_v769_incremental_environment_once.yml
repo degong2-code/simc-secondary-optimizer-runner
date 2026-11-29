@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/p1_v769_incremental_environment_once.yml
       - integration_probes/p1_v913_recovered_enchant_user_once.py
+      - tests/test_v213_source_to_catalog.py
       - tests/test_v287_zero_history_v222_user_budget_bridge.py
       - integration_probes/p1_v769_incremental_environment_once.py
       - integration_probes/p1_v802_selected_mixed_oil_once.py

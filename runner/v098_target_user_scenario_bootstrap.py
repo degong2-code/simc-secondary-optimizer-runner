@@ -292,8 +292,13 @@ def _v191_raw_gear_tier_link(bundle, originals, revision):
              "SEASON_V191_ORIGINAL_SOURCE_UNSAFE_OR_MISSING")
         files[name]=path.resolve()
     root=files["catalog"].parent.parent
-    need(files["catalog"].parent.name=="fresh_source" and
-         files["catalog"].name=="v213_candidate_catalog.json" and
+    # v241 owns both immutable catalog generations. The installed partial
+    # catalog is the original gear/tier authority, even after an optional
+    # full-source recovery. Never substitute the latest full catalog.
+    from v241_fresh_source_stage_adapter import generation_paths
+    generations={root/generation_paths(partial)["v213"][1]:partial
+                 for partial in (False,True)}
+    need(files["catalog"] in generations and
          all(files[k].is_relative_to(root) for k in ("gear","tier")),
          "SEASON_V191_SOURCES_OUTSIDE_ORIGINAL_STAGE")
     try:
@@ -301,6 +306,9 @@ def _v191_raw_gear_tier_link(bundle, originals, revision):
             raw[name]=path.read_bytes()
         catalog=json.loads(raw["catalog"])
         original_catalog.verify_catalog(catalog)
+        need(generations[files["catalog"]]==
+             ("optional_permanent_enchants_status" in catalog),
+             "SEASON_V191_ORIGINAL_CATALOG_GENERATION_DRIFT")
         expected=catalog["source_provenance"]["v191"]["sha256_by_input"]
         need(type(expected) is dict and expected.get("budget") is None,
              "SEASON_V191_FRESH_BUDGET_SOURCE_REQUIRED")
@@ -2906,8 +2914,9 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                         "source_stage":{"stage_id":physical["stage_id"],
                             "receipt_sha256":physical["receipt_sha256"],
                             "output_paths":{"candidate":physical["relative_path"]}}}}
+                from v241_fresh_source_stage_adapter import generation_paths
                 selected_compilation={**compilation,"source_catalog_path":str(
-                    root/"fresh_source/v213_candidate_catalog.json")}
+                    root/generation_paths(False)["v213"][1])}
             return source_owner._fresh_first_sealed_representative_enchant_mask_preview(
                 collected=selected_environment,compilation=selected_compilation,
                 selected_user_item={"slot":slot,"item_id":item_id},

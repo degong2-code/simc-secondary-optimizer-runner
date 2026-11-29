@@ -624,6 +624,32 @@ class SourceToCatalogTests(unittest.TestCase):
                          "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING")
         self.assertIsNone(catalog["source_join_audit"]["families"]["permanent_enchant_slot"]["source_rows"])
         self.assertEqual(catalog["catalog"]["tier"]["piece_count"],65)
+        # Real sealed partial v213 and exact original gear/tier bytes must
+        # reach the same v098 source linker used by user Start, not only the
+        # v212 installation helper. No fake catalog verifier here.
+        import v098_target_user_scenario_bootstrap as bootstrap
+        originals={"catalog":str(path),"gear":str(gear_path),"tier":str(tier_path)}
+        linked=bootstrap._v191_raw_gear_tier_link({"gear":gear,"tier":tier},originals,REV)
+        self.assertEqual(linked["source_catalog_manifest_sha256"],catalog["manifest_sha256"])
+        self.assertEqual(linked["source_catalog_artifact_sha256"],coordinator.digest(raw))
+        self.assertFalse(linked["native_authorized"])
+        wrong_name=root/adapter.generation_paths(False)["v213"][1]
+        wrong_name.write_bytes(raw)
+        try:
+            with self.assertRaisesRegex(bootstrap.UserScenarioBlocked,
+                    "SEASON_V191_ORIGINAL_CATALOG_GENERATION_DRIFT"):
+                bootstrap._v191_raw_gear_tier_link({"gear":gear,"tier":tier},
+                    {**originals,"catalog":str(wrong_name)},REV)
+        finally:
+            wrong_name.unlink()
+        gear_raw=gear_path.read_bytes()
+        gear_path.write_bytes(gear_raw+b" ")
+        try:
+            with self.assertRaisesRegex(bootstrap.UserScenarioBlocked,
+                    "SEASON_V191_GEAR_RAW_SHA_OR_BYTES_DRIFT"):
+                bootstrap._v191_raw_gear_tier_link({"gear":gear,"tier":tier},originals,REV)
+        finally:
+            gear_path.write_bytes(gear_raw)
         self.assertEqual(v196.public_options(path)["enchant_candidates"]["selectable_count"],0)
         self.assertEqual(wiring.compile_collected(collected,compiler=adapter.compile_fresh_candidate)[
             "v213_stage"]["status"],"REUSED_VERIFIED")
