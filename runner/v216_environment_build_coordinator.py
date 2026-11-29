@@ -7190,6 +7190,82 @@ def _original_v163_enchant_expansion_id(linked):
     return scope.get("expansion_id") if type(scope) is dict else None
 
 
+def _collect_consumable_relation_from_existing_temp_source(*,stage_root,build,
+        consumables,pinned_generated,compiler_source,full_simc_item_source,
+        transport=None):
+    """v281 needs temporary_enchant.inc, not the entire optional v275 bundle.
+
+    Use original v229 bytes for new stages. Keep legacy v275-bound v281
+    receipts reusable; on a fingerprint mismatch alone, try the other
+    actual authenticated upstream receipt, never bypass v217 validation.
+    No alternate output, new collector, or duplicate SpellEffect fetch.
+    """
+    root=pathlib.Path(stage_root).resolve()
+    args={"stage_root":root,"build":build,"consumables":consumables,
+          "full_simc_item_source":full_simc_item_source,"transport":transport}
+    def collect(owner):
+        # v281's historical internal fingerprint field is named
+        # v275_receipt; it contains the actual supplied source receipt SHA,
+        # not a claim that v275 owned the v229 original bytes.
+        return consumable_simc_relation.collect(**args,compiler_source=owner)
+    full=compiler_source or {}
+    full_available=(full.get("source_dir") and
+        (full.get("source_stage") or {}).get("status") in
+            consumable_simc_relation.STAGED)
+    corrected=((consumables or {}).get("source_stage",{}).get("stage_id")==
+               "fresh-consumable-item-use-spell-source-other")
+    sid=("fresh-consumable-simc-spell-effect-source-other" if corrected
+         else "fresh-consumable-simc-spell-effect-source")
+    # Existing v275-bound receipts keep the original fast path.
+    if full_available and (root/".stage_receipts"/(sid+".json")).is_file():
+        legacy=collect(full)
+        if legacy.get("reason")!="STAGE_INPUT_FINGERPRINT_MISMATCH":
+            return legacy
+    pinned=pinned_generated or {}
+    stage=pinned.get("source_stage") or {}
+    if stage.get("status") not in consumable_simc_relation.STAGED:
+        return collect(full) if full_available else consumable_simc_relation.pending(
+            "V281_ORIGINAL_TEMP_ENCHANT_SOURCE_PENDING")
+    try:
+        source_id="fresh-v229-pinned-simc-generated"
+        rel="source/v229_pinned_generated/"
+        outputs={name:rel+name for name in
+                 ("temporary_enchant.inc",simc_source.RECEIPT)}
+        paths,receipt_path=stage_engine._safe_paths(root,source_id,outputs)
+        receipt=stage_engine._read_receipt(receipt_path)
+        need(stage.get("stage_id")==source_id
+             and receipt.get("stage_id")==source_id
+             and receipt.get("status")=="COMPLETE"
+             and receipt.get("stage_version")=="source-three-small-files-no-native-v1"
+             and receipt.get("receipt_sha256")==stage.get("receipt_sha256")
+             and all(receipt.get("output_paths",{}).get(k)==v
+                     for k,v in outputs.items()),
+             "V906_ORIGINAL_TEMP_STAGE_IDENTITY_DRIFT")
+        actual,_=stage_engine._snapshot(paths)
+        need(all(receipt["outputs"].get(k)==v for k,v in actual.items()),
+             "V906_ORIGINAL_TEMP_STAGE_OUTPUT_DRIFT")
+        doc=json.loads(paths[simc_source.RECEIPT][1].read_text("utf8"))
+        meta=doc.get("source_files",{}).get("temporary_enchant.inc",{})
+        need(doc.get("schema")==simc_source.SCHEMA
+             and doc.get("simc_generated_build")==build
+             and type(doc.get("simc_revision")) is str
+             and simc_source.REV.fullmatch(doc["simc_revision"])
+             and doc.get("provenance_tree_blob_authenticated") is True
+             and doc.get("receipt_sha256")==pinned.get("simc_receipt_sha256")
+             and doc["receipt_sha256"]==simc_source.digest(
+                 simc_source.canonical({k:v for k,v in doc.items()
+                     if k!="receipt_sha256"}).encode("utf8"))
+             and meta.get("source_build")==build
+             and meta.get("sha256")==actual["temporary_enchant.inc"]["sha256"],
+             "V906_ORIGINAL_TEMP_SOURCE_BUILD_OR_SHA_DRIFT")
+        direct={"source_dir":str(paths["temporary_enchant.inc"][1].parent),
+                "source_stage":stage}
+    except (EnvironmentBuildBlocked,stage_engine.StageExecutionBlocked,
+            OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+        return consumable_simc_relation.pending(str(exc).split(":",1)[0])
+    return collect(direct)
+
+
 def collect_wago_new_season_source(*, sessions_root, expected_game_build,
                                    fetch=None, credentials=None,
                                    discovery_transport=None,
@@ -7568,10 +7644,10 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
         simc_consumable_relation=consumable_simc_relation.pending(
             "V281_INJECTED_SPELL_EFFECT_TRANSPORT_NOT_SUPPLIED")
     else:
-        simc_consumable_relation=consumable_simc_relation.collect(
+        simc_consumable_relation=_collect_consumable_relation_from_existing_temp_source(
             stage_root=stage_root,build=expected_game_build,
-            consumables=fresh_item_spell,compiler_source=pinned_classifier,
-            full_simc_item_source=full_seed,
+            consumables=fresh_item_spell,pinned_generated=pinned_simc,
+            compiler_source=pinned_classifier,full_simc_item_source=full_seed,
             transport=spell_effect_transport)
     # Source-only, OPTIONAL permanent-enchant ItemID → Wago crafting quality
     # → exact SimC enchant ID. Reuses sealed v161/v254/v280/v281/v275 inputs.

@@ -390,6 +390,81 @@ class SourceToCatalogTests(unittest.TestCase):
                                        "INPUT_MISSING_OR_TOO_LARGE"):
                 adapter.compile_fresh_candidate(**kwargs)
 
+    def test_v906_v281_reuses_original_temp_source_without_optional_bundle(self):
+        # Original v217 stage, v229 source receipt and v281 physical join.
+        # Only the full-item parser and HTTP transport are synthetic.
+        from unittest import mock
+        import v216_environment_build_coordinator as coordinator
+        import v217_stage_execution_engine as stages
+        import v229_simc_only_source_seed as seed
+        import v281_consumable_simc_relation as relation
+        from tests.test_v229_simc_only_source_seed import raw_sources
+        from tests.test_v281_consumable_simc_relation import (
+            BUILD, CSV, TEMP, SOURCE, FLASK, Response)
+        from tests.test_v239_v211_fresh_season_dynamic_classifier import REV
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            folder=root/"source"/"v229_pinned_generated"
+            raw=raw_sources(build=BUILD)
+            raw["temporary_enchant.inc"]=TEMP
+            doc=seed.inventory(raw,simc_revision=REV,expected_build=BUILD,
+                expected_git_blob={k:seed.git_blob(v) for k,v in raw.items()},
+                season_event="cold_start")
+            def write():
+                folder.mkdir(parents=True,exist_ok=True)
+                for k,v in raw.items():(folder/k).write_bytes(v)
+                (folder/seed.RECEIPT).write_text(json.dumps(doc),encoding="utf8")
+            outputs={k:"source/v229_pinned_generated/"+k
+                for k in (*raw,seed.RECEIPT)}
+            stage=stages.execute_stage(root=root,
+                stage_id="fresh-v229-pinned-simc-generated",
+                stage_version="source-three-small-files-no-native-v1",
+                inputs={"fixture":True},outputs=outputs,execute=write)
+            pinned={"source_dir":str(folder),"source_stage":stage,
+                    "simc_receipt_sha256":doc["receipt_sha256"]}
+            path=root/"source"/"v280.json"
+            path.write_text(json.dumps(SOURCE),encoding="utf8")
+            src={"candidate_path":str(path),"source_stage":{
+                "status":"EXECUTED_AND_SEALED","receipt_sha256":"a"*64}}
+            full={"source_dir":str(root/"full"),"source_stage":{
+                "status":"EXECUTED_AND_SEALED","receipt_sha256":"c"*64}}
+            hits=[]
+            def transport(req,timeout):
+                hits.append(req.full_url);return Response(CSV)
+            args=dict(stage_root=root,build=BUILD,consumables=src,
+                pinned_generated=pinned,compiler_source={},
+                full_simc_item_source=full,transport=transport)
+            with mock.patch.object(relation,"_full_seed_identity",return_value="f"*64), \\
+                 mock.patch.object(relation,"_flask_from_sealed_item_data",
+                                   return_value=(FLASK,"EXACT","f"*64)):
+                collect=coordinator._collect_consumable_relation_from_existing_temp_source
+                first=collect(**args)
+                self.assertEqual(first["status"],"SIMC_CONSUMABLE_RELATIONS_SOURCE_ONLY",first)
+                self.assertEqual(first["network_calls_by_stage"],1)
+                self.assertIsNone(first["F"])
+                self.assertIsNone(first["O"])
+                candidate=pathlib.Path(first["candidate_path"])
+                original=candidate.read_bytes()
+                # Optional full source appears later. Reuse exact original
+                # v281 receipt rather than refetching a large Wago CSV.
+                optional=root/"optional";optional.mkdir()
+                (optional/"temporary_enchant.inc").write_bytes(TEMP)
+                args["compiler_source"]={"source_dir":str(optional),
+                    "source_stage":{"status":"EXECUTED_AND_SEALED",
+                                    "receipt_sha256":"b"*64}}
+                again=collect(**args)
+                self.assertEqual(again["source_stage"]["status"],"REUSED_VERIFIED",again)
+                self.assertEqual(again["source_stage"]["receipt_sha256"],
+                                 first["source_stage"]["receipt_sha256"])
+                self.assertEqual(candidate.read_bytes(),original)
+                self.assertEqual(len(hits),1)
+                args["compiler_source"]={}
+                (folder/"temporary_enchant.inc").write_bytes(TEMP+b"\n")
+                blocked=collect(**args)
+                self.assertEqual(blocked["status"],"CONSUMABLE_SIMC_RELATION_SOURCE_PENDING")
+                self.assertEqual(blocked["reason"],"V906_ORIGINAL_TEMP_STAGE_OUTPUT_DRIFT")
+                self.assertEqual(len(hits),1)
+
     def test_required_effect_option_survives_installed_candidate_projection(self):
         import v167_product_season_gear_adapter as gear
         season,classification=self.build_inputs()
