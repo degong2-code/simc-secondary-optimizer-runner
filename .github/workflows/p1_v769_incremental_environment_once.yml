@@ -5,6 +5,7 @@ on:
     branches: [probe/chat-cache-v035-20261024]
     paths:
       - .github/workflows/p1_v769_incremental_environment_once.yml
+      - integration_probes/p1_v913_recovered_enchant_user_once.py
       - integration_probes/p1_v769_incremental_environment_once.py
       - integration_probes/p1_v802_selected_mixed_oil_once.py
       - integration_probes/p1_v813_oil_name_and_crafted_auto_t_once.py
@@ -504,5 +505,70 @@ jobs:
         with:
           name: ${{ contains(github.event.head_commit.message, '[v887-crafted-set-once]') && 'p1-v887-crafted-combat-set-compact' || contains(github.event.head_commit.message, '[v884-variable-craft-once]') && 'p1-v884-inherent-variable-craft-compact' || 'p1-v879-inherent-craft-compact' }}
           path: out/v879/V813_OIL_NAME_CRAFTED_AUTO_T.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  v913-recovered-enchant-once:
+    if: contains(github.event.head_commit.message, '[v913-recovered-enchant-once]')
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      PYTHONPATH: runner;integration_probes;.
+      SIMC_PINNED_SOURCE_COMMIT: 9933ffb946fb55b1fa66657b848f519ac19006e1
+      SIMC_PINNED_GAME_BUILD: 12.1.5.70961
+      SIMC_SOURCE_GITHUB_API_TOKEN: ${{ github.token }}
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      WCL_CLIENT_ID: ${{ secrets.WCL_CLIENT_ID }}
+      WCL_CLIENT_SECRET: ${{ secrets.WCL_CLIENT_SECRET }}
+    steps:
+      - name: Preserve source byte identity
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - name: Restore exact CLI, no rebuild
+        uses: actions/cache/restore@v4
+        with:
+          path: .v618-simc-cache
+          key: v618-simc70961-source-9933ffb946fb55b1fa66657b848f519ac19006e1-win2022-msvc-cli
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 45371957303
+          name: p1-v708-public-70961-db2-reuse
+          path: out/v913/prior-raw
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 45431936045
+          name: p1-v716-public-70961-bonus-source-reuse
+          path: out/v913/prior-raw
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 46150552417
+          name: p1-v876-crafted-limit-source
+          path: out/v913/prior-category
+          github-token: ${{ github.token }}
+      - name: Focused recovered-enchant contract before actual Native
+        run: |
+          python -m pip install -r requirements-web-test.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m py_compile integration_probes/p1_v913_recovered_enchant_user_once.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest -v tests.test_v213_source_to_catalog.SourceToCatalogTests.test_v908_optional_bundle_missing_installs_base_and_preserves_generations
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: One real optional source fault, recovery, menu, user two DPS and cache
+        run: |
+          python -u integration_probes/p1_v913_recovered_enchant_user_once.py --simc .v618-simc-cache/simc.exe --identity .v618-simc-cache/identity.json --out out/v913 --raw-reuse out/v913/prior-raw --category-reuse out/v913/prior-category
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: p1-v913-real-recovered-enchant-compact
+          path: out/v913/V913_REAL_RECOVERED_ENCHANT_USER.json
           retention-days: 14
           if-no-files-found: warn
