@@ -319,8 +319,14 @@ def join_existing_sources(*, item, sparse, crafting, relation, effect,
 
 
 def collect(*, stage_root, build, expansion_id, wago_stage, fresh_gear,
-            item_spells, simc_effects, pinned_simc, transport=None):
-    """Optional v217 source stage; no new request unless all old sources exist."""
+            item_spells, simc_effects, pinned_simc, transport=None,
+            verify_recovered_inputs=False):
+    """Optional v217 source stage; no new request unless all old sources exist.
+
+    Recovery callers can authenticate the original raw outputs on a new
+    projection only. A completed exact v217 projection is reused without
+    hashing the large raw DB2 inputs again.
+    """
     root=Path(stage_root).resolve()
     deps={"wago":wago_stage,"gear":(fresh_gear or {}).get("source_stage"),
           "item_effect":(item_spells or {}).get("source_stage"),
@@ -379,6 +385,29 @@ def collect(*, stage_root, build, expansion_id, wago_stage, fresh_gear,
         stage_id="fresh-v583-enchant-join-"+projection_identity
         output="source/v583_permanent_join_"+projection_identity+".json"
         def execute():
+            if verify_recovered_inputs:
+                owners={
+                    "wago":("receipt","Item","ItemSparse","CraftingData"),
+                    "gear":(relation_key,),
+                    "item_effect":("item_effect",),
+                    "spell_effect":("spell_effect",),
+                    "simc":("permanent_enchant.inc",),
+                }
+                for owner,keys in owners.items():
+                    dep=deps[owner]
+                    outputs={key:dep["output_paths"][key] for key in keys}
+                    paths,receipt_path=stages._safe_paths(
+                        root,dep["stage_id"],outputs)
+                    receipt=stages._read_receipt(receipt_path)
+                    actual,_=stages._snapshot(paths)
+                    need(receipt.get("status")=="COMPLETE" and
+                         receipt.get("receipt_sha256")==dep["receipt_sha256"] and
+                         all(receipt["outputs"].get(k)==v for k,v in actual.items()),
+                         "V583_RECOVERED_UPSTREAM_BYTES_DRIFT:"+owner)
+                    if owner=="wago":
+                        need(all(source_receipt["tables"][key]["sha256"]==
+                                 actual[key]["sha256"] for key in keys if key!="receipt"),
+                             "V583_RECOVERED_WAGO_TABLE_SHA_DRIFT")
             data=join_existing_sources(**original,build=build,
                                        expansion_id=expansion_id)
             data["source_stage_receipts"]=identity

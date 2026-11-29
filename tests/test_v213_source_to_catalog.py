@@ -651,6 +651,12 @@ class SourceToCatalogTests(unittest.TestCase):
         self.assertFalse(recovered["budget_rebuilt"])
         self.assertEqual(recovered["native_calls"],0)
         self.assertEqual(recovered["new_options_registered"],0)
+        # Physical owner intentionally absent in this original fixture.
+        # Recovery cannot publish options or fetch a substitute Wago source.
+        self.assertEqual(recovered["policy_A_preparation"]["status"],
+                         "RECOVERED_ENCHANT_POLICY_A_PREPARATION_PENDING")
+        self.assertEqual(recovered["policy_A_preparation"]["prepared_option_count"],0)
+        self.assertEqual(recovered["policy_A_preparation"]["network_calls"],0)
         again=coordinator.refresh_existing_permanent_enchant_source(
             **retry_args,transport=lambda *a,**kw:self.fail("NO_REPEAT_HTTP"))
         self.assertEqual(again["network_calls"],0)
