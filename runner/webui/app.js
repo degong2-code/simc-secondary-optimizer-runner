@@ -3257,13 +3257,15 @@ function buildRequest() {
   for(const name of ["food","potion","augmentation"]) {
     const allowed=approvedOptional?.[name];
     if(!Array.isArray(allowed)||!allowed.includes(field(name)))
-      throw Error("이전 세션 또는 미검증 "+name+" 선택은 이번 시즌 새 최적화에 사용할 수 없습니다.");
+      throw Object.assign(Error("이전 세션 또는 미검증 "+name+" 선택은 이번 시즌 새 최적화에 사용할 수 없습니다."),
+        {localInputCode:"USER_OPTIONAL_"+name.toUpperCase()+"_UNVERIFIED"});
   }
   if(!Array.isArray(approvedOptional?.diamond_id) ||
      !approvedOptional.diamond_id.includes(Number(field("diamond"))) ||
      !Array.isArray(approvedOptional?.omnium_talents) ||
      !approvedOptional.omnium_talents.includes(field("omnium")))
-    throw Error("이번 시즌 미검증 다이아몬드·Omnium 선택은 새 최적화에 사용할 수 없습니다.");
+    throw Object.assign(Error("이번 시즌 미검증 다이아몬드·Omnium 선택은 새 최적화에 사용할 수 없습니다."),
+      {localInputCode:"USER_OPTIONAL_GEM_MODULE_UNVERIFIED"});
   const controls={
     class:source.class,spec:source.spec,
     race:resolvedRace,talents:field("talents"),
@@ -3290,13 +3292,15 @@ function buildRequest() {
     if(field("dk_rune_main"))runeByHand.main_hand=Number(field("dk_rune_main"));
     if(field("dk_rune_off"))runeByHand.off_hand=Number(field("dk_rune_off"));
     if(Object.keys(runeByHand).length) {
-      if(!Object.entries(runeByHand).every(([hand,id])=>{
+      const invalid=Object.entries(runeByHand).find(([hand,id])=>{
         const node=$(hand==="main_hand"?"dk_rune_main":"dk_rune_off");
-        return state.dkRuneIds.has(id)&&!node.disabled&&
+        return !(state.dkRuneIds.has(id)&&!node.disabled&&
           (hand!=="off_hand"||state.seasonGear?.weapon_forms?.[spec]==="dual_one_hand")&&
-          Array.from(node.options).some(o=>o.value===String(id)&&!o.disabled);
-      }))
-        throw Error("설치된 SimC에서 확인된 죽음의 기사 룬만 새 세션에 적용할 수 있습니다.");
+          Array.from(node.options).some(o=>o.value===String(id)&&!o.disabled));
+      });
+      if(invalid)
+        throw Object.assign(Error("설치된 SimC에서 확인된 죽음의 기사 룬만 새 세션에 적용할 수 있습니다."),
+          {localInputCode:"USER_RUNEFORGE_SELECTION_UNVERIFIED",localInputSlot:invalid[0]});
       controls.runeforge_by_hand=runeByHand;
     }
   }
@@ -3317,7 +3321,7 @@ function buildRequest() {
     if(!value)continue;
     const eid=Number(value);
     if(!Number.isSafeInteger(eid)||eid<=0)
-      throw Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED");
+      throw Object.assign(Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED"),{localInputSlot:slot});
     const installed=state.installedE0Ids?.has(eid);
     const historic=slot==="finger1" &&
       ((state.exactUserEnchantIds?.has(eid) &&
@@ -3326,7 +3330,7 @@ function buildRequest() {
     const enabled=Array.from($(id).options).some(
       item=>item.value===value&&!item.disabled);
     if(!enabled || (!installed&&!historic))
-      throw Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED");
+      throw Object.assign(Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED"),{localInputSlot:slot});
     if(!installed)historicalSingle=true;
     chosen[slot]=eid;
   }
@@ -3337,10 +3341,10 @@ function buildRequest() {
     if(!match || !state.installedOtherE0Choices?.has(value) ||
        !Array.from($(id).options).some(item=>
          item.value===value&&!item.disabled))
-      throw Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED");
+      throw Object.assign(Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED"),{localInputSlot:slot});
     const eid=Number(match[1]);
     if(!Number.isSafeInteger(eid))
-      throw Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED");
+      throw Object.assign(Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED"),{localInputSlot:slot});
     chosen[slot]=eid;
   }
   // Legacy single-select field mirrors one actual slot, never a second
@@ -3352,18 +3356,20 @@ function buildRequest() {
        !state.installedOtherE0Choices?.has(legacy) ||
        !Array.from($("season_enchant_other").options).some(item=>
          item.value===legacy&&!item.disabled))
-      throw Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED");
+      throw Object.assign(Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED"),{localInputSlot:match?.[1]});
     const eid=Number(match[2]);
     if(!Number.isSafeInteger(eid) ||
        (chosen[match[1]]!==undefined && chosen[match[1]]!==eid))
-      throw Error("ENCHANT_ONE_PER_PHYSICAL_SLOT_REQUIRED");
+      throw Object.assign(Error("ENCHANT_ONE_PER_PHYSICAL_SLOT_REQUIRED"),{localInputSlot:match[1]});
     chosen[match[1]]=eid;
   }
   if(historicalSingle && Object.keys(chosen).length!==1)
-    throw Error("과거 단일 마부 증거는 다른 부위와 동시 적용할 수 없습니다. 검증된 시즌 마부를 선택해 주세요.");
+    throw Object.assign(Error("과거 단일 마부 증거는 다른 부위와 동시 적용할 수 없습니다. 검증된 시즌 마부를 선택해 주세요."),
+      {localInputCode:"USER_HISTORICAL_ENCHANT_SCOPE_CONFLICT"});
   for(const hand of ["main_hand","off_hand"])
     if(chosen[hand] && controls.runeforge_by_hand?.[hand])
-      throw Error("같은 무기에 룬벼리기와 일반 영구 마부를 동시에 적용할 수 없습니다.");
+      throw Object.assign(Error("같은 무기에 룬벼리기와 일반 영구 마부를 동시에 적용할 수 없습니다."),
+        {localInputCode:"USER_WEAPON_ENCHANT_RUNEFORGE_CONFLICT",localInputSlot:hand});
   if(Object.keys(chosen).length)controls.enchant_choices=chosen;
   if(!Number.isInteger(controls.ilevel)||controls.ilevel<1||controls.ilevel>1000)
     throw Error("목표 ilvl은 1~1000 범위여야 합니다.");
@@ -3496,8 +3502,21 @@ function markSession(id) {
 // A previously failed ORIGINAL check is not a new approval gate. Only
 // exact allowlisted check labels appear, never paths/SHA/profiles/secrets.
 function describeUserBlocker(err,context) {
-  const code=/^[A-Z][A-Z0-9_]{2,120}$/.test(err?.message||"")?
-    err.message:null;
+  // Local selection checks already know the first failing input. Carry
+  // only allowlisted enum codes/slots, not arbitrary exception text or IDs.
+  const localChecks={
+    USER_OPTIONAL_FOOD_UNVERIFIED:["음식","현재 설치본에서 승인되지 않은 음식 선택입니다."],
+    USER_OPTIONAL_POTION_UNVERIFIED:["물약","현재 설치본에서 승인되지 않은 물약 선택입니다."],
+    USER_OPTIONAL_AUGMENTATION_UNVERIFIED:["증강 룬","현재 설치본에서 승인되지 않은 증강 룬 선택입니다."],
+    USER_OPTIONAL_GEM_MODULE_UNVERIFIED:["특수보석·시즌 모듈","현재 설치본에서 승인되지 않은 다이아몬드·Omnium 선택입니다."],
+    USER_RUNEFORGE_SELECTION_UNVERIFIED:["룬벼리기","현재 설치본·무기 손의 적용 조건에 맞지 않는 룬벼리기입니다."],
+    UNVERIFIED_ENCHANT_SELECTION_BLOCKED:["영구 마부","현재 설치본의 해당 부위에서 승인되지 않은 마부 선택입니다."],
+    ENCHANT_ONE_PER_PHYSICAL_SLOT_REQUIRED:["영구 마부","동일한 장비 부위에 서로 다른 마부가 선택되었습니다."],
+    USER_HISTORICAL_ENCHANT_SCOPE_CONFLICT:["영구 마부","기존 단일 마부 검증 범위를 벗어난 동시 적용입니다."],
+    USER_WEAPON_ENCHANT_RUNEFORGE_CONFLICT:["무기 마부·룬벼리기","같은 무기에 일반 마부와 룬벼리기를 동시에 선택했습니다."]
+  };
+  const code=Object.hasOwn(localChecks,err?.localInputCode)?err.localInputCode:
+    /^[A-Z][A-Z0-9_]{2,120}$/.test(err?.message||"")?err.message:null;
   const stages={
     SCOPE_INPUT:["환경 요청 조건","빌드·아이템레벨·설치본·영약·G 기준 중 입력 범위가 맞지 않습니다."],
     INSTALLED_SOURCE_DIRECTORY:["기존 시즌 원본 폴더","해당 빌드의 검증 원본 디렉터리가 없습니다."],
@@ -3512,7 +3531,11 @@ function describeUserBlocker(err,context) {
     UNCLASSIFIED_ORIGINAL:["내부 검증 단계 미확정","서버 응답만으로 첫 내부 원인을 알 수 없습니다."]
   };
   let step,problem,next;
-  if(code==="EXISTING_INSTALLED_BUDGET_SOURCE_NOT_VERIFIED"){
+  if(Object.hasOwn(localChecks,code)){
+    [step,problem]=localChecks[code];
+    if(Object.hasOwn(slotNames,err?.localInputSlot))step+=" · "+slotNames[err.localInputSlot];
+    next="해당 항목의 환경을 재확인하거나 승인된 선택(미사용 포함)으로 변경하세요. 새 계산은 시작하지 않았습니다.";
+  }else if(code==="EXISTING_INSTALLED_BUDGET_SOURCE_NOT_VERIFIED"){
     [step,problem]=stages[err.safeCheck]||stages.UNCLASSIFIED_ORIGINAL;
     next="해당 설치본의 원본·입력 조건을 확인하세요. 새 Native나 시즌 재구축은 자동 실행하지 않습니다.";
   }else if(code==="EXISTING_INSTALLED_BUDGET_SCOPE_INVALID"){
@@ -6635,6 +6658,9 @@ function registerHandlers() {
     }
     // Missing season: first explicit click builds and seals gear only.
     if(await prepareSeasonBeforeOptimizerStart())return;
+    // Validate once before asking consent. An unapproved user choice must
+    // not present a misleading execution confirmation or submit a request.
+    const request=buildRequest();
     // This is the only new-job action. Never start SimC on page load or refresh.
     // A successful BASE run may deliberately omit optional consumables.
     // Make that DPS condition visible at the final user confirmation.
@@ -6647,7 +6673,7 @@ function registerHandlers() {
     const warning=omitted?
       omitted+"은 현재 시즌 SimC 미사용입니다. 이 효과를 제외한 DPS 조건으로 계산합니다.\n\n":"";
     if(!window.confirm(warning+"이 PC에서 최적화를 시작할까요? 계산 중에도 중단할 수 있습니다."))return;
-    const p=await api("/api/v1/longrun/start",{method:"POST",payload:{...buildRequest(),max_native_calls:64,continuous:true}});
+    const p=await api("/api/v1/longrun/start",{method:"POST",payload:{...request,max_native_calls:64,continuous:true}});
     markSession(p.session_id);$("filled-result").hidden=true;
     $("empty-result").hidden=false;
     setNotice("로컬 SimC 작업 시작. 계산은 이 PC에서 수행됩니다.");

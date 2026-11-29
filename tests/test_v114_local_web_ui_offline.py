@@ -3074,6 +3074,48 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
         self.assertIn("M3_STALE_BLOCKED_RESUME_RESULT_HIDDEN_WITH_NO_NATIVE_PASS",
                       result.stdout)
 
+    def test_v900_known_selection_blocker_reaches_user_before_consent(self):
+        """Real UI guard, diagnostic and start handler; no server or Native."""
+        import shutil,subprocess
+        node=shutil.which("node")
+        if node is None:self.skipTest("node unavailable")
+        source=ROOT/"runner/webui/app.js"
+        script=r"""
+const fs=require('fs'),assert=require('assert');
+const raw=fs.readFileSync(process.argv[1],'utf8');
+function cut(a,b){const i=raw.indexOf(a),j=raw.indexOf(b,i+1);assert(i>=0&&j>i,a);return raw.slice(i,j);}
+const nodes={},$=id=>nodes[id]??={value:'source_default',checkValidity:()=>true,reportValidity:()=>true,focus:()=>{},hidden:true,textContent:''};
+const field=id=>$(id).value;
+const approved={schema:'v113_current_season_optional_consumables_v1',source_default_simc_token:'disabled',food:['source_default','approved_food'],potion:['source_default','approved_potion'],augmentation:['source_default'],diamond_id:[0],omnium_talents:['source_default']};
+const state={options:{current_season_product_choices:approved}};$('diamond').value='0';
+const guard=Function('state','field',cut('  const approvedOptional=state.options?.current_season_product_choices;','  const controls={'));
+const explain=Function('slotNames',cut('function describeUserBlocker(err,context) {','function clearUserBlocker()')+'return describeUserBlocker;')({feet:'발',off_hand:'보조무기'});
+for(const [name,label] of [['food','음식'],['potion','물약'],['augmentation','증강 룬']]){
+ $(name).value='unapproved';let error;try{guard(state,field);}catch(e){error=e;}assert(error);const result=explain(error,'optimizer');assert(result.message.includes('차단 단계: '+label));assert(result.technical.includes('USER_OPTIONAL_'+name.toUpperCase()+'_UNVERIFIED'));$(name).value='source_default';
+}
+const gem=Object.assign(Error('fixture'),{localInputCode:'USER_OPTIONAL_GEM_MODULE_UNVERIFIED'});assert(explain(gem,'optimizer').message.includes('특수보석·시즌 모듈'));
+const armor=Object.assign(Error('UNVERIFIED_ENCHANT_SELECTION_BLOCKED'),{localInputSlot:'feet'});assert(explain(armor,'optimizer').message.includes('영구 마부 · 발'));
+const rune=Object.assign(Error('fixture'),{localInputCode:'USER_RUNEFORGE_SELECTION_UNVERIFIED',localInputSlot:'off_hand'});assert(explain(rune,'optimizer').message.includes('룬벼리기 · 보조무기'));
+const unknown=Object.assign(Error('private path fixture'),{localInputCode:'untrusted secret',localInputSlot:'untrusted secret'});assert(!JSON.stringify(explain(unknown,'optimizer')).includes('secret'));assert(explain(unknown,'optimizer').technical==='기술 코드 미관측');
+let click,prepared=false,confirm=true,confirms=0,validations=0,posts=[],marked=[],failure=null;
+$('start-btn').addEventListener=(name,fn)=>{assert(name==='click');click=fn;};
+const withBusy=async fn=>{failure=null;try{await fn();}catch(e){failure=e;}};
+const buildRequest=()=>{validations++;guard(state,field);return {controls:{consumable_choices:{food:field('food')}},installed_manifest_sha256:'b'.repeat(64)};};
+const api=async(path,init)=>{posts.push([path,init]);return {session_id:'a'.repeat(20)}};
+Function('$','state','withBusy','manualFinalTOrNull','switchView','prepareSeasonBeforeOptimizerStart','buildRequest','field','window','api','markSession','setNotice','pollOnce',cut('  $("start-btn").addEventListener("click"','  $("resume-btn").addEventListener("click"'))($,state,withBusy,()=>null,()=>{},async()=>prepared,buildRequest,field,{confirm(){confirms++;return confirm;}},api,id=>marked.push(id),()=>{},async()=>{});
+(async()=>{
+ $('food').value='unapproved';await click();assert(failure);assert(explain(failure,'optimizer').technical==='USER_OPTIONAL_FOOD_UNVERIFIED');assert.strictEqual(confirms,0);assert.strictEqual(posts.length,0);assert.strictEqual(validations,1);
+ prepared=true;await click();assert.strictEqual(validations,1);assert.strictEqual(confirms,0);prepared=false;
+ $('food').value='approved_food';confirm=false;await click();assert.strictEqual(confirms,1);assert.strictEqual(posts.length,0);assert.strictEqual(validations,2);
+ confirm=true;await click();assert.strictEqual(confirms,2);assert.strictEqual(validations,3);assert.strictEqual(posts.length,1);assert.strictEqual(posts[0][0],'/api/v1/longrun/start');assert.strictEqual(posts[0][1].payload.controls.consumable_choices.food,'approved_food');assert.strictEqual(posts[0][1].payload.max_native_calls,64);assert.strictEqual(posts[0][1].payload.continuous,true);assert.deepStrictEqual(marked,['a'.repeat(20)]);
+ console.log('V900_TYPED_LOCAL_SELECTION_BLOCKER_AND_PRECONFIRM_PASS');
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        result=subprocess.run([node,"-e",script,str(source)],
+            capture_output=True,text=True,timeout=20,check=False)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("V900_TYPED_LOCAL_SELECTION_BLOCKER_AND_PRECONFIRM_PASS",result.stdout)
+
     def test_v899_ready_scope_uses_exact_selected_fjo_variant(self):
         """Actual browser preparation dispatch, synthetic verified receipts; no HTTP/Native."""
         import shutil,subprocess
