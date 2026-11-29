@@ -1375,8 +1375,10 @@ def preview_installed_selected_enchants_budget(*, document, selected,
     verified=[]
     recovered=None
     original_ids={r["enchant_id"] for r in document["published_verified_options"]}
-    if installed_path is not None and any(r["enchant_id"] not in original_ids for r in ordered):
-        recovered=read_recovered_enchant_registration(Path(installed_path).parent.parent,document)
+    if installed_path is not None:
+        missing=next((r["enchant_id"] for r in ordered if r["enchant_id"] not in original_ids),None)
+        if missing is not None:
+            recovered=recovered_enchant_for_selection(installed_path,document,missing)
     for row in ordered:
         verified.append(_preview_verified_selected_enchant_budget(
             document=document,base=base,slot=row["slot"],item_id=row["item_id"],

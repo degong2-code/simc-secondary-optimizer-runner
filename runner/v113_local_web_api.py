@@ -4039,17 +4039,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             confirmed=confirmed+attachment["rows"]
                             scroll_ids={**scroll_ids,**{
                                 int(k):v for k,v in attachment["registry"]["scroll_item_ids"].items()}}
-                            full_path=environment_build.installed_source_catalog_path(
-                                source_path.parent.parent,attachment["catalog"])
-                            full_ui=ui_catalog.public_options(full_path)
-                            recovered_ids={r["enchant_id"] for r in attachment["rows"]}
-                            recovered_candidates=[r for r in full_ui["enchant_candidates"]["items"]
-                                                  if r["enchant_id"] in recovered_ids]
-                            published["enchant_candidates"]={
-                                **published["enchant_candidates"],
-                                "items":published["enchant_candidates"]["items"]+recovered_candidates}
-                            published["enchant_candidates"]["total"]=len(
-                                published["enchant_candidates"]["items"])
+                            # The original v213 candidate list remains
+                            # scoped to its exact installed catalog. Only
+                            # the separate verified registration supplies
+                            # recovered choices; JS already reads that list.
                     except (OSError,ValueError,TypeError,KeyError,AttributeError):
                         pass
                     scroll_names=(official_ko_env.read_names(jobs.root,game_build,

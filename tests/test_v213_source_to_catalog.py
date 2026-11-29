@@ -770,6 +770,12 @@ class SourceToCatalogTests(unittest.TestCase):
                 "slot":"finger1","item_id":268266,"enchant_id":91001},
             profile=profile,user_final_T=None,installed_path=install_path)
         self.assertEqual(bound["fixed_E"],auto["fixed_E"])
+        with self.assertRaises(entry.EntryBlocked):
+            entry._signed_installed_user_E0_profile(
+                doc=original_doc,selected={"identity_sha256":auto["selected_identity_sha256"],
+                    "slot":"finger1","item_id":268266,"enchant_id":91001},
+                profile=profile.replace("enchant_id=91001","enchant_id=91002"),
+                user_final_T=None,installed_path=install_path)
         self.assertEqual(install_path.read_bytes(),old_install_raw)
         self.assertFalse(prepared["budget_rebuilt"])
         repeat=coordinator.refresh_existing_permanent_enchant_source(
@@ -790,8 +796,6 @@ class SourceToCatalogTests(unittest.TestCase):
         # v909: original web GET and worker/session source resolution must
         # keep using the partial generation, even after the full appears.
         import v106_user_session_controller as worker
-        import v113_local_web_api as web
-        from fastapi.testclient import TestClient
         session=sessions_root/"0123456789abcdef0123"
         session.mkdir()
         identity={"current_season_source_catalog":
@@ -799,17 +803,40 @@ class SourceToCatalogTests(unittest.TestCase):
                   "fresh_v212_installed_manifest_sha256":installed["manifest_sha256"],
                   "simc_revision":REV}
         self.assertEqual(worker._installed_source_paths(identity,session),(path,None))
-        app=web.create_app(root=sessions_root,token="v909-offline")
-        client=TestClient(app,base_url="http://127.0.0.1:8765")
-        headers={"x-simc-local-token":"v909-offline","origin":"http://127.0.0.1:8765"}
-        query={"game_build":BUILD,"target_ilevel":334,
-               "installed_manifest_sha256":installed["manifest_sha256"]}
-        response=client.get("/api/v1/season-option-catalog",params=query,headers=headers)
-        self.assertEqual(response.status_code,200,response.text)
-        body=response.json()
-        self.assertEqual(body.get("source_scope"),"VERIFIED_INSTALLED_V212_OPTION_CATALOG",body)
-        self.assertEqual(body["source_catalog"]["manifest_sha256"],catalog["manifest_sha256"])
-        self.assertEqual(body["enchant_candidates"]["selectable_count"],0)
+        # Web-specific assertions belong to the web-enabled CI. The
+        # core source, installed identity and budget assertions always run.
+        import importlib.util
+        with self.subTest(scope="actual_web_option_catalog"):
+            if any(importlib.util.find_spec(name) is None for name in ("fastapi","httpx")):
+                self.skipTest("web dependencies absent; focused web CI runs HTTP assertions")
+            import v113_local_web_api as web
+            from fastapi.testclient import TestClient
+            app=web.create_app(root=sessions_root,token="v909-offline")
+            client=TestClient(app,base_url="http://127.0.0.1:8765")
+            headers={"x-simc-local-token":"v909-offline","origin":"http://127.0.0.1:8765"}
+            query={"game_build":BUILD,"target_ilevel":334,
+                   "installed_manifest_sha256":installed["manifest_sha256"]}
+            response=client.get("/api/v1/season-option-catalog",params=query,headers=headers)
+            self.assertEqual(response.status_code,200,response.text)
+            body=response.json()
+            self.assertEqual(body.get("source_scope"),"VERIFIED_INSTALLED_V212_OPTION_CATALOG",body)
+            self.assertEqual(body["source_catalog"]["manifest_sha256"],catalog["manifest_sha256"])
+            self.assertEqual(body["enchant_candidates"]["selectable_count"],0)
+            registered=body["verified_installed_enchant_registrations"]
+            self.assertEqual([x["enchant_id"] for x in registered["items"]],[91001],registered)
+            self.assertEqual(registered["items"][0]["physical_scroll_item_id"],990001)
+            self.assertEqual(registered["items"][0]["verified_fixed_E"]["haste_rating"],30)
+            self.assertEqual([x["enchant_id"] for x in registered["installed_E0_final_finger_candidates"]],[91001])
+            # A damaged optional registration cannot disable the base catalog.
+            attachment_path=root/"source"/("permanent-enchant-install-"+original_doc["manifest_sha256"]+".json")
+            attachment_raw=attachment_path.read_bytes()
+            attachment_path.write_bytes(attachment_raw.replace(b'"91001":990001',b'"91001":990002'))
+            self.assertNotEqual(attachment_path.read_bytes(),attachment_raw)
+            damaged=client.get("/api/v1/season-option-catalog",params=query,headers=headers).json()
+            self.assertEqual(damaged["source_scope"],"VERIFIED_INSTALLED_V212_OPTION_CATALOG")
+            self.assertEqual(damaged["verified_installed_enchant_registrations"]["items"],[])
+            with self.assertRaises(ValueError):preview_installed_selected_enchant_budget(**budget_args)
+            attachment_path.write_bytes(attachment_raw)
         # A corrupt unrelated full catalog cannot mask the exact valid
         # partial install. Conversely corrupt exact bytes cannot fall back.
         full_path=pathlib.Path(full["source_catalog_path"])
