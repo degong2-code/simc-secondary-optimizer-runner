@@ -2366,6 +2366,47 @@ class LocalWebAPIOffline(unittest.TestCase):
             builder.assert_not_called()
             self.assertFalse((jobs.root/"generated").exists())
 
+    def test_v910_cached_partial_build_retries_only_optional_compiler_source(self):
+        build="12.2.0.99999"
+        sha="a"*64
+        prior={"status":"VERIFIED_INSTALLED_SAME_SEASON_SOURCE_REUSED",
+               "environment_ready":True,"environment_installed":True,
+               "installed_manifest_sha256":sha,
+               "optional_permanent_enchants_status":
+                   "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING"}
+        recovered={"status":"PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING",
+                   "network_calls":4,"native_calls":0,"budget_rebuilt":False,
+                   "new_options_registered":0}
+        jobs=self.app.state.jobs
+        payload={"game_build":build,"target_ilevel":334,
+                 "auto_initial_core_build":True,
+                 "auto_initial_core_simc_binary":None}
+        with (mock.patch.object(web.environment_build,
+                   "find_verified_installed_season_environment",return_value=prior),
+              mock.patch.object(jobs,"restore_verified_fresh_profile",
+                   return_value={"source_compilation":{"status":"REUSED"}}),
+              mock.patch.object(jobs,"_with_verified_ko_localization",
+                   side_effect=lambda _build,_level,report,**kwargs:report),
+              mock.patch.object(web.environment_build,"refresh_existing_embellishments",
+                   return_value={"network_calls":0,"native_calls":0}),
+              mock.patch.object(web.environment_build,"refresh_existing_permanent_enchant_source",
+                   return_value=recovered) as retry,
+              mock.patch.object(web.environment_build,"build_environment",
+                   side_effect=AssertionError("NO_GJFO_REBUILD")) as builder,
+              mock.patch.object(web.subprocess,"Popen",
+                   side_effect=AssertionError("NO_NATIVE_WORKER"))):
+            response=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(response.status_code,200,response.text)
+            body=response.json()
+            self.assertEqual(body["installed_manifest_sha256"],sha)
+            self.assertEqual(body["optional_permanent_enchant_refresh"],recovered)
+            self.assertTrue(body["environment_ready"])
+            self.assertEqual(body["web_environment_scope"]["native_calls"],0)
+            self.assertEqual(body["web_environment_scope"]["network_calls"],4)
+            retry.assert_called_once_with(sessions_root=jobs.root,
+                game_build=build,target_ilevel=334,installed_manifest_sha256=sha)
+            builder.assert_not_called()
+
     def test_p1_missing_v113_profile_auto_core_repairs_via_original_build(self):
         """Installed v212 budget alone cannot satisfy automatic user setup.
 
