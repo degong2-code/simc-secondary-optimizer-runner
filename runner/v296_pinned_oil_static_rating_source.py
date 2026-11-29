@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib,json,pathlib,re
 import v211_enchant_source_effect_classification as enchant
 import v266_gem_enchant_raw_stat_source as rawstat
+import v275_pinned_simc_compiler_inputs as pinned
 
 SCHEMA="v296_pinned_simc_raw_oil_static_rating_v1"
 STATUS="SAME_BUILD_SIMC_RAW_OIL_STATIC_SOURCE_ONLY"
@@ -139,6 +140,13 @@ def extract(*,generated_text,game_build,simc_revision,enchant_ids,
          "user_selectable":False,"O":None,"environment_ready":False}
     return {**doc,"manifest_sha256":sha(canonical(doc).encode("utf8"))}
 
+def has_pinned_dbc(source):
+    return (type(source) is dict and
+            (source.get("status")=="PINNED_V211_AND_GENERATED_SOURCES_SEALED" or
+             (type(source.get("shared_dbc")) is dict and
+              source["shared_dbc"].get("status")=="PINNED_SHARED_DBC_SEALED")))
+
+
 def from_v275(*,pinned_source,stage_root,game_build,
               simc_revision,enchant_ids,oil_application=False,
               include_source_rows=False):
@@ -146,6 +154,29 @@ def from_v275(*,pinned_source,stage_root,game_build,
 
     Fail-closed on source drift. No network, Native, new DB, or extra Gate.
     """
+    if (has_pinned_dbc(pinned_source) and
+            pinned_source.get("status")!="PINNED_V211_AND_GENERATED_SOURCES_SEALED"):
+        shared=pinned_source["shared_dbc"]
+        stage=shared.get("source_stage") or {}
+        need(shared.get("game_build")==game_build and
+             shared.get("simc_revision")==simc_revision and
+             stage.get("status") in ("EXECUTED_AND_SEALED","REUSED_VERIFIED",
+                                      "RECOVERED_VERIFIED") and
+             type(stage.get("receipt_sha256")) is str and
+             SHA.fullmatch(stage["receipt_sha256"]),
+             "O_RAW_PINNED_SHARED_DBC_IDENTITY_REQUIRED")
+        try:
+            raw,record,_=pinned.load_shared_dbc(root=pathlib.Path(stage_root).resolve(),
+                build=game_build,revision=simc_revision,
+                expected_receipt=stage["receipt_sha256"])
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            raise OilSourceBlocked("O_RAW_SHARED_DBC_INVALID:"+str(exc)) from exc
+        answer=extract(generated_text=raw.decode("utf8"),game_build=game_build,
+            simc_revision=simc_revision,enchant_ids=enchant_ids,
+            original_git_blob_sha1=record["git_blob_sha1"],
+            oil_application=oil_application,include_source_rows=include_source_rows)
+        need(answer["source_sha256"]==record["sha256"],"O_RAW_SHARED_DBC_SHA_DRIFT")
+        return answer
     need(type(pinned_source) is dict and
          pinned_source.get("status")=="PINNED_V211_AND_GENERATED_SOURCES_SEALED"
          and pinned_source.get("simc_revision")==simc_revision

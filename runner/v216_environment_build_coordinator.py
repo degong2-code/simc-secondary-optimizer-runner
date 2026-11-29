@@ -874,8 +874,7 @@ def _fresh_primary_gem_rank_source(*, candidates, observed, collected,
     revision=compilation["simc_revision"]
     if (len(chosen)!=len(primary_ids) or len(chosen)!=len(primary)
             or not 0<len(ids)<=128 or min(ids)<=0
-            or not isinstance(pinned,dict)
-            or pinned.get("status")!="PINNED_V211_AND_GENERATED_SOURCES_SEALED"):
+            or not oil_raw_source.has_pinned_dbc(pinned)):
         return pending
     try:
         raw=read_dbc(pinned_source=pinned,stage_root=compilation["stage_root"],
@@ -989,8 +988,7 @@ def _fresh_pinned_dbc_ordinary_gem_j_source(*, candidates, collected,
     if len(enchant_ids)>128:
         return {**out,"reason":"GEM_DBC_EXACT_ID_BATCH_TOO_LARGE"}
     pinned=collected.get("fresh_pinned_v211_source")
-    if not (type(pinned) is dict and pinned.get("status")==
-            "PINNED_V211_AND_GENERATED_SOURCES_SEALED"):
+    if not oil_raw_source.has_pinned_dbc(pinned):
         return {**out,"reason":"GEM_PINNED_V275_SOURCE_PENDING"}
     try:
         raw=(_read_dbc or oil_raw_source.from_v275)(
@@ -1507,8 +1505,7 @@ def _fresh_four_stat_simc_observed_j_preview(*, candidates, collected,
     if not enchant_ids or len(enchant_ids)>128:
         return {**pending,"reason":"GEM_NATIVE_DBC_EXACT_ENCHANT_IDS_PENDING"}
     pinned=collected.get("fresh_pinned_v211_source")
-    if not (type(pinned) is dict and pinned.get("status")==
-            "PINNED_V211_AND_GENERATED_SOURCES_SEALED"):
+    if not oil_raw_source.has_pinned_dbc(pinned):
         return {**pending,"reason":"GEM_NATIVE_EXACT_PINNED_DBC_PENDING"}
     try:
         raw=(_read_dbc or oil_raw_source.from_v275)(
@@ -13204,8 +13201,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
             oil_work=measurement_plan.get("oil",[])
             if oil_work:
                 upstream=collected.get("fresh_pinned_v211_source")
-                if (type(upstream) is dict and upstream.get("status")==
-                        "PINNED_V211_AND_GENERATED_SOURCES_SEALED"):
+                if oil_raw_source.has_pinned_dbc(upstream):
                     try:
                         original_oil=oil_raw_source.from_v275(
                             pinned_source=upstream,

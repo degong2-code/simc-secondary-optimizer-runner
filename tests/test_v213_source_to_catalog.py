@@ -465,6 +465,46 @@ class SourceToCatalogTests(unittest.TestCase):
                 self.assertEqual(blocked["reason"],"V906_ORIGINAL_TEMP_STAGE_OUTPUT_DRIFT")
                 self.assertEqual(len(hits),1)
 
+    def test_v907_shared_numeric_dbc_survives_optional_file_failure(self):
+        import v275_pinned_simc_compiler_inputs as producer
+        import v296_pinned_oil_static_rating_source as numeric
+        from tests.test_v275_pinned_simc_compiler_inputs import PinnedSimcInputs
+        from tests.test_v239_v211_fresh_season_dynamic_classifier import BUILD,REV
+        fixture=PinnedSimcInputs()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        calls=[]
+        def interrupted(req,timeout):
+            calls.append(req.full_url)
+            if req.full_url.endswith("/spelltext_data.inc"):
+                raise OSError("optional source unavailable")
+            return fixture.fetch(req,timeout)
+        args=dict(stage_root=fixture.root,build=BUILD,pinned_simc=fixture.pin,
+                  consumables=fixture.consumables)
+        partial=producer.collect(**args,transport=interrupted)
+        self.assertEqual(partial["status"],producer.STATUS_PENDING)
+        self.assertIsNone(partial["source_dir"])
+        self.assertFalse(partial["environment_ready"])
+        self.assertTrue(numeric.has_pinned_dbc(partial))
+        kw=dict(stage_root=fixture.root,game_build=BUILD,simc_revision=REV,
+                enchant_ids={91001},include_source_rows=True)
+        first=numeric.from_v275(pinned_source=partial,**kw)
+        self.assertEqual(first["exact_enchant_source_rows"][0]["id"],91001)
+        self.assertIsNone(first["O"])
+        self.assertFalse(first["environment_ready"])
+        before=fixture.calls["raw"]
+        recovered=producer.collect(**args,transport=fixture.fetch)
+        self.assertEqual(recovered["status"],
+                         "PINNED_V211_AND_GENERATED_SOURCES_SEALED")
+        self.assertEqual(fixture.calls["raw"]-before,4)
+        self.assertEqual(numeric.from_v275(pinned_source=recovered,**kw),first)
+        self.assertEqual(producer.collect(**args,transport=fixture.fetch)[
+            "network_calls_by_stage"],0)
+        shared_path=fixture.root/producer.SHARED_OUTPUTS[producer.SHARED_DBC]
+        shared_path.write_bytes(b"tampered")
+        with self.assertRaisesRegex(numeric.OilSourceBlocked,"SEALED_OUTPUT_DRIFT"):
+            numeric.from_v275(pinned_source=partial,**kw)
+
     def test_required_effect_option_survives_installed_candidate_projection(self):
         import v167_product_season_gear_adapter as gear
         season,classification=self.build_inputs()

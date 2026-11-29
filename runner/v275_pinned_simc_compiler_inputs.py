@@ -252,9 +252,9 @@ def original_sources(*,stage_root,pinned,consumables,build):
         need(handler_path==handlers.SOURCE,"V275_SIMC_UNIQUE_GEAR_SOURCE_PATH_INVALID")
     return root,revision,reused,unique,handler_path
 
-def pinned_git_blobs(*,revision,paths,transport):
+def pinned_git_blobs(*,revision,paths,transport,tree_cache=None):
     """The existing v229 Git tree protocol with shared directory reads."""
-    cache={}
+    cache={} if tree_cache is None else tree_cache
     def get_tree(tree_sha):
         if tree_sha not in cache:
             # 'transport' wraps the only HTTP counter: count each Git tree
@@ -307,8 +307,19 @@ def reuse_verified_first_party_bytes(*,root,revision,build,reused,unique,handler
         ("fresh-pinned-v211-from-other-consumables",
          "v275-git-tree-reuse-real-other-v1"),
     )
-    available=[(name,version) for name,version in candidates
-               if (root/".stage_receipts"/(name+".json")).is_file()]
+    available=[]
+    for name,version in candidates:
+        receipt_path=root/".stage_receipts"/(name+".json")
+        if receipt_path.is_file():
+            previous=stages._read_receipt(receipt_path)
+            # A RUNNING intent is not an immutable complete source. Let
+            # the original execute_stage recover/retry it under its identity.
+            if previous.get("status")=="RUNNING":
+                need(previous.get("stage_id")==name and
+                     previous.get("stage_version")==version,
+                     "V275_HISTORICAL_STAGE_IDENTITY_INVALID")
+                continue
+            available.append((name,version))
     if not available:
         return None
     stage_id,stage_version=available[0]
@@ -355,6 +366,75 @@ def reuse_verified_first_party_bytes(*,root,revision,build,reused,unique,handler
             "user_options_approved":False,"environment_ready":False}
 
 
+SHARED_DBC="spell_item_enchantment.inc"
+SHARED_STAGE="fresh-v275-shared-enchant-dbc"
+SHARED_VERSION="pinned-shared-dbc-v1"
+SHARED_OUTPUTS={SHARED_DBC:"source/v275_shared_dbc/"+SHARED_DBC,
+                "manifest":"source/v275_shared_dbc/manifest.json"}
+
+
+def _shared_inputs(build,revision):
+    return {"game_build":build,"simc_revision":revision,
+            "source_path":COMPILER_INPUTS[SHARED_DBC]}
+
+
+def _shared_record(raw,meta,build):
+    need(type(raw) is bytes and 0<len(raw)<=classifier.MAX_SOURCE and
+         len(raw)==meta["size"] and seed.git_blob(raw)==meta["sha"],
+         "V275_PINNED_SOURCE_BLOB_SHA_MISMATCH:"+SHARED_DBC)
+    need(classifier.build_from_header(raw.decode("utf8"),SHARED_DBC)==build,
+         "V275_SHARED_DBC_GAME_BUILD_DRIFT")
+    return {"source_path":COMPILER_INPUTS[SHARED_DBC],
+            "size_bytes":len(raw),"sha256":seed.digest(raw),
+            "git_blob_sha1":meta["sha"]}
+
+
+def load_shared_dbc(*,root,build,revision,expected_receipt=None):
+    """Verify the independently sealed original mandatory DBC, never E."""
+    paths,receipt_path=stages._safe_paths(root,SHARED_STAGE,SHARED_OUTPUTS)
+    receipt=stages._read_receipt(receipt_path)
+    stages._check_identity(receipt,SHARED_STAGE,SHARED_VERSION,
+        stages._input_sha(SHARED_STAGE,SHARED_VERSION,_shared_inputs(build,revision)),
+        paths)
+    need(receipt.get("status")=="COMPLETE" and
+         (expected_receipt is None or receipt["receipt_sha256"]==expected_receipt),
+         "V275_SHARED_DBC_RECEIPT_DRIFT")
+    raw=safe_file(root,SHARED_OUTPUTS[SHARED_DBC]).read_bytes()
+    manifest_raw=safe_file(root,SHARED_OUTPUTS["manifest"]).read_bytes()
+    need(0<len(raw)<=classifier.MAX_SOURCE and
+         0<len(manifest_raw)<=100000 and
+         all(receipt["outputs"].get(k)=={
+             "path":SHARED_OUTPUTS[k],"size":len(value),"sha256":seed.digest(value)}
+             for k,value in ((SHARED_DBC,raw),("manifest",manifest_raw))),
+         "V275_SHARED_DBC_SEALED_OUTPUT_DRIFT")
+    doc=json.loads(manifest_raw)
+    record=doc["source"]
+    need(doc=={**_shared_inputs(build,revision),"source":_shared_record(
+        raw,{"size":record["size_bytes"],"sha":record["git_blob_sha1"]},build)},
+        "V275_SHARED_DBC_MANIFEST_DRIFT")
+    return raw,doc["source"],stages._summary(
+        receipt,"REUSED_VERIFIED",False,False,0,len(raw)+len(manifest_raw))
+
+
+def _seal_shared_dbc(*,root,build,revision,raw,record):
+    """Only persist a separate copy on actual incomplete bundle acquisition."""
+    doc={**_shared_inputs(build,revision),"source":record}
+    encoded=(json.dumps(doc,sort_keys=True,ensure_ascii=False,indent=2)+"\n").encode("utf8")
+    def execute():
+        for name,value in ((SHARED_DBC,raw),("manifest",encoded)):
+            path=root/SHARED_OUTPUTS[name]
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(value)
+    stage=stages.execute_stage(root=root,stage_id=SHARED_STAGE,
+        stage_version=SHARED_VERSION,inputs=_shared_inputs(build,revision),
+        outputs=SHARED_OUTPUTS,execute=execute,
+        validate=lambda paths:paths[SHARED_DBC].read_bytes()==raw and
+                              paths["manifest"].read_bytes()==encoded)
+    _,_,verified=load_shared_dbc(root=root,build=build,revision=revision,
+                                expected_receipt=stage["receipt_sha256"])
+    return {**verified,"status":stage["status"]}
+
+
 def collect(*,stage_root,build,pinned_simc,consumables,transport=None):
     """One incremental v217 stage; return PENDING for missing producers.
 
@@ -395,30 +475,43 @@ def collect(*,stage_root,build,pinned_simc,consumables,transport=None):
         calls[0]+=1
         return (seed.urlopen if transport is None else transport)(
             req,timeout=timeout)
+    tree_cache={}
+    shared={}
+    if (root/".stage_receipts"/(SHARED_STAGE+".json")).is_file():
+        existing=stages._read_receipt(root/".stage_receipts"/(SHARED_STAGE+".json"))
+        if existing.get("status")=="COMPLETE":
+            shared["raw"],shared["record"],shared["stage"]=load_shared_dbc(
+                root=root,build=build,revision=revision)
+    def download(name,row):
+        req=Request(seed.RAW_BASE+revision+"/"+row["path"],headers={
+            "User-Agent":"SIMC-Secondary-v275-source-collector/1.0",
+            "Accept":"text/plain"})
+        with fetch(req,timeout=90) as response:
+            need(response.status==200,"V275_PINNED_SOURCE_HTTP_NON_200:"+name)
+            raw=response.read(classifier.MAX_SOURCE+1)
+        need(len(raw)==row["size"] and seed.git_blob(raw)==row["sha"],
+             "V275_PINNED_SOURCE_BLOB_SHA_MISMATCH:"+name)
+        return raw
     def execute():
-        # v229-proven original v189 source is additionally checked against
-        # the actual pinned tree blob; never silently trust a name/URL alone.
-        meta=pinned_git_blobs(
-            revision=revision,paths=source_paths,transport=fetch)
+        # Mandatory J/O DBC first. Reuse its original Git tree lookup cache
+        # for the optional files, so the successful path adds no HTTP.
+        if "raw" not in shared:
+            meta=pinned_git_blobs(revision=revision,
+                paths={SHARED_DBC:source_paths[SHARED_DBC]},
+                transport=fetch,tree_cache=tree_cache)
+            raw=download(SHARED_DBC,meta[SHARED_DBC])
+            shared["record"]=_shared_record(raw,meta[SHARED_DBC],build)
+            shared["raw"]=raw
+        meta=pinned_git_blobs(revision=revision,
+            paths={k:v for k,v in source_paths.items() if k!=SHARED_DBC},
+            transport=fetch,tree_cache=tree_cache)
         need(seed.git_blob(unique)==meta["unique_gear.cpp"]["sha"] and
              len(unique)==meta["unique_gear.cpp"]["size"],
              "V275_V189_SOURCE_NOT_IN_PINNED_GIT_TREE")
-        contents={"unique_gear.cpp":unique,**reused}
-        for name,path in COMPILER_INPUTS.items():
-            row=meta[name]
-            need(row["size"]<=classifier.MAX_SOURCE,
-                 "V275_SOURCE_SIZE_LIMIT:"+name)
-            req=Request(seed.RAW_BASE+revision+"/"+path,headers={
-                "User-Agent":"SIMC-Secondary-v275-source-collector/1.0",
-                "Accept":"text/plain"})
-            with fetch(req,timeout=90) as response:
-                need(response.status==200,
-                     "V275_PINNED_SOURCE_HTTP_NON_200:"+name)
-                raw=response.read(classifier.MAX_SOURCE+1)
-            need(len(raw)==row["size"] and
-                 seed.git_blob(raw)==row["sha"],
-                 "V275_PINNED_SOURCE_BLOB_SHA_MISMATCH:"+name)
-            contents[name]=raw
+        contents={"unique_gear.cpp":unique,**reused,SHARED_DBC:shared["raw"]}
+        for name in COMPILER_INPUTS:
+            if name!=SHARED_DBC:
+                contents[name]=download(name,meta[name])
         manifest={"schema":classifier.FRESH_SOURCE_SCHEMA,
                   "game_build":build,"simc_revision":revision,"files":{}}
         for name in classifier.FRESH_REQUIRED:
@@ -471,7 +564,17 @@ def collect(*,stage_root,build,pinned_simc,consumables,transport=None):
                       "V275_V189_SOURCE_NOT_IN_PINNED_GIT_TREE",
                       "V275_PINNED_SOURCE_BLOB_SHA_MISMATCH"):
             raise SimCCompilerInputBlocked(reason) from exc
-        return {**pending(reason),"network_calls_by_stage":calls[0]}
+        result={**pending(reason),"network_calls_by_stage":calls[0]}
+        if "raw" in shared:
+            # Never label this a full v211/v191 compiler source or invent
+            # missing optional bytes. Preserve only the authenticated DBC.
+            if "stage" not in shared:
+                shared["stage"]=_seal_shared_dbc(root=root,build=build,
+                    revision=revision,raw=shared["raw"],record=shared["record"])
+            result["shared_dbc"]={"status":"PINNED_SHARED_DBC_SEALED",
+                "simc_revision":revision,"game_build":build,
+                "source_stage":shared["stage"]}
+        return result
     folder=root/OUTPUT_DIR
     return {"schema":SCHEMA,"status":"PINNED_V211_AND_GENERATED_SOURCES_SEALED",
             "source_dir":str(folder.resolve()),
