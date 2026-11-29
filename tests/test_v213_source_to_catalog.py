@@ -742,14 +742,41 @@ class SourceToCatalogTests(unittest.TestCase):
         prepared=coordinator.refresh_existing_permanent_enchant_source(
             **retry_args,transport=no_simc_http,quality_transport=fetch_quality)
         self.assertEqual(prepared["policy_A_preparation"]["status"],
-                         "RECOVERED_ENCHANT_POLICY_A_PREPARED_NOT_INSTALLED",prepared)
+                         "RECOVERED_ENCHANT_POLICY_A_REGISTERED",prepared)
         self.assertEqual(prepared["policy_A_preparation"]["prepared_option_count"],1,prepared)
         self.assertEqual(len(quality_calls),1)
-        self.assertEqual(prepared["new_options_registered"],0)
+        self.assertEqual(prepared["new_options_registered"],1)
+        self.assertEqual(prepared["status"],"PERMANENT_ENCHANT_RECOVERED_OPTIONS_REGISTERED")
+        from v212_environment_manifest import (
+            read_recovered_enchant_registration,preview_installed_selected_enchant_budget)
+        import v096_unified_product_entry as entry
+        install_path=pathlib.Path(installed["stage_output_path"])
+        old_install_raw=install_path.read_bytes()
+        original_doc=json.loads(old_install_raw)
+        attached=read_recovered_enchant_registration(root,original_doc)
+        self.assertEqual([row["enchant_id"] for row in attached["rows"]],[91001])
+        budget_args=dict(document=original_doc,slot="finger1",item_id=268266,
+                         enchant_id=91001,installed_path=install_path)
+        auto=preview_installed_selected_enchant_budget(**budget_args)
+        self.assertEqual(auto["base_B"],3140)
+        self.assertEqual(auto["fixed_E"]["haste_rating"],30)
+        manual=preview_installed_selected_enchant_budget(**budget_args,manual_final_T=3200)
+        self.assertEqual(manual["final_T"],3200)
+        self.assertEqual(auto["selected_identity"]["recovered_enchant_registration_sha256"],
+                         attached["registry_sha256"])
+        profile="finger1=id=268266,ilevel=334,enchant_id=91001\nfinger2=id=268267,ilevel=334\n"
+        bound=entry._signed_installed_user_E0_profile(
+            doc=original_doc,selected={"identity_sha256":auto["selected_identity_sha256"],
+                "slot":"finger1","item_id":268266,"enchant_id":91001},
+            profile=profile,user_final_T=None,installed_path=install_path)
+        self.assertEqual(bound["fixed_E"],auto["fixed_E"])
+        self.assertEqual(install_path.read_bytes(),old_install_raw)
         self.assertFalse(prepared["budget_rebuilt"])
         repeat=coordinator.refresh_existing_permanent_enchant_source(
             **retry_args,transport=no_simc_http,quality_transport=no_simc_http)
         self.assertEqual(repeat["network_calls"],0)
+        self.assertEqual(repeat["new_options_registered"],0)
+        self.assertEqual(repeat["status"],"PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED")
         self.assertEqual(repeat["policy_A_preparation"]["prepared_options_sha256"],
                          prepared["policy_A_preparation"]["prepared_options_sha256"])
         # Exact saved install lookup continues to resolve the partial bytes

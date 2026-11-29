@@ -5525,7 +5525,8 @@ def _resolve_selectable_generation(found):
     return preferred[0] if len(preferred)==1 else None
 
 
-def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=None):
+def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=None,
+                                                  installed=None,base=None):
     """Reconnect recovered compiler output to original physical/Policy A owners.
 
     No new G/J/F/O, installed manifest, session, or publication. All lookups
@@ -5649,8 +5650,29 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
         prepared=user_catalog.prepare_verified_fresh_choices(full,ui,proofs)
         environment_manifest._validate_fresh_prepared_option_sources(prepared,full)
         count=len(prepared["verified_option_inputs_unpublished"])
-        return {"status":("RECOVERED_ENCHANT_POLICY_A_PREPARED_NOT_INSTALLED" if count
+        registered=0
+        if count and installed is not None:
+            original,_=environment_manifest.read_json(root/generation["v191"][1])
+            physical_doc,_=environment_manifest.read_json(physical["candidate_path"])
+            display={}
+            quality=_v607_sealed_highest_crafting_quality(
+                catalog=full,original_v191=original,physical_v583=physical_doc,
+                v191_sha=att["v191_stage"]["receipt_sha256"],
+                v583_sha=physical["source_stage"]["receipt_sha256"],display_item_ids=display)
+            for row in prepared["verified_option_inputs_unpublished"]:
+                eid=row["enchant_id"]
+                need(quality[eid]["quality_source_sha256"]==row["quality_source_sha256"],
+                     "RECOVERED_ENCHANT_REGISTER_QUALITY_DRIFT")
+            registration=environment_manifest.attach_recovered_enchant_registration(
+                root,installed,base,full,prepared=prepared,source_stage=att["v213_stage"],
+                physical_source=physical,scroll_item_ids={
+                    row["enchant_id"]:display[row["enchant_id"]]
+                    for row in prepared["verified_option_inputs_unpublished"]})
+            registered=len(registration["rows"])
+        return {"status":("RECOVERED_ENCHANT_POLICY_A_REGISTERED" if registered else
+                          "RECOVERED_ENCHANT_POLICY_A_PREPARED_NOT_INSTALLED" if count
                           else "RECOVERED_ENCHANT_POLICY_A_PREPARATION_PENDING"),
+                "new_options_registered":registered,
                 "reason":None if count else "POLICY_A_ITEM_PROOFS_PENDING",
                 "physical_source":physical["status"],
                 "prepared_option_count":count,
@@ -5680,7 +5702,7 @@ def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
                 "candidate_count":full["catalog"]["enchants"]["count"] if full else None,
                 "source_catalog_manifest_sha256":full["manifest_sha256"] if full else None,
                 "network_calls":calls,"native_calls":0,"budget_rebuilt":False,
-                "new_options_registered":0}
+                "new_options_registered":(preparation or {}).get("new_options_registered",0)}
     try:
         matched=find_verified_installed_season_environment(
             sessions_root,target_ilevel,expected_game_build=game_build,
@@ -5691,6 +5713,13 @@ def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
         if "optional_permanent_enchants_status" not in base:
             return result("PERMANENT_ENCHANT_SOURCE_ALREADY_COMPLETE",full=base)
         root=pathlib.Path(sessions_root).resolve()/"_fresh_season_sources"/("wago_"+game_build)
+        registration=environment_manifest.read_recovered_enchant_registration(root,installed)
+        if registration is not None:
+            return result("PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED",full=registration["catalog"],
+                preparation={"status":"RECOVERED_ENCHANT_POLICY_A_REGISTERED",
+                    "prepared_option_count":len(registration["rows"]),
+                    "prepared_options_sha256":registration["registry"]["prepared"]["prepared_options_sha256"],
+                    "new_options_registered":0,"network_calls":0})
         receipts=root/".stage_receipts"
         need(receipts.is_dir() and not receipts.is_symlink(),
              "OPTIONAL_ENCHANT_ORIGINAL_STAGE_ROOT_REQUIRED")
@@ -5753,11 +5782,13 @@ def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
             def no_live_quality(*args,**kwargs):
                 raise OSError("RECOVERED_ENCHANT_INJECTED_QUALITY_TRANSPORT_REQUIRED")
             preparation=_prepare_recovered_permanent_enchant_options(
-                root=root,full=full,quality_transport=(
+                root=root,full=full,installed=installed,base=base,quality_transport=(
                     no_live_quality if transport is not None and quality_transport is None
                     else quality_transport))
             calls+=preparation["network_calls"]
-            return result("PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING",
+            return result(("PERMANENT_ENCHANT_RECOVERED_OPTIONS_REGISTERED"
+                           if preparation.get("new_options_registered",0) else
+                           "PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING"),
                           full=full,preparation=preparation)
         full=recovered()
         if full is not None:

@@ -4030,6 +4030,28 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     confirmed=doc["published_verified_options"]
                     scroll_ids=official_ko_env.verified_enchant_scroll_ids(
                         source_path.parent.parent,doc,source)
+                    # A corrupt optional attachment does not break the
+                    # already verified base options or consumables.
+                    try:
+                        attachment=environment_manifest.read_recovered_enchant_registration(
+                            source_path.parent.parent,doc)
+                        if attachment is not None:
+                            confirmed=confirmed+attachment["rows"]
+                            scroll_ids={**scroll_ids,**{
+                                int(k):v for k,v in attachment["registry"]["scroll_item_ids"].items()}}
+                            full_path=environment_build.installed_source_catalog_path(
+                                source_path.parent.parent,attachment["catalog"])
+                            full_ui=ui_catalog.public_options(full_path)
+                            recovered_ids={r["enchant_id"] for r in attachment["rows"]}
+                            recovered_candidates=[r for r in full_ui["enchant_candidates"]["items"]
+                                                  if r["enchant_id"] in recovered_ids]
+                            published["enchant_candidates"]={
+                                **published["enchant_candidates"],
+                                "items":published["enchant_candidates"]["items"]+recovered_candidates}
+                            published["enchant_candidates"]["total"]=len(
+                                published["enchant_candidates"]["items"])
+                    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                        pass
                     scroll_names=(official_ko_env.read_names(jobs.root,game_build,
                                     set(scroll_ids.values())) if scroll_ids else {})
                     registered={"status":(

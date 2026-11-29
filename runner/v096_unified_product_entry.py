@@ -195,7 +195,7 @@ def _verified_installed_fresh_v217(*,manifest_path,season):
 
 
 def _signed_installed_user_E0_profile(*,doc,selected,profile,user_final_T,
-                                      expected_same_id_count=1):
+                                      expected_same_id_count=1,installed_path=None):
     """Exact v212 CHMV owner + final SimC item input, no effect certification.
 
     SimC owns activation/procs/DPS. The validated selected source's E=0 is
@@ -217,7 +217,7 @@ def _signed_installed_user_E0_profile(*,doc,selected,profile,user_final_T,
     source=installed.preview_installed_selected_enchant_budget(
         document=doc,slot=selected["slot"],
         item_id=selected["item_id"],enchant_id=selected["enchant_id"],
-        manual_final_T=user_final_T)
+        manual_final_T=user_final_T,installed_path=installed_path)
     need(source.get("selected_identity_sha256")==selected["identity_sha256"]
          and type(source.get("fixed_E")) is dict
          and source.get("fixed_E_in_G_once") is True
@@ -314,7 +314,7 @@ def _admitted_fresh_season_source(*, manifest_path, season, revision,
     selected_multi=season.get("selected_user_installed_E0_multi")
     bound_E0=(_signed_installed_user_E0_profile(
         doc=doc,selected=selected_E0,profile=profile,
-        user_final_T=user_final_T)
+        user_final_T=user_final_T,installed_path=season["installed_environment_path"])
         if selected_E0 is not None else None)
     bound_multi=None
     if selected_multi is not None:
@@ -327,6 +327,7 @@ def _admitted_fresh_season_source(*, manifest_path, season, revision,
              "FRESH_MULTI_E0_SORTED_DISTINCT_PHYSICAL_SLOTS_REQUIRED")
         bound_multi=[_signed_installed_user_E0_profile(
             doc=doc,selected=x,profile=profile,user_final_T=user_final_T,
+            installed_path=season["installed_environment_path"],
             expected_same_id_count=sum(
                 row["enchant_id"]==x["enchant_id"] for row in selected_multi))
             for x in selected_multi]
@@ -343,7 +344,7 @@ def _admitted_fresh_season_source(*, manifest_path, season, revision,
             selected=[{"slot":x["slot"],"item_id":x["item_id"],
                        "enchant_id":x["enchant_id"]}
                       for x in selected_rows],
-            manual_final_T=user_final_T)
+            manual_final_T=user_final_T,installed_path=season["installed_environment_path"])
         expected=[bound_E0] if bound_E0 is not None else bound_multi
         need(actual_installed["selected"]==[
              {"slot":item["slot"],"item_id":item["item_id"],

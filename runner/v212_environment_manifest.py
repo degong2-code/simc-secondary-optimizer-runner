@@ -1104,9 +1104,154 @@ def verify_fresh_installed_environment(document):
     return True
 
 
+# Optional recovered enchant registration is bound to the ORIGINAL v212
+# budget and a separate complete source generation. Never rewrite v212.
+RECOVERED_ENCHANT_VERSION="recovered-permanent-enchant-registration-v1"
+
+def _recovered_enchant_location(root,document):
+    import v217_stage_execution_engine as stages
+    key=document["manifest_sha256"]
+    need(valid_sha(key),"RECOVERED_ENCHANT_INSTALL_SHA_INVALID")
+    sid="permanent-enchant-install-"+key
+    outputs={"registry":"source/"+sid+".json"}
+    paths,receipt=stages._safe_paths(root,sid,outputs)
+    return sid,outputs,paths,receipt
+
+def _recovered_enchant_scope(root,document,registry):
+    import v217_stage_execution_engine as stages
+    import v241_fresh_source_stage_adapter as adapter
+    need(registry.get("schema")==RECOVERED_ENCHANT_VERSION and
+         registry.get("installed_manifest_sha256")==document["manifest_sha256"] and
+         registry.get("base_catalog_artifact_sha256")==document["source_catalog_artifact_sha256"] and
+         registry.get("game_build")==document["game_build"] and
+         registry.get("simc_revision")==document["simc_revision"],
+         "RECOVERED_ENCHANT_REGISTRATION_INSTALL_SCOPE_DRIFT")
+    generation=adapter.generation_paths(False)
+    stage_id,rel=generation["v213"]
+    paths,receipt_path=stages._safe_paths(root,stage_id,{"candidate":rel})
+    stamp=stages._read_receipt(receipt_path)
+    full,raw_sha=read_json(paths["candidate"][1])
+    source_bridge.verify_catalog(full)
+    need(stamp.get("status")=="COMPLETE" and stamp.get("stage_id")==stage_id and
+         stamp.get("receipt_sha256")==registry["source_stage_receipt_sha256"] and
+         stamp.get("outputs",{}).get("candidate",{}).get("sha256")==raw_sha==
+            registry["source_catalog_artifact_sha256"] and
+         full["manifest_sha256"]==registry["source_catalog_manifest_sha256"] and
+         full["game_build"]==document["game_build"] and full["simc_revision"]==document["simc_revision"] and
+         "optional_permanent_enchants_status" not in full,
+         "RECOVERED_ENCHANT_REGISTRATION_SOURCE_SCOPE_DRIFT")
+    prepared=registry["prepared"]
+    need(prepared.get("source_catalog_manifest_sha256")==full["manifest_sha256"] and
+         prepared.get("prepared_options_sha256")==sha(canonical({
+            k:v for k,v in prepared.items() if k!="prepared_options_sha256"
+         }).encode("utf8")),
+         "RECOVERED_ENCHANT_PREPARED_IDENTITY_DRIFT")
+    _validate_fresh_prepared_option_sources(prepared,full)
+    rows=prepared["verified_option_inputs_unpublished"]
+    need(bool(rows) and all("verified_fixed_E" in row for row in rows) and
+         not ({r["enchant_id"] for r in rows}&
+              {r["enchant_id"] for r in document["published_verified_options"]}),
+         "RECOVERED_ENCHANT_REGISTRATION_E_OR_DUPLICATE_INVALID")
+    physical=registry["physical_source"]
+    sid=physical["stage_id"];relative=physical["relative_path"]
+    need(re.fullmatch(r"fresh-v583-enchant-join-[a-f0-9]{20}",sid) is not None and
+         relative=="source/v583_permanent_join_"+sid.rsplit("-",1)[1]+".json",
+         "RECOVERED_ENCHANT_PHYSICAL_REFERENCE_INVALID")
+    physical_paths,physical_receipt=stages._safe_paths(root,sid,{"candidate":relative})
+    original=stages._read_receipt(physical_receipt)
+    need(original.get("status")=="COMPLETE" and
+         original.get("receipt_sha256")==physical["receipt_sha256"] and
+         original.get("output_paths")=={"candidate":relative} and
+         original.get("outputs",{}).get("candidate",{}).get("sha256")==physical["artifact_sha256"] and
+         physical_paths["candidate"][1].is_file(),
+         "RECOVERED_ENCHANT_PHYSICAL_REFERENCE_DRIFT")
+    scrolls=registry["scroll_item_ids"]
+    need(type(scrolls) is dict and set(scrolls)=={str(r["enchant_id"]) for r in rows}
+         and all(type(v) is int and v>0 for v in scrolls.values()),
+         "RECOVERED_ENCHANT_SCROLL_IDENTITY_INVALID")
+    return full
+
+def read_recovered_enchant_registration(root,document):
+    """Exact sealed compact registration; no HTTP, Native, or budget rewrite."""
+    import v217_stage_execution_engine as stages
+    root=Path(root)
+    sid,outputs,paths,receipt_path=_recovered_enchant_location(root,document)
+    path=paths["registry"][1]
+    if not path.exists() and not receipt_path.exists():return None
+    registry,raw_sha=read_json(path,1_000_000)
+    receipt=stages._read_receipt(receipt_path)
+    need(receipt.get("status")=="COMPLETE" and
+         receipt.get("outputs",{}).get("registry")=={
+             "path":outputs["registry"],"size":path.stat().st_size,"sha256":raw_sha},
+         "RECOVERED_ENCHANT_REGISTRATION_OUTPUT_DRIFT")
+    stages._check_identity(receipt,sid,RECOVERED_ENCHANT_VERSION,
+        stages._input_sha(sid,RECOVERED_ENCHANT_VERSION,{
+            "installed_manifest_sha256":document["manifest_sha256"],
+            "registry_sha256":raw_sha}),paths)
+    full=_recovered_enchant_scope(root,document,registry)
+    return {"registry":registry,"registry_sha256":raw_sha,"catalog":full,
+            "rows":[{**row,"ui_selectable":True} for row in
+                registry["prepared"]["verified_option_inputs_unpublished"]]}
+
+def attach_recovered_enchant_registration(root,document,base,full,*,prepared,
+        source_stage,physical_source,scroll_item_ids):
+    """Internal v216 source owner only; exact core equivalence is required."""
+    import v217_stage_execution_engine as stages
+    root=Path(root)
+    verify_fresh_installed_environment(document)
+    source_bridge.verify_catalog(base)
+    need("optional_permanent_enchants_status" in base and
+         base["manifest_sha256"]==document["source_catalog_manifest_sha256"] and
+         base["source_provenance"]["v191"]["sha256_by_input"]==
+             full["source_provenance"]["v191"]["sha256_by_input"] and
+         all(full["catalog"][k]==base["catalog"][k] for k in
+             ("gear","tier","consumables","embellishments","temporary_enchants","gem_properties")) and
+         all(full["source_provenance"]["v191"]["simc_generated_sources"][k]==v
+             for k,v in base["source_provenance"]["v191"]["simc_generated_sources"].items()),
+         "RECOVERED_ENCHANT_REGISTRATION_BASE_SCOPE_DRIFT")
+    physical_stage=physical_source["source_stage"]
+    relative=physical_stage["output_paths"]["candidate"]
+    physical_receipt=stages._read_receipt(root/".stage_receipts"/(physical_stage["stage_id"]+".json"))
+    registry={"schema":RECOVERED_ENCHANT_VERSION,
+        "installed_manifest_sha256":document["manifest_sha256"],
+        "base_catalog_artifact_sha256":document["source_catalog_artifact_sha256"],
+        "game_build":document["game_build"],"simc_revision":document["simc_revision"],
+        "source_catalog_manifest_sha256":full["manifest_sha256"],
+        "source_catalog_artifact_sha256":source_stage["outputs"]["candidate"]["sha256"],
+        "source_stage_receipt_sha256":source_stage["receipt_sha256"],
+        "physical_source":{"stage_id":physical_stage["stage_id"],"relative_path":relative,
+            "receipt_sha256":physical_stage["receipt_sha256"],
+            "artifact_sha256":physical_receipt["outputs"]["candidate"]["sha256"]},
+        "prepared":prepared,"scroll_item_ids":{str(k):v for k,v in scroll_item_ids.items()}}
+    _recovered_enchant_scope(root,document,registry)
+    sid,outputs,paths,_=_recovered_enchant_location(root,document)
+    encoded=(canonical(registry)+"\n").encode("utf8")
+    need(len(encoded)<=1_000_000,"RECOVERED_ENCHANT_REGISTRATION_SIZE")
+    stages.execute_stage(root=root,stage_id=sid,stage_version=RECOVERED_ENCHANT_VERSION,
+        inputs={"installed_manifest_sha256":document["manifest_sha256"],
+                "registry_sha256":sha(encoded)},outputs=outputs,
+        execute=lambda:stages._atomic_write(paths["registry"][1],encoded),
+        validate=lambda files:files["registry"].read_bytes()==encoded)
+    return read_recovered_enchant_registration(root,document)
+
+def recovered_enchant_for_selection(installed_path,document,enchant_id):
+    """Only selected recovered IDs consume the attachment; legacy path unchanged."""
+    if installed_path is None or any(r["enchant_id"]==enchant_id
+                                    for r in document["published_verified_options"]):
+        return None
+    path=Path(installed_path)
+    need(path.name=="v212_installed_"+document["manifest_sha256"][:20]+".json",
+         "RECOVERED_ENCHANT_SELECTION_INSTALL_PATH_DRIFT")
+    registration=read_recovered_enchant_registration(path.parent.parent,document)
+    if registration is None:return None
+    if any(r["enchant_id"]==enchant_id for r in registration["rows"]):
+        return registration
+    return None
+
+
 def preview_installed_selected_enchant_budget(*, document, slot,
                                                item_id, enchant_id,
-                                               manual_final_T=None):
+                                               manual_final_T=None,installed_path=None):
     """Reuse installed v212 E accounting for ONE eventual user slot, Native0.
 
     A sealed *registration* with verified E is not yet an executable option.
@@ -1120,18 +1265,20 @@ def preview_installed_selected_enchant_budget(*, document, slot,
         document=document,manual_final_T=manual_final_T)
     return _preview_verified_selected_enchant_budget(
         document=document,base=base,slot=slot,item_id=item_id,
-        enchant_id=enchant_id,manual_final_T=manual_final_T)
+        enchant_id=enchant_id,manual_final_T=manual_final_T,
+        recovered=recovered_enchant_for_selection(installed_path,document,enchant_id))
 
 
 def _preview_verified_selected_enchant_budget(*, document,base,slot,
                                                item_id,enchant_id,
-                                               manual_final_T):
+                                               manual_final_T,recovered=None):
     """Private per-slot projection from one already verified installed base."""
     need(type(slot) is str and bool(slot)
          and type(item_id) is int and item_id>0
          and type(enchant_id) is int and enchant_id>0,
          "FRESH_SELECTED_ENCHANT_FINAL_SLOT_ITEM_ID_REQUIRED")
-    choices=[row for row in document["published_verified_options"]
+    choices=[row for row in (recovered["rows"] if recovered is not None else
+                             document["published_verified_options"])
              if row.get("enchant_id")==enchant_id]
     need(len(choices)==1 and
          choices[0].get("ui_selectable") is True,
@@ -1180,7 +1327,9 @@ def _preview_verified_selected_enchant_budget(*, document,base,slot,
               "simc_token":chosen["simc_token"],
               "chmv_budget_receipt_sha256":
                   chosen["chmv_budget_receipt_sha256"],
-              "fixed_E":E,"manual_final_T":manual_final_T}
+              "fixed_E":E,"manual_final_T":manual_final_T,
+              **({"recovered_enchant_registration_sha256":recovered["registry_sha256"]}
+                 if recovered is not None else {})}
     return {
         "status":"INSTALLED_SELECTED_ENCHANT_BUDGET_ONLY_NOT_RUNTIME_ADMITTED",
         "selected_identity_sha256":sha(canonical(identity).encode("utf8")),
@@ -1201,7 +1350,7 @@ def _preview_verified_selected_enchant_budget(*, document,base,slot,
 
 
 def preview_installed_selected_enchants_budget(*, document, selected,
-                                               manual_final_T=None):
+                                               manual_final_T=None,installed_path=None):
     """Sum selected signed E ONCE across distinct physical slots.
 
     Every selection is checked against the existing original v212 Policy A
@@ -1224,10 +1373,15 @@ def preview_installed_selected_enchants_budget(*, document, selected,
     base=season_budget.retarget_verified_install(
         document=document,manual_final_T=manual_final_T)
     verified=[]
+    recovered=None
+    original_ids={r["enchant_id"] for r in document["published_verified_options"]}
+    if installed_path is not None and any(r["enchant_id"] not in original_ids for r in ordered):
+        recovered=read_recovered_enchant_registration(Path(installed_path).parent.parent,document)
     for row in ordered:
         verified.append(_preview_verified_selected_enchant_budget(
             document=document,base=base,slot=row["slot"],item_id=row["item_id"],
-            enchant_id=row["enchant_id"],manual_final_T=manual_final_T))
+            enchant_id=row["enchant_id"],manual_final_T=manual_final_T,
+            recovered=recovered if row["enchant_id"] not in original_ids else None))
     E={stat:sum(proof["fixed_E"][stat] for proof in verified)
        for stat in season_budget.STATS}
     need(all(0<=v<=100000 for v in E.values()),

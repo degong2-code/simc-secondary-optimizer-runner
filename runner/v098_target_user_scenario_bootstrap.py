@@ -1302,7 +1302,8 @@ def _selected_installed_E0_on_final_user_item(*,user,rows,mask,installed_path,
         doc=installed_document
     result=installed_manifest.preview_installed_selected_enchant_budget(
         document=doc,slot=slot,item_id=rows[slot]["item_id"],
-        enchant_id=eid,manual_final_T=user["target"]["final_T"])
+        enchant_id=eid,manual_final_T=user["target"]["final_T"],
+        installed_path=path)
     need(result["selected_identity"]["installed_manifest_sha256"]==
              doc["manifest_sha256"] and
          doc["target_ilevel"]==user["target"]["ilevel"] and
@@ -2880,9 +2881,26 @@ def preview_from_environment_build(user,folder,binary,revision,*,
     selected_enchant_consumer=None
     if installed_path is not None and SEASON_ENCHANT_FIELD in user:
         import v216_environment_build_coordinator as source_owner
+        installed_doc,_=installed_manifest.read_json(installed_path)
         def selected_enchant_consumer(slot,item_id,enchant_id):
+            recovered=installed_manifest.recovered_enchant_for_selection(
+                installed_path,installed_doc,enchant_id)
+            selected_environment=environment_result
+            selected_compilation=compilation
+            if recovered is not None:
+                physical=recovered["registry"]["physical_source"]
+                root=pathlib.Path(compilation["stage_root"])
+                selected_environment={**environment_result,
+                    "fresh_permanent_enchant_item_source":{
+                        "status":"PERMANENT_ENCHANT_EXACT_WAGO_SIMC_SOURCE_ONLY",
+                        "candidate_path":str(root/physical["relative_path"]),
+                        "source_stage":{"stage_id":physical["stage_id"],
+                            "receipt_sha256":physical["receipt_sha256"],
+                            "output_paths":{"candidate":physical["relative_path"]}}}}
+                selected_compilation={**compilation,"source_catalog_path":str(
+                    root/"fresh_source/v213_candidate_catalog.json")}
             return source_owner._fresh_first_sealed_representative_enchant_mask_preview(
-                collected=environment_result,compilation=compilation,
+                collected=selected_environment,compilation=selected_compilation,
                 selected_user_item={"slot":slot,"item_id":item_id},
                 selected_enchant_id=enchant_id)
     refresh_rows,refresh_binding=([],None)
