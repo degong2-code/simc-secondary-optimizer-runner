@@ -2126,35 +2126,36 @@ class LocalJobs:
             try:
                 if path.stat().st_size>environment_build.MAX_RECEIPT_BYTES:
                     continue
-                doc,_=environment_manifest.read_json(
+                # The initial read is only a locator/scope filter. The
+                # exact v216 owner verifies the installation and returns
+                # the very documents it authenticated; never project the
+                # unverified preview or repeat its full manifest checks.
+                preview,_=environment_manifest.read_json(
                     path,environment_build.MAX_RECEIPT_BYTES)
-                environment_manifest.verify_fresh_installed_environment(doc)
-                positive=doc.get("official_O_physical_source")
-                if (doc["game_build"]!=build or doc["target_ilevel"]!=ilevel
-                    or path.name!="v212_installed_"+
-                       doc["manifest_sha256"][:20]+".json"):
+                key=preview.get("manifest_sha256") if type(preview) is dict else None
+                if (type(key) is not str or not re.fullmatch(r"[a-f0-9]{64}",key)
+                    or preview.get("game_build")!=build
+                    or preview.get("target_ilevel")!=ilevel
+                    or path.name!="v212_installed_"+key[:20]+".json"):
                     continue
-                # O=0 installs are valid owners of a verified physical F.
-                # Keep the same v212+v113 saved-profile admission as oils.
-                ids=(positive["selected_oil_item_ids_by_hand"]
-                     if type(positive) is dict else {})
                 # Without a saved v113 profile the user's plan cannot resume.
-                snapshot=docs/("v113_profile_"+
-                               doc["manifest_sha256"][:20]+".json")
+                snapshot=docs/("v113_profile_"+key[:20]+".json")
                 if (snapshot.is_symlink() or not snapshot.is_file() or
                     not 0<snapshot.stat().st_size<=8_000_000):continue
-                # Every v212 receipt may own a different F/gem/selected-O
-                # variant even when hand IDs match. Verify THIS receipt's SHA,
-                # not an arbitrary first same-oil installation.
-                match=environment_build.find_verified_installed_season_environment(
+                matched=environment_build.find_verified_installed_season_environment(
                     self.root,ilevel,expected_game_build=build,
-                    selected_oil_item_ids_by_hand=ids,
-                    expected_installed_manifest_sha256=doc["manifest_sha256"])
-                if (match is None or match["installed_manifest_sha256"]
-                    !=doc["manifest_sha256"]):continue
-                # v216 above already verifies the staged v212 source.
-                # Authenticate this exact saved runtime profile once and
-                # reuse it for ALL flask/oil/gem-layout projections.
+                    expected_installed_manifest_sha256=key,
+                    exact_catalog_documents=True)
+                if matched is None:continue
+                doc,_=matched
+                if doc["manifest_sha256"]!=key:continue
+                # O=0 and positive O are both browseable, but only from
+                # the exact authenticated receipt, never the locator read.
+                positive=doc.get("official_O_physical_source")
+                ids=(positive["selected_oil_item_ids_by_hand"]
+                     if type(positive) is dict else {})
+                # Authenticate the exact saved profile once for all F/J/O
+                # projections. Each request still verifies original files.
                 profile_doc=_verified_saved_profile_snapshot(docs,doc,snapshot)
                 if profile_doc is None:
                     continue

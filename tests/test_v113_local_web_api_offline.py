@@ -896,6 +896,123 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(collect.call_count,5)
         self.assertEqual(self.client.post(url,json={}).status_code,403)
 
+    def test_v901_installed_catalogue_reuses_exact_verified_documents(self):
+        """Synthetic sealed installs, real v212/v213/v217 and HTTP; Native0."""
+        import hashlib
+        env,stage,bridge=web.environment_manifest,web.stage_engine,web.source_to_catalog
+        build,rev="12.1.5.70783","a"*40
+        root=self.app.state.jobs.root/"_fresh_season_sources"/("wago_"+build)
+        docs=root/"fresh_source"
+        docs.mkdir(parents=True)
+        def seal(doc,owner=env):
+            return {**doc,"manifest_sha256":owner.sha(owner.canonical(doc).encode("utf8"))}
+        def write(sid,version,inputs,name,doc,profile=False):
+            raw=((stage.canonical(doc)+"\n") if profile else json.dumps(doc)).encode("utf8")
+            stage.execute_stage(root=root,stage_id=sid,stage_version=version,inputs=inputs,
+                outputs={"snapshot" if profile else "environment":"fresh_source/"+name},
+                execute=lambda:(docs/name).write_bytes(raw))
+        row={"enchant_id":1,"token":"fixture","inventory_type_mask":1}
+        cat=seal({"schema":bridge.SCHEMA,"status":"SOURCE_TO_CATALOG_JOINED_NOT_USER_PUBLISHED",
+            "native_calls":0,"network_calls":0,"automatic_ui_promotion":False,
+            "selection_state_mutated":False,"simc_effect_reimplemented":False,
+            "game_build":build,"simc_revision":rev,"v196_enchant_source":{"rows":[{**row,"approved":False}]},
+            "catalog":{"enchants":{"count":1,"items":[{**row,"ui_selectable":False}]}}},bridge)
+        bridge.verify_catalog(cat)
+        source=docs/"v213_candidate_catalog.json"
+        source.write_text(json.dumps(cat),encoding="utf8")
+        cat_sha=stage.digest(source.read_bytes())
+        zero={k:0 for k in env.season_budget.STATS}
+        records=[]
+        for i,level in enumerate([334]*4+[330]*5):
+            staged=seal({"schema":env.FRESH_SEASON_STAGE_SCHEMA,
+                "status":"FRESH_SEASON_ENVIRONMENT_STAGED_NOT_INSTALLED",
+                **{"official_"+k:None for k in ("G","J","F","O","B","T")},
+                "environment_ready":False,"environment_installed":False,"options_published":False,
+                "dps_optimization_required":False,"source_catalog_artifact_sha256":cat_sha,
+                "target_ilevel":level,"original_v216_preflight_sha256":"1"*64})
+            st=staged["manifest_sha256"]
+            name="v212_environment_"+st[:20]+".json"
+            if not (docs/name).exists():
+                write("fresh-v212-environment-"+st[:20],"v212-fresh-source-environment-1",
+                    {"manifest_sha256":st,"v216_preflight_sha256":"1"*64},name,staged)
+            G,J,F=2850,92+i,165
+            ids={"main_hand":243734} if i==2 else {}
+            O={**zero,"crit_rating":16} if ids else zero
+            fmeta=env._selected_verified_F_source({"source_verification":"EXACT_NATIVE",
+                "selected_flask_item_id":241326+i,"simc_input_token":"fixture_flask_"+str(i),
+                "crafting_quality":3,"static_CHMV_vector":{**zero,"haste_rating":F},
+                "native_pair_receipt_sha256":["a"*64,"b"*64],"source_sha256":"c"*64},F)
+            ometa=env._selected_verified_O_source({"source_verification":"EXACT_NATIVE",
+                "source_sha256":"d"*64,"weapon_applicability_verified":True,"applied_hands":list(ids),
+                "selected_oil_item_ids_by_hand":ids,"oil_by_hand":{"main_hand":{
+                    "physical_item_id":243734,"simc_input_token":"main_hand:fixture_oil",
+                    "static_CHMV_vector":O}}},O) if ids else None
+            doc=seal({"schema":env.FRESH_SEASON_INSTALLED_SCHEMA,
+                "status":"FRESH_SEASON_VERIFIED_ENVIRONMENT_INSTALLED_READY",
+                "environment_ready":True,"environment_installed":True,"options_published":True,
+                "source_authentication_created_here":False,"optional_items_do_not_block_base":True,
+                "staged_source_environment_sha256":st,"trusted_budget_evidence_sha256":"e"*64,
+                "original_v196_prepared_options_sha256":"f"*64,"official_G":G,"official_J":J,
+                "official_F":F,"official_F_physical_source":fmeta,"official_O":O,"official_O_physical_source":ometa,
+                "trusted_budget_component_source_identities":{"O":{"source_sha256":"d"*64,"source_verification":"EXACT_NATIVE"}},
+                "official_B":G+J+F,"official_T":G+J+F+sum(O.values()),"published_verified_options":[],
+                "published_verified_option_count":0,"dps_optimization_required":False,"native_calls":0,"network_calls":0,
+                "game_build":build,"simc_revision":rev,"target_ilevel":level,"source_catalog_artifact_sha256":cat_sha,
+                "source_catalog_manifest_sha256":cat["manifest_sha256"],"original_v216_preflight_sha256":"1"*64})
+            key=doc["manifest_sha256"]
+            name="v212_installed_"+key[:20]+".json"
+            write("fresh-v212-installed-"+key[:20],"v212-fresh-installed-environment-1",
+                {"manifest_sha256":key,"source_stage_sha256":st,"trusted_budget_evidence_sha256":"e"*64,
+                 "policy_A_prepared_sha256":"f"*64},name,doc)
+            snap={"schema":"v113_verified_v212_profile_source_snapshot_v1","installed_manifest_sha256":key,
+                "source_catalog_artifact_sha256":cat_sha,"environment_result":{"source_compilation":{
+                    "preflight_sha256":"1"*64,"verified_environment_install":{"manifest_sha256":key},
+                    "physical_gem_layout_unadmitted":{"schema":"v271_user_socket_gem_layout_stage_v1",
+                        "status":"PHYSICAL_GEMS_STAGED_SOURCE_AND_SOCKET_PROOFS_PENDING",
+                        "special_gem_id":101 if i==3 else None,"socket_total":5 if i==3 else 4,
+                        "ordinary_gem_ids":[11,12,13,14]}}}}
+            snapname="v113_profile_"+key[:20]+".json"
+            write("fresh-v113-profile-"+key[:20],"v113-fresh-v212-profile-snapshot-1",
+                {"installed_manifest_sha256":key,"source_catalog_artifact_sha256":cat_sha,
+                 "snapshot_sha256":stage.digest((stage.canonical(snap)+"\n").encode("utf8"))},snapname,snap,True)
+            records.append((docs/name,docs/snapname))
+        def files():
+            return {p:hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*") if p.is_file()}
+        url="/api/v1/verified-oil-loadouts?ilevel=334&game_build="+build
+        before=files()
+        with (mock.patch.object(env,"verify_fresh_installed_environment",wraps=env.verify_fresh_installed_environment) as check,
+              mock.patch.object(env,"read_json",wraps=env.read_json) as read,
+              mock.patch.object(stage,"verify_stage",wraps=stage.verify_stage) as stages,
+              mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE"))):
+            got=self.client.get(url,headers=self.headers)
+            self.assertEqual(got.status_code,200,got.text)
+            data=got.json()
+            self.assertEqual(len(data["verified_flasks"]),4)
+            self.assertEqual(len(data["verified_gem_installs"]),4)
+            self.assertEqual(len(data["verified_base_flask_installs"]),2)
+            self.assertEqual(len(data["items"]),1)
+            self.assertEqual((check.call_count,read.call_count,stages.call_count),(4,21,12))
+            self.assertEqual(files(),before)
+            self.assertEqual((data["native_calls"],data["network_calls"]),(0,0))
+            for path,expected in ((records[0][0],3),(records[1][1],3),(source,0)):
+                raw=path.read_bytes()
+                path.write_bytes(raw+b" ")
+                self.assertEqual(len(self.client.get(url,headers=self.headers).json()["verified_flasks"]),expected)
+                path.write_bytes(raw)
+            # A preview is not authority. An altered unverified projection
+            # must not change the exact verified flask in the next read.
+        original=env.read_json
+        seen=set()
+        def preview(path,*args):
+            doc,sha=original(path,*args)
+            if path==records[0][0] and path not in seen:
+                seen.add(path)
+                doc={**doc,"official_F_physical_source":{**doc["official_F_physical_source"],"physical_item_id":999999}}
+            return doc,sha
+        with mock.patch.object(env,"read_json",side_effect=preview):
+            self.assertEqual(self.client.get(url,headers=self.headers).json(),data)
+        self.assertEqual(files(),before)
+
     def test_verified_installed_oil_loadouts_are_read_only_and_empty(self):
         got=self.client.get("/api/v1/verified-oil-loadouts?ilevel=334",
                             headers=self.headers)
@@ -920,7 +1037,7 @@ class LocalWebAPIOffline(unittest.TestCase):
         doc={"manifest_sha256":digest,"game_build":build,"target_ilevel":334,
              "official_F_physical_source":physical,
              "official_O_physical_source":None}
-        proof={"installed_manifest_sha256":digest}
+        proof=dict(doc)
         with (mock.patch.object(web,"_verified_saved_profile_snapshot",
                                 return_value={"environment_result":{}}),
               mock.patch.object(web.environment_manifest,"read_json",
@@ -930,7 +1047,7 @@ class LocalWebAPIOffline(unittest.TestCase):
                                 return_value=True) as verifier,
               mock.patch.object(web.environment_build,
                                 "find_verified_installed_season_environment",
-                                return_value=proof) as finder,
+                                return_value=(proof,{})) as finder,
               mock.patch.object(web.subprocess,"Popen",
                                 side_effect=AssertionError("NO_NATIVE"))):
             res=self.client.get(
@@ -941,11 +1058,11 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(res.json()["verified_flasks"],[physical])
         self.assertEqual(res.json()["native_calls"],0)
         self.assertEqual(res.json()["network_calls"],0)
-        verifier.assert_called_once_with(doc)
+        verifier.assert_not_called()
         finder.assert_called_once_with(
             self.app.state.jobs.root,334,expected_game_build=build,
-            selected_oil_item_ids_by_hand={},
-            expected_installed_manifest_sha256=digest)
+            expected_installed_manifest_sha256=digest,
+            exact_catalog_documents=True)
         # File presence and a valid v212 receipt are insufficient.
         # Use real v113 snapshot verification against the invalid {} file.
         with (mock.patch.object(web.environment_manifest,"read_json",
@@ -954,19 +1071,19 @@ class LocalWebAPIOffline(unittest.TestCase):
                                 "verify_fresh_installed_environment"),
               mock.patch.object(web.environment_build,
                                 "find_verified_installed_season_environment",
-                                return_value=proof)):
+                                return_value=(proof,{}))):
             rejected=self.client.get(
                 "/api/v1/verified-oil-loadouts?ilevel=334&game_build="+build,
                 headers=self.headers)
         self.assertEqual(rejected.json()["verified_flasks"],[])
-        proof["installed_manifest_sha256"]="e"*64
+        proof["manifest_sha256"]="e"*64
         with (mock.patch.object(web.environment_manifest,"read_json",
                                 return_value=(doc,"sha")),
               mock.patch.object(web.environment_manifest,
                                 "verify_fresh_installed_environment",return_value=True),
               mock.patch.object(web.environment_build,
                                 "find_verified_installed_season_environment",
-                                return_value=proof)):
+                                return_value=(proof,{}))):
             mismatched=self.client.get(
                 "/api/v1/verified-oil-loadouts?ilevel=334&game_build="+build,
                 headers=self.headers)
@@ -1019,8 +1136,9 @@ class LocalWebAPIOffline(unittest.TestCase):
             key=pathlib.Path(path).stem.split("_")[-1]
             return originals[key],"mock source"
         def exact(*args,expected_installed_manifest_sha256=None,**kwargs):
-            return {"installed_manifest_sha256":
-                    expected_installed_manifest_sha256}
+            self.assertTrue(kwargs["exact_catalog_documents"])
+            self.assertNotIn("selected_oil_item_ids_by_hand",kwargs)
+            return originals[expected_installed_manifest_sha256[:20]],{}
         with (mock.patch.object(web.environment_manifest,"read_json",
                    side_effect=from_file),
               mock.patch.object(web.environment_manifest,
@@ -1091,7 +1209,7 @@ class LocalWebAPIOffline(unittest.TestCase):
                                 "verify_fresh_installed_environment"),
               mock.patch.object(web.environment_build,
                                 "find_verified_installed_season_environment",
-                                return_value={"installed_manifest_sha256":digest}),
+                                return_value=(doc,{})),
               mock.patch.object(web,"_verified_saved_profile_snapshot",
                                 return_value=profile),
               mock.patch.object(web.official_ko_env,"read_names",
@@ -1126,7 +1244,7 @@ class LocalWebAPIOffline(unittest.TestCase):
                      "simc_input_token":"main_hand:thalassian_phoenix_oil_2"}}}
         doc={"manifest_sha256":sha,"game_build":build,
              "target_ilevel":334,"official_O_physical_source":physical}
-        proof={"installed_manifest_sha256":sha}
+        proof=dict(doc)
         with (mock.patch.object(web,"_verified_saved_profile_snapshot",
                                 return_value={"environment_result":{}}),
               mock.patch.object(web.environment_manifest,"read_json",
@@ -1136,7 +1254,7 @@ class LocalWebAPIOffline(unittest.TestCase):
                                 return_value=True) as verifier,
               mock.patch.object(web.environment_build,
                                 "find_verified_installed_season_environment",
-                                return_value=proof) as finder):
+                                return_value=(proof,{})) as finder):
             result=self.client.get(
                 "/api/v1/verified-oil-loadouts?ilevel=334&game_build="+build,
                 headers=self.headers)
@@ -1150,13 +1268,13 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertFalse(choices["items"][0]["ordinary_four_gem_profile"],
                          "Missing profile gem proof cannot auto-bind G/J/F/O")
         self.assertIsNone(choices["items"][0]["verified_flask_item_id"])
-        verifier.assert_called_once_with(doc)
+        verifier.assert_not_called()
         finder.assert_called_once_with(
             self.app.state.jobs.root,334,expected_game_build=build,
-            selected_oil_item_ids_by_hand={"main_hand":243734},
-            expected_installed_manifest_sha256=sha)
+            expected_installed_manifest_sha256=sha,
+            exact_catalog_documents=True)
         # No source verification, no list. Never turn a raw ID into an option.
-        proof["installed_manifest_sha256"]="b"*64
+        proof["manifest_sha256"]="b"*64
         with (mock.patch.object(web.environment_manifest,"read_json",
                                 return_value=(doc,"sha")),
               mock.patch.object(web.environment_manifest,
@@ -1164,7 +1282,7 @@ class LocalWebAPIOffline(unittest.TestCase):
                                 return_value=True),
               mock.patch.object(web.environment_build,
                                 "find_verified_installed_season_environment",
-                                return_value=proof)):
+                                return_value=(proof,{}))):
             rejected=self.client.get(
                 "/api/v1/verified-oil-loadouts?ilevel=334&game_build="+build,
                 headers=self.headers)
@@ -1627,13 +1745,13 @@ class LocalWebAPIOffline(unittest.TestCase):
             digest=pathlib.Path(path).stem.split("_")[-1]
             return manifests[digest],"source sha"
         def exact_find(root,target_ilevel,*,expected_game_build,
-                       selected_oil_item_ids_by_hand,
+                       exact_catalog_documents=False,
                        expected_installed_manifest_sha256=None):
             calls.append(expected_installed_manifest_sha256)
             if expected_installed_manifest_sha256 is None:
                 return None  # The previous ambiguous same-oil search fails.
-            return {"installed_manifest_sha256":
-                    expected_installed_manifest_sha256}
+            self.assertTrue(exact_catalog_documents)
+            return manifests[expected_installed_manifest_sha256[:20]],{}
         with (mock.patch.object(web,"_verified_saved_profile_snapshot",
                                 return_value={"environment_result":{}}),
               mock.patch.object(web.environment_manifest,"read_json",
@@ -1700,7 +1818,7 @@ class LocalWebAPIOffline(unittest.TestCase):
         def read_receipt(path,*_args):
             return installed[pathlib.Path(path).name],"synthetic raw sha"
         def verify_exact(root,level,*,expected_game_build,
-                         selected_oil_item_ids_by_hand,
+                         exact_catalog_documents=False,
                          expected_installed_manifest_sha256=None):
             self.assertEqual(root,self.app.state.jobs.root)
             self.assertEqual(level,334)
@@ -1708,12 +1826,9 @@ class LocalWebAPIOffline(unittest.TestCase):
             digest=expected_installed_manifest_sha256
             self.assertIsNotNone(digest)
             row=installed["v212_installed_"+digest[:20]+".json"]
-            self.assertEqual(
-                row["official_O_physical_source"][
-                    "selected_oil_item_ids_by_hand"],
-                selected_oil_item_ids_by_hand)
+            self.assertTrue(exact_catalog_documents)
             observed.append(digest)
-            return {"installed_manifest_sha256":digest}
+            return row,{}
         with (mock.patch.object(web,"_verified_saved_profile_snapshot",
                                 return_value={"environment_result":{}}),
               mock.patch.object(web.environment_manifest,"read_json",
