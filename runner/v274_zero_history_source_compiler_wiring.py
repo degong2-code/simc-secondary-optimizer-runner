@@ -250,7 +250,14 @@ def discover(collected):
                  if v211_dir is not None else None,
              "PINNED_SIMC_REVISION": revision}
     missing = [key for key in NEEDED if files[key] is None]
-    if missing:
+    shared=(v211 or {}).get("shared_dbc") if isinstance(v211,dict) else None
+    partial=(set(missing)=={"GENERATED_PERMANENT","SIMC_V211_SIX_SOURCE_FILES_AND_MANIFEST"}
+             and isinstance(shared,dict) and shared.get("status")=="PINNED_SHARED_DBC_SEALED"
+             and shared.get("game_build")==collected["expected_game_build"]
+             and shared.get("simc_revision")==revision
+             and (shared.get("source_stage") or {}).get("status") in STAGED
+             and isinstance(shared["source_stage"].get("receipt_sha256"),str))
+    if missing and not partial:
         return {
             "schema": SCHEMA, "status": "COLLECTED_COMPILER_INPUTS_PENDING",
             "missing": missing,
@@ -260,9 +267,10 @@ def discover(collected):
             "environment_ready": False,
         }
     return {
-        "schema": SCHEMA, "status": "COLLECTED_COMPILER_INPUTS_COMPLETE",
-        "missing": [], "available": list(NEEDED),
-        "compiler_input_impact":compiler_input_impact([]),
+        "schema": SCHEMA, "status": ("COLLECTED_BASE_COMPILER_INPUTS_COMPLETE_OPTIONAL_PENDING"
+                                      if partial else "COLLECTED_COMPILER_INPUTS_COMPLETE"),
+        "missing": missing, "available": [key for key in NEEDED if key not in missing],
+        "compiler_input_impact":compiler_input_impact(missing),
         "inputs": {
             "stage_root": root,
             "fresh_v191_inputs": {
@@ -270,8 +278,10 @@ def discover(collected):
                 "simc_generated_folder": generated,
                 "event": collected.get("simc_source_collection_context", {})
                           .get("requested_game_event", "season_change")},
-            "simc_source_dir": Path(v211_dir).resolve(),
-            "simc_manifest_path": v211_manifest,
+            "simc_source_dir": None if partial else Path(v211_dir).resolve(),
+            "simc_manifest_path": None if partial else v211_manifest,
+            **({"partial_shared_dbc_receipt":shared["source_stage"]["receipt_sha256"]}
+               if partial else {}),
             "expected_game_build": collected["expected_game_build"],
             "expected_simc_revision": revision,
         },
@@ -302,8 +312,8 @@ def compile_collected(collected, *, compiler):
     return {"schema": SCHEMA,
             "representative_oil_source_options_unadmitted":oil_sources,
             "status": "FRESH_V191_V211_V213_COMPILED_UNADMITTED",
-            "missing": [], "available": list(NEEDED),
-            "compiler_input_impact":compiler_input_impact([]),
+            "missing": plan["missing"], "available": plan["available"],
+            "compiler_input_impact":plan["compiler_input_impact"],
             "source_catalog_path": compiled["source_catalog_path"],
             **({"v191_original_gear_tier_source_paths": links}
                if links is not None else {}),

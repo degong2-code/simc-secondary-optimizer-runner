@@ -16,6 +16,7 @@ import v191_unified_season_data_update as v191
 import v211_enchant_source_effect_classification as v211
 import v213_source_to_catalog as v213
 import v217_stage_execution_engine as stages
+import v275_pinned_simc_compiler_inputs as pinned_source
 
 MAX_V191_BYTES = 25_000_000
 MAX_MANIFEST_BYTES = 1_000_000
@@ -146,8 +147,18 @@ def source_inputs(v191_path, simc_source_dir, simc_manifest_path,
 
 
 
+def generation_paths(partial=False):
+    suffix="_optional_pending" if partial else ""
+    stage_suffix="-optional-pending" if partial else ""
+    return {
+        "v191":("fresh-v191"+stage_suffix,"fresh_source/v191_candidate"+suffix+".json"),
+        "v211":("fresh-v211"+stage_suffix,"fresh_source/v211_classification"+suffix+".json"),
+        "v213":("fresh-v213"+stage_suffix,"fresh_source/v213_candidate_catalog"+suffix+".json")}
+
+
 def compile_fresh_v191_stage(*, stage_root, fresh_v191_inputs,
-                            expected_game_build, expected_simc_revision):
+                            expected_game_build, expected_simc_revision,
+                            optional_permanent_pending=False):
     """Run the ORIGINAL v191 compiler from explicit new-source files.
 
     No legacy --budget/default-source fallback: --fresh-budget-pending is
@@ -172,11 +183,13 @@ def compile_fresh_v191_stage(*, stage_root, fresh_v191_inputs,
     require(generated.is_dir() and not generated.is_symlink(),
             "FRESH_V191_GENERATED_SOURCE_DIR_REQUIRED")
     for key, filename in v191.GENERATED.items():
+        if optional_permanent_pending and key=="permanent_enchant":
+            continue
         pinned["generated_" + key] = sha(
             raw_file(generated / filename, v191.MAX_FILE))
     code = stages.module_dependency_fingerprint(
         [Path(__file__), Path(v191.__file__)])
-    output = "fresh_source/v191_candidate.json"
+    stage_id,output=generation_paths(optional_permanent_pending)["v191"]
     target = root / output
 
     def compile_to(destination):
@@ -187,6 +200,7 @@ def compile_fresh_v191_stage(*, stage_root, fresh_v191_inputs,
             "--simc-generated-folder", str(generated),
             "--fresh-budget-pending", "--event", event,
             "--out", str(destination)])
+        if optional_permanent_pending:arguments.append("--optional-permanent-pending")
         require(v191.main(arguments) == 0, "FRESH_V191_COMPILER_BLOCKED")
 
     def validate(paths):
@@ -208,7 +222,7 @@ def compile_fresh_v191_stage(*, stage_root, fresh_v191_inputs,
                 "reference", "MISSING") is None
             and doc.get("environment_ready") is False)
     result = _compile_or_reuse_identical(
-        root=root, stage_id="fresh-v191",
+        root=root, stage_id=stage_id,
         inputs={**pinned, "event": event,
                 "expected_build": expected_game_build,
                 "expected_revision": expected_simc_revision,
@@ -222,7 +236,7 @@ def compile_fresh_v191_stage(*, stage_root, fresh_v191_inputs,
 def compile_fresh_candidate(*, stage_root, simc_source_dir,
                             simc_manifest_path, expected_game_build,
                             expected_simc_revision, v191_path=None,
-                            fresh_v191_inputs=None):
+                            fresh_v191_inputs=None,partial_shared_dbc_receipt=None):
     """Reuse v217 stages; never read installed-season data or caches.
 
     root must be an existing, dedicated build-source workspace outside the
@@ -235,41 +249,85 @@ def compile_fresh_candidate(*, stage_root, simc_source_dir,
             "FRESH_STAGE_WORKSPACE_REQUIRED")
     require((v191_path is None) != (fresh_v191_inputs is None),
             "FRESH_V191_EXACTLY_ONE_INPUT_MODE_REQUIRED")
+    partial=partial_shared_dbc_receipt is not None
+    shared_record=None
+    if partial:
+        require(fresh_v191_inputs is not None and simc_source_dir is None and
+                simc_manifest_path is None,
+                "FRESH_PARTIAL_COMPILER_EXPLICIT_SCOPE_REQUIRED")
+        # Authenticate the original mandatory shared DBC before writing
+        # any compiler artifact; no synthetic six-file manifest.
+        _,shared_record,_=pinned_source.load_shared_dbc(root=root,
+            build=expected_game_build,revision=expected_simc_revision,
+            expected_receipt=partial_shared_dbc_receipt)
+        # v229 still owns the two generated mandatory files.
+        import v229_simc_only_source_seed as seed
+        generated=Path(fresh_v191_inputs["simc_generated_folder"]).resolve()
+        require(generated==root.resolve()/"source/v229_pinned_generated",
+                "FRESH_PARTIAL_V229_GENERATED_PATH_DRIFT")
+        seed_doc=json.loads(raw_file(generated/seed.RECEIPT,MAX_MANIFEST_BYTES))
+        require(seed_doc.get("schema")==seed.SCHEMA and
+                seed_doc.get("simc_generated_build")==expected_game_build and
+                seed_doc.get("simc_revision")==expected_simc_revision and
+                seed_doc.get("provenance_tree_blob_authenticated") is True and
+                seed_doc.get("receipt_sha256")==seed.digest(seed.canonical({
+                    k:v for k,v in seed_doc.items() if k!="receipt_sha256"}).encode("utf8")),
+                "FRESH_PARTIAL_V229_RECEIPT_DRIFT")
+        for name in ("temporary_enchant.inc","gem_data.inc"):
+            raw=raw_file(generated/name,v191.MAX_FILE)
+            meta=seed_doc.get("source_files",{}).get(name,{})
+            require(meta.get("sha256")==sha(raw) and
+                    meta.get("git_blob_sha1")==seed.git_blob(raw) and
+                    meta.get("source_build")==expected_game_build,
+                    "FRESH_PARTIAL_V229_GENERATED_SHA_DRIFT:"+name)
     first_stage = None
     if fresh_v191_inputs is not None:
         v191_path, first_stage = compile_fresh_v191_stage(
             stage_root=root, fresh_v191_inputs=fresh_v191_inputs,
             expected_game_build=expected_game_build,
+            expected_simc_revision=expected_simc_revision,
+            optional_permanent_pending=partial)
+    if partial:
+        season_raw=raw_file(v191_path,MAX_V191_BYTES)
+        season=json.loads(season_raw)
+        manifest=None
+        identity={"v191_sha256":sha(season_raw),
+            "shared_dbc_receipt_sha256":partial_shared_dbc_receipt,
+            "source_sha256":{"spell_item_enchantment.inc":shared_record["sha256"]},
+            "expected_build":expected_game_build,"expected_revision":expected_simc_revision}
+    else:
+        season, manifest, identity = source_inputs(
+            v191_path, simc_source_dir, simc_manifest_path,
+            expected_game_build=expected_game_build,
             expected_simc_revision=expected_simc_revision)
-    season, manifest, identity = source_inputs(
-        v191_path, simc_source_dir, simc_manifest_path,
-        expected_game_build=expected_game_build,
-        expected_simc_revision=expected_simc_revision)
     code_identity = stages.module_dependency_fingerprint(
         [Path(__file__), Path(v211.__file__), Path(v213.__file__)])
     base_inputs = {**identity, "code_sha256": code_identity["sha256"]}
-    first_rel = "fresh_source/v211_classification.json"
-    second_rel = "fresh_source/v213_candidate_catalog.json"
+    generation=generation_paths(partial)
+    first_id,first_rel=generation["v211"]
+    second_id,second_rel=generation["v213"]
     first = root / first_rel
     second = root / second_rel
 
     def compile_v211_to(destination):
-        classified = v211.compile_fresh_season(
-            season, simc_source_dir, manifest)
+        classified=(v211.compile_pending_optional_permanent(season,
+                shared_record=shared_record,shared_receipt_sha256=partial_shared_dbc_receipt)
+            if partial else v211.compile_fresh_season(season,simc_source_dir,manifest))
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(encode(classified), encoding="utf8")
 
     def validate_v211(paths):
         doc = json.loads(paths["classification"].read_text(encoding="utf8"))
         return (doc.get("source_manifest_sha256") ==
-                v211.sha256(v211.canonical(manifest).encode("utf8"))
+                (partial_shared_dbc_receipt if partial else
+                 v211.sha256(v211.canonical(manifest).encode("utf8")))
                 and doc.get("season_game_build") == expected_game_build
                 and doc.get("simc_commit") == expected_simc_revision
                 and doc.get("counts", {}).get("user_selectable_existing_scope") == 0
                 and doc.get("counts", {}).get("native_E_measured") == 0)
 
     one = _compile_or_reuse_identical(
-        root=root, stage_id="fresh-v211",
+        root=root, stage_id=first_id,
         inputs=base_inputs, output_name="classification", relative=first_rel,
         compile_to=compile_v211_to, validate=validate_v211)
     classified_raw = raw_file(first, MAX_V191_BYTES)
@@ -287,7 +345,7 @@ def compile_fresh_candidate(*, stage_root, simc_source_dir,
         return v213.verify_catalog(artifact) is True
 
     two = _compile_or_reuse_identical(
-        root=root, stage_id="fresh-v213",
+        root=root, stage_id=second_id,
         inputs={**base_inputs, "v211_output_sha256": sha(classified_raw)},
         output_name="candidate", relative=second_rel,
         compile_to=compile_v213_to, validate=validate_v213)

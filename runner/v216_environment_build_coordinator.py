@@ -231,6 +231,23 @@ def _verified_manifest(path):
         return None
 
 
+def _read_exact_installed_source_catalog(root,installed):
+    """Only the two known immutable compiler generations, exact stored SHA."""
+    for partial in (False,True):
+        relative=fresh_stage.generation_paths(partial)["v213"][1]
+        path=root/relative
+        if path.is_symlink() or not path.is_file():continue
+        catalog,raw_sha=environment_manifest.read_json(path)
+        if raw_sha!=installed["source_catalog_artifact_sha256"]:continue
+        source_to_catalog.verify_catalog(catalog)
+        if (catalog["manifest_sha256"]==installed["source_catalog_manifest_sha256"] and
+            catalog["game_build"]==installed["game_build"] and
+            catalog["simc_revision"]==installed["simc_revision"] and
+            partial==("optional_permanent_enchants_status" in catalog)):
+            return catalog,raw_sha
+    return None
+
+
 def find_verified_installed_season_environment(
         sessions_root, target_ilevel, *, expected_game_build,
         selected_oil_item_ids_by_hand=None, selected_oil_hands=None,
@@ -367,16 +384,9 @@ def find_verified_installed_season_environment(
                     (type(installed_oils) is not dict or
                      set(installed_oils)!=requested_hands)):
                 continue
-            catalog_path=root/"fresh_source"/"v213_candidate_catalog.json"
-            if catalog_path.is_symlink() or not catalog_path.is_file():
-                continue
-            catalog,raw_sha=environment_manifest.read_json(catalog_path)
-            source_to_catalog.verify_catalog(catalog)
-            if (raw_sha!=doc["source_catalog_artifact_sha256"] or
-                catalog["manifest_sha256"]!=doc["source_catalog_manifest_sha256"] or
-                catalog["game_build"]!=doc["game_build"] or
-                catalog["simc_revision"]!=doc["simc_revision"]):
-                continue
+            exact=_read_exact_installed_source_catalog(root,doc)
+            if exact is None:continue
+            catalog,raw_sha=exact
             staged_sha=doc["staged_source_environment_sha256"]
             staged=root/"fresh_source"/(
                 "v212_environment_"+staged_sha[:20]+".json")
@@ -2253,18 +2263,19 @@ def _v217_policy_A_source_relation_receipts(*, catalog, artifact_sha256,
            for k in ("v191_stage","v211_stage","v213_stage")):
         return {}
     stage_root=pathlib.Path(stage_attestations["stage_root"]).expanduser()
+    partial="optional_permanent_enchants_status" in catalog
+    generation=fresh_stage.generation_paths(partial)
     need(stage_root.is_dir() and not stage_root.is_symlink() and
          pathlib.Path(catalog_path).resolve()==
-             (stage_root.resolve()/"fresh_source"/
-              "v213_candidate_catalog.json"),
+             (stage_root.resolve()/generation["v213"][1]),
          "V216_POLICY_A_V213_ORIGINAL_STAGE_PATH_DRIFT")
     source_provenance=catalog["source_provenance"]
     expected={
-        "v191":("candidate","fresh_source/v191_candidate.json",
+        "v191":("candidate",generation["v191"][1],
                 source_provenance["v191"]["sha256"]),
-        "v211":("classification","fresh_source/v211_classification.json",
+        "v211":("classification",generation["v211"][1],
                 source_provenance["v211"]["sha256"]),
-        "v213":("candidate","fresh_source/v213_candidate_catalog.json",
+        "v213":("candidate",generation["v213"][1],
                 artifact_sha256),
     }
     stamps={}
@@ -2274,11 +2285,11 @@ def _v217_policy_A_source_relation_receipts(*, catalog, artifact_sha256,
              summary.get("status") in (
                  "EXECUTED_AND_SEALED","REUSED_VERIFIED",
                  "RECOVERED_VERIFIED") and
-             summary.get("stage_id")=="fresh-"+short,
+             summary.get("stage_id")==generation[short][0],
              "V216_POLICY_A_V217_STAGE_ATTESTATION_MISSING:"+short)
         receipt=stage_engine._read_receipt(
-            stage_root/".stage_receipts"/("fresh-"+short+".json"))
-        need(receipt.get("stage_id")=="fresh-"+short and
+            stage_root/".stage_receipts"/(generation[short][0]+".json"))
+        need(receipt.get("stage_id")==generation[short][0] and
              receipt.get("stage_version")=="1" and
              receipt.get("status")=="COMPLETE" and
              receipt.get("receipt_sha256")==summary.get("receipt_sha256") and
@@ -2295,6 +2306,9 @@ def _v217_policy_A_source_relation_receipts(*, catalog, artifact_sha256,
                 for row in catalog["v196_enchant_source"]["rows"]}
     need(len(catalog_items)==len(v196_items)==len(public_rows),
          "V216_POLICY_A_SOURCE_RELATION_CANDIDATE_COVERAGE_DRIFT")
+    if partial:
+        need(not public_rows,"V216_OPTIONAL_SOURCE_PENDING_NO_ITEM_PROOFS")
+        return {}
     source_context={"game_build":catalog["game_build"],
                     "simc_revision":catalog["simc_revision"],
                     "manifest_sha256":catalog["manifest_sha256"]}
@@ -5528,9 +5542,9 @@ def refresh_existing_embellishments(*,stage_root,installed_manifest_sha256,trans
                           installed["installed_embellishments"])
         old=embellishment_source.read_installed_attachment(root,installed)
         if old is not None:return result("EMBELLISHMENT_ATTACHMENT_REUSED",old)
-        catalog_path=root/"fresh_source"/"v213_candidate_catalog.json"
-        catalog,raw_sha=environment_manifest.read_json(catalog_path)
-        source_to_catalog.verify_catalog(catalog)
+        exact=_read_exact_installed_source_catalog(root,installed)
+        need(exact is not None,"EMBELLISHMENT_EXISTING_CATALOG_DRIFT")
+        catalog,raw_sha=exact
         build=installed["game_build"];rev=installed["simc_revision"]
         need(raw_sha==installed["source_catalog_artifact_sha256"] and
              catalog["manifest_sha256"]==installed["source_catalog_manifest_sha256"] and
