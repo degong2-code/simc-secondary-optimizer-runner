@@ -505,6 +505,149 @@ class SourceToCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(numeric.OilSourceBlocked,"SEALED_OUTPUT_DRIFT"):
             numeric.from_v275(pinned_source=partial,**kw)
 
+    def test_v908_optional_bundle_missing_installs_base_and_preserves_generations(self):
+        import v216_environment_build_coordinator as coordinator
+        import v217_stage_execution_engine as stages
+        import v241_fresh_source_stage_adapter as adapter
+        import v274_zero_history_source_compiler_wiring as wiring
+        import v275_pinned_simc_compiler_inputs as producer
+        import v229_simc_only_source_seed as seed
+        from v222_season_budget_contract import (
+            SCHEMA as BUDGET_SCHEMA, STATS, explicit_no_oil_component)
+        from v212_environment_manifest import EnvironmentBlocked
+        from tests.test_v275_pinned_simc_compiler_inputs import PinnedSimcInputs
+        from tests.test_v239_v211_fresh_season_dynamic_classifier import BUILD,REV
+        fixture=PinnedSimcInputs()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        sessions_root=fixture.root.parent
+        root=sessions_root/"_fresh_season_sources"/("wago_"+BUILD)
+        root.parent.mkdir()
+        fixture.root.rename(root)
+        fixture.root=root
+        fixture.folder=root/"source/v229_pinned_generated"
+        fixture.effect_root=root/"source/v258_same_season_consumable"
+        fixture.pin["source_dir"]=str(fixture.folder)
+        fixture.consumables["candidate_path"]=str(fixture.effect_root/"v190.json")
+        # Seal original v229 fixture bytes with actual v217 owner.
+        outputs=fixture.pin["source_stage"]["output_paths"]
+        source_bytes={k:(root/v).read_bytes() for k,v in outputs.items()}
+        for v in outputs.values():(root/v).unlink()
+        def write_seed():
+            for k,v in outputs.items():(root/v).write_bytes(source_bytes[k])
+        fixture.pin["source_stage"]=stages.execute_stage(root=root,
+            stage_id="fresh-v229-pinned-simc-generated",
+            stage_version="source-three-small-files-no-native-v1",
+            inputs={"fixture":True},outputs=outputs,execute=write_seed)
+        # Existing compiler input schemas; historical gear/tier IDs here
+        # are deliberately synthetic fixtures with relabeled build metadata.
+        gear=copy.deepcopy(self.gear_source);gear["season_build"]=BUILD
+        tier=copy.deepcopy(self.tier_source);tier["retail_build"]=BUILD
+        effects=json.loads((fixture.effect_root/"v189.json").read_text("utf8"))
+        effects.update(auto_promote_to_user_ui=False,candidates={
+            "food":[],"potion":[],"embellishment_or_darkmoon":[]})
+        (fixture.effect_root/"v189.json").write_text(json.dumps(effects),encoding="utf8")
+        physical={"schema":"v190_same_build_consumable_item_candidates_v1",
+            "automatic_ui_promotion":False,"source":{"wago_snapshot_build":BUILD,
+            "simc_revision":REV,"simc_registration_sha256":effects["source"]["sha256"]},
+            "items":[{"item_id":500001,"kind":"food"},{"item_id":500002,"kind":"potion"}]}
+        (fixture.effect_root/"v190.json").write_text(json.dumps(physical),encoding="utf8")
+        gear_path=root/"source/gear.json";gear_path.write_text(json.dumps(gear),encoding="utf8")
+        tier_path=root/"source/tier.json";tier_path.write_text(json.dumps(tier),encoding="utf8")
+        (root/"wago").mkdir();(root/"wago/receipt.json").write_text("{}")
+        def missing(req,timeout):
+            if req.full_url.endswith("/permanent_enchant.inc"):
+                raise OSError("optional permanent source unavailable")
+            return fixture.fetch(req,timeout)
+        collect_args=dict(stage_root=root,build=BUILD,pinned_simc=fixture.pin,
+                          consumables=fixture.consumables)
+        partial=producer.collect(**collect_args,transport=missing)
+        self.assertEqual(partial["status"],producer.STATUS_PENDING)
+        def candidate(path):
+            return {"candidate_path":str(path),"source_stage":{"status":"EXECUTED_AND_SEALED"}}
+        collected={"schema":"v216_fresh_source_stage_v1","expected_game_build":BUILD,
+            "snapshot_receipt_path":str(root/"wago/receipt.json"),
+            "fresh_ordinary_gear":candidate(gear_path),
+            "fresh_compiler_tier_source":candidate(tier_path),
+            "fresh_food_potion_item_sources":fixture.consumables,
+            "fresh_pinned_first_party_simc_source":fixture.pin,
+            "fresh_pinned_v211_source":partial,
+            "simc_source_collection_context":{"requested_game_event":"season_change"}}
+        plan=wiring.discover(collected)
+        self.assertEqual(plan["status"],"COLLECTED_BASE_COMPILER_INPUTS_COMPLETE_OPTIONAL_PENDING")
+        # Missing a mandatory generated file must still prevent compile.
+        gem=fixture.folder/"gem_data.inc";gem_raw=gem.read_bytes();gem.unlink()
+        self.assertIsNone(wiring.discover(collected)["inputs"])
+        gem.write_bytes(gem_raw)
+        result=wiring.compile_collected(collected,compiler=adapter.compile_fresh_candidate)
+        path=pathlib.Path(result["source_catalog_path"]);raw=path.read_bytes()
+        catalog=json.loads(raw)
+        self.assertEqual(catalog["optional_permanent_enchants_status"],
+                         "OPTIONAL_PERMANENT_ENCHANT_SOURCE_BUNDLE_PENDING")
+        self.assertIsNone(catalog["source_join_audit"]["families"]["permanent_enchant_slot"]["source_rows"])
+        self.assertEqual(catalog["catalog"]["tier"]["piece_count"],65)
+        self.assertEqual(v196.public_options(path)["enchant_candidates"]["selectable_count"],0)
+        self.assertEqual(wiring.compile_collected(collected,compiler=adapter.compile_fresh_candidate)[
+            "v213_stage"]["status"],"REUSED_VERIFIED")
+        def install(compiled):
+            candidate_path=pathlib.Path(compiled["source_catalog_path"])
+            candidate_raw=candidate_path.read_bytes()
+            cat=json.loads(candidate_raw)
+            att={"stage_root":str(root),**{k:compiled[k] for k in ("v191_stage","v211_stage","v213_stage")}}
+            pre=coordinator.preflight_new_season_source(
+                source_catalog_path=candidate_path,expected_game_build=BUILD,
+                expected_simc_revision=REV,target_ilevel=334,policy_A_v217_stages=att)
+            compilation={**compiled,"preflight_sha256":pre["preflight_sha256"]}
+            staged=coordinator._stage_source_environment_only(
+                compilation=compilation,preflight=pre,target_ilevel=334)
+            def component(value,kind):
+                return {"rating":value,"game_build":BUILD,
+                    "source_catalog_manifest_sha256":cat["manifest_sha256"],
+                    "source_sha256":kind*64,"source_verification":"VALID_SAME_SEASON_SOURCE"}
+            zeros=dict.fromkeys(STATS,0)
+            budget={"schema":BUDGET_SCHEMA,"game_build":BUILD,"simc_revision":REV,
+                "target_ilevel":334,"source_catalog_manifest_sha256":cat["manifest_sha256"],
+                "source_catalog_artifact_sha256":adapter.sha(candidate_raw),
+                "components":{"G":component(2800,"4"),"J":component(140,"5"),"F":component(170,"6"),
+                    "O":explicit_no_oil_component(game_build=BUILD,
+                        source_catalog_manifest_sha256=cat["manifest_sha256"],
+                        selected_oil_item_ids_by_hand={})},
+                "fixed_L":zeros,"fixed_E":zeros,"G_reference_excludes_selected_E":True}
+            kwargs=dict(compilation=compilation,staged=staged,target_ilevel=334,
+                        trusted_policy_A_receipts_by_id={})
+            missing_j={k:v for k,v in budget["components"].items() if k!="J"}
+            with self.assertRaisesRegex(EnvironmentBlocked,"FRESH_INSTALL_OFFICIAL_GJFO_RECONCILIATION_BLOCKED"):
+                coordinator._install_verified_fresh_environment_only(
+                    **kwargs,trusted_budget_evidence={**budget,"components":missing_j})
+            return coordinator._install_verified_fresh_environment_only(**kwargs,trusted_budget_evidence=budget)
+        installed=install(result)
+        self.assertTrue(installed["environment_ready"])
+        self.assertEqual(installed["official_T"],3110)
+        # Optional bundle recovers; original full compiler gets its own
+        # immutable paths, not a rewrite of the installed partial artifact.
+        complete=producer.collect(**collect_args,transport=fixture.fetch)
+        self.assertEqual(complete["status"],"PINNED_V211_AND_GENERATED_SOURCES_SEALED")
+        collected["fresh_pinned_v211_source"]=complete
+        full=wiring.compile_collected(collected,compiler=adapter.compile_fresh_candidate)
+        self.assertNotEqual(full["source_catalog_path"],str(path))
+        self.assertEqual(path.read_bytes(),raw)
+        full_cat=json.loads(pathlib.Path(full["source_catalog_path"]).read_bytes())
+        self.assertNotIn("optional_permanent_enchants_status",full_cat)
+        self.assertEqual(full_cat["catalog"]["enchants"]["count"],2)
+        # Exact saved install lookup continues to resolve the partial bytes
+        # even after the full catalog appears.
+        old=coordinator.find_verified_installed_season_environment(
+            sessions_root,334,expected_game_build=BUILD,
+            expected_installed_manifest_sha256=installed["manifest_sha256"],
+            exact_catalog_documents=True)
+        self.assertIsNotNone(old)
+        self.assertEqual(old[1]["manifest_sha256"],catalog["manifest_sha256"])
+        # No fake ordinary complete catalog can have zero candidates.
+        fake=copy.deepcopy(catalog);fake.pop("optional_permanent_enchants_status")
+        fake["manifest_sha256"]=v213.sha(v213.canonical({
+            k:v for k,v in fake.items() if k!="manifest_sha256"}).encode("utf8"))
+        with self.assertRaises(v213.CatalogBlocked):v213.verify_catalog(fake)
+
     def test_required_effect_option_survives_installed_candidate_projection(self):
         import v167_product_season_gear_adapter as gear
         season,classification=self.build_inputs()

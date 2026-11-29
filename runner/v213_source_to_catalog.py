@@ -721,6 +721,8 @@ def compile_catalog(season, season_sha, classification, classification_sha):
                     classification.get("candidate_source_schema"),
                 "candidate_source_artifact_id":
                     classification.get("candidate_source_artifact_id"),
+                **({"shared_dbc_receipt_sha256":classification["shared_dbc_receipt_sha256"]}
+                   if pending else {}),
             },
         },
         "related_source_counts": related,
@@ -803,6 +805,8 @@ def verify_catalog(document):
              set(provenance.get("v211",{}).get("source_files",{}))==
              {"spell_item_enchantment.inc"} and
              provenance["v211"].get("simc_item_enchant_pipeline") is None and
+             type(provenance["v211"].get("shared_dbc_receipt_sha256")) is str and
+             len(provenance["v211"]["shared_dbc_receipt_sha256"])==64 and
              document.get("enchant_classification",{}).get("rows")==[] and
              type(document["enchant_classification"].get("source_manifest_sha256")) is str and
              len(document["enchant_classification"]["source_manifest_sha256"])==64,

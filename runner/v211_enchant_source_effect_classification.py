@@ -951,7 +951,8 @@ def _fresh_static_quality_source_only(season,candidates,permanent,dbc_text,enums
             "ui_selectable":False,"native_calls":0}
 
 
-def compile_pending_optional_permanent(season,*,shared_record,shared_receipt_sha256):
+def compile_pending_optional_permanent(season,*,shared_record,shared_receipt_sha256,
+                                       shared_manifest_sha256):
     """No optional bundle: retain the mandatory original DBC identity only.
     Called by v241 after exact v275 receipt/bytes verification. No inferred
     absence of enchant effects, no input-route proof, no E measurement.
@@ -965,6 +966,7 @@ def compile_pending_optional_permanent(season,*,shared_record,shared_receipt_sha
          season.get("enchants",{}).get("permanent",{}).get("source_rows","MISSING") is None and
          set(season.get("simc_generated_sources",{}))=={"temporary_enchant","gem_property"} and
          type(shared_receipt_sha256) is str and HASH64.fullmatch(shared_receipt_sha256) and
+         type(shared_manifest_sha256) is str and HASH64.fullmatch(shared_manifest_sha256) and
          type(shared_record) is dict and
          shared_record.get("source_path")==FRESH_FIXED_PATHS["spell_item_enchantment.inc"],
          "FRESH_OPTIONAL_PERMANENT_PENDING_SOURCE_INVALID")
@@ -982,7 +984,8 @@ def compile_pending_optional_permanent(season,*,shared_record,shared_receipt_sha
             "developer_only_exact_scope","locked"),0),
         "native_calls":0,"network_calls_by_classifier":0,
         "automatic_ui_promotion":False,"simc_effect_reimplemented":False,
-        "rows":[],"source_manifest_sha256":shared_receipt_sha256,
+        "rows":[],"source_manifest_sha256":shared_manifest_sha256,
+        "shared_dbc_receipt_sha256":shared_receipt_sha256,
         "source_retrieval_independently_authenticated_here":False,
         "J_F_O_G_not_calculated":True,
         "limitations":["Optional permanent enchant source coverage unknown; no candidates observed or approved."]}

@@ -265,6 +265,18 @@ def compile_fresh_candidate(*, stage_root, simc_source_dir,
         generated=Path(fresh_v191_inputs["simc_generated_folder"]).resolve()
         require(generated==root.resolve()/"source/v229_pinned_generated",
                 "FRESH_PARTIAL_V229_GENERATED_PATH_DRIFT")
+        source_id="fresh-v229-pinned-simc-generated"
+        subset={name:"source/v229_pinned_generated/"+name for name in
+                (seed.RECEIPT,"temporary_enchant.inc","gem_data.inc")}
+        source_paths,receipt_path=stages._safe_paths(root,source_id,subset)
+        seal=stages._read_receipt(receipt_path)
+        require(seal.get("status")=="COMPLETE" and seal.get("stage_id")==source_id
+                and seal.get("stage_version")=="source-three-small-files-no-native-v1"
+                and all(seal.get("output_paths",{}).get(k)==v for k,v in subset.items()),
+                "FRESH_PARTIAL_V229_STAGE_IDENTITY_DRIFT")
+        actual,_=stages._snapshot(source_paths)
+        require(all(seal["outputs"].get(k)==v for k,v in actual.items()),
+                "FRESH_PARTIAL_V229_STAGE_SHA_DRIFT")
         seed_doc=json.loads(raw_file(generated/seed.RECEIPT,MAX_MANIFEST_BYTES))
         require(seed_doc.get("schema")==seed.SCHEMA and
                 seed_doc.get("simc_generated_build")==expected_game_build and
@@ -290,8 +302,9 @@ def compile_fresh_candidate(*, stage_root, simc_source_dir,
     if partial:
         season_raw=raw_file(v191_path,MAX_V191_BYTES)
         season=json.loads(season_raw)
-        manifest=None
+        manifest=json.loads(raw_file(root/pinned_source.SHARED_OUTPUTS["manifest"],MAX_MANIFEST_BYTES))
         identity={"v191_sha256":sha(season_raw),
+            "manifest_sha256":v211.sha256(v211.canonical(manifest).encode("utf8")),
             "shared_dbc_receipt_sha256":partial_shared_dbc_receipt,
             "source_sha256":{"spell_item_enchantment.inc":shared_record["sha256"]},
             "expected_build":expected_game_build,"expected_revision":expected_simc_revision}
@@ -311,7 +324,8 @@ def compile_fresh_candidate(*, stage_root, simc_source_dir,
 
     def compile_v211_to(destination):
         classified=(v211.compile_pending_optional_permanent(season,
-                shared_record=shared_record,shared_receipt_sha256=partial_shared_dbc_receipt)
+                shared_record=shared_record,shared_receipt_sha256=partial_shared_dbc_receipt,
+                shared_manifest_sha256=identity["manifest_sha256"])
             if partial else v211.compile_fresh_season(season,simc_source_dir,manifest))
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(encode(classified), encoding="utf8")
@@ -319,8 +333,7 @@ def compile_fresh_candidate(*, stage_root, simc_source_dir,
     def validate_v211(paths):
         doc = json.loads(paths["classification"].read_text(encoding="utf8"))
         return (doc.get("source_manifest_sha256") ==
-                (partial_shared_dbc_receipt if partial else
-                 v211.sha256(v211.canonical(manifest).encode("utf8")))
+                v211.sha256(v211.canonical(manifest).encode("utf8"))
                 and doc.get("season_game_build") == expected_game_build
                 and doc.get("simc_commit") == expected_simc_revision
                 and doc.get("counts", {}).get("user_selectable_existing_scope") == 0
