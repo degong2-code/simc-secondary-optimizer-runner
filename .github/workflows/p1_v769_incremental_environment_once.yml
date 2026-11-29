@@ -559,7 +559,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m py_compile integration_probes/p1_v913_recovered_enchant_user_once.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest -v tests.test_v213_source_to_catalog.SourceToCatalogTests.test_v908_optional_bundle_missing_installs_base_and_preserves_generations
+          python -m unittest -v tests.test_v213_source_to_catalog.SourceToCatalogTests.test_v908_optional_bundle_missing_installs_base_and_preserves_generations tests.test_v287_zero_history_v222_user_budget_bridge.ZeroHistoryPreprofileUserBudget.test_v914_normal_build_routes_sealed_partial_compiler_to_existing_installer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: One real optional source fault, recovery, menu, user two DPS and cache
         run: |

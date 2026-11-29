@@ -613,6 +613,11 @@ class SourceToCatalogTests(unittest.TestCase):
         self.assertIsNone(wiring.discover(collected)["inputs"])
         gem.write_bytes(gem_raw)
         result=wiring.compile_collected(collected,compiler=adapter.compile_fresh_candidate)
+        self.assertTrue(coordinator._fresh_compiled_core_inputs_available(result))
+        self.assertFalse(coordinator._fresh_compiled_core_inputs_available(
+            {**result,"missing":result["missing"]+["GENERATED_GEM"]}))
+        self.assertFalse(coordinator._fresh_compiled_core_inputs_available(
+            {**result,"v213_stage":{**result["v213_stage"],"stage_id":"fresh-v213"}}))
         path=pathlib.Path(result["source_catalog_path"]);raw=path.read_bytes()
         catalog=json.loads(raw)
         self.assertEqual(catalog["optional_permanent_enchants_status"],

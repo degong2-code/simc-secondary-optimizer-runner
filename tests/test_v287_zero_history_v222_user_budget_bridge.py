@@ -1877,6 +1877,64 @@ class ZeroHistoryPreprofileUserBudget(unittest.TestCase):
         finally:
             self.compiled=old
 
+    def test_v914_normal_build_routes_sealed_partial_compiler_to_existing_installer(self):
+        # Regression of real v913: the original staged source and budget
+        # owners succeeded, but an optional missing-list guard skipped install.
+        # Mock only the already tested source/budget boundary outputs.
+        generation=build.fresh_stage.generation_paths(True)
+        old=self.compiled
+        self.compiled={**old,"missing":["GENERATED_PERMANENT",
+            "SIMC_V211_SIX_SOURCE_FILES_AND_MANIFEST"],
+            "source_catalog_path":str(self.root/generation["v213"][1]),
+            **{name+"_stage":{"status":"REUSED_VERIFIED",
+                "receipt_sha256":str(i)*64,"stage_id":generation[name][0],
+                "output_paths":{key:generation[name][1]}}
+               for i,(name,key) in enumerate(
+                (("v191","candidate"),("v211","classification"),("v213","candidate")),1)}}
+        staged={"schema":"v212_fresh_source_environment_stage_v1",
+            "status":"FRESH_SEASON_ENVIRONMENT_STAGED_NOT_INSTALLED",
+            "manifest_sha256":"b"*64,"stage_status":"REUSED_VERIFIED",
+            "environment_ready":False,"environment_installed":False}
+        ready={"status":"FRESH_SEASON_VERIFIED_ENVIRONMENT_INSTALLED_READY",
+            "official_G":2800,"official_J":140,"official_F":170,
+            "official_O":dict.fromkeys(("crit_rating","haste_rating","mastery_rating","versatility_rating"),0),
+            "official_B":3110,"official_T":3110,"environment_ready":True,
+            "environment_installed":True,"options_published":True,
+            "published_verified_option_count":0,"stage_status":"EXECUTED_AND_SEALED"}
+        try:
+            # Existing run_build stubs the source read; keep its path valid.
+            p=pathlib.Path(self.compiled["source_catalog_path"])
+            p.parent.mkdir(parents=True,exist_ok=True)
+            p.write_text("{}",encoding="utf8")
+            with mock.patch.object(build,"_v217_policy_A_source_relation_receipts",return_value={}), \
+                 mock.patch.object(build,"_stage_source_environment_only",return_value=staged), \
+                 mock.patch.object(build,"_install_verified_fresh_environment_only",return_value=ready) as installer:
+                provider=mock.Mock(return_value=None)
+                pending=self.run_build(proof=False,trusted_provider=provider)
+                self.assertFalse(pending["environment_ready"])
+                installer.assert_not_called()
+                supplied={"trusted_budget_evidence":{"components":{}},
+                          "trusted_policy_A_receipts_by_id":{}}
+                provider=mock.Mock(return_value=supplied)
+                result=self.run_build(proof=False,trusted_provider=provider)
+                provider.assert_called_once()
+                installer.assert_called_once()
+                self.assertTrue(result["environment_ready"])
+                self.assertEqual(result["T"],3110)
+                self.assertEqual(result["zero_history_build"]["requires"],[])
+                self.assertEqual(len(result["zero_history_build"]["optional_compiler_inputs_pending"]),2)
+                installer.reset_mock()
+                provider.reset_mock()
+                self.compiled["missing"].append("GENERATED_GEM")
+                blocked=self.run_build(proof=False,trusted_provider=provider)
+                self.assertFalse(blocked["environment_ready"])
+                provider.assert_not_called()
+                installer.assert_not_called()
+                self.assertIn("FRESH_COMPILER_INPUT_GENERATED_GEM_PENDING",
+                              blocked["zero_history_build"]["requires"])
+        finally:
+            self.compiled=old
+
     def test_verified_install_provider_must_be_internal_callable(self):
         with self.assertRaisesRegex(
                 build.EnvironmentBuildBlocked,

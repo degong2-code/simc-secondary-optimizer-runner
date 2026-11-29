@@ -8204,6 +8204,37 @@ def _fresh_required_information_scope(*, representative_request=None,
 
 
 
+def _fresh_compiled_core_inputs_available(compilation):
+    """A sealed partial compiler generation can feed the ORIGINAL budget owners.
+
+    The v241 partial compiler already authenticated the shared DBC and the
+    v191/v211/v213 source; only those two optional inputs may be absent.
+    This predicate does not authenticate a source, budget or install. It is
+    used AFTER the original staged source and G/J/F/O owners have executed.
+    """
+    if compilation.get("status")!="FRESH_V191_V211_V213_COMPILED_UNADMITTED":
+        return False
+    missing=compilation.get("missing")
+    if missing==[]:
+        return True
+    if (type(missing) is not list or len(missing)!=2 or set(missing)!={
+            "GENERATED_PERMANENT","SIMC_V211_SIX_SOURCE_FILES_AND_MANIFEST"}):
+        return False
+    generation=fresh_stage.generation_paths(True)
+    root=pathlib.Path(compilation["stage_root"]).resolve()
+    if pathlib.Path(compilation["source_catalog_path"]).resolve()!=root/generation["v213"][1]:
+        return False
+    for name,key in (("v191","candidate"),("v211","classification"),("v213","candidate")):
+        stage=compilation.get(name+"_stage") or {}
+        sid,relative=generation[name]
+        if (stage.get("stage_id")!=sid or stage.get("status") not in (
+                "EXECUTED_AND_SEALED","REUSED_VERIFIED","RECOVERED_VERIFIED") or
+                stage.get("output_paths",{}).get(key)!=relative or
+                not re.fullmatch(r"[a-f0-9]{64}",str(stage.get("receipt_sha256","")))):
+            return False
+    return True
+
+
 def _fresh_required_core_source_owner_report(*, compilation, selected):
     """Read existing original G/J/F/O owner outputs, not their substitutes.
 
@@ -14047,7 +14078,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                     "original_selected_O_verified_component_not_full_environment"]=owner_O
                 progress["original_selected_O_source_owner_status"]=(
                     "SELECTED_PHYSICAL_O_SAME_BUILD_SOURCE_VERIFIED")
-            if not source_compilation["missing"]:
+            if _fresh_compiled_core_inputs_available(source_compilation):
                 # Default web Build can directly consume the ORIGINAL
                 # four source-owned budget components without a Python
                 # callback; the optional independent provider still wins.
@@ -14153,9 +14184,15 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         progress["source_compilation_status"]=source_compilation["status"]
         progress["source_compilation_missing"]=source_compilation["missing"]
         if source_compilation["missing"]:
-            progress["requires"].extend(
-                "FRESH_COMPILER_INPUT_"+name+"_PENDING"
-                for name in source_compilation["missing"])
+            pending=["FRESH_COMPILER_INPUT_"+name+"_PENDING"
+                     for name in source_compilation["missing"]]
+            if _fresh_compiled_core_inputs_available(source_compilation):
+                # Optional source pending is visible, not a mandatory
+                # readiness requirement or a reason to rebuild G/J/F/O.
+                progress["optional_compiler_inputs_pending"]=pending
+                source_compilation["optional_compiler_inputs_pending"]=pending
+            else:
+                progress["requires"].extend(pending)
         # Source-proven official ko_KR item names are an Environment Build
         # derivative, not a separate web feature or an admission gate.
         # The already-verified v212 install remains the one numeric authority.
