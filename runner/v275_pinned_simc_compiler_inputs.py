@@ -311,7 +311,12 @@ def reuse_verified_first_party_bytes(*,root,revision,build,reused,unique,handler
     for name,version in candidates:
         receipt_path=root/".stage_receipts"/(name+".json")
         if receipt_path.is_file():
-            previous=stages._read_receipt(receipt_path)
+            try:
+                previous=stages._read_receipt(receipt_path)
+            except (stages.StageExecutionBlocked,OSError,ValueError,TypeError) as exc:
+                raise SimCCompilerInputBlocked(
+                    "V275_HISTORICAL_SOURCE_REUSE_INVALID:"
+                    +str(exc).split(":",1)[0]) from exc
             # A RUNNING intent is not an immutable complete source. Let
             # the original execute_stage recover/retry it under its identity.
             if previous.get("status")=="RUNNING":
@@ -399,11 +404,14 @@ def load_shared_dbc(*,root,build,revision,expected_receipt=None):
     need(receipt.get("status")=="COMPLETE" and
          (expected_receipt is None or receipt["receipt_sha256"]==expected_receipt),
          "V275_SHARED_DBC_RECEIPT_DRIFT")
-    raw=safe_file(root,SHARED_OUTPUTS[SHARED_DBC]).read_bytes()
-    manifest_raw=safe_file(root,SHARED_OUTPUTS["manifest"]).read_bytes()
-    need(0<len(raw)<=classifier.MAX_SOURCE and
-         0<len(manifest_raw)<=100000 and
-         all(receipt["outputs"].get(k)=={
+    dbc_path=safe_file(root,SHARED_OUTPUTS[SHARED_DBC])
+    manifest_path=safe_file(root,SHARED_OUTPUTS["manifest"])
+    need(0<dbc_path.stat().st_size<=classifier.MAX_SOURCE and
+         0<manifest_path.stat().st_size<=100000,
+         "V275_SHARED_DBC_SOURCE_SIZE_INVALID")
+    raw=dbc_path.read_bytes()
+    manifest_raw=manifest_path.read_bytes()
+    need(all(receipt["outputs"].get(k)=={
              "path":SHARED_OUTPUTS[k],"size":len(value),"sha256":seed.digest(value)}
              for k,value in ((SHARED_DBC,raw),("manifest",manifest_raw))),
          "V275_SHARED_DBC_SEALED_OUTPUT_DRIFT")
@@ -478,10 +486,14 @@ def collect(*,stage_root,build,pinned_simc,consumables,transport=None):
     tree_cache={}
     shared={}
     if (root/".stage_receipts"/(SHARED_STAGE+".json")).is_file():
-        existing=stages._read_receipt(root/".stage_receipts"/(SHARED_STAGE+".json"))
-        if existing.get("status")=="COMPLETE":
-            shared["raw"],shared["record"],shared["stage"]=load_shared_dbc(
-                root=root,build=build,revision=revision)
+        try:
+            existing=stages._read_receipt(root/".stage_receipts"/(SHARED_STAGE+".json"))
+            if existing.get("status")=="COMPLETE":
+                shared["raw"],shared["record"],shared["stage"]=load_shared_dbc(
+                    root=root,build=build,revision=revision)
+        except (stages.StageExecutionBlocked,OSError,ValueError,KeyError,TypeError) as exc:
+            raise SimCCompilerInputBlocked(
+                "V275_SHARED_DBC_REUSE_INVALID:"+str(exc).split(":",1)[0]) from exc
     def download(name,row):
         req=Request(seed.RAW_BASE+revision+"/"+row["path"],headers={
             "User-Agent":"SIMC-Secondary-v275-source-collector/1.0",
