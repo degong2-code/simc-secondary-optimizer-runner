@@ -1866,10 +1866,19 @@ def build(user,folder,binary,revision,static_cache_path=None,
     selected_nonchmv=None
     selected_installed_E0=None
     if SEASON_ENCHANT_FIELD in user:
-        if (fresh_installed_environment_path is not None and
-                not _historical_exact_enchant_user_scope(
-                    user,game_build=actual_season_build,
-                    revision=revision)):
+        historical_scope=(fresh_installed_environment_path is not None and
+            _historical_exact_enchant_user_scope(
+                user,game_build=actual_season_build,revision=revision))
+        if historical_scope:
+            # A verified recovered registration is newer exact source
+            # authority than the legacy single-character pilot. Keep the
+            # pilot unchanged when there is no recovered choice.
+            installed_doc,_=installed_manifest.read_json(fresh_installed_environment_path)
+            historical_scope=not any(
+                installed_manifest.recovered_enchant_for_selection(
+                    fresh_installed_environment_path,installed_doc,eid) is not None
+                for eid in user[SEASON_ENCHANT_FIELD].values())
+        if fresh_installed_environment_path is not None and not historical_scope:
             if len(user[SEASON_ENCHANT_FIELD])==1:
                 selected_installed_E0=_selected_installed_E0_on_final_user_item(
                     user=user,rows=rows,mask=actual_user_enchant_source,

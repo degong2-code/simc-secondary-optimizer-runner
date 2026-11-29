@@ -1240,8 +1240,10 @@ def recovered_enchant_for_selection(installed_path,document,enchant_id):
                                     for r in document["published_verified_options"]):
         return None
     path=Path(installed_path)
-    need(path.name=="v212_installed_"+document["manifest_sha256"][:20]+".json",
-         "RECOVERED_ENCHANT_SELECTION_INSTALL_PATH_DRIFT")
+    if path.name!="v212_installed_"+document["manifest_sha256"][:20]+".json":
+        # Legacy direct-document previews cannot discover an attachment.
+        # Preserve the existing exact-registration rejection for unknown IDs.
+        return None
     registration=read_recovered_enchant_registration(path.parent.parent,document)
     if registration is None:return None
     if any(r["enchant_id"]==enchant_id for r in registration["rows"]):

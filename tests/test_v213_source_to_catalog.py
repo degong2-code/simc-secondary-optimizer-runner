@@ -762,6 +762,11 @@ class SourceToCatalogTests(unittest.TestCase):
         self.assertEqual(auto["fixed_E"]["haste_rating"],30)
         manual=preview_installed_selected_enchant_budget(**budget_args,manual_final_T=3200)
         self.assertEqual(manual["final_T"],3200)
+        # A legacy direct-document preview must not discover a sibling
+        # registration by guessing paths, nor change its old failure code.
+        with self.assertRaisesRegex(EnvironmentBlocked,"EXACT_INSTALLED_REGISTRATION_REQUIRED"):
+            preview_installed_selected_enchant_budget(
+                **{**budget_args,"installed_path":root/"legacy-fixture.json"})
         self.assertEqual(auto["selected_identity"]["recovered_enchant_registration_sha256"],
                          attached["registry_sha256"])
         profile="finger1=id=268266,ilevel=334,enchant_id=91001\nfinger2=id=268267,ilevel=334\n"
