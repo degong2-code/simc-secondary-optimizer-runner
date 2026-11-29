@@ -1908,6 +1908,8 @@ class ZeroHistoryPreprofileUserBudget(unittest.TestCase):
             p.write_text("{}",encoding="utf8")
             with mock.patch.object(build,"_v217_policy_A_source_relation_receipts",return_value={}), \
                  mock.patch.object(build,"_stage_source_environment_only",return_value=staged), \
+                 mock.patch("v335_environment_official_ko_localization.build_for_environment",return_value={}), \
+                 mock.patch("v336_environment_ko_playable_terms.build_for_environment",return_value={}), \
                  mock.patch.object(build,"_install_verified_fresh_environment_only",return_value=ready) as installer:
                 provider=mock.Mock(return_value=None)
                 pending=self.run_build(proof=False,trusted_provider=provider)
