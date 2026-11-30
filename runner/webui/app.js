@@ -1522,6 +1522,12 @@ function fillDefault(item) {
   // Fresh user intent defaults to oil ON. Never assume or invent O:
   // an installed, exact full-hand manifest must satisfy this preference.
   oilUseIntent=true;
+  state.oilSelectionTouched=false;
+  // A new specialization cannot inherit a previous hand's preparation ID.
+  for(const hand of ["main","off"]){
+    $("season-oil-"+hand+"-id").value="";
+    $("oil-preparation-"+hand).value="";
+  }
   $("oil_main").checked=false;
   $("oil_off").checked=false;
   $("optimizer-oil-main-id").value="";
@@ -1602,7 +1608,9 @@ function tryApplyDefaultOil(){
   if(!oilUseIntent){syncOilUseToggle();return false;}
   // A restored or deliberately configured selection must not be overwritten
   // by another season installation, even if the latest catalog differs.
-  if($("oil_main").checked||$("oil_off").checked){
+  if(state.oilSelectionTouched||$("oil_main").checked||$("oil_off").checked||
+     ["main","off"].some(hand=>field("optimizer-oil-"+hand+"-id")||
+                              field("season-oil-"+hand+"-id"))){
     syncOilUseToggle();return false;
   }
   const matches=state.oilLoadouts.filter(fullVerifiedOilMatch);
@@ -1622,6 +1630,7 @@ function applyOilUseToggle(){
     item.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256);
   oilUseIntent=$("optimizer-oil-enabled").checked;
   if(!oilUseIntent){
+    state.oilSelectionTouched=false;
     $("optimizer-oil-loadout").value="";
     $("oil_main").checked=false;$("oil_off").checked=false;
     $("optimizer-oil-main-id").value="";
@@ -2184,6 +2193,7 @@ function chooseOilPreparationCandidate(hand) {
     if(active.length===1)
       $("season-selected-flask-id").value=String(active[0].flask_item_id);
   }
+  state.oilSelectionTouched=true;
   // Intent only; revoke old readiness. Existing Build independently checks
   // actual hand, ilvl, ID/token, static O and the exact F/J installation.
   $("season-oil-"+hand+"-id").value=row?value:"";
@@ -2867,6 +2877,7 @@ function fillSessionInputs(payload) {
   $("duration").value=b.duration_seconds;
   $("raid_buffs").checked=b.raid_buffs;
   oilUseIntent=u.oil_hands.length>0;
+  state.oilSelectionTouched=true;
   $("oil_main").checked=u.oil_hands.includes("main_hand");
   $("oil_off").checked=u.oil_hands.includes("off_hand");
   // The server derives these exact IDs from this session's sealed v212
@@ -3206,6 +3217,20 @@ function explicitOilPreparationRequested() {
     ["main","off"].some(hand=>Boolean(field("optimizer-oil-"+hand+"-id")||
                                       field("season-oil-"+hand+"-id")));
 }
+// Existing default-on contract requires a complete physical hand selection.
+function selectedOilInputIssue() {
+  if(typeof oilUseIntent!=="boolean"||!oilUseIntent)return "";
+  const main=field("optimizer-oil-main-id")||field("season-oil-main-id");
+  const off=field("optimizer-oil-off-id")||field("season-oil-off-id");
+  // No selection yet is allowed to prepare the initial equipment list.
+  if(!main&&!off)return "";
+  const form=state.seasonGear?.weapon_forms?.[field("spec")];
+  if(!main)return "주무기 기름을 선택하거나 기름을 미사용으로 변경하세요.";
+  if(form==="dual_one_hand"||form==="dual_two_hand")
+    return off?"":"보조무기 기름도 선택하거나 기름을 미사용으로 변경하세요.";
+  if(form&&off)return "이 전문화에서는 보조무기 기름을 사용할 수 없습니다.";
+  return "";
+}
 function explicitGemPreparationRequested() {
   const sockets=field("season-target-socket-count");
   return Boolean(field("season-existing-special-gem-id")) ||
@@ -3231,6 +3256,8 @@ function explicitSelectedEnvironmentRequested() {
     activeExpandedGemLayout()||activeOilRequiresPreparation();
 }
 async function prepareUserSelectedEnvironment() {
+  const oilIssue=selectedOilInputIssue();
+  if(oilIssue)throw Error(oilIssue);
   if(installedConsumableScopeMatches(state.oilCatalog)&&
      (state.oilCatalog?.conflicting_flask_item_ids||[]).includes(
        Number(field("season-selected-flask-id")))){
@@ -3784,12 +3811,14 @@ function buttonState(active=false,ready=false) {
   const oilPending=!needsEnvironment &&
     typeof oilUseIntent==="boolean"&&oilUseIntent &&
     typeof selectedFullVerifiedOil==="function"&&!selectedFullVerifiedOil();
+  const oilIssue=selectedOilInputIssue();
   const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
     refreshCombinedEmbellishmentStatus():null;
   const reason=busy?"다른 요청 처리 중입니다.":
     active?"최적화가 실행 중입니다. 중단하거나 완료한 뒤 다시 시작하세요.":
     !state.token?"로컬 서버 연결을 확인하고 다시 시작하세요.":
     !validTargetIlevel()?"목표 아이템레벨을 1~1000의 정수로 입력하세요.":
+    oilIssue?oilIssue:
     needsEnvironment?
       "계산에 필요한 시즌 환경을 자동으로 준비합니다. 장신구를 아직 선택하지 않았다면 목록을 먼저 불러옵니다.":
     !field("spec")?"직업과 전문화를 선택하세요.":
@@ -3802,7 +3831,7 @@ function buttonState(active=false,ready=false) {
       "무기 기름 사용을 선택했지만 이 전문화의 검증된 손별 기름 조합이 없습니다. 환경 구성을 검증하거나 ‘미사용’으로 변경하세요.":
     combined?.blocked?combined.reason:"";
   $("start-btn").disabled=busy||active||!state.token||
-    !validTargetIlevel()||(!needsEnvironment&&
+    !validTargetIlevel()||Boolean(oilIssue)||(!needsEnvironment&&
       (!hasRequiredSelections()||oilPending||combined?.blocked===true));
   // Store the reason beside the button where a disabled button can be read
   // by keyboard, touch and screen-reader users alike; tooltip alone is not.
@@ -4610,6 +4639,10 @@ async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant) 
   return true;
 }
 async function buildSeasonEnvironment(forUserVariant=false) {
+  if(forUserVariant){
+    const oilIssue=selectedOilInputIssue();
+    if(oilIssue)throw Error(oilIssue);
+  }
   const supplied_build=field("season-game-build");
   if(supplied_build&&!/^\d+(?:\.\d+){3}$/.test(supplied_build))
     throw Error("게임 빌드는 네 개의 숫자 그룹 형식이어야 합니다.");
@@ -6697,6 +6730,7 @@ function registerHandlers() {
   for(const [check,id] of [["oil_main","optimizer-oil-main-id"],
                            ["oil_off","optimizer-oil-off-id"]]) {
     $(check).addEventListener("change",()=>{
+      state.oilSelectionTouched=true;
       oilUseIntent=$("oil_main").checked||$("oil_off").checked;
       syncOilUseToggle();
       $("optimizer-oil-loadout").value="";
@@ -6704,6 +6738,7 @@ function registerHandlers() {
       buttonState(state.running,state.longrunResultReady);
     });
     $(id).addEventListener("input",()=>{
+      state.oilSelectionTouched=true;
       $("optimizer-oil-loadout").value="";
       buttonState(state.running,state.longrunResultReady);
     });

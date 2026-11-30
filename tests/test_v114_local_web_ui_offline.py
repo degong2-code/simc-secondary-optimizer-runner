@@ -299,6 +299,14 @@ assert.strictEqual($("oil_off").checked,true);
 assert.strictEqual($("optimizer-oil-main-id").value,1001);
 assert.strictEqual($("optimizer-oil-off-id").value,1002);
 assert(selectedFullVerifiedOil());
+// Deliberately clearing named selections must survive catalogue refresh.
+state.oilSelectionTouched=true;
+$("oil_main").checked=false;$("oil_off").checked=false;
+$("optimizer-oil-main-id").value="";$("optimizer-oil-off-id").value="";
+renderInstalledOilLoadouts(source([item("a",{main_hand:1001,off_hand:1002})]));
+assert.equal($("oil_main").checked,false);
+assert.equal($("oil_off").checked,false);
+assert.equal(selectedFullVerifiedOil(),null);
 $("optimizer-oil-enabled").checked=false;
 applyOilUseToggle();
 assert.strictEqual($("oil_main").checked,false);

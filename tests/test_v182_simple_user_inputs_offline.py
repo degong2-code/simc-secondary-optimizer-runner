@@ -685,6 +685,50 @@ console.log("V926_NAMED_OIL_UNION_PASS");
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
         self.assertIn("V926_NAMED_OIL_UNION_PASS",result.stdout)
 
+    def test_v936_incomplete_oil_intent_never_starts_preparation(self):
+        import shutil, subprocess
+        from pathlib import Path
+        node=shutil.which("node")
+        if node is None:self.skipTest("Node required")
+        raw=Path(__file__).resolve().parents[1]/"runner/webui/app.js"
+        script=r"""
+const fs=require("fs"),assert=require("assert");
+const src=fs.readFileSync(process.argv[1],"utf8");
+const cut=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return src.slice(i,j);};
+const nodes={},$=id=>nodes[id]??={value:"",checked:false};
+const field=id=>String($(id).value).trim();
+const state={seasonGear:{weapon_forms:{"warrior/fury":"dual_two_hand","mage/fire":"one_hand"}}};
+let calls=0;
+const run=Function("state","$","field","installedConsumableScopeMatches","explicitGemPreparationRequested","reuseVerifiedGemVariant","buildSeasonEnvironment",
+ "let oilUseIntent=true;"+cut("function explicitOilPreparationRequested()","function explicitGemPreparationRequested()")+
+ cut("async function prepareUserSelectedEnvironment()","function selectedInstalledEnvironmentConflict()")+
+ "return {selectedOilInputIssue,prepareUserSelectedEnvironment,setUse:v=>oilUseIntent=v};")
+ (state,$,field,()=>false,()=>false,async()=>false,async()=>{calls++;return true;});
+(async()=>{
+ $("spec").value="warrior/fury";$("season-selected-flask-id").value="101";
+ assert.equal(run.selectedOilInputIssue(),"","initial list preparation remains possible");
+ $("season-oil-main-id").value="11";
+ assert.match(run.selectedOilInputIssue(),/보조무기/);
+ await assert.rejects(run.prepareUserSelectedEnvironment(),/보조무기/);
+ assert.equal(calls,0);
+ $("season-oil-off-id").value="22";
+ assert.equal(run.selectedOilInputIssue(),"");
+ await run.prepareUserSelectedEnvironment();assert.equal(calls,1);
+ $("season-oil-main-id").value="";
+ await assert.rejects(run.prepareUserSelectedEnvironment(),/주무기/);assert.equal(calls,1);
+ $("spec").value="mage/fire";$("season-oil-main-id").value="11";
+ await assert.rejects(run.prepareUserSelectedEnvironment(),/보조무기/);assert.equal(calls,1);
+ $("season-oil-off-id").value="";
+ await run.prepareUserSelectedEnvironment();assert.equal(calls,2);
+ run.setUse(false);assert.equal(run.selectedOilInputIssue(),"");
+ console.log("V936_OIL_INTENT_PRECHECK_PASS");
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+        result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
+                              text=True,encoding="utf8",timeout=20)
+        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+        self.assertIn("V936_OIL_INTENT_PRECHECK_PASS",result.stdout)
+
     def test_actual_js_select_and_start_reuse_or_build_selected_only(self):
         import shutil, subprocess
         from pathlib import Path
