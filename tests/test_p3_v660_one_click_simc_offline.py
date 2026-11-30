@@ -178,6 +178,22 @@ class AutoProvision(unittest.TestCase):
         self.assertEqual(result["status"],"OFFICIAL_BINARY_INSTALLED")
         self.assertEqual(tested,[LIVE])
 
+    def test_reused_official_binary_still_checks_current_build(self):
+        class Official(FakeManager):
+            def check_for_retail_compatibility(self,**kw):
+                return {"retail_compatibility":{
+                        "status":"SOURCE_BUILD_MATCHED_BINARY_UNVERIFIED"},
+                        "candidate":{"filename":"simc-1210.01.6924096-win64.7z"}}
+            def install(self,filename,**kw):
+                return {"installed":{"revision_short":REV[:7]},
+                        "active_binary":"C:/managed/simc.exe",
+                        "non_dps_cli_smoke_calls":0}
+        calls=[]
+        result=provision.prepare_one_click(Official(),live_loader=self.live,
+                    cli_probe=lambda binary,*,expected_build:calls.append(expected_build))
+        self.assertEqual(result["status"],"OFFICIAL_BINARY_INSTALLED")
+        self.assertEqual(calls,[LIVE])
+
     def test_public_release_auto_install_and_no_compilation(self):
         def downloaded(candidate,output):
             shutil.copy2(self.example,output)

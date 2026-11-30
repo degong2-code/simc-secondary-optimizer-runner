@@ -4180,6 +4180,19 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             raise HTTPException(409,detail={"code":"OFFICIAL_SIMC_UPDATE_UNAVAILABLE",
                                            "kind":type(exc).__name__}) from None
 
+    def remember_managed_selection(result):
+        # Only call after an explicitly successful activation. Keep the manual
+        # connection document as a fallback; the updater owns the active path.
+        if result.get("active_binary") and result.get("installed"):
+            try:
+                simc_prefs.prefer_managed()
+                result["connection_preference_saved"]=True
+            except (simc_connection.SimCConnectionBlocked,OSError):
+                # Installation already succeeded; report preference failure
+                # separately, without pretending it rolled back.
+                result["connection_preference_saved"]=False
+        return result
+
     @app.get("/api/v1/simc-updates/status")
     def simc_update_status():
         return updates_action(updater.status,read_only=True)
@@ -4194,8 +4207,13 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         # One explicit user action, zero personal GitHub credentials. Only
         # authenticated local requests can change the managed binary pointer.
         # No automatic CI dispatch, no season changes, no DPS Native.
-        return updates_action(
-            lambda:simc_one_click.prepare_one_click(updater))
+        def run():
+            result=simc_one_click.prepare_one_click(updater)
+            if result.get("status") in ("ALREADY_COMPATIBLE_MANAGED",
+                    "OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED"):
+                return remember_managed_selection(result)
+            return result
+        return updates_action(run)
 
     @app.post("/api/v1/simc-updates/check-compatible")
     def simc_update_check_compatible():
@@ -4220,22 +4238,22 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
 
     @app.post("/api/v1/simc-updates/install")
     def simc_update_install(request:UpdateInstallRequest):
-        return updates_action(lambda:updater.install(request.filename))
+        return updates_action(lambda:remember_managed_selection(updater.install(request.filename)))
 
     @app.post("/api/v1/simc-updates/install-local")
     def simc_update_install_local(request:UpdateLocalArchiveRequest):
-        return updates_action(lambda:updater.install_local(request.archive_path))
+        return updates_action(lambda:remember_managed_selection(updater.install_local(request.archive_path)))
 
     @app.post("/api/v1/simc-updates/install-self-built")
     def simc_update_install_self_built(request:UpdateSelfBuiltZipRequest):
         # User-picked local artifact only. No GitHub token, remote URL,
         # automatic compilation, official-distribution claim or DPS Native.
         return updates_action(
-            lambda:updater.install_self_built(request.artifact_path))
+            lambda:remember_managed_selection(updater.install_self_built(request.artifact_path)))
 
     @app.post("/api/v1/simc-updates/rollback")
     def simc_update_rollback():
-        return updates_action(updater.rollback)
+        return updates_action(lambda:remember_managed_selection(updater.rollback()))
 
 
     @app.get("/api/v1/verified-oil-loadouts")

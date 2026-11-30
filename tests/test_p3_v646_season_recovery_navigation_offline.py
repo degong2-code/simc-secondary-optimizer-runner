@@ -66,7 +66,7 @@ const source=raw.slice(a,b);
 const nodes={};
 for(const id of ['season-build-remedy','season-build-remedy-title',
                  'season-build-remedy-detail','season-build-remedy-action',
-                 'simc-technical-panel','simc-update-panel','revision',
+                 'simc-technical-panel','simc-update-panel','revision','simc-auto-prepare-btn',
                  'season-credentials-panel','source-credentials-status',
                  'source-blizzard-id','season-build-btn',
                  'season-verified-flask'])
@@ -96,9 +96,10 @@ render(got);assert.equal(nodes['season-build-remedy'].hidden,false);
 assert(nodes['season-build-remedy-detail'].textContent.includes('GitHub 대체 Nightly'));
 action();
 assert.equal(changed.at(-1),'settings');
-assert.equal(nodes['simc-technical-panel'].open,true);
-assert.equal(nodes['simc-update-panel'].open,true);
-assert.equal(nodes.revision.focused,true);
+assert.equal(nodes['simc-technical-panel'].open,false);
+assert.equal(nodes['simc-update-panel'].open,false);
+assert.equal(nodes.revision.focused,false);
+assert.equal(nodes['simc-auto-prepare-btn'].focused,true);
 
 got=plan({
   web_environment_scope:{game_build:'12.1.5.70961'},

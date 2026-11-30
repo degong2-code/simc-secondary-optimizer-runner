@@ -193,6 +193,10 @@ def prepare_one_click(manager,*,live_loader=None,
             filename,sevenzip=sevenzip,
             probe=lambda exe:(cli_probe or updater.probe_cli)(
                 exe,expected_build=current_build))
+        # A duplicate official install skips the installer smoke callback.
+        # Automatic preparation still requires the current live build check.
+        if result.get("non_dps_cli_smoke_calls")==0:
+            (cli_probe or updater.probe_cli)(result["active_binary"],expected_build=current_build)
         return {"schema":SCHEMA,"status":"OFFICIAL_BINARY_INSTALLED",
                 "installed":result.get("installed"),
                 "active_binary":result.get("active_binary"),

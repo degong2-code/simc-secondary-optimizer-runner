@@ -94,6 +94,46 @@ class SimCConnectionPrefs(unittest.TestCase):
                         static_cache=str(self.root/"missing.json"),
                         run=lambda *a,**kw:self._run())
 
+    def test_explicit_managed_selection_preserves_manual_fallback_and_manual_override(self):
+        self.store.confirm(binary=str(self.exe),revision="9933ffb",
+                           run=lambda *a,**kw:self._run())
+        before=self.store.status()["saved"]
+        with mock.patch.object(prefs.subprocess,"run",side_effect=AssertionError("NO_CLI")):
+            self.store.prefer_managed()
+            restored=prefs.LocalSimCConnectionPrefs(self.store.root).status()
+            self.assertTrue(restored["prefer_managed"])
+            self.assertEqual(restored["saved"],before)
+            self.assertFalse(restored["verified_now"])
+            original=self.store.path.read_bytes()
+            self.store.prefer_managed()
+            self.assertEqual(self.store.path.read_bytes(),original)
+        self.store.confirm(binary=str(self.exe),revision="9933ffb",
+                           run=lambda *a,**kw:self._run())
+        self.assertFalse(self.store.status()["prefer_managed"])
+
+    def test_auto_route_does_not_select_old_binary_on_failed_provision(self):
+        app=web.create_app(root=self.root/"runs",token="v645-token",
+                           update_root=self.root/"managed",update_platform="win32")
+        store=prefs.LocalSimCConnectionPrefs(self.root)
+        store.confirm(binary=str(self.exe),revision="9933ffb",
+                      run=lambda *a,**kw:self._run())
+        client=TestClient(app,base_url="http://127.0.0.1:8765")
+        h={"x-simc-local-token":"v645-token","origin":"http://127.0.0.1:8765"}
+        result={"status":"SOURCE_BUILD_REQUIRES_REMOTE_BUILDER",
+                "active_binary":"old-managed.exe","installed":{"revision_short":"9933ffb"}}
+        before=store.path.read_bytes()
+        with mock.patch.object(web.simc_one_click,"prepare_one_click",return_value=result):
+            response=client.post("/api/v1/simc-updates/prepare-auto",json={},headers=h)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertNotIn("connection_preference_saved",response.json())
+        self.assertEqual(store.path.read_bytes(),before)
+        result={**result,"status":"ALREADY_COMPATIBLE_MANAGED"}
+        with mock.patch.object(web.simc_one_click,"prepare_one_click",return_value=result), \
+             mock.patch.object(prefs.subprocess,"run",side_effect=AssertionError("NO_CLI")):
+            response=client.post("/api/v1/simc-updates/prepare-auto",json={},headers=h)
+        self.assertTrue(response.json()["connection_preference_saved"])
+        self.assertTrue(store.status()["prefer_managed"])
+
     def test_api_token_origin_and_in_use_lock_and_non_dps_consent(self):
         app=web.create_app(root=self.root/"runs",token="v645-token",
                            update_root=self.root/"managed",update_platform="win32")

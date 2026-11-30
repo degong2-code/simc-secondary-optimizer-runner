@@ -53,6 +53,7 @@ class LocalSimCConnectionPrefs:
         try:
             d=json.loads(self.path.read_text(encoding="utf8"))
             need(type(d) is dict and d.get("schema")==SCHEMA
+                 and type(d.get("prefer_managed",False)) is bool
                  and type(d.get("binary")) is str
                  and 0<len(d["binary"])<=4096
                  and type(d.get("revision")) is str and REV.fullmatch(d["revision"])
@@ -66,7 +67,19 @@ class LocalSimCConnectionPrefs:
         return {"schema":SCHEMA,"saved":{k:d.get(k) for k in (
                     "binary","revision","static_cache","binary_sha256",
                     "observed_game_build","revision_identity")},
+                "prefer_managed":d.get("prefer_managed",False),
                 "verified_now":False,"native_calls_now":0}
+
+    def prefer_managed(self):
+        """Persist explicit managed selection without replacing a manual fallback.
+
+        The updater owns the durable verified active pointer. No CLI/hash needed.
+        With no manual preference file, startup already uses that pointer.
+        """
+        current=self.status()
+        if current["saved"] is None or current.get("prefer_managed"):
+            return
+        self._write({"schema":SCHEMA,**current["saved"],"prefer_managed":True})
 
     def confirm(self,*,binary,revision,static_cache="",run=None,
                 managed=None):
@@ -130,6 +143,14 @@ class LocalSimCConnectionPrefs:
         doc={"schema":SCHEMA,"binary":str(p),"revision":revision,
              "static_cache":static_cache,"binary_sha256":actual_sha,
              "observed_game_build":observed,"revision_identity":identity}
+        self._write(doc)
+        return {"schema":SCHEMA,"saved":{k:doc[k] for k in (
+                   "binary","revision","static_cache","binary_sha256",
+                   "observed_game_build","revision_identity")},
+                "verified_now":True,"native_calls_now":1,
+                "dps_native_calls_now":0}
+
+    def _write(self,doc):
         self.root.mkdir(parents=True,exist_ok=True)
         need(not self.root.is_symlink() and not self.path.is_symlink(),
              "SIMC_SETTINGS_UNSAFE_PATH")
@@ -147,8 +168,3 @@ class LocalSimCConnectionPrefs:
             os.replace(tmp,self.path)
         finally:
             if tmp and tmp.exists():tmp.unlink()
-        return {"schema":SCHEMA,"saved":{k:doc[k] for k in (
-                   "binary","revision","static_cache","binary_sha256",
-                   "observed_game_build","revision_identity")},
-                "verified_now":True,"native_calls_now":1,
-                "dps_native_calls_now":0}

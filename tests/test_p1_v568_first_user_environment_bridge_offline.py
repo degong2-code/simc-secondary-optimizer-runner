@@ -218,6 +218,7 @@ function run(binaryOK,revisionOK,needsSeason) {
       reportValidity:()=>{calls.reported++;return revisionOK;},
       focus:()=>{calls.focus="revision";}},
     "simc-technical-panel":{open:false},
+    "simc-auto-prepare-btn":{focus:()=>{calls.focus="auto-prepare";}},
     "filled-result":{hidden:false},"empty-result":{hidden:true},
     "start-btn":{addEventListener:(event,fn)=>{handler=fn;}}
   };
@@ -236,11 +237,11 @@ function run(binaryOK,revisionOK,needsSeason) {
   let t=run(false,true,false);
   await assert.rejects(t.invoke(),/SimulationCraft/);
   assert.deepStrictEqual([t.calls.season,t.calls.dps,t.calls.view,t.calls.focus],
-                         [0,0,"settings","binary"]);
+                         [0,0,"settings","auto-prepare"]);
   t=run(true,false,false);
   await assert.rejects(t.invoke(),/SimulationCraft/);
   assert.deepStrictEqual([t.calls.season,t.calls.dps,t.calls.focus],
-                         [0,0,"revision"]);
+                         [0,0,"auto-prepare"]);
   t=run(true,true,true);
   await t.invoke();assert.equal(t.calls.season,1);assert.equal(t.calls.dps,0);
   t=run(true,true,false);

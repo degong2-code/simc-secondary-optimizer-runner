@@ -6138,6 +6138,7 @@ async function refreshSavedSimcConnection() {
     }
   }
   displaySimcConnectionReceipt(result,true);
+  return result;
 }
 async function confirmSimcConnection() {
   const button=$("simc-connection-confirm-btn");
@@ -6221,13 +6222,14 @@ function applyManagedSimc(data) {
   $("binary").value=data.active_binary;
   $("revision").value=managedFullSimcSourceRevision(data)||
     data.installed.revision_short;
-  $("simc-connection-status").textContent=
-    "관리 SimC가 현재 입력칸에 적용됐습니다. 다음 실행에도 유지하려면 ‘SimC 연결 확인·저장’을 눌러주세요.";
+  $("simc-connection-status").textContent=data.connection_preference_saved===false?
+    "관리 SimC 적용 완료 · 선택 저장 실패. 다음 실행 전에 기존 연결을 확인하세요.":
+    "관리 SimC 적용 완료 · 별도 연결 확인·저장은 필요하지 않습니다.";
   renderSettingsStatusFacts("simc-connection-status-facts","pending",
-    "관리 SimC 경로 선택됨 · 확인·저장 필요",[
+    "관리 SimC 경로 선택됨",[
       {label:"게임 데이터 빌드",value:"현재 CLI 검증 전",tone:"pending"},
       {label:"Git revision 입력값",value:field("revision")}
-    ],"설치 파일 선택과 CLI 연결 검증은 별도입니다. 확인·저장 후에만 현재 실행 확인으로 표시합니다.");
+    ],"저장된 관리 설치본을 선택했습니다. 현재 CLI 재검증이나 시즌 환경 완료를 의미하지 않습니다.");
   return true;
 }
 function displaySimcUpdater(data) {
@@ -6248,11 +6250,17 @@ function displaySimcUpdater(data) {
     "7-Zip 실행파일과 Python 7z 해제 기능을 모두 찾지 못했습니다. 프로그램 설치 환경을 복구하거나 아래 7-Zip 안내를 이용하세요.":
     "7z 압축 해제 기능 준비됨 (설치된 7-Zip 또는 프로그램 Python) · 공식 Windows x64 .7z 설치가 가능합니다.";
 }
-async function refreshSimcUpdater(preferManaged=false) {
+async function refreshSimcUpdater(preferManaged=false,savedConnection=null) {
   const status=await api("/api/v1/simc-updates/status");
   displaySimcUpdater(status);
   if(status.active_binary&&(preferManaged||!field("binary")))applyManagedSimc(status);
-  else {
+  else if(preferManaged&&!status.active_binary&&status.previous?.sha256&&
+          savedConnection?.binary_sha256===status.previous.sha256){
+    // The only saved connection was the now-deactivated managed binary.
+    // Do not silently resurrect it after rollback.
+    $("binary").value="";$("revision").value="";
+    $("simc-connection-status").textContent="관리 SimC가 해제되었습니다. 자동 설치 또는 기존 설치 직접 연결을 이용하세요.";
+  } else {
     // Preserve an independently selected executable. Only upgrade a saved
     // short revision if this is the SAME managed executable, the short ID is
     // exactly its saved managed prefix, and a 40-char source receipt exists.
@@ -6280,12 +6288,19 @@ async function autoPrepareSimc() {
   const button=$("simc-auto-prepare-btn");
   if(!window.confirm("현재 한국 Live 빌드에 맞는 SimC를 공식 배포, 기존 관리 설치본, 검증된 공개 자체 빌드 순으로 확인하고 앱 전용 폴더에 설치할까요? 공식 배포가 없는 경우 자동 원격 빌드는 아직 지원하지 않습니다."))return;
   button.disabled=true;
+  rememberPreManagedBinary();
   status.textContent="현재 게임 빌드 및 호환 SimC 확보 경로 확인 중…";
   try{
     const result=await api("/api/v1/simc-updates/prepare-auto",
       {method:"POST",payload:{}});
-    if(result.active_binary&&result.installed){
-      displaySimcUpdater(await api("/api/v1/simc-updates/status"));
+    if(["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED",
+        "PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(result.status)&&
+       result.active_binary&&result.installed){
+      // Keep the existing local status refresh for updater controls.
+      // Selection itself is already established by the successful response.
+      try{displaySimcUpdater(await api("/api/v1/simc-updates/status"));}catch(err){
+        $("simc-update-status").textContent="관리 상태 추가 조회 실패 · 설치 응답은 정상 ("+err.message+")";
+      }
       applyManagedSimc(result);
       simcOffer=null;$("simc-install-btn").disabled=true;
       const selected=result.installed;
@@ -6294,8 +6309,10 @@ async function autoPrepareSimc() {
         "기존 호환 SimC";
       status.textContent=label+" 적용 · 게임 빌드 "+result.game_build+
         " · revision "+selected.revision_short+
-        " · 신규 컴파일 0회. 필요하면 ‘SimC 연결 확인·저장’을 눌러주세요.";
-      setNotice("SimC 확보·설치 및 연결 성공 · 기존 사용자 파일·세션은 유지됩니다.");
+        (result.connection_preference_saved===false?
+          " · 연결 선택 저장 실패. 재실행 전 확인 필요":" · 다음 실행에도 관리 설치본을 사용합니다.");
+      setNotice(result.connection_preference_saved===false?
+        "SimC 설치 성공 · 연결 선택 저장 실패":"SimC 확보·설치 및 연결 성공 · 기존 사용자 파일·세션은 유지됩니다.");
     }else{
       const problem=result.status==="SOURCE_BUILD_REQUIRES_REMOTE_BUILDER"?
         "일치하는 공식 소스는 확인했지만 현재 자동 빌드를 요청할 신뢰된 배포 서버가 등록되지 않았습니다.":
@@ -6942,7 +6959,8 @@ async function initialize() {
     }
     // A saved local SimC link is a user choice, not a new automatically
     // validated provenance. Load it before managed-version defaulting.
-    try{await refreshSavedSimcConnection();}catch(err){
+    let savedSimcConnection=null;
+    try{savedSimcConnection=await refreshSavedSimcConnection();}catch(err){
       $("simc-connection-status").textContent="저장된 SimC 설정 조회 오류: "+err.message;
       renderSettingsStatusFacts("simc-connection-status-facts","error",
         "저장된 SimC 설정 조회 실패",[
@@ -6952,7 +6970,8 @@ async function initialize() {
         ],"이전 저장 파일을 확인하지 못했습니다. 현재 연결 완료로 표시하지 않습니다.");
     }
     // Read-only local status. No remote release lookup on page load.
-    try{await refreshSimcUpdater(false);}catch(err){
+    try{await refreshSimcUpdater(savedSimcConnection?.prefer_managed===true,
+                                 savedSimcConnection?.saved);}catch(err){
       $("simc-update-status").textContent="SimC 관리 상태 조회 오류: "+err.message;
     }
     // Normal setup is the visible automatic install action; manual linkage remains optional.
