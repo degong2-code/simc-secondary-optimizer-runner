@@ -3214,7 +3214,7 @@ function exercise(raw,document,$,assert){
  const option=(value,label)=>Object.assign(document.createElement('option'),{value:String(value),textContent:label});
  let exactScope=false;
  const guard=part('  if(source.class==="deathknight") {','  if(!Number.isInteger(controls.ilevel)');
- const history=part('  const restoredId=u.selected_season_enchants?.finger1;','  // Recover the exact local inputs');
+ const history=part('  const restoredId=u.selected_season_enchants?.finger1;','  // Historical execution identity belongs');
  const runeHistory=part('  // Saved historical choices remain legible','  const choices=u.consumable_choices||{};');
  const app=Function('state','$','document','field','option','exactUserEnchantInputsMatch',part('function runeCompatibility() {','function craftSlot(')+part('function refreshExactEnchantAvailability() {','// The installed season is the only optional-consumable option owner.')+part('function '+(raw.includes('function restoreCatalogueSelection(')?'restoreCatalogueSelection(node,prior)':'renderSeasonOptionCatalog(catalog)'),'function installOptions(options)')+'\nfunction collect(){const source={class:"deathknight"},spec=field("spec"),controls={};'+guard+'\nreturn controls;}\nfunction restore(u){'+history+'}\nfunction restoreRunes(u){'+runeHistory+'}\nreturn {renderSeasonOptionCatalog,collect,restore,restoreRunes,runeCompatibility,refreshExactEnchantAvailability};')(state,$,document,field,option,()=>exactScope);
  const E={crit_rating:0,haste_rating:30,mastery_rating:0,versatility_rating:0};
@@ -3541,9 +3541,11 @@ const get=Function("$","api","option","specLabels","number","refreshResultNaviga
         self.assertIn('function fillGearRows(nodeId, entries)',js)
         self.assertIn('fillGearRows("special-rows",u.special_items||[])',js)
         self.assertIn('fillGearRows("crafted-rows",u.embellishments||[])',js)
-        self.assertIn('$("binary").value=payload.binary;',js)
-        self.assertIn('$("revision").value=payload.revision;',js)
-        self.assertIn('$("static_cache").value=payload.static_cache??"";',js)
+        restored=js.split("function fillSessionInputs(payload) {",1)[1].split(
+            "function selectedGear(",1)[0]
+        for field in ("binary","revision","static_cache"):
+            self.assertNotIn(f'$("{field}").value=',restored)
+        self.assertIn('field(key)!==String(inputs[key]??"").trim()',js)
         self.assertNotIn('localStorage.setItem("simc_binary',js)
         self.assertIn('if(err.message==="SESSION_NOT_FOUND")',js)
         self.assertIn('localStorage.removeItem("simc_secondary_session_id")',js)
@@ -3551,6 +3553,68 @@ const get=Function("$","api","option","specLabels","number","refreshResultNaviga
         self.assertIn('state.nextPollAt=Date.now()+Math.min(30000',js)
         self.assertIn('state.pollBusy=true;',js)
         self.assertIn('setNotice("기존 세션·입력 복원 성공',js)
+
+    def test_v943_history_keeps_current_connection_and_resumes_sealed_session(self):
+        """Execute the actual restore and resume handlers, with no Native/IO."""
+        import shutil,subprocess
+        node=shutil.which("node")
+        if node is None:
+            self.skipTest("node unavailable")
+        code=r"""
+const fs=require("fs"),assert=require("assert");
+const raw=fs.readFileSync(process.argv[1],"utf8");
+const part=(a,b)=>{const i=raw.indexOf(a),j=raw.indexOf(b,i+a.length);
+  assert(i>=0&&j>i,a);return raw.slice(i,j);};
+const fill=part("function fillSessionInputs(payload) {","function selectedGear(");
+for(const key of ["binary","revision","static_cache"])
+  assert(!fill.includes('$("'+key+'").value='),"history must not write "+key);
+const tail=part("  // Historical execution identity belongs","function selectedGear(");
+const restore=part("async function restore(id) {","function exactUserEnchantInputsMatch(");
+const resume=part('  $("resume-btn").addEventListener("click",','  $("cache-btn").addEventListener("click",');
+const historical={binary:"old/simc.exe",revision:"1234567",static_cache:"old.json"};
+const id="0123456789abcdef0123";
+async function scenario(current,expectedDirty,longrun){
+  const nodes=Object.fromEntries(Object.entries(current).map(([k,v])=>[k,{value:v}]));
+  let resumeHandler;
+  nodes["resume-btn"]={addEventListener:(event,handler)=>{resumeHandler=handler;}};
+  nodes["filled-result"]={hidden:true};nodes["empty-result"]={hidden:false};
+  const state={session:null,budgetPreviewDirty:false,longrunEnabled:longrun};
+  const calls=[],events=[];
+  const $=k=>nodes[k],field=k=>$(k).value.trim();
+  const args={state,$,field,showRepresentativeScope:()=>{},syncSearchChoices:()=>{},
+    readSession:async sid=>{assert.equal(sid,id);return {progress:{},result:{}};},
+    api:async (url,options)=>{calls.push([url,options]);return historical;},
+    restoreInstalledSeasonGearChoices:async()=>events.push("gear"),
+    restoreInstalledSeasonOptionCatalog:async()=>events.push("options"),
+    markSession:sid=>{state.session=sid;state.budgetPreviewDirty=false;events.push("mark");},
+    refreshInstalledOilLoadouts:async()=>events.push("oil"),
+    updateBudgetPreview:()=>{state.budgetPreviewDirty=true;events.push("dirty");},
+    renderProgress:()=>{assert.equal(state.budgetPreviewDirty,expectedDirty);},
+    renderResult:()=>events.push("result"),setNotice:()=>{},pollOnce:async()=>{},
+    withBusy:fn=>fn(),window:{confirm:()=>true}};
+  const app=Function(...Object.keys(args),
+     "function fillSessionInputs(payload){"+tail+restore+resume+"\nreturn {restore};")
+     (...Object.values(args));
+  await app.restore(id);
+  for(const [key,value] of Object.entries(current))assert.equal(field(key),value);
+  assert.deepStrictEqual(events,["gear","options","mark","oil",
+     ...(expectedDirty?["dirty"]:[]),"result"]);
+  assert.deepStrictEqual(calls,[["/api/v1/sessions/"+id+"/inputs",undefined]]);
+  await resumeHandler();
+  assert.deepStrictEqual(calls[1],["/api/v1/sessions/"+id+
+    (longrun?"/longrun/resume":"/resume"),
+    {method:"POST",payload:longrun?{continuous:true}:{}}]);
+}
+(async()=>{
+  await scenario({binary:"new/simc.exe",revision:"abcdef0",static_cache:"new.json"},true,true);
+  await scenario({binary:"",revision:"",static_cache:""},true,false);
+  await scenario({...historical},false,true);
+  await scenario({...historical,static_cache:"new.json"},true,false);
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+        result=subprocess.run([node,"-e",code,str(ROOT/"runner/webui/app.js")],
+            cwd=ROOT,capture_output=True,text=True,timeout=15)
+        self.assertEqual(result.returncode,0,result.stderr)
 
     def test_v464_unapproved_saved_enchant_is_read_only_not_restore_failure(self):
         """Execute real restored-enchant JS, keep new-plan approval separate."""
@@ -3563,7 +3627,7 @@ const get=Function("$","api","option","specLabels","number","refreshResultNaviga
 const fs=require("fs"),assert=require("assert");
 const raw=fs.readFileSync(process.argv[1],"utf8");
 const a=raw.indexOf("  const restoredId=u.selected_season_enchants?.finger1;");
-const b=raw.indexOf("  // Recover the exact local inputs",a);
+const b=raw.indexOf("  // Historical execution identity belongs",a);
 assert(a>=0&&b>a,"real saved enchant restore block missing");
 const input={options:[],value:"",appendChild(v){this.options.push(v);}};
 const input2={options:[],value:"",appendChild(v){this.options.push(v);}};

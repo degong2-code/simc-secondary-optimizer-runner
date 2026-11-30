@@ -3002,11 +3002,9 @@ function fillSessionInputs(payload) {
   }
   otherNode.value=active.length===1&&Array.from(otherNode.options).some(o=>
     o.value===active[0]&&!o.disabled)?active[0]:"";
-  // Recover the exact local inputs from this machine's saved session only.
-  // No talent strings or OS file paths are stored in browser localStorage.
-  $("binary").value=payload.binary;
-  $("revision").value=payload.revision;
-  $("static_cache").value=payload.static_cache??"";
+  // Historical execution identity belongs to the sealed server session.
+  // Restore game inputs only; the current connection settings belong to
+  // new calculations, never to read-only history or the resume endpoint.
   showRepresentativeScope();
   syncSearchChoices();
 }
@@ -5239,13 +5237,11 @@ function renderResult(payload) {
   const total=r.final_T;
   $("dps").textContent=number(best.observed_dps_mean,1);
   $("sem").textContent=number(best.simc_sem,2);
-  const oil=Object.values(r.fixed_O).reduce((a,x)=>a+x,0);
   if(!$("manual-t-mode").checked && !state.budgetPreviewDirty) {
     $("budget-preview-total").textContent=number(total)+" rating · 검증된 세션";
     $("budget-preview-note").textContent="현재 표시된 값은 이 세션의 확정된 T입니다. 입력을 변경하면 재검증해야 합니다.";
   }
-  $("budget").textContent="최종 CHMV T "+number(total)+
-      "  ·  B="+number(r.base_B)+" + 고정 기름 O="+number(oil);
+  $("budget").textContent="최종 보조능력치 합계 "+number(total)+" rating (기름 포함)";
   const bars=$("stat-bars");bars.replaceChildren();
   for(const [key,label,color] of statOrder){
     const value=best.absolute_rating_T[key],pct=best.percent_of_final_T[key];
@@ -5262,7 +5258,8 @@ function renderResult(payload) {
     fill.style.backgroundColor=color;fill.style.width=Math.max(0,Math.min(100,Number(pct)))+"%";
     line.appendChild(fill);container.append(head,line);bars.appendChild(container);
   }
-  $("conf95").textContent=r.confirmation_pair_direction_supported_at_95?"방향 지지":"미확정";
+  $("conf95").textContent=r.confirmation_pair_direction_supported_at_95?
+    "선택된 두 후보의 방향 지지":"우열 미확정";
   // Reuse the result adapter's existing observations; never infer new
   // candidates, confidence decisions, or approximate DPS in the browser.
   const alts=r.material_near_alternatives||[];
@@ -5511,6 +5508,12 @@ async function restore(id) {
   try{await refreshInstalledOilLoadouts();}
   catch(error){$("optimizer-oil-loadout-status").textContent=
     "검증 설치 기름 목록 조회 실패 · 복원한 세션은 그대로 유지";}
+  // A restored result cannot certify the new calculation's current SimC
+  // inputs. Keep its result visible, but never adopt its T as a fresh preview
+  // when the configured binary, revision or static cache differs.
+  if(["binary","revision","static_cache"].some(key=>
+       field(key)!==String(inputs[key]??"").trim()))
+    updateBudgetPreview();
   state.pollFailures=0;state.nextPollAt=0;
   $("filled-result").hidden=true;$("empty-result").hidden=false;
   renderProgress(snapshot.progress);
