@@ -30,7 +30,8 @@ class FirstUserOilVisibleContractTests(unittest.TestCase):
             js)
         self.assertIn(
             '$("optimizer-oil-enabled").checked=selection==="use";',js)
-        self.assertIn("try{await applyOilUseToggle();}finally{renderVerifiedGemChoices();}",js)
+        self.assertIn("try{await applyOilUseToggle();}finally{",js)
+        self.assertIn("renderOilPreparationChoices(state.oilCatalog);renderVerifiedGemChoices();",js)
 
     def test_first_user_driver_selects_visible_off_and_checks_mirror(self):
         script=(ROOT/"integration_probes/"

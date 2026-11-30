@@ -1267,6 +1267,8 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(choices["items"][0]["selected_oil_item_ids_by_hand"],
                          {"main_hand":243734})
         self.assertEqual(choices["items"][0]["verified_variant_count"],1)
+        self.assertEqual(set(choices["items"][0]["oil_item_names_by_id"]),{"243734"})
+        self.assertTrue(choices["items"][0]["oil_item_names_by_id"]["243734"])
         self.assertFalse(choices["items"][0]["ordinary_four_gem_profile"],
                          "Missing profile gem proof cannot auto-bind G/J/F/O")
         self.assertIsNone(choices["items"][0]["verified_flask_item_id"])
