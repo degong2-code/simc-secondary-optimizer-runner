@@ -779,7 +779,6 @@ console.log("V842_SELECTED_SPECIAL_CONTROL_PASS");
         self.assertNotIn('https://wow.zamimg.com/images/wow/icons',js)
 
     def test_v865_history_separate_and_early_preparation_never_starts_ready_dps(self):
-        import shutil,subprocess
         page=self.client.get("/").text
         history=page.split('id="view-history"',1)[1].split('id="view-results"',1)[0]
         self.assertIn('id="recent-session-id" size="6"',history)
@@ -788,38 +787,52 @@ console.log("V842_SELECTED_SPECIAL_CONTROL_PASS");
         self.assertEqual(page.count('id="recent-session-id"'),1)
         self.assertIn('data-view="history">이전 계산 기록',page)
         self.assertLess(page.index('id="equipment-prepare-btn"'),page.index('id="trinket1"'))
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function prepareEquipmentFromStep()"),b=raw.indexOf("async function prepareSeasonBeforeOptimizerStart(",a);
-assert(a>=0&&b>a);
-let pending=true,valid=true,clicks=0;
-const state={busy:false,running:false,token:"test"};
-const prepare=Function("state","validTargetIlevel","optimizerNeedsSeasonPreparation","$",
- raw.slice(a,b)+";return prepareEquipmentFromStep;")(
- state,()=>valid,()=>pending,id=>{assert.equal(id,"start-btn");return {click(){clicks++;}};});
-prepare();assert.equal(clicks,1);
-pending=false;prepare();assert.equal(clicks,1);
-pending=true;valid=false;prepare();assert.equal(clicks,1);
-valid=true;state.busy=true;prepare();assert.equal(clicks,1);
-state.busy=false;state.running=true;prepare();assert.equal(clicks,1);
-state.running=false;state.token="";prepare();assert.equal(clicks,1);
-const x=raw.indexOf("function switchView(view)"),y=raw.indexOf("function refreshResultNavigation()",x);
-const panels=["optimizer","history","settings","results"].map(view=>({dataset:{viewPanel:view},hidden:view!=="optimizer"}));
-const buttons=panels.map(p=>({dataset:{view:p.dataset.viewPanel},classList:{toggle(){}},setAttribute(){},removeAttribute(){}}));
-const go=Function("document","window","resultsAvailable","$", "let currentView;"+raw.slice(x,y)+";return switchView;")(
- {querySelectorAll:q=>q==="[data-view-panel]"?panels:buttons},{scrollTo(){}},()=>false,()=>({}));
-go("history");assert.equal(panels[1].hidden,false);assert.equal(panels[0].hidden,true);
-go("optimizer");assert.equal(panels[0].hidden,false);assert.equal(panels[1].hidden,true);
-go("results");assert.equal(panels[0].hidden,false);
-console.log("V865_HISTORY_AND_PREPARE_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-                              capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V865_HISTORY_AND_PREPARE_PASS",result.stdout)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+state.token="test";
+let clicks=0;
+node("start-btn").click=()=>{
+ assert.equal(state.equipmentPreparationOnly,true);
+ clicks++;
+};
+state.seasonGearTargetIlevel=null;
+await emitControlEvent("equipment-prepare-btn","click");
+assert.equal(clicks,1);
+assert.equal(state.equipmentPreparationOnly,false);
+state.seasonGearTargetIlevel=334;
+assert.equal(optimizerNeedsSeasonPreparation(),false);
+await emitControlEvent("equipment-prepare-btn","click");
+assert.equal(clicks,1);
+state.seasonGearTargetIlevel=null;
+for(const level of ["","0","334.5","1001"]){
+ node("ilevel").value=level;
+ prepareEquipmentFromStep();assert.equal(clicks,1);
+}
+node("ilevel").value=334;
+for(const key of ["busy","running"]){
+ state[key]=true;prepareEquipmentFromStep();
+ assert.equal(clicks,1);state[key]=false;
+}
+state.token="";prepareEquipmentFromStep();assert.equal(clicks,1);
+const panels=["optimizer","history","settings","results"].map(view=>{
+ const p=document.createElement("div");p.dataset.viewPanel=view;
+ p.hidden=view!=="optimizer";return p;
+});
+const buttons=panels.map(p=>{
+ const b=document.createElement("button");b.dataset.view=p.dataset.viewPanel;return b;
+});
+document.querySelectorAll=q=>q==="[data-view-panel]"?panels:buttons;
+switchView("history");
+assert.equal(panels[1].hidden,false);assert.equal(panels[0].hidden,true);
+assert.equal(buttons[1].classList.contains("is-active"),true);
+switchView("optimizer");
+assert.equal(panels[0].hidden,false);assert.equal(panels[1].hidden,true);
+switchView("results");assert.equal(panels[0].hidden,false);
+state.session="a".repeat(20);
+switchView("results");assert.equal(panels[3].hidden,false);
+assert.equal(panels[0].hidden,true);
+""")
 
     def test_v867_native_select_proxy_does_not_inherit_full_width_grid(self):
         css=self.client.get("/assets/styles.css").text
@@ -1700,13 +1713,43 @@ assert.match(node("season-terms-status").textContent,/보류/);
 """)
 
     def test_official_korean_names_are_environment_build_stage(self):
-        page=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('id="season-locale-status"',page)
-        self.assertIn("report.official_ko_localization",js)
-        self.assertIn("현재 검증된 선택 목록의 한국어 명칭",js)
-        self.assertIn("미확정 명칭은 원본 이름을 표시합니다.",js)
-        self.assertIn('item.official_name_ko',js)
+        self.assertIn('id="season-locale-status"',self.client.get("/").text)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+const termBuilds=[];
+refreshOfficialGameTerms=async build=>termBuilds.push(build);
+f.report={...f.pending,official_ko_localization:{
+ status:"PARTIAL_VERIFIED_NAMES",verified_names:7,pending_names:2}};
+await buildSeasonEnvironment(false);
+const status=()=>node("season-locale-status").textContent;
+assert.match(status(),/7종 확인.*2종 확인 보류/);
+assert.match(status(),/미확정 명칭은 원본 이름/);
+assert.equal(state.seasonGear,null);
+f.report={...f.ready,official_ko_localization:{
+ status:"VERIFIED_OFFICIAL_NAMES_COMPLETE",verified_names:9,
+ existing_same_build_name_records_reused:7}};
+await buildSeasonEnvironment(false);
+assert.match(status(),/한국어 명칭 9종 확인 완료.*기존 이름 재사용 7종/);
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+assert.deepEqual(termBuilds,[f.build,f.build]);
+// Actual source-bound name rendering retains exact token and English fallback.
+state.options={};
+state.optionalAuto={food:false,potion:false};
+syncInstalledOptionalConsumables({
+ source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",installed_manifest_sha256:f.sha,
+ installed_optional_consumable_choices:{
+ schema:"v113_current_season_optional_consumables_v1",
+ installed_manifest_sha256:f.sha,source_default_simc_token:"disabled",
+ food:["source_default","food_a","food_b"],potion:["source_default"],
+ augmentation:["source_default"],items:[
+ {kind:"food",simc_token:"food_a",official_name_ko:"확인 음식",label:"Food A"},
+ {kind:"food",simc_token:"food_b",label:"Food B"}]}
+});
+const options=Array.from(node("food").options);
+assert.equal(options.find(o=>o.value==="food_a").textContent,"확인 음식");
+assert.equal(options.find(o=>o.value==="food_b").textContent,"Food B");
+""")
 
     def test_m1_myth_currency_source_ui_auto_manual_pending_and_consent(self):
         """Run actual source branch in JS: never guess the new level or skip consent."""
@@ -1787,46 +1830,49 @@ const run=Function("api","$","field","state","seasonBuildInputScope",
                       outcome.stdout)
 
     def test_m1_m2_default_season_build_level_tracks_user_target_without_overriding_advanced(self):
-        """Actual UI level sync: avoid wrong-level native work, preserve manual scope."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node missing")
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('syncSeasonTargetIlevel();\n  $("final_T").value=',js)
-        self.assertIn('syncSeasonTargetIlevel();\n  // Exact v212 installation',js)
-        self.assertIn('state.seasonBuildTargetManualOverride=true;',js)
-        harness=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function syncSeasonTargetIlevel() {");
-const b=raw.indexOf("function updateBudgetPreview() {",a);
-assert(a>=0&&b>a);
-const nodes={"ilevel":{value:"334"},"season-target-ilevel":{value:"334"}};
-const $=id=>nodes[id], field=id=>String(nodes[id].value).trim();
-const state={seasonBuildTargetManualOverride:false};
-const sync=Function("state","$","field",raw.slice(a,b)+
-  "return syncSeasonTargetIlevel;")(state,$,field);
-sync();
-assert.strictEqual(nodes["season-target-ilevel"].value,"334");
-nodes.ilevel.value="340";sync();
-assert.strictEqual(nodes["season-target-ilevel"].value,"340",
-  "DEFAULT_BUILD_MUST_FOLLOW_USER_TARGET");
-state.seasonBuildTargetManualOverride=true;
-nodes["season-target-ilevel"].value="334";
-nodes.ilevel.value="342";sync();
-assert.strictEqual(nodes["season-target-ilevel"].value,"334",
-  "EXPLICIT_COMMON_LEVEL_IS_INDEPENDENT");
+        """Actual input, default and restore paths keep the intended build level."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const h=setupHistoryFixture();
+const baseline={class:"hunter",spec:"survival",race:"human",
+ trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,
+ raid_buffs:true,oil_hands:["main_hand"]};
+state.defaults=[baseline];
+// Other renderers and button state are independently covered.
+const catalogCalls=[];
+renderSeasonOptionCatalog=x=>catalogCalls.push(x);
+buttonState=()=>{};
+node("season-target-ilevel").value=334;
+node("ilevel").value=340;
+const epoch=state.seasonOptionRequestEpoch;
+await emitControlEvent("ilevel","input");
+assert.equal(node("season-target-ilevel").value,"340");
+assert.equal(state.userTargetIlevelManualOverride,true);
+assert.equal(state.seasonOptionRequestEpoch,epoch+1);
+assert.deepEqual(catalogCalls,[null]);
+fillDefault(baseline);
+assert.equal(node("ilevel").value,"340");
+assert.equal(node("season-target-ilevel").value,"340");
+node("season-target-ilevel").value=334;
+await emitControlEvent("season-target-ilevel","input");
+node("ilevel").value=342;
+await emitControlEvent("ilevel","input");
+assert.equal(node("season-target-ilevel").value,"334");
+h.input.user.target.ilevel=330;
+fillSessionInputs(h.input);
+assert.equal(node("ilevel").value,"330");
+assert.equal(node("season-target-ilevel").value,"334");
 state.seasonBuildTargetManualOverride=false;
-nodes.ilevel.value="";sync();
-assert.strictEqual(nodes["season-target-ilevel"].value,"334",
-  "INVALID_TARGET_MUST_NOT_REWRITE_COMMON_LEVEL");
-console.log("M1_M2_SEASON_TARGET_USER_SYNC_AND_ADVANCED_OVERRIDE_PASS");
-"""
-        r=subprocess.run([node,"-e",harness,
-            str(ROOT/"runner/webui/app.js")],capture_output=True,
-            text=True,timeout=15,check=False)
-        self.assertEqual(r.returncode,0,r.stderr)
-        self.assertIn("M1_M2_SEASON_TARGET_USER_SYNC_AND_ADVANCED_OVERRIDE_PASS",r.stdout)
+h.input.user.target.ilevel=332;
+fillSessionInputs(h.input);
+assert.equal(node("season-target-ilevel").value,"332");
+for(const invalid of ["","0","334.5","1001"]){
+ node("ilevel").value=invalid;
+ syncSeasonTargetIlevel();
+ assert.equal(node("season-target-ilevel").value,"332");
+}
+""")
 
     def test_m1_m2_auto_core_existing_install_without_binary_reaches_server(self):
         """Actual Build JS allows an exact cached environment without SimC."""
@@ -2571,13 +2617,41 @@ assert.equal(classLabel("evoker")+" · "+specLabel("evoker/devastation"),"기원
 """)
 
     def test_environment_source_join_audit_is_visible_without_new_approvals(self):
-        js=self.client.get("/assets/app.js").text
-        self.assertIn("build.readiness?.source_join_audit",js)
-        self.assertIn("DB 연결 근거 보류(소스 행)",js)
-        self.assertIn("DB Join Audit 없음(구형 카탈로그)",js)
-        self.assertIn("gem_property_item",js)
-        self.assertIn("entry.pending_rows",js)
-        self.assertNotIn("innerHTML",js)
+        # Preserve the raw HTML injection security contract.
+        self.assertNotIn("innerHTML",self.client.get("/assets/app.js").text)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const gear=state.seasonGear;
+const budget={T:3107};state.verifiedExistingBudget=budget;
+const build={status:"READY_WITH_LIMITATIONS",readiness:{
+ source_join_audit:{schema:"v213_source_join_audit_v1",families:{
+  gear_inventory_slot:{pending_rows:0},gem_property_item:{pending_rows:3},
+  permanent_enchant_slot:{pending_rows:2}}},
+ profile_plan_suppliers:{count:2,total:3,adaptive_native_evidence_complete:false}
+}};
+const initial=JSON.stringify(build);
+showEnvironmentBuild(build);
+const status=()=>node("environment-build-status").textContent;
+assert.match(status(),/제한 사항 포함 준비 완료/);
+assert.match(status(),/DB 연결 근거 보류/);
+assert.match(status(),/보석 아이템 ID 3/);
+assert.match(status(),/무기 마부 손·부위 2/);
+assert.doesNotMatch(status(),/일반 장비 부위 0/);
+assert.match(status(),/계획 공급원 2\/3.*미완료/);
+assert.equal(JSON.stringify(build),initial);
+build.readiness.source_join_audit.families.gem_property_item.pending_rows=0;
+build.readiness.source_join_audit.families.permanent_enchant_slot.pending_rows=0;
+showEnvironmentBuild(build);
+assert.match(status(),/미해결 없음.*조사 범위 한정/);
+delete build.readiness.source_join_audit;
+showEnvironmentBuild(build);
+assert.match(status(),/DB Join Audit 없음/);
+showEnvironmentBuild(null);
+assert.match(status(),/환경 구축 전/);
+assert.equal(state.seasonGear,gear);
+assert.equal(state.verifiedExistingBudget,budget);
+""")
 
     def test_optional_simc_import_only_extracts_identity_and_talents(self):
         """Exercise actual local parser and import button, file priority, invalid inputs and unchanged gear/budget."""
@@ -3214,79 +3288,155 @@ const refresh=load("async function refreshExistingSeasonTrinkets(",
         self.assertIn("warlock/destruction",trinkets[2]["compatible_dps_specs"])
 
     def test_v868_equipment_diagnostic_reports_only_observed_public_ids(self):
-        import shutil,subprocess
         page=self.client.get("/").text
         self.assertIn('id="equipment-diagnostic-copy"',page)
         self.assertIn('id="equipment-diagnostic-fallback"',page)
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("const explicitEquipmentUpdates=new WeakMap()"),b=raw.indexOf("async function updateVisibleEquipmentChoices()",a);
-assert(a>=0&&b>a);
-const gear={season_build:"12.1.5.70961",source_scope:"VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",
-  private_path:"C:/secret/path",secret:"never export",special_source_refresh_pending:true,
-  choices:{trinket:[{item_id:17,source_primary_codes:[72],source_allowed_class_mask:-1,inventory_type:12,class_id:4,subclass_id:0},{item_id:18,source_primary_codes:[72],source_allowed_class_mask:-1,inventory_type:12,class_id:4,subclass_id:0}],special_effect_gear_candidate:[{item_id:19},{item_id:20}]}};
-const state={seasonGear:gear,seasonGearTargetIlevel:334,token:"secret token"};
-const fields={ilevel:"334","season-game-build":"12.1.5.70961",spec:"warlock/destruction",
-  "equipment-trinket-search":"private query","equipment-special-search":""};
-const grid={"equipment-trinket-grid":{querySelectorAll:()=>[{dataset:{itemId:"17"}}]},
-  "equipment-special-grid":{querySelectorAll:()=>[{dataset:{itemId:"19"}}]}};
-const fallback={hidden:true,value:"",focus(){},select(){}};grid["equipment-diagnostic-fallback"]=fallback;
-let clipboard=[],notices=[];
-const navigator={clipboard:{writeText:async x=>clipboard.push(x)}};
-const f=Function("state","field","$","verifiedInstalledGearScopeMatchesRun","specLabels","eligibleEquipment","navigator","setNotice",
- raw.slice(a,b)+";return {rememberEquipmentUpdate,equipmentDiagnosticSnapshot,copyEquipmentDiagnostic};")(
- state,id=>fields[id]||"",id=>grid[id],()=>fields.ilevel==="334",
- {"warlock/destruction":"파괴"},group=>state.seasonGear?.choices[group]?.slice(0,1)||[],navigator,x=>notices.push(x));
-(async()=>{
- const before=f.equipmentDiagnosticSnapshot();assert.equal(before.update,null);
- f.rememberEquipmentUpdate(gear,334,"12.1.5.70961",{status:"SEASON_TRINKET_SOURCE_REFRESHED",
-  reason:"C:/private/path",new_trinkets:[{item_id:18}],new_special_items:[{item_id:20}],
-  bonus_effect_reason:"SEASON_RAW_SOURCE_INVALID",bonus_effect_source_table:"ItemBonusTreeNode",
-  equipment_source_retry_pending:true,inherent_variable_craft_input_source_status:"INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING",
-  special_generation_verified:false,bonus_effect_overlay_pending:true,new_special_pending_count:1,api_key:"secret"});
- const snapshot=f.equipmentDiagnosticSnapshot();
- assert.deepEqual(snapshot.trinkets.catalog_ids,[17,18]);
- assert.deepEqual(snapshot.trinkets.eligible_ids,[17]);
- assert.deepEqual(snapshot.trinkets.rendered_ids,[17]);
- assert.deepEqual(snapshot.trinkets.source_compatibility_groups,[{
-  inventory_type:12,class_id:4,subclass_id:0,allowed_class_mask:-1,primary_codes:[72],item_ids:[17,18]}]);
- assert.equal(snapshot.trinkets.search_active,true);
- assert.equal(snapshot.update.reason,null);
- assert.equal(snapshot.update.bonus_effect_reason,"SEASON_RAW_SOURCE_INVALID");
- assert.equal(snapshot.update.bonus_effect_source_table,"ItemBonusTreeNode");
- assert.equal(snapshot.update.equipment_source_retry_pending,true);
- assert.equal(snapshot.update.variable_craft_status,"INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING");
- assert.deepEqual(snapshot.update.new_special_ids,[20]);
- assert.equal(snapshot.update.special_pending_count,1);
- const text=JSON.stringify(snapshot);
- for(const secret of ["secret","private query","C:/","api_key","token"])assert(!text.includes(secret));
- await f.copyEquipmentDiagnostic();assert.equal(clipboard.length,1);assert(fallback.hidden);
- navigator.clipboard.writeText=async()=>{throw Error("blocked")};
- await f.copyEquipmentDiagnostic();assert.equal(fallback.hidden,false);
- assert.deepEqual(JSON.parse(fallback.value),snapshot);
- fields.ilevel="335";assert.equal(f.equipmentDiagnosticSnapshot().update,null);
- state.seasonGear=null;assert.deepEqual(f.equipmentDiagnosticSnapshot().trinkets.catalog_ids,[]);
- console.log("V868_EQUIPMENT_DIAGNOSTIC_PASS");
-})().catch(e=>{console.error(e);process.exitCode=1});
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-                              capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V868_EQUIPMENT_DIAGNOSTIC_PASS",result.stdout)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const gear=state.seasonGear;
+Object.assign(gear,{private_path:"C:/secret/path",secret:"never export",
+ special_source_refresh_pending:true,
+ choices:{trinket:[17,18].map(item_id=>({item_id,source_primary_codes:[72],
+ source_allowed_class_mask:-1,inventory_type:12,class_id:4,subclass_id:0,
+ compatible_dps_specs:item_id===17?[f.spec]:["mage/fire"]})),
+ special_effect_gear_candidate:[{item_id:19,compatible_dps_specs:[f.spec],allowed_slots:["neck"]},
+ {item_id:20,compatible_dps_specs:["mage/fire"],allowed_slots:["neck"]}]}});
+state.token="secret token";
+node("equipment-trinket-search").value="private query";
+const trinketGrid=node("equipment-trinket-grid"),specialGrid=node("equipment-special-grid");
+trinketGrid.querySelectorAll=()=>[{dataset:{itemId:"17"}}];
+specialGrid.querySelectorAll=()=>[{dataset:{itemId:"19"}}];
+const fallback=node("equipment-diagnostic-fallback");
+fallback.select=()=>{fallback.selected=true;};
+let clipboard=[];
+navigator.clipboard.writeText=async x=>clipboard.push(x);
+assert.equal(equipmentDiagnosticSnapshot().update,null);
+rememberEquipmentUpdate(gear,334,f.build,{status:"SEASON_TRINKET_SOURCE_REFRESHED",
+ reason:"C:/private/path",new_trinkets:[{item_id:18}],new_special_items:[{item_id:20}],
+ bonus_effect_reason:"SEASON_RAW_SOURCE_INVALID",bonus_effect_source_table:"ItemBonusTreeNode",
+ equipment_source_retry_pending:true,inherent_variable_craft_input_source_status:"INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING",
+ special_generation_verified:false,bonus_effect_overlay_pending:true,new_special_pending_count:1,api_key:"secret"});
+const snapshot=equipmentDiagnosticSnapshot();
+assert.deepEqual(snapshot.trinkets.catalog_ids,[17,18]);
+assert.deepEqual(snapshot.trinkets.eligible_ids,[17]);
+assert.deepEqual(snapshot.trinkets.rendered_ids,[17]);
+assert.deepEqual(snapshot.trinkets.source_compatibility_groups,[{
+ inventory_type:12,class_id:4,subclass_id:0,allowed_class_mask:-1,primary_codes:[72],item_ids:[17,18]}]);
+assert.equal(snapshot.trinkets.search_active,true);
+assert.equal(snapshot.update.reason,null);
+assert.equal(snapshot.update.bonus_effect_reason,"SEASON_RAW_SOURCE_INVALID");
+assert.equal(snapshot.update.bonus_effect_source_table,"ItemBonusTreeNode");
+assert.equal(snapshot.update.equipment_source_retry_pending,true);
+assert.equal(snapshot.update.variable_craft_status,"INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING");
+assert.deepEqual(snapshot.update.new_special_ids,[20]);
+assert.equal(snapshot.update.special_pending_count,1);
+const text=JSON.stringify(snapshot);
+for(const secret of ["secret","private query","C:/","api_key","token"])assert(!text.includes(secret));
+await copyEquipmentDiagnostic();assert.equal(clipboard.length,1);assert(fallback.hidden);
+assert.deepEqual(JSON.parse(clipboard[0]),snapshot);
+navigator.clipboard.writeText=async()=>{throw Error("blocked")};
+await copyEquipmentDiagnostic();assert.equal(fallback.hidden,false);
+assert.equal(fallback.selected,true);
+assert.deepEqual(JSON.parse(fallback.value),snapshot);
+node("ilevel").value=335;assert.equal(equipmentDiagnosticSnapshot().update,null);
+state.seasonGear=null;assert.deepEqual(equipmentDiagnosticSnapshot().trinkets.catalog_ids,[]);
+""")
 
     def test_v862_explicit_equipment_update_reuses_existing_scope(self):
         page=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
         self.assertIn('id="equipment-refresh-btn"',page)
         self.assertIn('id="equipment-refresh-status"',page)
-        self.assertIn('withBusy(updateVisibleEquipmentChoices)',js)
-        self.assertIn('refreshExistingSeasonTrinkets(gear,level,true,true)',js)
-        restore=js.split("async function restore(id) {",1)[1].split("function exactUserEnchantInputsMatch",1)[0]
-        self.assertNotIn("refreshExistingSeasonTrinkets",restore)
-        self.assertNotIn("updateVisibleEquipmentChoices",restore)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const h=setupHistoryFixture();
+const gear=state.seasonGear;
+gear.choices.special_effect_gear_candidate=[];
+gear.source_catalog_manifest_sha256="c".repeat(64);
+const budget={T:3107};state.verifiedExistingBudget=budget;
+state.token="test";
+state.session="a".repeat(20);
+buttonState=()=>{}; // This test owns source request/admission, not run controls.
+refreshOfficialEquipmentIcons=async()=>{};
+let calls=[],release;
+const good={schema:"season_selectable_gear_refresh_v1",
+ status:"SEASON_TRINKET_SOURCE_REFRESHED",season_build:f.build,target_ilevel:334,
+ installed_manifest_sha256:f.sha,source_catalog_manifest_sha256:gear.source_catalog_manifest_sha256,
+ native_calls_now:0,budget_rebuilt:false,equipment_source_retry_pending:false,
+ new_trinkets:[{item_id:910001,name:"New trinket",inventory_type:12}],
+ new_special_items:[]};
+let reply=good;
+api=async(path,opt)=>{
+ calls.push({path,method:opt?.method||"GET",payload:opt?.payload});
+ assert.equal(path,"/api/v1/season-gear/refresh?game_build="+f.build+
+  "&target_ilevel=334&installed_manifest_sha256="+f.sha+"&refresh_embellishments=true");
+ assert.equal(opt.method,"POST");
+ if(release===null)await new Promise(resolve=>release=resolve);
+ return reply;
+};
+node("ilevel").value=335;
+await updateVisibleEquipmentChoices();
+assert.equal(calls.length,0);
+node("ilevel").value=334;
+release=null;
+const pending=updateVisibleEquipmentChoices();
+assert.equal(calls.length,1);
+assert.equal(gear.choiceRefreshInFlight,true);
+await updateVisibleEquipmentChoices();
+assert.equal(calls.length,1);
+release();await pending;
+assert.equal(gear.choiceRefreshInFlight,false);
+assert.equal(gear.choices.trinket.filter(x=>x.item_id===910001).length,1);
+for(const id of ["trinket1","trinket2"])
+ assert.equal(node(id).options.filter(o=>o.value==="910001").length,1);
+assert.equal(node("trinket1").value,"270175");
+assert.equal(node("trinket2").value,"270173");
+assert.equal(state.verifiedExistingBudget,budget);
+assert.equal(state.session,"a".repeat(20));
+assert.match(node("equipment-refresh-status").textContent,/기존 예산 유지/);
+reply={...good,installed_manifest_sha256:"d".repeat(64),
+ new_trinkets:[{item_id:910002,name:"Wrong scope",inventory_type:12}]};
+await updateVisibleEquipmentChoices();
+assert.equal(gear.choices.trinket.some(x=>x.item_id===910002),false);
+assert.match(node("equipment-refresh-status").textContent,/기존 목록과 결과는 유지/);
+reply={...good,new_trinkets:[{item_id:910003,name:"Stale scope",inventory_type:12}]};
+release=null;
+const stale=updateVisibleEquipmentChoices();
+node("ilevel").value=335;release();await stale;
+assert.equal(gear.choices.trinket.some(x=>x.item_id===910003),false);
+assert.equal(gear.choiceRefreshInFlight,false);
+assert.equal(state.verifiedExistingBudget,budget);
+// Read actual restore request and source-admission paths. Only the separate
+// renderers are substituted, not restore, readSession or their GET handlers.
+node("ilevel").value=334;
+h.input.current_season_product=true;h.input.installed_manifest_sha256=f.sha;
+installSeasonGearHints=value=>{state.seasonGear=value;state.seasonGearTargetIlevel=null;};
+renderSeasonOptionCatalog=()=>{};
+const id="b".repeat(20);
+calls=[];
+api=async(path,opt)=>{
+ calls.push({path,method:opt?.method||"GET"});
+ if(path==="/api/v1/sessions/"+id+"/inputs")return h.input;
+ if(path==="/api/v1/sessions/"+id+"/longrun/status")
+  return {enabled:true,active:false,result_ready:false,progress:{status:"NOT_STARTED"}};
+ const suffix="?game_build="+f.build+"&target_ilevel=334&installed_manifest_sha256="+f.sha;
+ if(path==="/api/v1/season-gear"+suffix)return gear;
+ if(path==="/api/v1/season-option-catalog"+suffix)return {
+  schema:"v196_current_season_ui_catalog_v1",
+  status:"SOURCE_COMBINED_WITH_CLEAR_APPROVAL_BOUNDARY",season_build:f.build,
+  source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",installed_manifest_sha256:f.sha};
+ throw Error("UNEXPECTED_API "+path);
+};
+await restore(id);
+assert.equal(calls.length,4);
+assert(calls.every(x=>x.method==="GET"));
+assert(calls.some(x=>x.path.startsWith("/api/v1/season-gear?")));
+assert(calls.some(x=>x.path.startsWith("/api/v1/season-option-catalog?")));
+assert.equal(state.session,id);
+assert.equal(state.seasonGear,gear);
+assert.equal(state.seasonGearTargetIlevel,334);
+""")
 
     def test_v695_inline_equipment_only_and_full_width_result(self):
         page=self.client.get("/").text

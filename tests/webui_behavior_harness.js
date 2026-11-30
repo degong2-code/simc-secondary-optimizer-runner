@@ -54,7 +54,7 @@ const window = {confirm:()=>false,scrollTo(){},setInterval:()=>1,clearInterval()
 const navigator={clipboard:{writeText:async()=>{throw Error("UNEXPECTED_CLIPBOARD");}}};
 const context = vm.createContext({document,window,localStorage,navigator,console,
   fetch:async()=>{throw Error("UNEXPECTED_NETWORK");},
-  assert,node,storage,setTimeout,clearTimeout,setInterval,clearInterval});
+  assert,node,storage,URLSearchParams,setTimeout,clearTimeout,setInterval,clearInterval});
 (async()=>{
   vm.runInContext(fs.readFileSync(process.argv[2],"utf8"),context,{filename:"app.js"});
   vm.runInContext(fs.readFileSync(require("node:path").join(__dirname,"webui_behavior_fixtures.js"),"utf8"),
