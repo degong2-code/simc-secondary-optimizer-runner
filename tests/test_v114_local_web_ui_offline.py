@@ -1180,6 +1180,7 @@ console.log("V843_GROUPED_EXACT_INSTALL_DISPLAY_PASS");
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 const f=setupOptimizerRequestFixture();
+setupGearRowsFixture();
 registerHandlers();state.token="fixture";
 const target="c".repeat(64);
 state.verifiedBaseFlaskInstalls=[{installed_manifest_sha256:target,flask_item_id:241327,socket_total:4,J:92,F:165}];
