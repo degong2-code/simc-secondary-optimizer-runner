@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -98,34 +96,10 @@ class VerifiedPhysicalFJIdentity(unittest.TestCase):
             self.assertEqual(result["network_calls"], 0)
 
     def test_real_ui_only_enables_distinct_physical_inputs(self):
-        node = shutil.which("node")
-        if node is None:
-            self.skipTest("Node is needed for actual JS regression")
-        harness = r"""
-const fs=require('fs'), assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-const a=raw.indexOf('function installedConsumableScopeMatches(data) {');
-const b=raw.indexOf('async function chooseInstalledFlask() {',a);
-assert(a>=0&&b>a);
-const nodes=Object.create(null);
-const $=id=>(nodes[id]??={
- value:'',textContent:'',hidden:true,disabled:false,options:[],
- replaceChildren(...xs){this.options=[...xs];this.value=xs[0]?.value||'';},
- appendChild(x){if(x.tag==='optgroup')this.options.push(...x.children);else this.options.push(x);}
-});
-const field=id=>String($(id).value||'');
-const option=(value,label)=>({value:String(value),textContent:String(label),disabled:false});
-const document={getElementById:id=>$(id),createElement:tag=>{
- assert.equal(tag,"optgroup");
- return {tag,children:[],appendChild(x){this.children.push(x)}};
-}};
-const state={verifiedInstalledBuildFromThisPage:null,seasonGear:null};
-$('season-game-build').value='12.1.5.70961';
-$('ilevel').value='334';
-const api=Function('state','field','$','document','option',
-  'refreshDefaultConsumableSummaries',
-  raw.slice(a,b)+'\nreturn {renderInstalledFlaskChoices};')(
-  state,field,$,document,option,()=>{});
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+refreshDefaultConsumableSummaries=()=>{};
+setFields({"season-game-build":"12.1.5.70961",ilevel:334});
 const base={
  flask_item_id:241324,flask_quality:2,J:92,F:165,socket_total:4,
  ordinary_gem_item_ids:[240001,240002,240003,240004]
@@ -138,7 +112,7 @@ const payload=rows=>({schema:'v113_verified_installed_oil_loadouts_v1',
   game_build:'12.1.5.70961',target_ilevel:334,
   verified_base_flask_installs:rows,verified_flasks:[],
   verified_base_fj_collision_diagnostics:[]});
-api.renderInstalledFlaskChoices(payload([mk(A),mk(B)]));
+renderInstalledFlaskChoices(payload([mk(A),mk(B)]));
 const sel=$('season-verified-budget');
 assert.equal(state.verifiedBaseFlaskInstalls.length,2);
 assert.strictEqual($('season-verified-budget-group').hidden,false);
@@ -149,7 +123,7 @@ assert(sel.options[1].textContent.includes('구성 1'));
 assert(sel.options[2].textContent.includes('구성 1'));
 assert(sel.options[1].textContent.includes('저장본 1'));
 assert(sel.options[2].textContent.includes('저장본 2'));
-assert.deepEqual(sel.options.slice(1).map(x=>x.value),[A,B]);
+assert.deepEqual(Array.from(sel.options).slice(1).map(x=>x.value),[A,B]);
 assert(sel.options[1].title.includes('revision-A'));
 assert(!sel.options[1].textContent.includes(A));
 assert(!sel.options[2].textContent.includes(B));
@@ -158,23 +132,17 @@ assert.equal($('season-verified-budget-diagnostic-detail').hidden,true);
 assert.equal($('season-verified-fj-diagnostic-copy').hidden,true);
 // Each original v212+v113 source must be admitted on its own exact receipt.
 // A fabricated or not-yet-verified row must not enter the selector.
-api.renderInstalledFlaskChoices(payload([mk(A),mk(B,false)]));
+renderInstalledFlaskChoices(payload([mk(A),mk(B,false)]));
 assert.equal(state.verifiedBaseFlaskInstalls.length,1);
 assert.equal(sel.options.length,2);
 assert.equal($('season-verified-budget-group').hidden,true);
 sel.value=A;
-api.renderInstalledFlaskChoices(payload([mk(A),mk(B)]));
+renderInstalledFlaskChoices(payload([mk(A),mk(B)]));
 assert.equal(sel.value,A,'prior exact selected SHA retained');
 $('season-game-build').value='12.1.5.70575';
-api.renderInstalledFlaskChoices(payload([mk(A),mk(B)]));
+renderInstalledFlaskChoices(payload([mk(A),mk(B)]));
 assert.equal(state.verifiedBaseFlaskInstalls.length,0);
-console.log('V676_INDEPENDENT_EXACT_SHA_FJ_CHOICES_PASS');
-"""
-        p = subprocess.run([node, "-e", harness,
-                            str(ROOT / "runner/webui/app.js")],
-                           cwd=ROOT, capture_output=True, text=True, timeout=20)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("V676_INDEPENDENT_EXACT_SHA_FJ_CHOICES_PASS", p.stdout)
+""")
 
 
 class SealedFJCollisionReceipt(unittest.TestCase):
@@ -295,35 +263,12 @@ class SealedFJCollisionReceipt(unittest.TestCase):
         self.assertEqual(reports[0]["installed_count"],2)
 
     def test_real_ui_safe_copy_only_after_exact_local_scope(self):
-        node=shutil.which("node")
-        if node is None:self.skipTest("Node needed")
-        harness=r"""
-const fs=require('fs'),assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-const a=raw.indexOf('function installedConsumableScopeMatches(data) {');
-const b=raw.indexOf('async function chooseInstalledFlask()',a);
-const nodes=Object.create(null),copies=[];
-const $=id=>(nodes[id]??={
- value:'',hidden:true,disabled:false,textContent:'',options:[],
- replaceChildren(...items){this.options=items;this.value=items[0]?.value||'';},
- appendChild(item){if(item.tag==='optgroup')this.options.push(...item.children);else this.options.push(item)}
-});
-const field=id=>String($(id).value||'');
-const valueInt=id=>Number(field(id));
-const document={getElementById:id=>$(id),createElement:tag=>{
- assert.equal(tag,"optgroup");
- return {tag,children:[],appendChild(x){this.children.push(x)}};
-}};
-const option=(value,label)=>({value:String(value),textContent:String(label),
- disabled:false});
-const navigator={clipboard:{writeText:async x=>copies.push(x)}};
-const state={seasonGear:null,verifiedInstalledBuildFromThisPage:null};
-$('season-game-build').value='12.1.5.70961';
-$('ilevel').value='334';
-const funcs=Function('state','field','valueInt','$','document','option',
-  'refreshDefaultConsumableSummaries','navigator','setNotice',
-  raw.slice(a,b)+'\nreturn {renderInstalledFlaskChoices,copyVerifiedFjCollisionDiagnostic};')(
-  state,field,valueInt,$,document,option,()=>{},navigator,()=>{});
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+refreshDefaultConsumableSummaries=()=>{};
+const copies=[];
+navigator.clipboard.writeText=async x=>copies.push(x);
+setFields({"season-game-build":"12.1.5.70961",ilevel:334});
 const A='a'.repeat(64),B='b'.repeat(64);
 const mk=sha=>({
   flask_item_id:241324,flask_quality:2,J:92,F:165,socket_total:4,
@@ -341,27 +286,17 @@ const payload={
   installed_count:2,difference_codes:['SIMC_REVISION','J_SOURCE']}]
 };
 state.oilCatalog=payload;
-(async()=>{
-  funcs.renderInstalledFlaskChoices(payload);
+  renderInstalledFlaskChoices(payload);
   const sel=$('season-verified-budget');
   assert.equal(sel.options[1].disabled,false);
   assert.equal(sel.options[2].disabled,false);
   assert.equal($('season-verified-fj-diagnostic-copy').hidden,true);
   assert.equal($('season-verified-budget-diagnostic-detail').hidden,true);
   assert.equal(state.verifiedFjCollisionReport.length,0);
-  await funcs.copyVerifiedFjCollisionDiagnostic();
+  await copyVerifiedFjCollisionDiagnostic();
   assert.equal(copies.length,0,'retired debug report must not leak through basic flow');
   assert($('season-verified-budget-status').textContent.length<110);
-  console.log('V676_RETIRED_CROSS_INSTALL_DIAGNOSTIC_PASS');
-})().catch(e=>{console.error(e.stack||e);process.exitCode=1});
-"""
-        result=subprocess.run([node,"-e",harness,
-                str(ROOT/"runner/webui/app.js")],cwd=ROOT,
-                text=True,capture_output=True,timeout=20)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V676_RETIRED_CROSS_INSTALL_DIAGNOSTIC_PASS",
-                      result.stdout)
-
+""")
 
 
 class VerifiedRuntimeInputEquivalence(unittest.TestCase):
@@ -612,37 +547,21 @@ class V675FieldLevelAndOptionDedupe(unittest.TestCase):
         self.assertNotIn("241320",json.dumps(differences))
 
     def test_real_js_only_dedupes_identical_option_values(self):
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("Node needed for actual JS guard")
-        harness=r"""
-const fs=require('fs'),assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-const a=raw.indexOf('function populateSelect(id, values, labeler) {');
-const b=raw.indexOf('function field(id) {',a);
-assert(a>=0 && b>a);
-const nodes={};
-const $=id=>(nodes[id]??={
- options:[],
- replaceChildren(){this.options=[]},
- appendChild(o){this.options.push(o)}
-});
-const option=(v,label)=>({value:String(v),textContent:String(label)});
-const populateSelect=Function('$','option',raw.slice(a,b)+
- '\nreturn populateSelect;')($,option);
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
 populateSelect('food',['source_default','source_default',
  'flask_same','flask_same','different_effect'],v=>v);
-assert.deepEqual($('food').options.map(o=>o.value),
+assert.deepEqual(Array.from($('food').options,o=>o.value),
  ['source_default','flask_same','different_effect']);
 populateSelect('potion',[0,'0',1,'1'],v=>String(v));
-assert.deepEqual($('potion').options.map(o=>o.value),['0','1']);
-console.log('V675_EXACT_OPTION_VALUES_ONLY_PASS');
-"""
-        completed=subprocess.run([node,"-e",harness,
-            str(ROOT/"runner/webui/app.js")],cwd=ROOT,
-            text=True,capture_output=True,timeout=20)
-        self.assertEqual(completed.returncode,0,completed.stderr)
-        self.assertIn("V675_EXACT_OPTION_VALUES_ONLY_PASS",completed.stdout)
+assert.deepEqual(Array.from($('potion').options,o=>o.value),['0','1']);
+// Equal labels must not collapse distinct physical tokens; stale values are removed.
+populateSelect("food",["first","second","first"],()=>"same visible label");
+assert.deepEqual(Array.from($("food").options,o=>o.value),["first","second"]);
+assert.deepEqual(Array.from($("food").options,o=>o.textContent),
+ ["same visible label","same visible label"]);
+""")
+
 
     def test_detail_markup_unbroken_and_hidden_until_evidence(self):
         html=(ROOT/"runner/webui/index.html").read_text(encoding="utf8")
