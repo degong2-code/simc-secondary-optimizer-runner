@@ -526,6 +526,91 @@ const expected=sha=>["gear:"+sha,"options:"+sha];
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
         self.assertIn("V919_EXPANDED_FJO_EXACT_MENU_REUSE_PASS",result.stdout)
 
+    def test_v921_exact_nondefault_install_selection(self):
+        import shutil, subprocess
+        from pathlib import Path
+        node=shutil.which("node")
+        if node is None:self.skipTest("Node required")
+        raw=Path(__file__).resolve().parents[1]/"runner/webui/app.js"
+        script=r"""
+const fs=require("fs"),assert=require("assert");
+const src=fs.readFileSync(process.argv[1],"utf8");
+const block=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return src.slice(i,j);};
+const sections=[
+ block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),
+ block("function matchingInstalledGemVariants(","function runeCompatibility()"),
+ block("function explicitOilPreparationRequested()","function explicitGemPreparationRequested()")
+].join("\n");
+const nodes={},$=id=>nodes[id]??={value:"",checked:false,options:[],
+ replaceChildren(...xs){this.options=[...xs];this.value=xs[0]?.value||"";},
+ appendChild(x){this.options.push(x);}};
+const field=id=>String($(id).value??"").trim(),valueInt=id=>Number(field(id));
+const option=(value,textContent)=>({value:String(value),textContent});
+const build="12.1.5.70961",A="a".repeat(64),B="b".repeat(64),C="c".repeat(64),
+ D="d".repeat(64),E="e".repeat(64),F="f".repeat(64),X="1".repeat(64);
+const make=(sha,overrides={})=>({installed_manifest_sha256:sha,flask_item_id:241324,
+ reference_G_track:"general",socket_profile_spec:"mage/frost",socket_total:5,
+ special_gem_id:240983,selected_oil_item_ids_by_hand:{main_hand:243734},
+ J:92,F:165,simc_revision:"revision-"+sha[0],ordinary_gem_item_ids:[11,12,13,14],...overrides});
+const a=make(A),b=make(B,{J:96,ordinary_gem_item_ids:[21,22,23,24]}),
+ c=make(C,{special_gem_id:null,socket_total:4,socket_profile_spec:undefined}),
+ d=make(D,{special_gem_id:null,socket_total:6}),
+ e=make(E,{flask_item_id:241325}),f=make(F,{socket_profile_spec:"mage/fire"}),
+ x=make(X,{selected_oil_item_ids_by_hand:{}});
+const state={seasonGear:{installed_manifest_sha256:A},seasonGearTargetIlevel:334,
+ verifiedExistingBudget:{old:true},oilCatalog:{schema:"v113_verified_installed_oil_loadouts_v1",
+ game_build:build,target_ilevel:334,verified_gem_installs:[a,b,c,d,e,f,x]}};
+for(const [id,val] of Object.entries({"season-game-build":build,"ilevel":"334",spec:"mage/frost",
+ "season-target-socket-count":"5","season-existing-special-gem-id":"240983",
+ "season-selected-flask-id":"241324","optimizer-oil-main-id":"243734",
+ "season-verified-budget":"9".repeat(64),final_T:"3500"}))$(id).value=val;
+$("manual-t-mode").checked=true;
+const calls=[],notices=[];let stale=false,oil=true;
+const run=Function("state","$","field","valueInt","option","document",
+ "selectedFullVerifiedOil","bindExactInstalledGearVariant","setNotice","updateSeasonSocketBreakdown",
+ "updateBudgetPreview","let oilUseIntent=true;"+sections+
+ "\nreturn {renderVerifiedGemChoices,chooseVerifiedGem,reuseVerifiedGemVariant,setOil:v=>oilUseIntent=v};"
+)(state,$,field,valueInt,option,{getElementById:$},()=>oil?{ok:true}:null,
+ async ({sha,build:scope,level,stillMatches})=>{
+   calls.push(sha);assert.equal(scope,build);assert.equal(level,334);assert(stillMatches());
+   if(stale){$("season-target-socket-count").value="7";assert(!stillMatches());state.seasonGearTargetIlevel=null;return false;}
+   state.seasonGear.installed_manifest_sha256=sha;state.seasonGearTargetIlevel=334;return true;
+ },s=>notices.push(s),()=>{},()=>{});
+const selector=$("season-verified-special-gem");
+const entries=()=>selector.options.filter(o=>o.value.startsWith("exact:"));
+(async()=>{
+ run.renderVerifiedGemChoices();
+ assert.deepStrictEqual(entries().map(o=>o.value),["exact:"+A,"exact:"+B,"exact:"+C,"exact:"+D]);
+ assert(entries()[1].textContent.includes("J 96"));assert(entries()[1].title.includes("#21/#22/#23/#24"));
+ assert.equal(selector.value,"exact:"+A);
+ // Explicitly choose B rather than retaining active A or guessing.
+ selector.value="exact:"+B;await run.chooseVerifiedGem();
+ assert.deepStrictEqual(calls,[B]);assert.equal(state.seasonGear.installed_manifest_sha256,B);
+ assert.equal(selector.value,"exact:"+B);assert.equal(field("season-verified-budget"),"");
+ assert.equal(state.verifiedExistingBudget,null);assert.equal(field("final_T"),"3500");
+ // Both ordinary positive-O and expanded ordinary layouts are selectable.
+ selector.value="exact:"+C;await run.chooseVerifiedGem();
+ assert.equal(field("season-existing-special-gem-id"),"");assert.equal(field("season-target-socket-count"),"4");
+ selector.value="exact:"+D;await run.chooseVerifiedGem();
+ assert.equal(field("season-target-socket-count"),"6");assert.deepStrictEqual(calls,[B,C,D]);
+ // No stale/foreign F or spec or unchecked oil binding.
+ for(const sha of [E,F,X]){selector.value="exact:"+sha;await run.chooseVerifiedGem();}
+ assert.deepStrictEqual(calls,[B,C,D]);assert.equal(field("season-target-socket-count"),"6");
+ oil=false;selector.value="exact:"+A;await run.chooseVerifiedGem();assert.deepStrictEqual(calls,[B,C,D]);
+ oil=true;stale=true;selector.value="exact:"+A;
+ await assert.rejects(()=>run.chooseVerifiedGem(),/조회 중 선택 조건/);
+ assert.equal(state.seasonGearTargetIlevel,null);assert.deepStrictEqual(calls,[B,C,D,A]);
+ // Scope drift makes even a previously rendered SHA nonselectable.
+ $("season-game-build").value="12.1.5.70960";run.renderVerifiedGemChoices();
+ assert.deepStrictEqual(entries(),[]);
+ console.log("V921_EXACT_NONDEFAULT_INSTALL_SELECTION_PASS");
+})().catch(e=>{console.error(e.stack);process.exitCode=1;});
+"""
+        result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
+                              text=True,encoding="utf8",timeout=20)
+        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+        self.assertIn("V921_EXACT_NONDEFAULT_INSTALL_SELECTION_PASS",result.stdout)
+
     def test_actual_js_select_and_start_reuse_or_build_selected_only(self):
         import shutil, subprocess
         from pathlib import Path

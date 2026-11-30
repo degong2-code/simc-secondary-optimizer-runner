@@ -2209,6 +2209,13 @@ class LocalJobs:
                                if (doc.get("official_J_physical_socket_source") or {}).get(
                                    "representative_spec") is not None else {}),
                             "flask_item_id":flask["physical_item_id"],
+                            # Display metadata from the SAME authenticated
+                            # v212/v113 pair; never another receipt or read.
+                            "ordinary_gem_item_ids":list(ordinary),
+                            **{key:doc["official_"+key] for key in ("J","F")
+                               if "official_"+key in doc},
+                            **({"simc_revision":doc["simc_revision"]}
+                               if "simc_revision" in doc else {}),
                             "selected_oil_item_ids_by_hand":dict(ids),
                             "reference_G_track":doc.get(
                                 "official_G_reference_track","general")})

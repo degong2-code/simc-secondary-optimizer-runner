@@ -1194,6 +1194,7 @@ class LocalWebAPIOffline(unittest.TestCase):
         (docs/("v212_installed_"+digest[:20]+".json")).write_text("{}")
         (docs/("v113_profile_"+digest[:20]+".json")).write_text("{}")
         doc={"manifest_sha256":digest,"game_build":build,"target_ilevel":334,
+             "official_J":92,"official_F":165,"simc_revision":"fixture-v921",
              "official_F_physical_source":{"physical_item_id":241326,
                  "simc_input_token":"flask_3","crafting_quality":3,"F_rating":165}}
         layout={"schema":"v271_user_socket_gem_layout_stage_v1",
@@ -1220,6 +1221,8 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(data["verified_gem_installs"],[{
                 "installed_manifest_sha256":digest,"special_gem_id":101,
                 "socket_total":5,"flask_item_id":241326,
+                "ordinary_gem_item_ids":[11,12,13,14],"J":92,"F":165,
+                "simc_revision":"fixture-v921",
                 "selected_oil_item_ids_by_hand":{},"reference_G_track":"general",
                 "official_name_ko":"검증 보석"}])
             layout["socket_total"]=6
