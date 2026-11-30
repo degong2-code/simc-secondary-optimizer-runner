@@ -325,7 +325,8 @@ const state={
    flask_item_id:241320,individually_verified:true}],
  oilCatalog:{schema:'v113_verified_installed_oil_loadouts_v1',
    game_build:'12.1.5.70961',target_ilevel:334,
-   verified_gem_installs:[{...base,installed_manifest_sha256:A},{...base,installed_manifest_sha256:B}]},
+   verified_gem_installs:[{...base,installed_manifest_sha256:A,automatic_reuse_group:A},
+     {...base,installed_manifest_sha256:B,automatic_reuse_group:A}]},
  seasonGear:{installed_manifest_sha256:A},
  seasonGearTargetIlevel:334,verifiedInstalledBuildFromThisPage:null,
  verifiedExistingBudget:null
@@ -375,7 +376,9 @@ const funcs=Function('state','field','$','oilUseIntent',
  // No explicit F or exact choice: never trigger Native by default.
  $('season-selected-flask-id').value='';
  await assert.rejects(funcs.prepareUserSelectedEnvironment(),/먼저 선택/);
- // Same F with two exact receipts and no active identity cannot be guessed.
+ // Same F with two exact receipts and no active identity cannot be guessed
+ // once the independently verified equivalence proof is unavailable.
+ state.oilCatalog.verified_gem_installs.forEach(r=>delete r.automatic_reuse_group);
  $('season-selected-flask-id').value='241320';
  state.seasonGear.installed_manifest_sha256='c'.repeat(64);
  await assert.rejects(funcs.prepareUserSelectedEnvironment(),/여러 개/);

@@ -552,7 +552,7 @@ const make=(sha,overrides={})=>({installed_manifest_sha256:sha,flask_item_id:241
  reference_G_track:"general",socket_profile_spec:"mage/frost",socket_total:5,
  special_gem_id:240983,official_name_ko:"특수보석 A",selected_oil_item_ids_by_hand:{main_hand:243734},
  J:92,F:165,simc_revision:"revision-"+sha[0],ordinary_gem_item_ids:[11,12,13,14],...overrides});
-const a=make(A),b=make(B,{J:96,ordinary_gem_item_ids:[21,22,23,24]}),
+const a=make(A,{automatic_reuse_group:A}),b=make(B,{automatic_reuse_group:A,simc_revision:"revision-a"}),
  c=make(C,{special_gem_id:null,socket_total:4,socket_profile_spec:undefined}),
  d=make(D,{special_gem_id:null,socket_total:6}),
  e=make(E,{flask_item_id:241325}),f=make(F,{socket_profile_spec:"mage/fire"}),
@@ -588,6 +588,10 @@ const entries=()=>selector.options.map(o=>o.value);
  assert.deepStrictEqual(calls,[A]);
  assert.equal(field("season-verified-budget"),"");
  assert.equal(state.verifiedExistingBudget,null);assert.equal(field("final_T"),"3500");
+ // A genuinely conflicting same-intent row cannot ride the active SHA.
+ delete b.automatic_reuse_group;b.J=96;b.ordinary_gem_item_ids=[21,22,23,24];
+ await assert.rejects(()=>run.reuseVerifiedGemVariant(),/여러 개/);
+ assert.deepStrictEqual(calls,[A]);assert.equal(state.seasonGearTargetIlevel,null);
  // Count is independent; removing the special gem does not change it.
  $("season-target-socket-count").value="6";
  selector.value="none";await run.chooseVerifiedGem();

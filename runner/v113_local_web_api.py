@@ -532,6 +532,75 @@ def _v672_verified_runtime_inputs_digest(docs, installed, snapshot, *,
 
 
 
+def _flask_preparation_rows(compilation):
+    """Names from the authenticated v113 snapshot's original v281 worklist.
+    This is user intent only, not F ownership, quality or runtime admission.
+    """
+    plan=(compilation or {}).get("automatic_F_O_measurement_candidates_unadmitted")
+    if (type(plan) is not dict or plan.get("schema")!=
+            "v281_source_selected_physical_measurement_plan_v1" or
+            plan.get("status")!="MEASURABLE_PHYSICAL_F_O_CANDIDATES_UNADMITTED" or
+            plan.get("source_only") is not True or plan.get("user_selectable") is not False):
+        return []
+    rows=plan.get("flask")
+    if type(rows) is not list or len(rows)>128:return []
+    out=[]
+    for row in rows:
+        if type(row) is not dict:continue
+        item_id,token,quality=(row.get("physical_item_id"),
+            row.get("simc_input_token"),row.get("crafting_quality"))
+        if (row.get("kind")!="flask" or row.get("selected_hand") is not None or
+                row.get("user_selectable") is not False or
+                type(item_id) is not int or item_id<=0 or
+                type(quality) is not int or quality<0 or
+                type(token) is not str or not re.fullmatch(r"[a-z0-9_]{1,90}",token) or
+                not all(type(row.get(k)) is str and re.fullmatch(r"[a-f0-9]{64}",row[k])
+                        for k in ("source_candidate_sha256","source_stage_receipt_sha256"))):
+            continue
+        out.append({"physical_item_id":item_id,"simc_input_token":token,
+                    "crafting_quality":quality,
+                    "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+                    "user_selectable":False})
+    if len({r["physical_item_id"] for r in out})!=len(out):return []
+    return out
+
+
+def _annotate_equivalent_installed_layouts(result, verified, docs):
+    """Compare ONLY duplicate gameplay layouts using the existing v672 proof.
+
+    A matching F/J total is not equivalence. All independently admitted
+    candidates must have identical sealed runtime-input comparison digests.
+    Return an already-known SHA as a group label, never the comparison hash.
+    A missing or conflicting proof is not permission to choose a receipt.
+    """
+    groups={}
+    for row in result["verified_gem_installs"]:
+        key=(row["flask_item_id"],row["socket_total"],row["special_gem_id"],
+             row["reference_G_track"],row.get("socket_profile_spec"),
+             tuple(sorted(row["selected_oil_item_ids_by_hand"].items())))
+        groups.setdefault(key,[]).append(row)
+    annotations={}
+    for rows in groups.values():
+        if len(rows)<2:continue
+        shas=[r["installed_manifest_sha256"] for r in rows]
+        digests=[_v672_verified_runtime_inputs_digest(
+            docs,*verified[sha]) if sha in verified else None for sha in shas]
+        if len(set(shas))==len(shas) and all(digests) and len(set(digests))==1:
+            # Stable representative only AFTER equivalence; UI prefers
+            # its already active exact SHA within this proven cohort.
+            annotation={"automatic_reuse_group":min(shas)}
+        else:
+            annotation={"automatic_reuse_status":
+                "RUNTIME_INPUT_PROOF_UNAVAILABLE" if not all(digests) else
+                "DIFFERENT_VERIFIED_RUNTIME_INPUTS"}
+        for sha in shas:annotations[sha]=annotation
+    projections=[result["verified_gem_installs"],result["verified_base_flask_installs"]]
+    projections.extend(item["verified_variants"] for item in result["items"])
+    for rows in projections:
+        for row in rows:
+            row.update(annotations.get(row["installed_manifest_sha256"],{}))
+
+
 def _v677_verified_existing_budget(jobs, *, game_build, target_ilevel,
                                   installed_manifest_sha256,
                                   selected_flask_item_id,
@@ -2127,6 +2196,9 @@ class LocalJobs:
         conflicting_flasks=set()
         prep_by_id={}
         conflicting_gems=set()
+        flask_preparation_by_id={}
+        conflicting_flask_preparation=set()
+        verified_layout_inputs={}
         # Each receipt is admitted independently, never by comparison
         # against another installation with the same F/J.
         for _,path in sorted(candidates,key=lambda p:(-p[0],str(p[1]))):
@@ -2177,6 +2249,14 @@ class LocalJobs:
                              if type(runtime) is dict else None)
                 layout=(compilation.get("physical_gem_layout_unadmitted")
                         if type(compilation) is dict else None)
+                for row in _flask_preparation_rows(compilation):
+                    i=row["physical_item_id"]
+                    if i in conflicting_flask_preparation:continue
+                    prior=flask_preparation_by_id.get(i)
+                    if prior is not None and prior!=row:
+                        flask_preparation_by_id.pop(i,None)
+                        conflicting_flask_preparation.add(i)
+                    else:flask_preparation_by_id[i]=row
                 for row in _special_gem_preparation_rows(
                         (compilation or {}).get("primary_gem_rank_source_unadmitted"),
                         game_build=build,simc_revision=doc.get("simc_revision"),
@@ -2200,6 +2280,7 @@ class LocalJobs:
                         _verified_snapshot_gem_layout_matches(
                             runtime,special_gem_id=special,
                             socket_total=sockets)):
+                        verified_layout_inputs[key]=(doc,snapshot)
                         result["verified_gem_installs"].append({
                             "installed_manifest_sha256":doc["manifest_sha256"],
                             "special_gem_id":special,
@@ -2304,6 +2385,14 @@ class LocalJobs:
             except (OSError,ValueError,TypeError,KeyError,
                     environment_manifest.EnvironmentBlocked):
                 continue
+        _annotate_equivalent_installed_layouts(result,verified_layout_inputs,docs)
+        if conflicting_flasks:
+            # Preserve the reason independently of preparation candidates.
+            result["conflicting_flask_item_ids"]=sorted(conflicting_flasks)
+        # Conflicting source-only projections are withheld; verified options
+        # remain governed by their original runtime owners.
+        for i in set(flasks_by_id)|conflicting_flasks:
+            flask_preparation_by_id.pop(i,None)
         # One source-sealed cache read for all visible flask/oil IDs.
         # Missing official names retain the historical SimC-token labels.
         oil_ids={item_id for entry in result["items"]
@@ -2314,7 +2403,14 @@ class LocalJobs:
                      if entry["special_gem_id"] is not None}
         preparation_ids={row["physical_item_id"] for row in preparation["items"]}
         official_names=official_ko_env.read_names(
-            self.root,build,set(flasks_by_id)|oil_ids|special_ids|preparation_ids|set(prep_by_id))
+            self.root,build,set(flasks_by_id)|oil_ids|special_ids|preparation_ids|
+            set(prep_by_id)|set(flask_preparation_by_id))
+        if flask_preparation_by_id:
+            result["flask_preparation_source"]={
+                "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+                "items":[{**row,**({"official_name_ko":official_names[i]}
+                         if i in official_names else {})}
+                         for i,row in sorted(flask_preparation_by_id.items())]}
         result["gem_preparation_source"]={
             "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY" if prep_by_id else
                      "SOURCE_PREPARATION_PENDING",

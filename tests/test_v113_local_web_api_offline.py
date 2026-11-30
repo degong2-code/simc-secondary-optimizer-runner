@@ -1166,6 +1166,43 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(len(res.json()["verified_flasks"]),1)
         self.assertEqual(res.json()["native_calls"],0)
 
+    def test_v928_duplicate_layout_proof_and_flask_preparation_intent(self):
+        a,b,c,d=("a"*64,"b"*64,"c"*64,"d"*64)
+        def row(sha,flask=101):
+            return {"installed_manifest_sha256":sha,"flask_item_id":flask,
+                    "socket_total":4,"special_gem_id":None,
+                    "reference_G_track":"general","selected_oil_item_ids_by_hand":{}}
+        rows=[row(a),row(b),row(c,102),row(d,102)]
+        base=[dict(r) for r in rows]
+        result={"verified_gem_installs":rows,"verified_base_flask_installs":base,
+                "items":[]}
+        verified={sha:({"manifest_sha256":sha},None) for sha in (a,b,c,d)}
+        with mock.patch.object(web,"_v672_verified_runtime_inputs_digest",
+                side_effect=lambda docs,doc,snap: {a:"same",b:"same",c:"one",d:"two"}[
+                    doc["manifest_sha256"]]) as digest:
+            web._annotate_equivalent_installed_layouts(result,verified,None)
+        self.assertEqual(digest.call_count,4)
+        for r in rows[:2]+base[:2]:self.assertEqual(r["automatic_reuse_group"],a)
+        for r in rows[2:]+base[2:]:
+            self.assertNotIn("automatic_reuse_group",r)
+            self.assertEqual(r["automatic_reuse_status"],"DIFFERENT_VERIFIED_RUNTIME_INPUTS")
+        single={"verified_gem_installs":[row(a)],"verified_base_flask_installs":[],"items":[]}
+        with mock.patch.object(web,"_v672_verified_runtime_inputs_digest",
+                side_effect=AssertionError("SINGLETON_NO_EXTRA_READ")):
+            web._annotate_equivalent_installed_layouts(single,verified,None)
+        candidate={"physical_item_id":101,"kind":"flask","crafting_quality":3,
+                   "simc_input_token":"flask_3","selected_hand":None,"user_selectable":False,
+                   "source_candidate_sha256":a,"source_stage_receipt_sha256":b}
+        plan={"schema":"v281_source_selected_physical_measurement_plan_v1",
+              "status":"MEASURABLE_PHYSICAL_F_O_CANDIDATES_UNADMITTED",
+              "source_only":True,"user_selectable":False,"flask":[candidate]}
+        actual=web._flask_preparation_rows({"automatic_F_O_measurement_candidates_unadmitted":plan})
+        self.assertEqual(actual,[{"physical_item_id":101,"simc_input_token":"flask_3",
+            "crafting_quality":3,"status":"SOURCE_IDENTIFIED_PREPARATION_ONLY","user_selectable":False}])
+        self.assertNotIn("F_rating",actual[0])
+        self.assertEqual(web._flask_preparation_rows({"automatic_F_O_measurement_candidates_unadmitted":
+            {**plan,"flask":[{**candidate,"user_selectable":True}]}}),[])
+
     def test_v832_special_gem_source_name_preparation_not_runtime_admission(self):
         from runner import v211_enchant_source_effect_classification as classifier
         source=ROOT/"docs/development/research_receipts/p1_v821_70961_primary_gem_enchant_compact.json"

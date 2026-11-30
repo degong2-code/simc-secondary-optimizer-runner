@@ -1870,32 +1870,43 @@ function renderInstalledFlaskChoices(data) {
     item.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256 &&
     state.seasonGear?.source_scope===
       "VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES");
-  selector.replaceChildren(option("",baseInstalled?
-    "기본 검증 영약 사용 (현재 시즌 설치본 F)":
-    "기본 영약 검증 대기 · 검증된 설치본만 적용"));
-  if(installedConsumableScopeMatches(data)) {
-    for(const item of data.verified_flasks||[]) {
-      if(!Number.isSafeInteger(item.physical_item_id)||
-         item.physical_item_id<=0 ||
-         !Number.isInteger(item.crafting_quality)||
-         item.crafting_quality<0 ||
-         !Number.isInteger(item.F_rating)||item.F_rating<0 ||
-         !/^[a-z0-9_]{1,90}$/.test(item.simc_input_token||""))continue;
-      const official=(typeof item.official_name_ko==="string" &&
-        item.official_name_ko.trim())?item.official_name_ko:null;
-      selector.appendChild(option(item.physical_item_id,
-        (official||item.simc_input_token.replace(/_/g," "))+
-        " · 검증 품질 "+item.crafting_quality+" · F "+item.F_rating));
+  const blank=option("",baseInstalled?"시즌 기본 영약":"영약 선택");
+  // Blank preserves the legacy exact-F intent; it must not misleadingly
+  // promise a reset once the user has selected an explicit physical item.
+  blank.disabled=Boolean(prior);
+  selector.replaceChildren(blank);
+  const choices=new Map();
+  if(scoped) {
+    const preparation=data?.flask_preparation_source;
+    const sourceRows=preparation?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"?
+      (preparation.items||[]).filter(r=>r.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&r.user_selectable===false):[];
+    const verifiedRows=(data.verified_flasks||[]).filter(r=>
+      Number.isInteger(r.F_rating)&&r.F_rating>=0);
+    // Same physical choice, whether previously installed or requiring preparation.
+    for(const item of [...sourceRows,...verifiedRows]){
+      if(!Number.isSafeInteger(item.physical_item_id)||item.physical_item_id<=0||
+         !Number.isInteger(item.crafting_quality)||item.crafting_quality<0||
+         !/^[a-z0-9_]{1,90}$/.test(item.simc_input_token||"")||
+         (data.conflicting_flask_item_ids||[]).includes(item.physical_item_id))continue;
+      const name=typeof item.official_name_ko==="string"&&item.official_name_ko.trim()?
+        item.official_name_ko:item.simc_input_token.replace(/_/g," ");
+      choices.set(item.physical_item_id,{name,quality:item.crafting_quality});
     }
   }
-  selector.value=Array.from(selector.options).some(x=>x.value===prior)?prior:"";
-  const count=selector.options.length-1;
+  const counts=new Map();
+  for(const {name} of choices.values())counts.set(name,(counts.get(name)||0)+1);
+  for(const [id,{name,quality}] of [...choices].sort((a,b)=>
+    a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0]))
+    selector.appendChild(option(id,name+(counts.get(name)>1?" · 품질 "+quality:"")));
+  if(prior&&!choices.has(Number(prior))){
+    const unavailable=option(prior,"현재 영약 (목록 확인 필요)");
+    unavailable.disabled=true;selector.appendChild(unavailable);
+  }
+  selector.value=prior||"";
   refreshDefaultConsumableSummaries();
-  $("season-verified-flask-status").textContent=count?
-    "이 PC에 검증 설치된 영약 "+count+"종 · 같은 빌드/ilvl에서만 표시 · "+
-    "새 환경 요청 시 기존 원본 엔진이 다시 확인":
-    "이 빌드/ilvl에서 검증 설치 영약이 없습니다. 원본 수집·검증 후 표시되며 "+
-    "미검증 아이템은 자동 등록하지 않습니다.";
+  $("season-verified-flask-status").textContent=choices.size?
+    "영약을 선택하세요. 필요한 준비는 계산을 시작할 때 진행합니다.":
+    "이번 시즌 영약 목록을 아직 가져오지 못했습니다.";
 }
 async function copyVerifiedFjCollisionDiagnostic() {
   // Diagnostic comparison is not an authenticated current-Retail run.
@@ -1966,8 +1977,14 @@ async function chooseInstalledFlask() {
     refreshDefaultConsumableSummaries();
     return;
   }
+  if(field("season-selected-flask-id")!==flask)state.verifiedExistingBudget=null;
   $("season-selected-flask-id").value=flask;
   refreshDefaultConsumableSummaries();
+  if(installedConsumableScopeMatches(state.oilCatalog)&&
+     (state.oilCatalog?.conflicting_flask_item_ids||[]).includes(Number(flask))){
+    state.seasonGearTargetIlevel=null;
+    throw Error("선택한 영약의 시즌 데이터가 서로 다릅니다. 내부 정합성 확인이 필요합니다.");
+  }
   // A selected oil already has a verified physical menu choice. Resolve
   // the explicit flask against its exact variants, not the O=0 list.
   if(oilUseIntent && field("optimizer-oil-loadout") &&
@@ -1995,13 +2012,18 @@ async function chooseInstalledFlask() {
     (x.reference_G_track||"general")===track &&
     x.flask_item_id===Number(flask) && x.socket_total===sockets &&
     (!selectedBudget || x.installed_manifest_sha256===selectedBudget)):[];
-  if(exact.length!==1) {
+  const equivalent=exact.length>1&&exact[0].automatic_reuse_group&&
+    exact.every(row=>row.automatic_reuse_group===exact[0].automatic_reuse_group);
+  const chosen=exact.length===1?exact[0]:equivalent?
+    exact.find(row=>row.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256)||
+    exact.find(row=>row.installed_manifest_sha256===exact[0].automatic_reuse_group):null;
+  if(!chosen) {
     state.seasonGearTargetIlevel=null; // never plan with an old F/J SHA
     $("season-verified-flask-status").textContent=
       "현재 영약에 맞는 환경을 자동 연결하지 못했습니다. 계산 시작 시 선택 조건을 다시 확인합니다.";
     return;
   }
-  const sha=exact[0].installed_manifest_sha256;
+  const sha=chosen.installed_manifest_sha256;
   if(verifiedInstalledGearScopeMatchesRun(build,level) &&
      state.seasonGear.installed_manifest_sha256===sha) {
     setNotice("선택한 영약은 현재 검증 설치본과 일치합니다. 바로 최적화를 계획할 수 있습니다.");
@@ -2316,8 +2338,12 @@ async function bindUniqueInstalledOilVariant() {
   // Never guess between different F/J installs or replace an explicit F.
   const current=matches.find(v=>v.installed_manifest_sha256===
     state.seasonGear?.installed_manifest_sha256);
-  const exact=matches.length===1?matches[0]:
-    current&&verifiedInstalledGearScopeMatchesRun(build,level)?current:null;
+  // A current SHA alone is not proof that conflicting same-intent installs
+  // are interchangeable for a new calculation. Historical replay is separate.
+  const equivalent=matches.length>1&&matches[0].automatic_reuse_group&&
+    matches.every(row=>row.automatic_reuse_group===matches[0].automatic_reuse_group);
+  const exact=matches.length===1?matches[0]:equivalent?
+    current||matches.find(row=>row.installed_manifest_sha256===matches[0].automatic_reuse_group):null;
   const sha=exact?.installed_manifest_sha256;
   const eligible=Boolean(exact) &&
     valueInt("season-target-socket-count")===4 &&
@@ -2483,11 +2509,14 @@ async function reuseVerifiedGemVariant(requestedSha=null){
     throw Error("선택한 검증 설치본이 현재 구성과 일치하지 않습니다. 다시 선택하세요.");
   }
   if(!rows.length)return false;
-  if(requestedSha===null&&rows.length!==1&&!active){
+  const equivalent=rows.length>1&&rows[0].automatic_reuse_group&&
+    rows.every(v=>v.automatic_reuse_group===rows[0].automatic_reuse_group);
+  const chosen=requestedSha!==null?explicit[0]:rows.length===1?rows[0]:
+    equivalent?active||rows.find(v=>v.installed_manifest_sha256===rows[0].automatic_reuse_group):null;
+  if(!chosen){
     state.seasonGearTargetIlevel=null;
     throw Error("같은 보석 구성의 환경 데이터가 여러 개입니다. 내부 정합성 확인이 필요합니다. 새 계산은 시작하지 않았습니다.");
   }
-  const chosen=requestedSha!==null?explicit[0]:rows.length===1?rows[0]:active;
   const sha=chosen.installed_manifest_sha256;
   const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
   const level=valueInt("ilevel");
@@ -3196,6 +3225,12 @@ function explicitSelectedEnvironmentRequested() {
     activeExpandedGemLayout()||activeOilRequiresPreparation();
 }
 async function prepareUserSelectedEnvironment() {
+  if(installedConsumableScopeMatches(state.oilCatalog)&&
+     (state.oilCatalog?.conflicting_flask_item_ids||[]).includes(
+       Number(field("season-selected-flask-id")))){
+    state.seasonGearTargetIlevel=null;
+    throw Error("선택한 영약의 시즌 데이터가 서로 다릅니다. 내부 정합성 확인이 필요합니다.");
+  }
   // An ordinary O=0/four-gem SHA cannot authorize a changed physical layout.
   // Prefer the existing exact variant; never start a default Build instead.
   if(explicitOilPreparationRequested()||explicitGemPreparationRequested()){
