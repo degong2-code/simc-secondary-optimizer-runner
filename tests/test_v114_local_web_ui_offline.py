@@ -818,13 +818,37 @@ console.log("V865_HISTORY_AND_PREPARE_PASS");
         self.assertIn('data-view-panel="results" hidden',page)
 
     def test_configurable_stat_cap_is_visible_and_restores_old_sessions(self):
-        html=(ROOT/"runner/webui/index.html").read_text(encoding="utf8")
-        js=(ROOT/"runner/webui/app.js").read_text(encoding="utf8")
-        self.assertIn('id="max-single-stat-percent"',html)
-        self.assertIn('value="60" required',html)
-        self.assertIn('max_single_stat_percent:valueInt("max-single-stat-percent")',js)
-        self.assertIn('u.max_single_stat_percent??50',js)
-        self.assertIn('item.max_single_stat_percent??60',js)
+        """Old and new defaults plus explicit cap carried into actual request."""
+        from html.parser import HTMLParser
+        class Control(HTMLParser):
+            attrs=None
+            def handle_starttag(self,tag,attrs):
+                a=dict(attrs)
+                if a.get("id")=="max-single-stat-percent":self.attrs=a
+        p=Control();p.feed(self.client.get("/").text)
+        self.assertIsNotNone(p.attrs)
+        self.assertEqual(p.attrs["value"],"60")
+        self.assertIn("required",p.attrs)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture(),h=setupHistoryFixture();
+const baseline={class:"hunter",spec:"survival",race:"human",trinket_ids:[270175,270173],
+ ilevel:334,targets:1,duration_seconds:300,raid_buffs:true};
+state.defaults=[baseline];
+fillDefault(baseline);
+assert.equal(field("max-single-stat-percent"),"60");
+fillDefault({...baseline,max_single_stat_percent:65});
+assert.equal(field("max-single-stat-percent"),"65");
+h.input.user.oil_hands=[];h.input.verified_oil_item_ids_by_hand={};
+fillSessionInputs(h.input);
+assert.equal(field("max-single-stat-percent"),"50");
+h.input.user.max_single_stat_percent=57;
+fillSessionInputs(h.input);
+assert.equal(field("max-single-stat-percent"),"57");
+assert.equal(buildRequest().controls.max_single_stat_percent,57);
+node("max-single-stat-percent").value="63";
+assert.equal(buildRequest().controls.max_single_stat_percent,63);
+""")
 
     def test_p3_hah_longrun_controls_and_http_routes_are_explicit_only(self):
         html=(ROOT/"runner/webui/index.html").read_text(encoding="utf8")
@@ -848,54 +872,93 @@ console.log("V865_HISTORY_AND_PREPARE_PASS");
         self.assertIn('''$("start-btn").addEventListener''',js)
 
     def test_default_oil_on_does_not_invent_fixed_O_or_override_restored_zero_o(self):
-        html=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('id="oil_main" type="checkbox"',html)
-        self.assertNotIn('id="oil_main" type="checkbox" checked',html)
-        self.assertIn("새 최적화 세션은 기름 사용이 기본입니다.",html)
-        self.assertIn('id="optimizer-oil-enabled" type="checkbox" checked',html)
-        self.assertIn("if(oilUseIntent&&!selectedFullVerifiedOil())",js)
-        self.assertIn("SEASON_PROFILE_OIL_PHYSICAL_ITEMS_OR_HANDS_DRIFT",js)
-        self.assertIn("검증되지 않은 O를 0으로 처리하지 않습니다.",js)
-        new_default=js.split("function fillDefault(item) {",1)[1].split(
-            "function oilCompatibility()",1)[0]
-        self.assertIn('$("oil_main").checked=false;',new_default)
-        self.assertIn('$("oil_off").checked=false;',new_default)
-        self.assertNotIn('item.oil_hands.includes(',new_default)
-        self.assertIn("oilUseIntent=true;",new_default)
-        restore=js.split("function fillSessionInputs(payload) {",1)[1].split(
-            "function ",1)[0]
-        self.assertIn('u.oil_hands.includes("main_hand")',restore)
-        self.assertIn('u.oil_hands.includes("off_hand")',restore)
-        self.assertIn("oilUseIntent=u.oil_hands.length>0;",restore)
-        self.assertIn('oil_hands:["main_hand","off_hand"].filter(',js)
-
+        """Fresh default is intent only; exact restored zero-oil survives catalogue refresh."""
+        from html.parser import HTMLParser
+        class Tags(HTMLParser):
+            def __init__(self):super().__init__();self.attrs={}
+            def handle_starttag(self,tag,attrs):
+                a=dict(attrs)
+                if a.get("id"):self.attrs[a["id"]]=a
+        p=Tags();p.feed(self.client.get("/").text)
+        self.assertEqual(p.attrs["oil_main"]["type"],"checkbox")
+        self.assertNotIn("checked",p.attrs["oil_main"])
+        self.assertIn("checked",p.attrs["optimizer-oil-enabled"])
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const actualOilRenderer=renderInstalledOilLoadouts;
+const h=setupHistoryFixture();
+const baseline={class:"hunter",spec:"survival",race:"human",
+ trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,
+ raid_buffs:true,oil_hands:["main_hand"]};
+state.defaults=[baseline];
+node("oil_main").checked=true;node("oil_off").checked=true;
+setFields({"optimizer-oil-main-id":123,"optimizer-oil-off-id":124,
+ "season-oil-main-id":123,"season-oil-off-id":124});
+fillDefault(baseline);
+assert.equal(oilUseIntent,true);
+assert.equal(node("optimizer-oil-enabled").checked,true);
+assert.equal(node("oil_main").checked,false);assert.equal(node("oil_off").checked,false);
+assert.equal(field("optimizer-oil-main-id"),"");assert.equal(field("optimizer-oil-off-id"),"");
+assert.equal(field("season-oil-main-id"),"");assert.equal(field("season-oil-off-id"),"");
+assert.throws(()=>buildRequest(),/기름/);
+h.input.user.oil_hands=[];h.input.verified_oil_item_ids_by_hand={};
+fillSessionInputs(h.input);
+assert.equal(oilUseIntent,false);assert.equal(state.oilSelectionTouched,true);
+assert.equal(node("oil_main").checked,false);assert.equal(node("oil_off").checked,false);
+const verified={installed_manifest_sha256:f.sha,display_name:"검증 기름",
+ selected_oil_item_ids_by_hand:{main_hand:241123}};
+actualOilRenderer({schema:"v113_verified_installed_oil_loadouts_v1",
+ game_build:f.build,target_ilevel:334,status:"VERIFIED_INSTALLED_OIL_LOADOUTS",items:[verified]});
+assert.equal(oilUseIntent,false);assert.equal(field("optimizer-oil-main-id"),"");
+assert.equal(node("optimizer-oil-enabled").checked,false);
+assert.equal(state.oilLoadouts.length,1);
+buttonState=()=>{};
+await withBusy(async()=>{throw Error("SEASON_PROFILE_OIL_PHYSICAL_ITEMS_OR_HANDS_DRIFT");});
+assert.match(node("notice").textContent,/검증되지 않은 O를 0으로 처리하지 않/);
+""")
 
     def test_verified_installed_flask_selects_existing_F_id_without_new_proof(self):
-        html=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        for token in ("season-verified-flask","season-verified-flask-status",
-                      "season-selected-flask-id"):
-            self.assertIn('id="'+token+'"',html)
-        for token in ("function renderInstalledFlaskChoices(data)",
-                      "function chooseInstalledFlask()",
-                      'data.verified_flasks||[]',
-                      '$("season-selected-flask-id").value=flask;',
-                      'Number(data.target_ilevel)===Number(field("ilevel"))',
-                      '"season-target-ilevel").addEventListener("change"',
-                      "renderInstalledFlaskChoices(data)"):
-            self.assertIn(token,js)
-        self.assertIn('id="season-verified-flask"',html)
-        self.assertNotIn("request.F_rating=",js)
-        self.assertNotIn("request.verified_flasks=",js)
-        # Same v216 takes the physical ID through existing Build input.
-        self.assertIn("selected_flask_item_id,",js)
-        self.assertIn('let target_ilevel=forUserVariant?valueInt("ilevel"):',js)
-        self.assertIn('valueInt("season-target-ilevel");',js)
-        self.assertNotIn("const flaskData=seasonLevel===ilevel?data:",js)
-        self.assertIn('id="season-gem-layout" open',html)
-        self.assertNotIn("영약은 검증된 원본 고정치 F=165",html)
-        self.assertNotIn("기존 6회 실행과 별개",html)
+        """Use physical F selection and read-only exact scope without submitting numeric proof."""
+        page=self.client.get("/").text
+        for ident in ("season-verified-flask","season-verified-flask-status","season-selected-flask-id"):
+            self.assertIn('id="'+ident+'"',page)
+        self.assertIn('id="season-gem-layout" open',page)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,
+ target_ilevel:334,verified_base_flask_installs:[{
+  installed_manifest_sha256:f.sha,individually_verified:true,flask_item_id:241324,
+  flask_quality:2,J:92,F:165,socket_total:4,ordinary_gem_item_ids:[1,2,3,4]}],
+ verified_flasks:[{physical_item_id:241324,crafting_quality:2,F_rating:165,
+  simc_input_token:"verified_flask",official_name_ko:"검증 영약"}]};
+const calls=[];
+api=async (path,options)=>{calls.push({path,method:options?.method||"GET"});return data;};
+await refreshInstalledOilLoadouts();
+const select=node("season-verified-flask");
+assert.equal(select.options.map(o=>o.value).join("|"),"|241324");
+assert.match(select.options[1].textContent,/검증 영약/);
+withBusy=fn=>fn();registerHandlers();
+select.value="241324";
+await select.listeners.change[0]();
+assert.equal(field("season-selected-flask-id"),"241324");
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+assert.equal(calls.length,1);
+const req=buildRequest();
+assert.equal(req.selected_flask_item_id,241324);
+assert(!Object.hasOwn(req,"F_rating"));
+assert(!Object.hasOwn(req,"verified_flasks"));
+node("season-target-ilevel").value="340";
+await node("season-target-ilevel").listeners.change[0]();
+assert.equal(calls[1].path,"/api/v1/verified-oil-loadouts?ilevel=334&game_build="+f.build);
+node("ilevel").value="330";
+await refreshInstalledOilLoadouts();
+assert.equal(state.verifiedBaseFlaskInstalls.length,0);
+assert(select.options.find(o=>o.value==="241324").disabled);
+assert.equal(calls[2].path,"/api/v1/verified-oil-loadouts?ilevel=330&game_build="+f.build);
+assert(calls.every(x=>x.method==="GET"));
+""")
 
     def test_v843_group_installed_budget_display_preserves_each_exact_sha(self):
         """Actual JS projection: grouped display never merges or admits installs."""
@@ -1260,37 +1323,72 @@ const bind=Function("state","$","field","valueInt",
                       result.stdout)
 
     def test_verified_oil_dropdown_reuses_exact_id_web_request(self):
-        html=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        for ident in ("optimizer-oil-loadout","optimizer-oil-loadout-status",
-                      "optimizer-oil-apply-btn"):
-            self.assertIn('id="'+ident+'"',html)
-        self.assertIn(
-            '$("optimizer-oil-apply-btn").addEventListener("click",()=>withBusy(async()=>{',
-            js)
-        for token in ("/api/v1/verified-oil-loadouts?ilevel=",
-                      "VERIFIED_INSTALLED_OIL_LOADOUTS",
-                      "chooseInstalledOilLoadout",
-                      "state.oilLoadouts.find(",
-                      '$( "optimizer-oil-main-id")'):
-            self.assertIn(token.replace('$( "','$("'),js)
-        self.assertIn("ids.main_hand??",js)
-        self.assertIn("ids.off_hand??",js)
-        self.assertIn("renderInstalledOilLoadouts(state.oilCatalog)",js)
-        self.assertIn("request.selected_oil_item_ids_by_hand=exactOils",js)
-        self.assertNotIn("request.fixed_O=",js)
-        self.assertIn("품질 우위를 추정하지 않습니다",html)
+        """Read actual installed menu, filter source/hand scope, apply selection and build actual request."""
+        page=self.client.get("/").text
+        for ident in ("optimizer-oil-loadout","optimizer-oil-loadout-status","optimizer-oil-apply-btn"):
+            self.assertIn('id="'+ident+'"',page)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const calls=[];
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,
+ target_ilevel:334,status:"VERIFIED_INSTALLED_OIL_LOADOUTS",
+ items:[{installed_manifest_sha256:f.sha,display_name:"검증 기름",
+ selected_oil_item_ids_by_hand:{main_hand:241123},
+ verified_variant_count:1,ordinary_four_gem_profile:true,verified_flask_item_id:241324},
+ {installed_manifest_sha256:"c".repeat(64),display_name:"다른 손",
+ selected_oil_item_ids_by_hand:{main_hand:241123,off_hand:241124}},
+ {installed_manifest_sha256:"invalid",display_name:"미검증",
+ selected_oil_item_ids_by_hand:{main_hand:241125}}]};
+api=async (path,options)=>{calls.push({path,method:options?.method||"GET"});return data;};
+await refreshInstalledOilLoadouts();
+assert.equal(state.oilLoadouts.length,1);
+assert.equal(calls[0].path,"/api/v1/verified-oil-loadouts?ilevel=334&game_build="+f.build);
+assert.equal(node("optimizer-oil-loadout").options.length,2);
+node("optimizer-oil-loadout").value=f.sha;
+node("season-oil-main-id").value="999";
+withBusy=fn=>fn();registerHandlers();
+await node("optimizer-oil-apply-btn").listeners.click[0]();
+assert.equal(oilUseIntent,true);
+assert.equal(field("optimizer-oil-main-id"),"241123");
+assert.equal(field("optimizer-oil-off-id"),"");
+assert.equal(field("season-oil-main-id"),"");
+assert.equal(node("oil_main").checked,true);
+assert.equal(node("oil_off").checked,false);
+assert.equal(selectedFullVerifiedOil().installed_manifest_sha256,f.sha);
+const payload=buildRequest();
+assert.equal(payload.selected_oil_item_ids_by_hand.main_hand,241123);
+assert(!Object.hasOwn(payload,"fixed_O"));
+assert.equal(calls.length,1,"already-bound exact install needs no new request");
+node("ilevel").value="330";
+await refreshInstalledOilLoadouts();
+assert.equal(state.oilLoadouts.length,0);
+assert.equal(selectedFullVerifiedOil(),null);
+assert.equal(calls.length,2);
+assert(calls.every(x=>x.method==="GET"));
+""")
 
     def test_installed_build_is_a_bound_session_choice_not_collection(self):
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('request.installed_season_game_build=installedBuild;',js)
-        self.assertIn('const installedBuild=field("season-game-build") ||',js)
-        self.assertIn('state.verifiedInstalledBuildFromThisPage;',js)
-        self.assertIn('payload.installed_season_game_build??""',js)
-        self.assertIn('try{await refreshInstalledOilLoadouts();}',js)
-        self.assertNotIn('request.fresh_season_build=',js)
-        self.assertIn('...buildRequest(),max_native_calls:budget',js)
-        self.assertIn('const payload={...buildRequest(),max_native_calls:budget,',js)
+        """Exercise explicit and remembered build scope and refusal of unbound or stale installation."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+let request=buildRequest();
+assert.equal(request.installed_season_game_build,f.build);
+assert.equal(request.installed_manifest_sha256,f.sha);
+assert(!Object.hasOwn(request,"fresh_season_build"));
+node("season-game-build").value="";
+state.verifiedInstalledBuildFromThisPage=f.build;
+request=buildRequest();
+assert.equal(request.installed_season_game_build,f.build);
+assert.equal(request.installed_manifest_sha256,f.sha);
+node("season-game-build").value="12.1.5.70575";
+assert.throws(()=>buildRequest(),/검증 설치 장비/);
+node("season-game-build").value="";
+state.verifiedInstalledBuildFromThisPage=null;
+assert.throws(()=>buildRequest(),/검증 설치 장비/);
+assert.equal(storage.size,0);
+""")
 
     def test_exact_verified_oil_ids_reach_both_web_optimizer_routes(self):
         """Execute real plan, preparation and start handlers with exact physical oil IDs."""
@@ -1340,22 +1438,54 @@ assert(!Object.hasOwn(request,"selected_oil_item_ids_by_hand"));
 """)
 
     def test_dk_runeforge_ui_selection_restore_and_distinct_oil(self):
+        """Validate actual installed rune catalogue, hand eligibility, request and historical preservation."""
         page=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        for name in ("dk-runeforge-panel","dk_rune_main","dk_rune_off"):
-            self.assertIn('id="'+name+'"',page)
-        self.assertIn("function runeCompatibility()",js)
-        self.assertIn("controls.runeforge_by_hand=runeByHand",js)
-        self.assertIn("u.runeforge_by_hand?.[hand]",js)
-        self.assertIn("기름 O와 별개인 영구 강화",page)
+        for ident in ("dk-runeforge-panel","dk_rune_main","dk_rune_off"):
+            self.assertIn('id="'+ident+'"',page)
         self.assertNotIn('value="3368"',page)
-        self.assertIn('state.dkRuneIds=new Set()',js)
-        self.assertIn('PINNED_DK_RUNES_INSTALLED',js)
-        self.assertIn('설치된 SimC에서 확인된 죽음의 기사 룬만 새 세션',js)
-        catalog=self.client.get("/api/v1/season-option-catalog",
-                                headers=self.head)
+        catalog=self.client.get("/api/v1/season-option-catalog",headers=self.head)
         self.assertEqual(catalog.status_code,200,catalog.text)
         self.assertIn("verified_weapon_enhancements",catalog.json())
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const dk="deathknight/frost";
+const baseline={class:"deathknight",spec:"frost",race:"human"};
+state.defaults=[baseline];
+node("spec").value=dk;
+state.seasonGear.weapon_forms[dk]="dual_one_hand";
+syncInstalledOptionalConsumables=()=>{};
+const data={schema:"v196_current_season_ui_catalog_v1",
+ status:"FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY",
+ verified_weapon_enhancements:{dk_runeforges:{status:"PINNED_DK_RUNES_INSTALLED",items:[
+ {enchant_id:3368,display_name:"Rune A",class:"deathknight",weapon_hands:["main_hand","off_hand"]},
+ {enchant_id:3370,display_name:"Rune B",class:"deathknight",weapon_hands:["main_hand"]},
+ {enchant_id:9999,display_name:"Other class",class:"mage",weapon_hands:["main_hand"]}]}}};
+renderSeasonOptionCatalog(data);
+assert.equal(node("dk-runeforge-panel").hidden,false);
+assert.equal(node("dk_rune_main").options.map(o=>o.value).join("|"),"|3368|3370");
+assert.equal(node("dk_rune_off").options.map(o=>o.value).join("|"),"|3368");
+setFields({dk_rune_main:3370,dk_rune_off:3368});
+let req=buildRequest();
+assert.equal(req.controls.runeforge_by_hand.main_hand,3370);
+assert.equal(req.controls.runeforge_by_hand.off_hand,3368);
+assert.equal(req.controls.oil_hands.length,0);
+node("dk_rune_off").value=3370;
+assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION_UNVERIFIED");
+state.seasonGear.weapon_forms[dk]="two_hand";
+runeCompatibility();
+assert.equal(node("dk_rune_off").disabled,true);
+assert.equal(field("dk_rune_off"),"");
+state.seasonGear.weapon_forms[dk]="dual_one_hand";
+const h=setupHistoryFixture();
+state.defaults=[baseline];h.input.user.character={...baseline,talents:""};
+h.input.user.oil_hands=[];h.input.verified_oil_item_ids_by_hand={};
+h.input.user.runeforge_by_hand={main_hand:3370,off_hand:9999};
+fillSessionInputs(h.input);
+assert.equal(field("dk_rune_main"),"3370");assert.equal(field("dk_rune_off"),"9999");
+assert(node("dk_rune_off").options.find(o=>o.value==="9999").disabled);
+assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION_UNVERIFIED");
+""")
 
     def test_browser_root_local_static_no_auth_but_guarded_by_host_and_origin(self):
         result=self.client.get("/")
@@ -1793,15 +1923,26 @@ assert(!Object.hasOwn(request,"F_rating"));
 """)
 
     def test_v347_unscoped_credentialless_season_is_pending_not_ready(self):
-        """Real v347 negative evidence gets an actionable user-facing reason."""
-        js=(ROOT/"runner/webui/app.js").read_text(encoding="utf8")
-        self.assertIn("AUTHENTICATED_SEASON_CREDENTIALS_MISSING",js)
-        self.assertIn("AUTHENTICATED_SEASON_JOIN_NOT_READY",js)
-        self.assertIn("missingSeasonScope",js)
-        self.assertIn("현재 시즌·레이드 범위 미검증(환경 설치 보류)",js)
-        self.assertIn("환경 READY 전에는 기본 계산을 시작할 수 없습니다.",js)
-        self.assertIn("WEB_PRIMARY_VERIFIED_SEASON_INSTALL_REQUIRED",js)
-        self.assertNotIn("data.environment_ready=true",js)
+        """Real missing-season report cannot publish a ready environment; explain the actual blocker."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+f.report={...f.pending,
+ season_discovery:{status:"AUTHENTICATED_SEASON_CREDENTIALS_MISSING"},
+ season_join:{status:"AUTHENTICATED_SEASON_JOIN_NOT_READY"}};
+await buildSeasonEnvironment(false);
+assert.equal(node("season-environment-status-facts").dataset.state,"pending");
+assert.equal(state.verifiedInstalledBuildFromThisPage,null);
+assert.equal(state.seasonGear,null);
+assert.match(node("season-build-technical").textContent,/시즌·레이드 범위 미검증/);
+assert(node("season-build-missing").children.some(x=>/환경 READY 전.*계산.*없습니다/.test(x.textContent)));
+assert.equal(f.report.web_environment_scope.environment_ready,false);
+buttonState=()=>{};
+await withBusy(async()=>{throw Error("WEB_PRIMARY_VERIFIED_SEASON_INSTALL_REQUIRED");});
+assert.match(node("notice").textContent,/검증 시즌 환경.*설치/);
+assert.equal(node("notice").classList.contains("error"),true);
+assert.equal(f.calls.length,1);
+""")
 
     def test_v458_verified_retail_build_binds_run_but_not_season_refresh(self):
         """Execute real JS: READY+fresh Retail only, no stale-build guesses."""
@@ -2117,21 +2258,52 @@ assert.match(node("season-gear-note").textContent,/다른 시즌/);
 """)
 
     def test_v489_ambiguous_base_budget_guides_existing_user_variant(self):
-        """Explain the existing user UI path; never choose F/J client-side."""
-        js=self.client.get("/assets/app.js").text
+        """Recover distinct flask choices via read-only GET; internal collisions cannot choose a source."""
         page=self.client.get("/").text
-        self.assertIn(
-            'err.message==="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA"',
-            js)
-        for label in ("같은 시즌·아이템레벨에 검증된 영약/보석 예산이 여러 개",
-                      "사용할 영약을 선택하세요","동일 조건의 원본 충돌은 내부 확인이 필요합니다"):
-            self.assertIn(label,js)
-        self.assertIn('id="season-verified-flask"',page)
-        self.assertIn('id="user-variant-prepare-btn"',page)
-        self.assertIn('outcome:"REQUEST_FAILED_NO_SOURCE_REPORT"',js)
-        self.assertIn('environment_ready:false,',js)
-        self.assertIn('throw err;',js)
-        self.assertNotIn('require_unique_unqualified=false',js)
+        for ident in ("season-verified-flask","user-variant-prepare-btn"):
+            self.assertIn('id="'+ident+'"',page)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+state.autoSeasonTargetEnabled=false;
+node("season-target-ilevel").value="334";
+window.confirm=()=>true;
+const base={individually_verified:true,flask_quality:2,J:92,F:165,socket_total:4,
+ ordinary_gem_item_ids:[1,2,3,4]};
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,target_ilevel:334,
+ verified_base_flask_installs:[{...base,installed_manifest_sha256:f.sha,flask_item_id:241324},
+ {...base,installed_manifest_sha256:"a".repeat(64),flask_item_id:241325}],
+ verified_flasks:[{physical_item_id:241324,F_rating:165,crafting_quality:2,simc_input_token:"flask_a"},
+ {physical_item_id:241325,F_rating:165,crafting_quality:2,simc_input_token:"flask_b"}]};
+const calls=[],copied=[];
+navigator.clipboard.writeText=async text=>copied.push(JSON.parse(text));
+const code="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA";
+let check="DISTINCT_FLASK_CHOICES";
+api=async (path,options)=>{
+ calls.push({path,method:options?.method||"GET",payload:options?.payload});
+ if(path==="/api/v1/environment/season-build")throw Object.assign(Error(code),{safeCheck:check});
+ if(path.startsWith("/api/v1/verified-oil-loadouts?"))return data;
+ throw Error("UNEXPECTED_REQUEST "+path);
+};
+assert.equal(await buildSeasonEnvironment(false),null);
+assert.equal(calls.length,2);
+assert.equal(calls[1].method,"GET");
+assert.equal(state.seasonGearTargetIlevel,null);
+assert.equal(currentView,"optimizer");
+assert.equal(node("season-verified-flask").focused,true);
+assert.equal(node("season-verified-flask").options.length,3);
+assert.equal(field("season-selected-flask-id"),"");
+assert.match(node("notice").textContent,/영약.*선택/);
+await copySeasonBuildDiagnostic();
+assert.equal(copied[0].outcome,"REQUEST_FAILED_NO_SOURCE_REPORT");
+assert.equal(copied[0].environment_ready,false);
+check="SAME_PHYSICAL_INPUTS_CONFLICT";
+await assert.rejects(buildSeasonEnvironment(false),new RegExp(code));
+assert.equal(calls.length,3);
+assert.match(node("season-build-summary").textContent,/내부.*보존/);
+assert.equal(state.seasonGearTargetIlevel,null);
+assert(calls.filter(c=>c.method==="POST").every(c=>!Object.hasOwn(c.payload,"require_unique_unqualified")));
+""")
 
     def test_v696_ambiguous_live_build_recovers_existing_selection_without_native(self):
         import shutil,subprocess
@@ -2360,23 +2532,47 @@ assert.equal(storage.size,0);
 """)
 
     def test_local_cache_is_optional_and_auto_use_is_explained(self):
-        html=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        self.assertIn("기본 로컬 정적 캐시가 있으면 자동 사용",html)
-        self.assertIn("이미 저장된 로컬 정적 캐시는 자동으로 찾아 사용",html)
-        self.assertIn("plan.static_cache_auto_used",js)
-        self.assertIn("저장된 정적 캐시 자동 적용",js)
-        self.assertNotIn("innerHTML",js)
+        """Actual optional path payload and cache receipt notice; no new cache writes."""
+        page=self.client.get("/").text
+        self.assertIn('id="static_cache"',page)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+assert.equal(buildRequest().static_cache,null);
+node("static_cache").value="C:/cache/static.json";
+assert.equal(buildRequest().static_cache,"C:/cache/static.json");
+const plan={plan:{fixed_O:{crit_rating:0},base_B:3000,final_T:3000,native_limit:6},
+ static_cache_auto_used:true};
+showPlan(plan);
+assert.match(node("notice").textContent,/정적 캐시.*자동 적용/);
+assert.match(node("notice").textContent,/지금 실행 0회/);
+showPlan({...plan,static_cache_auto_used:false});
+assert(!node("notice").textContent.includes("정적 캐시 자동 적용"));
+assert.equal(storage.size,0);
+""")
 
     def test_special_cache_and_five_tier_errors_have_actionable_ui_guidance(self):
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('SPECIAL_L_REQUIRES_EXACT_NATIVE_STATIC_VARIANT',js)
-        self.assertIn('REFERENCE_FIXED_L_CONSTRAINT_UNRESOLVED',js)
-        self.assertIn('SELECTED_SPECIAL_FLOOR_UNFEASIBLE',js)
-        self.assertIn('FIVE_TIER_LAYOUT_OUTSIDE_FOUR_ROW_CONTRACT',js)
-        self.assertIn('다섯 번째 티어 아이템',js)
-        self.assertIn('다른 레벨의 레코드를 대신 적용하지 않습니다.',js)
-        self.assertNotIn('innerHTML',js)
+        """Execute the actual error mapping and cleanup rather than searching for error strings."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+buttonState=()=>{};
+const scenarios=[
+ ["SPECIAL_L_REQUIRES_EXACT_NATIVE_STATIC_VARIANT",[/정확한 L/,/다른 레벨.*대신 적용하지 않/]],
+ ["REFERENCE_FIXED_L_CONSTRAINT_UNRESOLVED",[/고정 스탯 L.*하한/]],
+ ["SELECTED_SPECIAL_FLOOR_UNFEASIBLE",[/하한 L.*총량 T.*충돌/]],
+ ["FIVE_TIER_LAYOUT_OUTSIDE_FOUR_ROW_CONTRACT",[/다섯 번째 티어 아이템/,/다른 특수장비 슬롯/]],
+ ["WEB_FRESH_SELECTED_OIL_ITEM_IDS_NOT_INSTALLED",[/물리 기름 ItemID/,/검증/]]
+];
+for(const [code,patterns] of scenarios){
+ let calls=0;
+ await withBusy(async()=>{calls++;throw Error(code);});
+ assert.equal(calls,1);
+ assert.equal(state.busy,false);
+ assert.equal(node("notice").classList.contains("error"),true);
+ for(const pattern of patterns)assert.match(node("notice").textContent,pattern);
+}
+assert.equal(storage.size,0);
+""")
 
     def test_representative_gear_limit_is_permanent_on_form_and_restore(self):
         # Expose the source-backed scope, never claim all non-tier ordinary
@@ -3876,8 +4072,16 @@ updateBudgetPreview=()=>{previewUpdates++;originalUpdate();};
 let longrun=true;
 restoreInstalledSeasonGearChoices=async()=>{};
 restoreInstalledSeasonOptionCatalog=async()=>{};
+const vec=Object.fromEntries(statOrder.map(([key])=>[key,750]));
+const pct=Object.fromEntries(statOrder.map(([key])=>[key,25]));
+const savedResult={user_result:{confidence_level:.95,global_optimum_proven:false,
+ final_T:3000,observed_first_choice:{observed_dps_mean:123456.7,simc_sem:100,
+ absolute_rating_T:vec,percent_of_final_T:pct},
+ confirmation_pair_direction_supported_at_95:false,observed_unique_candidates:2,
+ material_near_alternatives:[]}};
 readSession=async sid=>{assert.equal(sid,id);return {progress:{enabled:longrun,
- active:false,result_ready:false,progress:{worker:{status:"PAUSED_USER_CANCEL"}}},result:null};};
+ active:false,result_ready:true,progress:{worker:{status:longrun?"PAUSED_USER_CANCEL":"PASS"}}},
+ result:savedResult};};
 api=async (path,options)=>{calls.push({path,options});return historical;};
 withBusy=fn=>fn();pollOnce=async()=>{};buttonState=()=>{};
 window.confirm=()=>true;registerHandlers();
@@ -3893,6 +4097,12 @@ for(const [current,dirty,isLongrun] of [
  await restore(id);
  for(const [key,value] of Object.entries(current))assert.equal(field(key),value);
  assert.equal(state.session,id);assert.equal(state.budgetPreviewDirty,dirty);
+ assert.equal(node("filled-result").hidden,false);
+ assert.equal(node("dps").textContent,number(123456.7,1));
+ if(dirty){
+   assert(!node("budget-preview-total").textContent.includes(number(3000)));
+   assert.match(node("result-panel").querySelector(".result-warning").textContent,/이전 세션/);
+ }else assert.match(node("budget-preview-total").textContent,/검증된 세션/);
  assert.equal(field("spec"),"hunter/survival");
  assert.equal(field("talents"),historical.user.character.talents);
  assert.equal(field("ilevel"),"334");
