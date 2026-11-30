@@ -401,7 +401,7 @@ const start=raw.indexOf("function matchingInstalledGemVariants(");
 const end=raw.indexOf("function runeCompatibility()",start);
 assert(start>=0&&end>start);
 const A="a".repeat(64),B="b".repeat(64);
-const base={special_gem_id:101,socket_total:5,flask_item_id:241326,
+const base={special_gem_id:101,official_name_ko:"특수보석",socket_total:5,flask_item_id:241326,
   selected_oil_item_ids_by_hand:{},reference_G_track:"general"};
 const state={seasonGear:{installed_manifest_sha256:B},
   oilCatalog:{verified_gem_installs:[
@@ -432,10 +432,10 @@ const funcs=Function("state","field","valueInt","$","oilUseIntent",
  assert(await funcs.reuseVerifiedGemVariant());
  assert.deepStrictEqual(calls,[A]);
  fields["season-existing-special-gem-id"]="";
- fields["season-target-socket-count"]="4";
+ fields["season-target-socket-count"]="5";
  funcs.renderVerifiedGemChoices();
- assert(selector.options.some(x=>x.value==="exact:"+A));
- fields["season-verified-special-gem"]="exact:"+A;
+ assert(selector.options.some(x=>x.value==="gem:101"));
+ fields["season-verified-special-gem"]="gem:101";
  await funcs.chooseVerifiedGem();
  assert.equal(fields["season-existing-special-gem-id"],"101");
  assert.equal(fields["season-target-socket-count"],"5");

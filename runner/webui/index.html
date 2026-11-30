@@ -66,7 +66,7 @@
       <label for="max-single-stat-percent">개별 스탯 최대 비율</label>
       <div class="stat-cap-control"><input id="max-single-stat-percent" type="number" min="25" max="100" step="1" value="60" required><span>%</span></div>
     </div>
-            <details class="compact-guidance"><summary>스탯 총합 계산 기준</summary><p class="hint">소켓 수·특수보석·영약·기름은 개별 최적화 조건입니다. 선택을 바꾸면 해당 시즌의 J/F/O와 실행 프로필을 다시 검증해야 하며, 검증 전에는 자동으로 이전 구성의 예산을 적용하지 않습니다.</p></details>
+            <details class="compact-guidance"><summary>스탯 총합 계산 기준</summary><p class="hint">목표 아이템레벨과 선택한 소모품에 맞게 스탯 총합을 계산합니다. 직접 입력한 총합이 우선합니다.</p></details>
         
     <div class="field"><label for="talents">특성 코드 <small>선택 · 비우면 기본 대표 특성</small></label><textarea id="talents" rows="2" placeholder="직접 입력하지 않으면 기본 대표 특성 사용" spellcheck="false"></textarea><p class="hint" id="talents-default-note">특성 미입력 시 선택한 전문화의 검증된 기본 대표 특성을 사용합니다.</p></div>
             
@@ -87,7 +87,7 @@
           
           <div class="field"><label for="season-target-socket-count">보석 소켓 수</label><input id="season-target-socket-count" type="number" min="4" max="64" step="1" value="4" inputmode="numeric"></div>
           <p id="season-socket-breakdown" class="hint" role="status" aria-live="polite" hidden></p>
-          <div class="field"><label for="season-verified-special-gem">보석·기존 환경</label><select id="season-verified-special-gem" disabled><option value="">검증된 특수보석 조회 중</option></select></div>
+          <div class="field"><label for="season-verified-special-gem">특수보석</label><select id="season-verified-special-gem" disabled><option value="">검증된 특수보석 조회 중</option></select></div>
 
           
           <details class="compact-guidance"><summary>소켓 및 보석 예산 규칙</summary><p class="hint">이 수치는 <strong>특수보석을 포함한 전체 소켓 수</strong>입니다. 기본 4개는 치명·가속·특화·유연 일반보석 각 1개이며, 선택 특수보석 1개를 포함하려면 총 5개 이상이어야 합니다. 변경할 때마다 새 J 예산·보석 배치가 검증되어야 하며, 이미 저장된 과거 최적화 세션에는 소급 적용하지 않습니다.</p><p class="hint">일반보석은 4종을 기본으로 배치하고 소켓이 더 많으면 4종을 순환합니다. 확정 J는 해당 시즌의 실제 보석·품질·소켓 근거로만 등록합니다. 모든 효과 계산은 SimC가 담당합니다.</p></details>
@@ -106,19 +106,19 @@
 </div>
 <div class="env-grid-cell"><div class="field"><label for="potion">물약</label><select id="potion" aria-describedby="potion-application-status"></select><span id="env-potion-summary" hidden></span><span id="potion-application-status" class="env-compact-status" role="status" aria-live="polite">현재 시즌 적용 상태 확인 중</span></div></div>
 <div class="env-grid-cell"><div class="field"><label for="augmentation">증강 룬</label><select id="augmentation"></select></div></div>
-<div id="season-verified-budget-group" class="season-budget-choice" hidden><label for="season-verified-budget">기존 계산 환경 선택</label><select id="season-verified-budget"><option value="">기존 계산 환경 선택</option></select><p class="hint" id="season-verified-budget-status" role="status">동일 시즌·목표 레벨의 기존 검증 예산만 표시합니다.</p><details id="season-verified-budget-diagnostic-detail" class="season-budget-diagnostic" hidden><summary>원본 차이 자세히</summary><p id="season-verified-budget-diagnostic-detail-text" class="hint">동일 시즌의 설치 원본을 검증한 후 표시합니다.</p></details><button type="button" id="season-verified-fj-diagnostic-copy" class="btn secondary" hidden disabled>중복 원본 진단 복사</button></div>
+<div hidden aria-hidden="true"><div id="season-verified-budget-group" class="season-budget-choice" hidden><label for="season-verified-budget">기존 계산 환경 선택</label><select id="season-verified-budget"><option value="">기존 계산 환경 선택</option></select><p class="hint" id="season-verified-budget-status" role="status">동일 시즌·목표 레벨의 기존 검증 예산만 표시합니다.</p><details id="season-verified-budget-diagnostic-detail" class="season-budget-diagnostic" hidden><summary>원본 차이 자세히</summary><p id="season-verified-budget-diagnostic-detail-text" class="hint">동일 시즌의 설치 원본을 검증한 후 표시합니다.</p></details><button type="button" id="season-verified-fj-diagnostic-copy" class="btn secondary" hidden disabled>중복 원본 진단 복사</button></div></div>
 <div class="env-grid-cell env-omnium"><div class="field"><label for="omnium" title="Omnium Folio · 4열 스탯">Omnium Folio <small>4열 변경 미승인</small></label><select id="omnium"></select></div></div>
 </div>
 <details class="fold" id="env-oil-options">
   <summary>무기 기름 선택</summary>
-  <div class="field"><label for="optimizer-oil-loadout">검증된 기름 조합</label><select id="optimizer-oil-loadout"><option value="">기름 사용 안 함 (O=0)</option></select><button id="optimizer-oil-apply-btn" type="button" class="btn secondary" disabled>검증된 기름 설치본 연결</button><p id="optimizer-oil-loadout-status" class="hint" role="status" aria-live="polite">검증된 기름 조합 확인 중…</p></div>
-  <details class="compact-guidance" id="oil-preparation-panel"><summary>새 기름 검증 준비</summary>
+  <div class="field"><label for="optimizer-oil-loadout">기름 조합</label><select id="optimizer-oil-loadout"><option value="">기름 사용 안 함 (O=0)</option></select><button id="optimizer-oil-apply-btn" type="button" class="btn secondary" hidden disabled>검증된 기름 설치본 연결</button><p id="optimizer-oil-loadout-status" class="hint" role="status" aria-live="polite">검증된 기름 조합 확인 중…</p></div>
+  <details class="compact-guidance" id="oil-preparation-panel"><summary>다른 기름 선택</summary>
           <p id="oil-preparation-status" class="hint" role="status">같은 시즌 원본 확인 후 검증 준비 대상이 표시됩니다.</p>
           <div class="two season-build-fields">
-            <div class="field"><label for="oil-preparation-main">주무기 검증 준비 대상</label><select id="oil-preparation-main"><option value="">원본 확인 필요</option></select></div>
-            <div class="field"><label for="oil-preparation-off">보조무기 검증 준비 대상</label><select id="oil-preparation-off"><option value="">원본 확인 필요</option></select></div>
+            <div class="field"><label for="oil-preparation-main">주무기 기름</label><select id="oil-preparation-main"><option value="">원본 확인 필요</option></select></div>
+            <div class="field"><label for="oil-preparation-off">보조무기 기름</label><select id="oil-preparation-off"><option value="">원본 확인 필요</option></select></div>
           </div>
-    <p class="hint">이름으로 선택한 후 ‘선택 환경 검증·준비’를 실행하세요. 검증된 설치본만 실제 최적화에 사용됩니다.</p>
+    <p class="hint">사용할 기름을 선택하세요. 필요한 확인은 계산을 시작할 때 진행합니다.</p>
   </details>
 </details>
 <div class="env-bottom-row">
@@ -145,8 +145,8 @@
   </div>
 </details>
 <details class="fold" id="dk-runeforge-panel" hidden><summary>죽음의 기사 룬벼리기 · 영구 무기 강화</summary><p class="hint">기름 O와 별개인 영구 강화입니다. 기본 룬을 추정하지 않습니다. 현재 설치된 SimC 원본에서 확인된 죽음의 기사 룬만 선택할 수 있습니다. 별도의 Wago 아이템·시즌 귀속 인증을 요구하지 않습니다. 선택한 룬은 해당 무기의 enchant_id에 반영하고, 효과와 DPS는 SimC가 처리합니다. <span id="dk-runeforge-status">검증된 시즌 룬 목록 확인 중</span></p><div class="two"><div class="field"><label for="dk_rune_main">주무기 룬</label><select id="dk_rune_main"><option value="">설치된 SimC 룬 목록 확인 중</option></select></div><div class="field"><label for="dk_rune_off">보조무기 룬 (냉기)</label><select id="dk_rune_off"><option value="">설치된 SimC 룬 목록 확인 중</option></select></div></div></details>
- <div class="env-variant-action" aria-label="선택 환경 검증"><div class="actions"><button type="button" id="user-variant-prepare-btn" class="btn secondary" disabled>선택 환경 검증·준비</button></div><p id="user-variant-status" class="hint" role="status" aria-live="polite">환경 선택을 변경하면 다시 검증해 주세요.</p><details id="user-variant-diagnostic" class="fold" hidden><summary>첫 차단 기술 코드 보기</summary><p id="user-variant-diagnostic-text" class="hint">검증 실패 시 단계·오류 코드를 표시합니다. 개인 파일 경로와 비밀키는 표시하지 않습니다.</p></details></div>
- <details class="fold env-advanced-controls"><summary>기타 직접 입력 · 고급 옵션</summary>
+ <div hidden aria-hidden="true"><div class="env-variant-action" aria-label="선택 환경 검증"><div class="actions"><button type="button" id="user-variant-prepare-btn" class="btn secondary" disabled>선택 환경 검증·준비</button></div><p id="user-variant-status" class="hint" role="status" aria-live="polite">환경 선택을 변경하면 다시 검증해 주세요.</p><details id="user-variant-diagnostic" class="fold" hidden><summary>첫 차단 기술 코드 보기</summary><p id="user-variant-diagnostic-text" class="hint">검증 실패 시 단계·오류 코드를 표시합니다. 개인 파일 경로와 비밀키는 표시하지 않습니다.</p></details></div></div>
+ <details hidden class="fold env-advanced-controls"><summary>기타 직접 입력 · 고급 옵션</summary>
 
 <details class="fold" id="season-special-gem-expert"><summary>고급 입력: 이미 선택한 특수보석 ItemID (일반 사용자 입력 불필요)</summary>
             <div class="field"><label for="season-existing-special-gem-id">이미 선택된 특수보석 ItemID <small>새 특수보석을 탐색하거나 효과를 측정하지 않습니다</small></label><input id="season-existing-special-gem-id" type="number" min="1" max="999999999" step="1" placeholder="기존에 지정된 ItemID" inputmode="numeric"></div>

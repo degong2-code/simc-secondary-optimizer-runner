@@ -398,7 +398,7 @@ const run=Function("$","field","valueInt","state","installedConsumableScopeMatch
 const execute=()=>run($,field,valueInt,state,()=>true,()=>[],async()=>{calls++;return false;},
  ()=>{},()=>{},()=>{},()=>{});
 (async()=>{
- $("season-verified-special-gem").value="prepare:240983";
+ $("season-verified-special-gem").value="gem:240983";
  $("season-target-socket-count").value="7";
  await execute();
  assert.equal(field("season-existing-special-gem-id"),"240983");
@@ -406,9 +406,9 @@ const execute=()=>run($,field,valueInt,state,()=>true,()=>[],async()=>{calls++;r
  assert.equal(state.verifiedExistingBudget,null);
  assert.equal(state.seasonGearTargetIlevel,null);
  $("season-target-socket-count").value="4";
- await execute();assert.equal(valueInt("season-target-socket-count"),5);
- $("season-verified-special-gem").value="prepare:240967";
- await execute();assert.equal(calls,2);
+ await execute();assert.equal(valueInt("season-target-socket-count"),4);
+ $("season-verified-special-gem").value="gem:240967";
+ await execute();assert.equal(calls,1);
  assert.equal(field("season-existing-special-gem-id"),"240983");
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
@@ -526,7 +526,7 @@ const expected=sha=>["gear:"+sha,"options:"+sha];
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
         self.assertIn("V919_EXPANDED_FJO_EXACT_MENU_REUSE_PASS",result.stdout)
 
-    def test_v921_exact_nondefault_install_selection(self):
+    def test_v924_named_gem_choice_no_receipt_or_socket_override(self):
         import shutil, subprocess
         from pathlib import Path
         node=shutil.which("node")
@@ -550,7 +550,7 @@ const build="12.1.5.70961",A="a".repeat(64),B="b".repeat(64),C="c".repeat(64),
  D="d".repeat(64),E="e".repeat(64),F="f".repeat(64),X="1".repeat(64);
 const make=(sha,overrides={})=>({installed_manifest_sha256:sha,flask_item_id:241324,
  reference_G_track:"general",socket_profile_spec:"mage/frost",socket_total:5,
- special_gem_id:240983,selected_oil_item_ids_by_hand:{main_hand:243734},
+ special_gem_id:240983,official_name_ko:"특수보석 A",selected_oil_item_ids_by_hand:{main_hand:243734},
  J:92,F:165,simc_revision:"revision-"+sha[0],ordinary_gem_item_ids:[11,12,13,14],...overrides});
 const a=make(A),b=make(B,{J:96,ordinary_gem_item_ids:[21,22,23,24]}),
  c=make(C,{special_gem_id:null,socket_total:4,socket_profile_spec:undefined}),
@@ -577,39 +577,49 @@ const run=Function("state","$","field","valueInt","option","document",
    state.seasonGear.installed_manifest_sha256=sha;state.seasonGearTargetIlevel=334;return true;
  },s=>notices.push(s),()=>{},()=>{});
 const selector=$("season-verified-special-gem");
-const entries=()=>selector.options.filter(o=>o.value.startsWith("exact:"));
+const entries=()=>selector.options.map(o=>o.value);
 (async()=>{
  run.renderVerifiedGemChoices();
- assert.deepStrictEqual(entries().map(o=>o.value),["exact:"+A,"exact:"+B,"exact:"+C,"exact:"+D]);
- assert(entries()[1].textContent.includes("J 96"));assert(entries()[1].title.includes("#21/#22/#23/#24"));
- assert.equal(selector.value,"exact:"+A);
- // Explicitly choose B rather than retaining active A or guessing.
- selector.value="exact:"+B;await run.chooseVerifiedGem();
- assert.deepStrictEqual(calls,[B]);assert.equal(state.seasonGear.installed_manifest_sha256,B);
- assert.equal(selector.value,"exact:"+B);assert.equal(field("season-verified-budget"),"");
+ assert.deepStrictEqual(entries(),["none","gem:240983"]);
+ assert.equal(selector.value,"gem:240983");
+ assert.equal(selector.options[1].textContent,"특수보석 A");
+ // Same name once; existing active exact A is retained internally.
+ selector.value="gem:240983";await run.chooseVerifiedGem();
+ assert.deepStrictEqual(calls,[A]);
+ assert.equal(field("season-verified-budget"),"");
  assert.equal(state.verifiedExistingBudget,null);assert.equal(field("final_T"),"3500");
- // Both ordinary positive-O and expanded ordinary layouts are selectable.
- selector.value="exact:"+C;await run.chooseVerifiedGem();
- assert.equal(field("season-existing-special-gem-id"),"");assert.equal(field("season-target-socket-count"),"4");
- selector.value="exact:"+D;await run.chooseVerifiedGem();
- assert.equal(field("season-target-socket-count"),"6");assert.deepStrictEqual(calls,[B,C,D]);
- // No stale/foreign F or spec or unchecked oil binding.
- for(const sha of [E,F,X]){selector.value="exact:"+sha;await run.chooseVerifiedGem();}
- assert.deepStrictEqual(calls,[B,C,D]);assert.equal(field("season-target-socket-count"),"6");
- oil=false;selector.value="exact:"+A;await run.chooseVerifiedGem();assert.deepStrictEqual(calls,[B,C,D]);
- oil=true;stale=true;selector.value="exact:"+A;
+ // Count is independent; removing the special gem does not change it.
+ $("season-target-socket-count").value="6";
+ selector.value="none";await run.chooseVerifiedGem();
+ assert.equal(field("season-existing-special-gem-id"),"");assert.equal(field("season-target-socket-count"),"6");
+ assert.deepStrictEqual(calls,[A,D]);
+ // Explicit internal SHA values are not accepted as user input.
+ selector.value="exact:"+B;await run.chooseVerifiedGem();
+ assert.deepStrictEqual(calls,[A,D]);
+ // Choosing a gem at an insufficient socket count does not change count or bind.
+ $("season-target-socket-count").value="4";
+ selector.value="gem:240983";await run.chooseVerifiedGem();
+ assert.equal(field("season-target-socket-count"),"4");assert.equal(state.seasonGearTargetIlevel,null);
+ assert.deepStrictEqual(calls,[A,D]);
+ $("season-target-socket-count").value="5";
+ await assert.rejects(()=>run.chooseVerifiedGem(),/여러 개/);
+ assert.deepStrictEqual(calls,[A,D]);
+ // Source conflict remains internal; there is no extra saved-receipt choice.
+ assert.deepStrictEqual(entries(),["none","gem:240983"]);
+ // A later unique verified match still uses the old exact binding.
+ state.oilCatalog.verified_gem_installs=state.oilCatalog.verified_gem_installs.filter(v=>v.installed_manifest_sha256!==B);
+ stale=true;
  await assert.rejects(()=>run.chooseVerifiedGem(),/조회 중 선택 조건/);
- assert.equal(state.seasonGearTargetIlevel,null);assert.deepStrictEqual(calls,[B,C,D,A]);
- // Scope drift makes even a previously rendered SHA nonselectable.
+ assert.deepStrictEqual(calls,[A,D,A]);assert.equal(state.seasonGearTargetIlevel,null);
  $("season-game-build").value="12.1.5.70960";run.renderVerifiedGemChoices();
- assert.deepStrictEqual(entries(),[]);
- console.log("V921_EXACT_NONDEFAULT_INSTALL_SELECTION_PASS");
+ assert(selector.options.every(o=>o.value==="none"||o.disabled));
+ console.log("V924_NAMED_GEM_USER_INTENT_PASS");
 })().catch(e=>{console.error(e.stack);process.exitCode=1;});
 """
         result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
                               text=True,encoding="utf8",timeout=20)
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
-        self.assertIn("V921_EXACT_NONDEFAULT_INSTALL_SELECTION_PASS",result.stdout)
+        self.assertIn("V924_NAMED_GEM_USER_INTENT_PASS",result.stdout)
 
     def test_actual_js_select_and_start_reuse_or_build_selected_only(self):
         import shutil, subprocess

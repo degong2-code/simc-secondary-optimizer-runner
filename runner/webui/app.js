@@ -1998,9 +1998,7 @@ async function chooseInstalledFlask() {
   if(exact.length!==1) {
     state.seasonGearTargetIlevel=null; // never plan with an old F/J SHA
     $("season-verified-flask-status").textContent=
-      "현재 영약의 검증된 F/J 환경이 여러 개이거나 선택 조건과 다릅니다. "+
-      "‘기존 계산 환경 선택’에서 영약·보석 구성과 저장본을 구분해 선택하세요. 동일 구성의 "+
-      "설치본은 임의로 적용하지 않습니다.";
+      "현재 영약에 맞는 환경을 자동 연결하지 못했습니다. 계산 시작 시 선택 조건을 다시 확인합니다.";
     return;
   }
   const sha=exact[0].installed_manifest_sha256;
@@ -2397,68 +2395,39 @@ function matchingInstalledGemVariants({allowPendingOil=false}={}) {
       Object.entries(ids).every(([hand,id])=>oils[hand]===id);
   });
 }
+// User chooses a physical gem, never an installation, revision or budget.
 function renderVerifiedGemChoices(){
   if(typeof document!=="object"||typeof document.getElementById!=="function")return;
   const selector=document.getElementById("season-verified-special-gem");
   if(!selector||typeof selector.replaceChildren!=="function")return;
   const special=field("season-existing-special-gem-id");
-  const sockets=valueInt("season-target-socket-count");
-  const rows=matchingInstalledGemVariants();
-  const groups=new Map();
-  for(const v of rows){
-    // Ordinary four-gem O=0 receipts already have their own F/J chooser.
-    if(v.special_gem_id===null&&v.socket_total===4&&
-       !Object.keys(v.selected_oil_item_ids_by_hand||{}).length)continue;
-    const key=v.special_gem_id+":"+v.socket_total;
-    if(!groups.has(key))groups.set(key,[]);
-    groups.get(key).push(v);
-  }
-  selector.replaceChildren(option("",special?"현재 지정한 보석":"특수보석 선택 안 함"));
-  selector.appendChild(option("none","특수보석 미사용"));
-  for(const [key,variants] of groups){
-    const sorted=[...variants].sort((a,b)=>
-      a.installed_manifest_sha256.localeCompare(b.installed_manifest_sha256));
-    for(const [i,v] of sorted.entries()){
-      const label=(v.special_gem_id===null?"특수보석 미사용":
-        v.official_name_ko||"특수보석 #"+v.special_gem_id)+
-        " · 소켓 "+v.socket_total+"개";
-      // Each independently verified receipt remains selectable. The menu
-      // uses an exact SHA, not a display label or an arbitrary first row.
-      const exact=option("exact:"+v.installed_manifest_sha256,
-        (v.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256&&
-         state.seasonGearTargetIlevel===Number(field("ilevel"))?"현재 연결 · ":"")+
-        label+" · 저장본 "+(i+1)+(Number.isSafeInteger(v.J)?" · J "+v.J:"")+
-        (typeof v.simc_revision==="string"?" · SimC "+v.simc_revision.slice(0,7):""));
-      exact.title=label+" · 영약 #"+v.flask_item_id+
-        (Number.isSafeInteger(v.F)?" · F "+v.F:"")+
-        (Array.isArray(v.ordinary_gem_item_ids)?
-          " · 일반보석 "+v.ordinary_gem_item_ids.map(id=>"#"+id).join("/"):"")+
-        " · 설치 식별자 "+v.installed_manifest_sha256;
-      selector.appendChild(exact);
-    }
-  }
-  const prep=installedConsumableScopeMatches(state.oilCatalog)?
-    state.oilCatalog?.gem_preparation_source:null;
-  if(prep?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"){
+  const names=new Map();
+  const data=state.oilCatalog;
+  // Named current-source choices can be selected independently of sockets.
+  // Preparation-only rows express intent; they never admit a runtime effect.
+  const prep=installedConsumableScopeMatches(data)?data.gem_preparation_source:null;
+  if(prep?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY")
     for(const row of prep.items||[]){
-      const id=row.physical_item_id;
-      if(!Number.isSafeInteger(id)||id<=0||
-         row.status!=="SOURCE_IDENTIFIED_PREPARATION_ONLY"||row.user_selectable!==false||
-         groups.has(id+":"+Math.max(5,sockets)))continue;
-      const name=row.official_name_ko||row.source_name;
-      if(typeof name!=="string"||!name.trim())continue;
-      selector.appendChild(option("prepare:"+id,name+" · 검증 준비 필요"));
+      const id=row.physical_item_id,name=row.official_name_ko||row.source_name;
+      if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&name.trim()&&
+         row.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&row.user_selectable===false)
+        names.set(id,name);
     }
+  for(const row of matchingInstalledGemVariants({allowPendingOil:true})){
+    const id=row.special_gem_id,name=row.official_name_ko;
+    if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&name.trim())
+      names.set(id,name);
   }
-  const current=rows.find(v=>v.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256&&
-    state.seasonGearTargetIlevel===Number(field("ilevel"))&&v.socket_total===sockets&&
-    v.special_gem_id===(special?Number(special):null));
-  const activeValue=current?"exact:"+current.installed_manifest_sha256:"";
-  if(activeValue&&Array.from(selector.options).some(o=>o.value===activeValue))
-    selector.value=activeValue;
-  else if(special&&Array.from(selector.options).some(o=>o.value==="prepare:"+special))
-    selector.value="prepare:"+special;
-  selector.disabled=selector.options.length<=2&&!special;
+  selector.replaceChildren(option("none","특수보석 미사용"));
+  for(const [id,name] of [...names].sort((a,b)=>a[1].localeCompare(b[1],"ko-KR")||a[0]-b[0]))
+    selector.appendChild(option("gem:"+id,name));
+  if(special&&!names.has(Number(special))){
+    const prior=option("gem:"+special,"현재 선택 (목록 확인 필요)");
+    prior.disabled=true;selector.appendChild(prior);
+  }
+  selector.value=special?"gem:"+special:"none";
+  // Always allow clearing a prior selection.
+  selector.disabled=names.size===0&&!special;
 }
 async function reuseVerifiedGemVariant(requestedSha=null){
   const special=field("season-existing-special-gem-id");
@@ -2476,7 +2445,7 @@ async function reuseVerifiedGemVariant(requestedSha=null){
   if(!rows.length)return false;
   if(requestedSha===null&&rows.length!==1&&!active){
     state.seasonGearTargetIlevel=null;
-    throw Error("같은 보석 구성의 검증 설치본이 여러 개입니다. 보석·기존 환경 목록에서 정확한 저장본을 선택해 주세요.");
+    throw Error("같은 보석 구성의 환경 데이터가 여러 개입니다. 내부 정합성 확인이 필요합니다. 새 계산은 시작하지 않았습니다.");
   }
   const chosen=requestedSha!==null?explicit[0]:rows.length===1?rows[0]:active;
   const sha=chosen.installed_manifest_sha256;
@@ -2505,51 +2474,34 @@ async function rebindSelectedGemLayout(){
 async function chooseVerifiedGem(){
   const value=field("season-verified-special-gem");
   if(!value)return;
-  let requestedSha=null;
-  if(value.startsWith("exact:")){
-    const match=/^exact:([a-f0-9]{64})$/.exec(value);
-    const rows=match?matchingInstalledGemVariants().filter(v=>
-      v.installed_manifest_sha256===match[1]):[];
-    if(rows.length!==1){
-      setNotice("선택한 저장본이 현재 영약·기름·전문화 조건에 없습니다. 목록을 다시 확인하세요.");
-      renderVerifiedGemChoices();
-      return;
-    }
-    const row=rows[0];
-    requestedSha=match[1];
-    // Preserve the matched physical F when switching from a current
-    // installation to another receipt. Do not infer or change O.
-    $("season-selected-flask-id").value=String(row.flask_item_id);
-    $("season-verified-flask").value=String(row.flask_item_id);
-    $("season-existing-special-gem-id").value=row.special_gem_id??"";
-    $("season-target-socket-count").value=String(row.socket_total);
-    state.verifiedExistingBudget=null;
-  }else if(value.startsWith("prepare:")){
-    const match=/^prepare:([1-9][0-9]*)$/.exec(value);
-    const source=state.oilCatalog?.gem_preparation_source;
-    if(!match||!installedConsumableScopeMatches(state.oilCatalog)||
-       source?.status!=="SOURCE_IDENTIFIED_PREPARATION_ONLY"||
-       !(source.items||[]).some(r=>r.physical_item_id===Number(match[1])&&
-         r.user_selectable===false&&r.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"))return;
+  if(value!=="none"){
+    const match=/^gem:([1-9][0-9]*)$/.exec(value);
+    if(!match)return;
+    const id=Number(match[1]),source=state.oilCatalog?.gem_preparation_source;
+    const verified=matchingInstalledGemVariants({allowPendingOil:true}).some(v=>
+      v.special_gem_id===id);
+    const preparation=installedConsumableScopeMatches(state.oilCatalog)&&
+      source?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&
+      (source.items||[]).some(r=>r.physical_item_id===id&&
+        r.user_selectable===false&&r.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY");
+    if(!verified&&!preparation){renderVerifiedGemChoices();return;}
     $("season-existing-special-gem-id").value=match[1];
-    $("season-target-socket-count").value=String(Math.max(5,valueInt("season-target-socket-count")));
-    state.verifiedExistingBudget=null;
-  }else if(value!=="none"){
-    const match=/^([1-9][0-9]*):([1-9][0-9]*)$/.exec(value);
-    if(!match||!matchingInstalledGemVariants().some(v=>
-      v.special_gem_id===Number(match[1])&&v.socket_total===Number(match[2])))return;
-    $("season-existing-special-gem-id").value=match[1];
-    $("season-target-socket-count").value=match[2];
   }else $("season-existing-special-gem-id").value="";
   $("season-verified-budget").value="";
+  state.verifiedExistingBudget=null;
   updateSeasonSocketBreakdown();
   updateBudgetPreview();
-  // If the exact layout has not been installed, preserve the user's intent
-  // but revoke the old run scope; no automatic Native from a menu change.
+  // Socket count belongs to the user. Never silently increase it.
+  if(field("season-existing-special-gem-id")&&valueInt("season-target-socket-count")<5){
+    state.seasonGearTargetIlevel=null;
+    setNotice("특수보석을 사용하려면 전체 소켓 수를 5개 이상으로 입력하세요.");
+    renderVerifiedGemChoices();
+    return;
+  }
   try{
-    if(!await reuseVerifiedGemVariant(requestedSha)){
+    if(!await reuseVerifiedGemVariant()){
       state.seasonGearTargetIlevel=null;
-      setNotice("현재 보석 구성에 맞는 검증 환경이 없습니다. 선택 환경 검증·준비를 실행하세요.");
+      setNotice("선택한 보석 구성은 계산 시작 시 준비합니다.");
     }
   }finally{renderVerifiedGemChoices();}
 }
@@ -4037,9 +3989,9 @@ function seasonBuildRecoveryPlan(data,errorCode=null) {
     action:"retry",button:"시즌 원본 다시 확인"
   };
   if(errorCode==="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA")
-    return {kind:"selection",title:"선택해야 할 검증 영약·보석 예산이 여러 개입니다.",
-    detail:"자동으로 하나를 고르지 않았습니다. 최적화 화면에서 영약 구성을 선택하고 "+
-      "‘선택 환경 검증·준비’를 실행하세요.",
+    return {kind:"selection",title:"현재 시즌 환경을 자동으로 연결하지 못했습니다.",
+    detail:"최적화 화면에서 사용할 영약을 선택하세요. 동일한 조건의 원본 충돌은 "+
+      "내부 정합성 확인이 필요하며 임의의 값을 적용하지 않습니다.",
     action:"optimizer",button:"영약 선택 화면 열기"};
   const absent=Array.isArray(compiler.missing)?compiler.missing:[];
   if(absent.length)return {
@@ -4080,8 +4032,7 @@ function performSeasonBuildRecovery() {
     $("source-blizzard-id").focus();
   }else if(seasonBuildRemedyAction==="optimizer"){
     switchView("optimizer");
-    const selection=$("season-verified-budget-group");
-    $(selection&&!selection.hidden?"season-verified-budget":"season-verified-flask").focus();
+    $("season-verified-flask").focus();
   }else if(seasonBuildRemedyAction==="retry"){
     $("season-build-btn").focus();
     // User explicitly clicks the original build button to retry; no
@@ -4526,8 +4477,8 @@ async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant) 
      state.verifiedBaseFlaskInstalls.length<2)return false;
   updateBudgetPreview();
   switchView("optimizer");
-  $("season-verified-budget").focus();
-  setNotice("검증된 기존 환경이 여러 개 있습니다. 사용할 환경을 선택한 뒤 ‘선택 환경 검증·준비’를 눌러 주세요. 새 측정은 시작하지 않았습니다.");
+  $("season-verified-flask").focus();
+  setNotice("환경 데이터가 여러 개입니다. 사용할 영약을 선택하세요. 같은 조건의 데이터가 충돌하면 내부 정합성 확인이 필요합니다. 새 측정은 시작하지 않았습니다.");
   return true;
 }
 async function buildSeasonEnvironment(forUserVariant=false) {
