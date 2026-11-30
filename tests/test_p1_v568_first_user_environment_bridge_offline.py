@@ -258,7 +258,7 @@ function run(binaryOK,revisionOK,needsSeason) {
 const fs=require("fs"),assert=require("assert");
 const src=fs.readFileSync(process.argv[1],"utf8");
 const cut=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return src.slice(i,j);};
-const code="const selectedFullVerifiedOil=()=>oilIntent.verified?{}:null;"+cut("function selectedInstalledEnvironmentConflict() {","function optimizerNeedsSeasonPreparation()")+
+const code="let oilUseIntent=false;oilIntent.setUse=v=>oilUseIntent=v;const selectedFullVerifiedOil=()=>oilIntent.verified?{}:null;"+cut("function selectedInstalledEnvironmentConflict() {","function optimizerNeedsSeasonPreparation()")+
  cut("async function prepareSeasonBeforeOptimizerStart(","function buildRequest()")+
  cut('  $("start-btn").addEventListener("click"','  $("resume-btn").addEventListener("click"');
 const nodes={},$=id=>nodes[id]??={value:"",hidden:false,checkValidity:()=>true,reportValidity:()=>true,focus(){}};
@@ -280,14 +280,14 @@ const prepare=async()=>{
 Function("$","field","state","hasRequiredSelections","seasonChoice","optimizerNeedsSeasonPreparation",
  "explicitSelectedEnvironmentRequested","prepareUserSelectedEnvironment","buildSeasonEnvironment",
  "switchView","setNotice","withBusy","manualFinalTOrNull","buildRequest","window","api","markSession","pollOnce","oilIntent",
- code.replace("!oilUseIntent||","!oilIntent.use||"))($,field,state,hasRequiredSelections,seasonChoice,()=>!ready,()=>selected,prepare,prepare,()=>{},()=>{},
+ code)($,field,state,hasRequiredSelections,seasonChoice,()=>!ready,()=>selected,prepare,prepare,()=>{},()=>{},
  fn=>fn(),()=>null,()=>{calls.push("validate");return {fixture:true};},
  {confirm(){calls.push("confirm");return result!=="decline";}},
  async(path,init)=>{assert.equal(path,"/api/v1/longrun/start");assert.equal(init.payload.continuous,true);calls.push("dps");return {session_id:"fixture"};},
  ()=>{},async()=>{},oilIntent);
 const reset=(mode,opts={})=>{
  ready=false;selected=opts.selected??true;result=mode;calls=[];
- oilIntent.use=opts.oil??false;oilIntent.verified=opts.verifiedOil??false;
+ oilIntent.setUse(opts.oil??false);oilIntent.verified=opts.verifiedOil??false;
  state.equipmentPreparationOnly=opts.equipmentOnly??false;
  $("trinket1").value=opts.empty?"":"111";$("trinket2").value=opts.empty?"":"222";
 };
