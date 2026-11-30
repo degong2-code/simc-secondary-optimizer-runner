@@ -84,7 +84,9 @@ assert.strictEqual(equipmentDiagnosticCraftPending(undefined),null);
         self.assertEqual(doc["selected_slot_inventory"]["one_hand_frill"]["off_hand"],[23])
         self.assertEqual(doc["selected_slot_inventory"]["dual_two_hand"]["off_hand"],[17])
         from tests.webui_behavior import run_web_behavior
-        run_web_behavior(self, "const catalog="+json.dumps(doc)+";\n"+r"""
+        catalog={k:doc[k] for k in ("weapon_forms","selected_slot_inventory")}
+        catalog["choices"]={}
+        run_web_behavior(self, "const catalog="+json.dumps(catalog)+";\n"+r"""
 setupOptimizerRequestFixture();
 const g=setupGearRowsFixture();
 state.seasonGear=catalog;
@@ -177,7 +179,7 @@ assert.deepEqual(specialAllowedSlots(null),[]);
         self.assertIn("embellishment=arcanoweave_lining",profile)
         self.assertIn("crafted_stats=32/36",profile)
         from tests.webui_behavior import run_web_behavior
-        public=seasons.public_options(seasons.read())
+        public={"choices":{"selectable_stat_craft":crafts}}
         run_web_behavior(self, "const source="+json.dumps(public)+";\n"+r"""
 setupOptimizerRequestFixture();
 const g=setupGearRowsFixture();

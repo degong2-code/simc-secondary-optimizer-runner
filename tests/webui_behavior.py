@@ -16,7 +16,7 @@ def run_web_behavior(test, script):
         test.skipTest("Node unavailable")
     result = subprocess.run(
         [node, str(ROOT / "tests/webui_behavior_harness.js"),
-         str(ROOT / "runner/webui/app.js"), script],
-        cwd=ROOT, capture_output=True, text=True, encoding="utf8",
+         str(ROOT / "runner/webui/app.js")],
+        cwd=ROOT, input=script, capture_output=True, text=True, encoding="utf8",
         errors="replace", timeout=20)
     test.assertEqual(result.returncode, 0, result.stderr)

@@ -59,6 +59,8 @@ const context = vm.createContext({document,window,localStorage,navigator,console
   vm.runInContext(fs.readFileSync(process.argv[2],"utf8"),context,{filename:"app.js"});
   vm.runInContext(fs.readFileSync(require("node:path").join(__dirname,"webui_behavior_fixtures.js"),"utf8"),
     context,{filename:"behavior-fixtures.js"});
-  await vm.runInContext("(async()=>{\n"+process.argv[3]+"\n})()",context,
+  // stdin avoids Windows CreateProcess command-line limits for real catalog fixtures.
+  const script=process.argv[3]??fs.readFileSync(0,"utf8");
+  await vm.runInContext("(async()=>{\n"+script+"\n})()",context,
     {filename:"behavior-test.js"});
 })().catch(err=>{console.error(err);process.exitCode=1;});
