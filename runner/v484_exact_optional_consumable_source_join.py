@@ -848,7 +848,10 @@ def collect_direct_quality_source(*,stage_root,game_build,simc_revision,
     except (ValueError,KeyError,TypeError,OSError,OverflowError) as exc:
         return known,{"status":"DIRECT_QUALITY_SOURCE_PENDING",
                       "reason":str(exc)[:200],"network_calls":calls[0],
-                      "new_families":0}
+                      "new_families":0,
+                      # An I/O interruption is not a completed source
+                      # observation. A later explicit Build may recover it.
+                      "retry_on_next_build":isinstance(exc,OSError)}
 
 
 def candidate_token(name, rank):
@@ -1297,7 +1300,12 @@ def _fresh_v680_source_owned_food_potion(*,collected,compilation,default_observa
         key=stage_engine.digest(stage_engine.canonical(inputs).encode("utf8"))[:16]
         output={"options":"source/v680_source_owned_options_"+key+".json"}
         dest=root/output["options"]
+        partial=None
+        def needs_io_retry(projection):
+            return (projection.get("direct_quality_source_status") or {}).get(
+                "retry_on_next_build") is True
         def execute():
+            nonlocal partial
             projection=_fresh_v680_source_owned_food_potion_uncached(
                 collected=collected,compilation=compilation,
                 **({"default_observation":default_observation}
@@ -1310,6 +1318,12 @@ def _fresh_v680_source_owned_food_potion(*,collected,compilation,default_observa
                  type(projection.get("rows")) is list and
                  type(projection.get("source_receipt_sha256")) is str,
                  "V680_SOURCE_JOIN_OUTPUT_INVALID")
+            if needs_io_retry(projection):
+                # Keep already verified optional choices usable in this
+                # Build. Do not seal a transient source failure as final.
+                partial=projection
+                raise OptionalConsumableSourceBlocked(
+                    "V680_OPTIONAL_QUALITY_IO_RETRY")
             dest.parent.mkdir(parents=True,exist_ok=True)
             dest.write_text(stage_engine.canonical(projection)+"\n",encoding="utf8")
         def validate(files):
@@ -1318,11 +1332,17 @@ def _fresh_v680_source_owned_food_potion(*,collected,compilation,default_observa
                 found.get("simc_revision")==inputs["simc_revision"] and
                 type(found.get("rows")) is list and
                 type(found.get("source_receipt_sha256")) is str and
-                len(found["source_receipt_sha256"])==64)
-        stage_engine.execute_stage(
-            root=root,stage_id="fresh-v680-simc-consumable-options-"+key,
-            stage_version="v680-one-build-source-owned-option-v1",
-            inputs=inputs,outputs=output,execute=execute,validate=validate)
+                len(found["source_receipt_sha256"])==64 and
+                not needs_io_retry(found))
+        try:
+            stage_engine.execute_stage(
+                root=root,stage_id="fresh-v680-simc-consumable-options-"+key,
+                stage_version="v680-one-build-source-owned-option-v1",
+                inputs=inputs,outputs=output,execute=execute,validate=validate)
+        except OptionalConsumableSourceBlocked:
+            if partial is not None:
+                return partial
+            raise
         return json.loads(dest.read_text(encoding="utf8"))
     except (OptionalConsumableSourceBlocked,stage_engine.StageExecutionBlocked,
             OSError,ValueError,TypeError,KeyError):

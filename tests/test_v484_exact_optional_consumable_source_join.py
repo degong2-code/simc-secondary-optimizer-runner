@@ -124,6 +124,81 @@ class ExactConsumableSourceJoin(unittest.TestCase):
             self.assertEqual(run(collected=collected,compilation=compilation),empty)
         self.assertEqual(stages._read_receipt(receipts[0])["status"],"COMPLETE")
 
+    def test_transient_quality_io_preserves_menu_and_retries_on_next_build(self):
+        import v229_simc_only_source_seed as seed
+        rows,meta,source=DirectQualitySource().fixture()
+        # Use the real join and actual v217 receipts, with only pinned
+        # source acquisition boundaries substituted by fixture bytes.
+        physical=self.root/"quality_physical.json"
+        handler=self.root/"quality_handler.json"
+        physical.write_text(json.dumps({"game_build":BUILD,"source_only":True,
+            "items":[{"item_id":i,"kind":"potion",
+                      "source_status":"EXACT_DB2_ITEM_TO_ON_USE_SPELL_SOURCE_ONLY",
+                      "on_use_spell_ids":[1000]} for i in (101,102)]+[
+                     {"item_id":103,"kind":"food",
+                      "source_status":"EXACT_DB2_ITEM_TO_ON_USE_SPELL_SOURCE_ONLY",
+                      "on_use_spell_ids":[1001]}]}),encoding="utf8")
+        handler.write_text(json.dumps({"schema":subject.source_handlers.SCHEMA,
+            "source":{"commit":REV},"candidates":{"food":[{"implemented":True,
+                "minimum_game_version":[12,0,0],"handler":"consumables::food_test",
+                "spell_ids":[1001]}]}}),encoding="utf8")
+        collected={"expected_game_build":BUILD,
+            "fresh_optional_food_potion_wago_effects":{
+                "status":"FOOD_POTION_WAGO_USE_SPELLS_SOURCE_READY",
+                "candidate_path":str(physical),"source_stage":{"receipt_sha256":"a"*64}},
+            "fresh_food_potion_item_sources":{
+                "simc_effect_source_receipt_path":str(handler),
+                "source_stage":{"receipt_sha256":"b"*64}},
+            "fresh_lazy_full_pinned_simc_item_source":{
+                "source_dir":str(self.seed),"receipt_sha256":"c"*64}}
+        compilation={"stage_root":str(self.root),"simc_revision":REV}
+        items=[{**item,"name":"Test","class_id":0,"subclass_id":1,
+                "inventory_type":0,"crafting_quality":rank}
+               for rank,item in enumerate(meta["items"],1)]
+        items.append({"item_id":103,"name":"Food Test","class_id":0,
+                      "subclass_id":5,"inventory_type":0,"crafting_quality":0})
+        meta.update(game_build=BUILD,simc_revision=REV,
+                    source_sha256="d"*64,source_receipt_sha256="e"*64,
+                    selection_mode="EXACT_REQUESTED_IDS_ALLOW_MISSING",
+                    items=items,consumable_parser_name_rows=items)
+        observation={"observed_defaults":{"mage/fire":{"potion":"test_2",
+                                                       "food":"food_test"}}}
+        tree={name:{"sha":seed.git_blob(raw),"size":len(raw)}
+              for name,raw in source.items()}
+        def run():
+            return subject._fresh_v680_source_owned_food_potion(
+                collected=collected,compilation=compilation,
+                default_observation=observation)
+        with mock.patch.object(subject.item_metadata,"from_seed",
+                               return_value=meta) as read, \
+             mock.patch.object(seed,"discover_generated_tree",
+                               side_effect=[OSError("interrupted"),tree]) as discover, \
+             mock.patch.object(seed,"fetch_generated_blob",
+                               side_effect=lambda **kw:source[kw["name"]]) as fetch:
+            partial=run()
+            self.assertEqual([row["physical_item_id"] for row in partial["rows"]],
+                             [101,102,103])
+            self.assertTrue(partial["direct_quality_source_status"]["retry_on_next_build"])
+            receipts=list((self.root/".stage_receipts").glob(
+                "fresh-v680-simc-consumable-options-*.json"))
+            self.assertEqual(len(receipts),1)
+            self.assertEqual(stages._read_receipt(receipts[0])["status"],"RUNNING")
+            self.assertFalse(list((self.root/"source").glob("v680_source_owned_options_*.json")))
+            recovered=run()
+            self.assertEqual(recovered["rows"],partial["rows"])
+            self.assertEqual(recovered["direct_quality_source_status"]["status"],
+                             "DIRECT_SOURCE_NUMERICS_UNADMITTED")
+            self.assertEqual(recovered["direct_quality_source_status"]["observed_family_count"],1)
+            self.assertEqual(stages._read_receipt(receipts[0])["status"],"COMPLETE")
+            self.assertEqual(run(),recovered)
+            self.assertEqual(read.call_count,2)
+            self.assertEqual(discover.call_count,2)
+            self.assertEqual(fetch.call_count,len(source))
+        # Neither a transient failure nor successful DBC-only observation
+        # authorizes an unresolved quality family.
+        self.assertNotIn("signed_quality_source_evidence",partial)
+        self.assertNotIn("signed_quality_source_evidence",recovered)
+
     def match(self,ids=(101,102),stage=None,simc=None):
         with mock.patch.object(subject.item_metadata,"from_seed",
                                return_value=copy.deepcopy(
