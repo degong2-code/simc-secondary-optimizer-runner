@@ -634,6 +634,17 @@ for(const loadouts of [[],[1,2].map(i=>({
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 setupOptimizerRequestFixture();
+// Missing optional category is an empty list, not an existing cache entry.
+// A later source-list replacement must invalidate the cached empty result.
+const group="special_effect_gear_candidate";
+assert.equal(eligibleEquipment(group).length,0);
+const cachedEmpty=eligibleEquipment(group);
+assert.equal(eligibleEquipment(group),cachedEmpty);
+state.seasonGear.choices[group]=[];
+assert.notEqual(eligibleEquipment(group),cachedEmpty);
+assert.equal(eligibleEquipment(group).length,0);
+delete state.seasonGear.choices[group];
+assert.equal(eligibleEquipment(group).length,0);
 const events=[];
 globalThis.Event=class {constructor(type,options){this.type=type;this.bubbles=options?.bubbles;}};
 for(const id of ["trinket1","trinket2"])
@@ -1676,7 +1687,7 @@ assert.equal(node("spec").options[0].textContent,"생존 확인명");
 assert.equal(node("race").value,"인간 확인명");
 assert.equal(simcRace(node("race").value),"human");
 assert.equal(simcRace("인간"),"human");
-assert.deepEqual(node("race-list").options.map(o=>[o.value,o.label]),[["인간 확인명","human"]]);
+assert.deepEqual(Array.from(node("race-list").options,o=>[o.value,o.label]),[["인간 확인명","human"]]);
 assert.equal(classLabel("unknown"),"unknown");
 assert.equal(specLabel("hunter/unknown"),"hunter/unknown");
 assert.equal(displayRace("unknown"),"unknown");

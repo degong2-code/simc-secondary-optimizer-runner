@@ -493,7 +493,7 @@ function eligibleEquipment(group){
   const input=catalog.choices?.[group];
   const saved=cached.get(group);
   const spec=field("spec");
-  if(saved?.input===input&&saved.spec===spec)return saved.items;
+  if(saved&&saved.input===input&&saved.spec===spec)return saved.items;
   const items=[...(input||[])]
     .filter(x=>Number.isSafeInteger(Number(x.item_id))&&Number(x.item_id)>0&&
       equipmentSpecCompatible(x,group,spec))
