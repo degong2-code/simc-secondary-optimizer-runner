@@ -812,10 +812,17 @@ def collect_direct_quality_source(*,stage_root,game_build,simc_revision,
         def fetch(req,timeout):
             calls[0]+=1
             return (seed.urlopen if transport is None else transport)(req,timeout=timeout)
+        tree=None
+        def pinned_tree():
+            nonlocal tree
+            if tree is None:
+                tree=seed.discover_generated_tree(
+                    simc_revision,transport=fetch,quality_files=True)
+            return tree
         def execute():
-            tree=seed.discover_generated_tree(simc_revision,transport=fetch,quality_files=True)
+            expected=pinned_tree()
             for name,relative in outputs.items():
-                meta=tree[name]
+                meta=expected[name]
                 raw=seed.fetch_generated_blob(revision=simc_revision,name=name,
                     expected_sha=meta["sha"],expected_size=meta["size"],transport=fetch)
                 need(len(raw)==meta["size"] and seed.git_blob(raw)==meta["sha"],
@@ -824,10 +831,20 @@ def collect_direct_quality_source(*,stage_root,game_build,simc_revision,
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes(raw)
         def validate(files):
-            return all(0<files[name].stat().st_size<=limit and
-                       game_build.encode("ascii") in
-                       seed.bounded_read(files[name],limit)[:256]
-                       for name,limit in seed.OPTIONAL_QUALITY_FILES.items())
+            # v217 also calls this when recovering a RUNNING raw stage.
+            # A build header and plausible size alone cannot prove that an
+            # interrupted output is the exact pinned Git blob.
+            expected=pinned_tree()
+            for name,limit in seed.OPTIONAL_QUALITY_FILES.items():
+                meta=expected[name]
+                path=files[name]
+                if not 0<path.stat().st_size==meta["size"]<=limit:
+                    return False
+                raw=seed.bounded_read(path,limit)
+                if (len(raw)!=meta["size"] or seed.git_blob(raw)!=meta["sha"] or
+                        game_build.encode("ascii") not in raw[:256]):
+                    return False
+            return True
         stage=stage_engine.execute_stage(root=root,stage_id="fresh-v794-quality-raw-"+key,
             stage_version="v794-exact-generated-source-v1",
             inputs={"game_build":game_build,"simc_revision":simc_revision},

@@ -604,6 +604,65 @@ class DirectQualitySource(unittest.TestCase):
         meta["consumable_quality_physical_scopes"]["102"]="b"*64
         self.assertEqual(subject.pending_direct_quality_families(rows,meta,None),[])
 
+    def test_interrupted_quality_raw_bundle_requires_exact_pinned_blobs(self):
+        import v229_simc_only_source_seed as seed
+        rows,meta,source=self.fixture()
+        tree={name:{"sha":seed.git_blob(raw),"size":len(raw)}
+              for name,raw in source.items()}
+        original_write=stages._atomic_write
+        for tamper in (False,True):
+            with self.subTest(tamper=tamper), tempfile.TemporaryDirectory() as td:
+                root=pathlib.Path(td)
+                # Interrupt only after all outputs have been validated,
+                # immediately before the original COMPLETE receipt write.
+                def interrupt_complete(path,raw):
+                    if json.loads(raw).get("status")=="COMPLETE":
+                        raise OSError("interrupted receipt write")
+                    return original_write(path,raw)
+                def collect():
+                    return subject.collect_direct_quality_source(
+                        stage_root=root,game_build=BUILD,simc_revision=REV,
+                        rows=rows,metadata=meta,known=None)
+                with mock.patch.object(seed,"discover_generated_tree",
+                                       return_value=tree) as discover, \
+                     mock.patch.object(seed,"fetch_generated_blob",
+                                       side_effect=lambda **kw:source[kw["name"]]) as fetch:
+                    with mock.patch.object(stages,"_atomic_write",
+                                           side_effect=interrupt_complete):
+                        _,pending=collect()
+                    self.assertTrue(pending["retry_on_next_build"])
+                    receipt=next((root/".stage_receipts").glob(
+                        "fresh-v794-quality-raw-*.json"))
+                    self.assertEqual(stages._read_receipt(receipt)["status"],"RUNNING")
+                    self.assertEqual(fetch.call_count,len(source))
+                    self.assertEqual(discover.call_count,1)
+                    if tamper:
+                        path=next((root/"source").glob("v794_quality_*/item_effect.inc"))
+                        original=path.read_bytes()
+                        # Same length and build header; different Git bytes.
+                        changed=original.replace(b"300000",b"200000",1)
+                        self.assertNotEqual(changed,original)
+                        self.assertEqual(len(changed),len(original))
+                        path.write_bytes(changed)
+                    known,recovered=collect()
+                    self.assertIsNone(known)
+                    self.assertEqual(recovered["status"],"DIRECT_SOURCE_NUMERICS_UNADMITTED")
+                    self.assertEqual(recovered["observed_family_count"],1)
+                    self.assertEqual(discover.call_count,2)
+                    self.assertEqual(fetch.call_count,len(source)*(2 if tamper else 1))
+                    sealed=stages._read_receipt(receipt)
+                    self.assertEqual(sealed["status"],"COMPLETE")
+                    self.assertEqual(sealed["recovered_from_interruption"],not tamper)
+                    for name,raw in source.items():
+                        self.assertEqual(next((root/"source").glob(
+                            "v794_quality_*/"+name)).read_bytes(),raw)
+                    # A sealed exact bundle does not rediscover the tree.
+                    _,reused=collect()
+                    self.assertEqual(reused["observed_families_unadmitted"],
+                                     recovered["observed_families_unadmitted"])
+                    self.assertEqual(discover.call_count,2)
+                    self.assertEqual(fetch.call_count,len(source)*(2 if tamper else 1))
+
     def test_no_source_reads_for_already_proven_family(self):
         rows,meta,source=self.fixture()
         known={"families":self.extract(rows,meta,source)}
