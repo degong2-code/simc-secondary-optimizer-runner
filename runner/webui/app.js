@@ -2071,40 +2071,79 @@ async function chooseInstalledFlask() {
     "정확한 영약·기본 4보석 설치본으로 연결했습니다. 장신구 선택을 확인한 뒤 "+
     "새 최적화를 계획할 수 있습니다. G/F 재측정은 하지 않았습니다.";
 }
+// One visible named-item selector per applicable weapon. Installed rows
+// and source-only candidates express the SAME physical choice; only the
+// existing server verifier and exact installed binding can authorize DPS.
 function renderOilPreparationChoices(data) {
-  // Older test DOMs and older packaged pages have no preparation controls.
   if(typeof document.getElementById!=="function")return;
   const status=document.getElementById("oil-preparation-status");
   if(!status)return;
+  const scoped=installedConsumableScopeMatches(data);
   const source=data?.oil_preparation_source;
-  const exact=installedConsumableScopeMatches(data) &&
-    source?.status==="OIL_PREPARATION_SOURCE_IDENTIFIED";
-  const rows=exact?(source.items||[]).filter(row=>
-    row.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY" &&
-    row.user_selectable===false && Number.isSafeInteger(row.physical_item_id) &&
-    row.physical_item_id>0):[];
-  for(const [hand,id] of [["main","oil-preparation-main"],["off","oil-preparation-off"]]){
-    const node=$(id),prior=field("season-oil-"+hand+"-id");
-    node.replaceChildren(option("","검증할 기름 선택"));
-    for(const row of rows)node.appendChild(option(row.physical_item_id,
-      (row.official_name_ko||row.name_enUS)+" · 원본 품질 "+row.source_quality_rank));
-    node.value=rows.some(row=>String(row.physical_item_id)===prior)?prior:"";
-    node.disabled=!rows.length||(hand==="off"&&!oilNeedsOffhand());
+  const rows=scoped&&source?.status==="OIL_PREPARATION_SOURCE_IDENTIFIED"?
+    (source.items||[]).filter(row=>row.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&
+      row.user_selectable===false&&Number.isSafeInteger(row.physical_item_id)&&
+      row.physical_item_id>0):[];
+  const installed=scoped&&data.status==="VERIFIED_INSTALLED_OIL_LOADOUTS"?
+    (data.items||[]).filter(row=>/^[a-f0-9]{64}$/.test(row.installed_manifest_sha256||"")):[];
+  let visibleCount=0;
+  for(const [hand,id,physicalHand] of [["main","oil-preparation-main","main_hand"],
+                                       ["off","oil-preparation-off","off_hand"]]){
+    const node=$(id),prior=field("optimizer-oil-"+hand+"-id")||field("season-oil-"+hand+"-id");
+    const choices=new Map();
+    for(const row of rows){
+      const name=row.official_name_ko||row.name_enUS;
+      if(typeof name==="string"&&name.trim())
+        choices.set(row.physical_item_id,{name,quality:row.source_quality_rank});
+    }
+    for(const row of installed){
+      const itemId=row.selected_oil_item_ids_by_hand?.[physicalHand];
+      const name=row.oil_item_names_by_id?.[String(itemId)];
+      if(Number.isSafeInteger(itemId)&&itemId>0&&typeof name==="string"&&name.trim())
+        choices.set(itemId,{...choices.get(itemId),name});
+    }
+    const applicable=hand==="main"||oilNeedsOffhand();
+    const holder=document.getElementById("oil-choice-"+hand+"-field");
+    if(holder)holder.hidden=!applicable;
+    node.replaceChildren(option("","기름 선택"));
+    const counts=new Map();
+    for(const row of choices.values())counts.set(row.name,(counts.get(row.name)||0)+1);
+    for(const [itemId,row] of [...choices].sort((a,b)=>a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
+      // Distinct physical ranks are not collapsed by their translated name.
+      const label=row.name+(counts.get(row.name)>1&&Number.isSafeInteger(row.quality)?
+        " · 품질 "+row.quality:"");
+      node.appendChild(option(itemId,label));
+    }
+    if(prior&&!choices.has(Number(prior))){
+      const pending=option(prior,"현재 선택 (목록 확인 필요)");
+      pending.disabled=true;node.appendChild(pending);
+    }
+    node.value=prior;
+    node.disabled=!oilUseIntent||!applicable||(!choices.size&&!prior);
+    if(applicable)visibleCount+=choices.size;
   }
-  status.textContent=rows.length?
-    "시즌 원본에서 확인한 "+rows.length+"종 · 검증 준비 전용(정적 수치·적용 무기·품질 우위 미확정). 일반 선택지에 등록되기 전에는 실행할 수 없습니다.":
-    "검증 준비할 정확한 기름 원본이 아직 없습니다."+
-      (source?.reason?" ("+source.reason+")":"");
+  status.textContent=!oilUseIntent?"기름 미사용":
+    visibleCount?"사용할 기름을 선택하세요. 필요한 확인은 계산 시작 시 진행합니다.":
+    "현재 시즌 기름 목록을 준비하지 못했습니다.";
 }
 function chooseOilPreparationCandidate(hand) {
   const data=state.oilCatalog,source=data?.oil_preparation_source;
   const value=field("oil-preparation-"+hand);
   if(!installedConsumableScopeMatches(data) ||
-     source?.status!=="OIL_PREPARATION_SOURCE_IDENTIFIED" ||
+     !["main","off"].includes(hand) ||
      (hand==="off"&&!oilNeedsOffhand()))return;
-  const row=(source.items||[]).find(x=>String(x.physical_item_id)===value &&
-    x.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY" && x.user_selectable===false);
-  if(value&&!row)return;
+  const physicalHand=hand==="main"?"main_hand":"off_hand";
+  const sourceRow=source?.status==="OIL_PREPARATION_SOURCE_IDENTIFIED"?
+    (source.items||[]).find(x=>String(x.physical_item_id)===value &&
+      x.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY" && x.user_selectable===false):null;
+  const installedRow=data.status==="VERIFIED_INSTALLED_OIL_LOADOUTS"?
+    (data.items||[]).find(x=>/^[a-f0-9]{64}$/.test(x.installed_manifest_sha256||"")&&
+      String(x.selected_oil_item_ids_by_hand?.[physicalHand])===value):null;
+  const row=sourceRow||installedRow;
+  if(value&&(!/^[1-9][0-9]*$/.test(value)||!row))return;
+  // Clicking the same named selection is not a new environment request.
+  if(value&&value===field("optimizer-oil-"+hand+"-id")&&
+     $("oil_"+hand).checked&&oilUseIntent)return;
   // If the user did not separately select F, retain ONLY the physical F
   // of the current exact verified installation. Never choose a first item
   // from the flask menu, and never copy a numeric budget into a new variant.
@@ -2122,7 +2161,8 @@ function chooseOilPreparationCandidate(hand) {
   $("season-oil-"+hand+"-id").value=row?value:"";
   $("optimizer-oil-"+hand+"-id").value=row?value:"";
   $("oil_"+hand).checked=Boolean(row);
-  oilUseIntent=$("oil_main").checked||$("oil_off").checked;
+  // The use/off control owns that explicit intent, not a cleared hand.
+  if(row)oilUseIntent=true;
   $("optimizer-oil-loadout").value="";
   // The old O=0 exact budget cannot own a new physical oil request.
   // Retain its explicit F selection, but drop the incompatible install bind.
@@ -2131,11 +2171,10 @@ function chooseOilPreparationCandidate(hand) {
   state.seasonGearTargetIlevel=null;
   syncOilUseToggle();updateBudgetPreview();
   buttonState(state.running,state.longrunResultReady);
-  setNotice("기름 검증 준비 대상 변경 · 영약과 보석 구성을 확인한 후 ‘선택 환경 검증·준비’를 실행하세요. 아직 검증 설치되지 않았습니다.");
+  setNotice("선택한 기름은 계산 시작 시 적용 조건을 확인합니다.");
 }
 function renderInstalledOilLoadouts(data) {
   state.oilCatalog=data;
-  renderOilPreparationChoices(data);
   const selector=$("optimizer-oil-loadout");
   selector.replaceChildren(option("","기름 사용 안 함 (O=0)"));
   const form=state.seasonGear?.weapon_forms?.[field("spec")];
@@ -2167,6 +2206,7 @@ function renderInstalledOilLoadouts(data) {
   selector.value=exact?.installed_manifest_sha256||"";
   const count=state.oilLoadouts.length;
   const defaultOilChosen=tryApplyDefaultOil();
+  renderOilPreparationChoices(data);
   // A missing installed choice must be discoverable without opening the
   // expert ItemID panel. Do not open anything on a deliberate O=0 choice.
   if(typeof document.getElementById==="function" && oilUseIntent &&
@@ -6427,7 +6467,9 @@ function registerHandlers() {
     $("optimizer-oil-enabled").checked=selection==="use";
     // Existing oil ownership/selection/installation checks remain authoritative.
     withBusy(async()=>{
-      try{await applyOilUseToggle();}finally{renderVerifiedGemChoices();}
+      try{await applyOilUseToggle();}finally{
+        renderOilPreparationChoices(state.oilCatalog);renderVerifiedGemChoices();
+      }
     });
   });
   $("equipment-refresh-btn").addEventListener("click",()=>withBusy(updateVisibleEquipmentChoices));
@@ -6541,7 +6583,10 @@ function registerHandlers() {
   });
   for(const hand of ["main","off"])
     $("oil-preparation-"+hand)?.addEventListener("change",()=>{
-      if(!state.busy&&!state.running)chooseOilPreparationCandidate(hand);
+      if(!state.busy&&!state.running){
+        chooseOilPreparationCandidate(hand);renderOilPreparationChoices(state.oilCatalog);
+        renderVerifiedGemChoices();
+      }
     });
   $("optimizer-oil-loadout").addEventListener("change",()=>withBusy(async()=>{
     chooseInstalledOilLoadout();

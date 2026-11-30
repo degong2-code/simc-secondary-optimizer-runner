@@ -2290,6 +2290,10 @@ class LocalJobs:
                     "installed_manifest_sha256":doc["manifest_sha256"],
                     "selected_oil_item_ids_by_hand":dict(ids),
                     "display_name":" / ".join(description),
+                    "oil_item_names_by_id":{
+                        str(row["physical_item_id"]):
+                            row["simc_input_token"].rsplit(":",1)[-1].replace("_"," ")
+                        for row in positive["oil_by_hand"].values()},
                     "verified_variant_count":1,
                     "verified_variants":[variant],
                     "ordinary_four_gem_profile":ordinary_4_gems,
@@ -2340,6 +2344,9 @@ class LocalJobs:
             for k in sorted(flasks_by_id)]
         for entry in result["items"]:
             items=entry["selected_oil_item_ids_by_hand"]
+            for item_id in items.values():
+                if item_id in official_names:
+                    entry["oil_item_names_by_id"][str(item_id)]=official_names[item_id]
             if items and all(item_id in official_names
                              for item_id in items.values()):
                 entry["display_name"]=" / ".join(

@@ -145,7 +145,7 @@ assert.strictEqual(buildRequest().controls.final_T,3414);
         self.assertIn('const manualFinalT=manualFinalTOrNull();',js)
         first=js.index('$("start-btn").addEventListener("click",')
         self.assertLess(js.index('manualFinalTOrNull();',first),
-                        js.index('if(await prepareSeasonBeforeOptimizerStart())return;',first))
+                        js.index('if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;',first))
         self.assertNotIn('final_T:field("final_T") ? valueInt("final_T"):null',js)
 
 if __name__=="__main__":unittest.main()

@@ -4402,7 +4402,8 @@ $("ilevel").value="335";
 assert.strictEqual(funcs.optimizerNeedsSeasonPreparation(),true);
 funcs.buttonState();
 assert.strictEqual($("start-btn").disabled,false);
-assert($("start-btn").textContent.includes("시즌 환경 준비"));
+assert.strictEqual($("start-btn").textContent,"최적 스탯 찾기");
+assert($("optimizer-submit-note").textContent.includes("자동으로 준비"));
 $("trinket2").value="";
 funcs.buttonState();
 assert.strictEqual($("start-btn").disabled,false,
