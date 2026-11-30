@@ -2894,8 +2894,7 @@ assert.throws(()=>selectedGear("special-rows","special_items"));
 installSeasonGearHints(null,{preserveSelection:true});assert.equal(item.value,"100");
 assert.equal(row.dataset.optionSourceBuild,f.build);
 installSeasonGearHints(null);assert.equal(item.value,"");
-// Fake native select outside generated rows has no default-selection logic;
-// verify actual options instead of pretending the stub implements it.
+assert.equal(node("trinket1").value,"");assert.equal(node("trinket2").value,"");
 assert.deepEqual(Array.from(node("trinket1").options,o=>o.value),[""]);
 assert.deepEqual(Array.from(node("trinket2").options,o=>o.value),[""]);
 """)

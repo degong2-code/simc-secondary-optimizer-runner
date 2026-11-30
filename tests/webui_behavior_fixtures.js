@@ -179,6 +179,14 @@ function setupGearRowsFixture(){
     return el;
   }
   globalThis.Event=class{constructor(type,options){this.type=type;this.bubbles=options?.bubbles;}};
+  // The top-level trinket buttons/labels are outside this gear-row fixture.
+  document.querySelector=selector=>{
+    if(/^\[data-equip-(select|label)="trinket[12]"\]$/.test(selector))return null;
+    throw Error("UNSUPPORTED_DOCUMENT_SELECTOR "+selector);
+  };
+  for(const id of ["trinket1","trinket2"]){
+    const el=node(id);el.tagName="SELECT";adapt(el);
+  }
   document.createElement=tag=>adapt(create(tag));
   try{
     for(const [id,config] of Object.entries(gearGroups)){
