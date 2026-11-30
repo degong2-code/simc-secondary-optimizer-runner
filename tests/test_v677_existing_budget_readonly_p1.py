@@ -353,7 +353,7 @@ const funcs=Function('state','field','$','oilUseIntent',
  'valueInt','bindExactInstalledGearVariant',
  part('function installedConsumableScopeMatches(data) {','function renderInstalledFlaskChoices')+
  part('function matchingInstalledGemVariants(','function renderVerifiedGemChoices')+
- part('async function reuseVerifiedGemVariant(){','async function chooseVerifiedGem')+
+ part('async function reuseVerifiedGemVariant(','async function chooseVerifiedGem')+
  src.slice(a,b)+'\nreturn {prepareUserSelectedEnvironment};')(
  state,field,$,oilUseIntent,seasonBuildInputScope,api,
  verifiedInstalledGearScopeMatchesRun,async()=>{throw Error('NO_GEAR_REPEAT')},
@@ -434,8 +434,8 @@ const funcs=Function("state","field","valueInt","$","oilUseIntent",
  fields["season-existing-special-gem-id"]="";
  fields["season-target-socket-count"]="4";
  funcs.renderVerifiedGemChoices();
- assert(selector.options.some(x=>x.value==="101:5"));
- fields["season-verified-special-gem"]="101:5";
+ assert(selector.options.some(x=>x.value==="exact:"+A));
+ fields["season-verified-special-gem"]="exact:"+A;
  await funcs.chooseVerifiedGem();
  assert.equal(fields["season-existing-special-gem-id"],"101");
  assert.equal(fields["season-target-socket-count"],"5");
