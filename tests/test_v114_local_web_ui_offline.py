@@ -3388,7 +3388,7 @@ console.log('V897_EXPLICIT_OPTIONAL_INTENT_REBIND_PASS');
 
     def test_blocked_worker_is_not_shown_as_idle_waiting(self):
         js=self.client.get("/assets/app.js").text
-        self.assertIn('worker==="BLOCKED_OR_PARTIAL"?"실행 차단"',js)
+        self.assertIn('["BLOCKED_OR_PARTIAL","PARTIAL_OR_BLOCKED"].includes(worker)?"실행 차단"',js)
         self.assertIn('p.worker?.reason||p.error||worker',js)
         self.assertIn('worker==="BLOCKED_OR_PARTIAL"?',js)
         self.assertIn('const status=data.active?worker:',js)
