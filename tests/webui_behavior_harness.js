@@ -6,17 +6,27 @@ const nodes = new Map(), storage = new Map();
 function element(tag="div") {
   const classes = new Set(), selectors = new Map();
   return {
-    tagName:tag.toUpperCase(), children:[], value:"", hidden:false,
+    tagName:tag.toUpperCase(), children:[],
+    get value(){return this._value??"";},
+    set value(value){this._value=String(value);},
+    hidden:false,
     disabled:false, checked:false, style:{}, dataset:{}, textContent:"",
     options:[], listeners:{},
     append(...items){
       this.children.push(...items);
+      for(const item of items)if(item&&typeof item==="object")item.parentNode=this;
       for(const item of items){
         if(item?.tagName==="OPTION")this.options.push(item);
         if(item?.tagName==="OPTGROUP")this.options.push(...item.options);
       }
     },
     appendChild(item){this.append(item);return item;},
+    remove(){
+      if(this.parentNode){
+        this.parentNode.children=this.parentNode.children.filter(x=>x!==this);
+        this.parentNode.options=this.parentNode.options.filter(x=>x!==this);
+      }
+    },
     replaceChildren(...items){this.children=[];this.options=[];this.append(...items);},
     querySelector(key){if(!selectors.has(key))selectors.set(key,element());return selectors.get(key);},
     querySelectorAll(){return [];},
@@ -47,6 +57,8 @@ const context = vm.createContext({document,window,localStorage,navigator,console
   assert,node,storage,setTimeout,clearTimeout,setInterval,clearInterval});
 (async()=>{
   vm.runInContext(fs.readFileSync(process.argv[2],"utf8"),context,{filename:"app.js"});
+  vm.runInContext(fs.readFileSync(require("node:path").join(__dirname,"webui_behavior_fixtures.js"),"utf8"),
+    context,{filename:"behavior-fixtures.js"});
   await vm.runInContext("(async()=>{\n"+process.argv[3]+"\n})()",context,
     {filename:"behavior-test.js"});
 })().catch(err=>{console.error(err);process.exitCode=1;});

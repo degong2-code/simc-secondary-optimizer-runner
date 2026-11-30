@@ -1293,25 +1293,51 @@ const bind=Function("state","$","field","valueInt",
         self.assertIn('const payload={...buildRequest(),max_native_calls:budget,',js)
 
     def test_exact_verified_oil_ids_reach_both_web_optimizer_routes(self):
-        """Only physical IDs are carried; browser supplies no numeric O."""
+        """Execute real plan, preparation and start handlers with exact physical oil IDs."""
         html=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        for ident in ("optimizer-oil-exact-panel",
-                      "optimizer-oil-main-id","optimizer-oil-off-id"):
+        for ident in ("optimizer-oil-exact-panel","optimizer-oil-main-id","optimizer-oil-off-id"):
             self.assertIn('id="'+ident+'"',html)
-        self.assertIn("const exactOils={};",js)
-        self.assertIn("if(!controls.oil_hands.includes(hand))",js)
-        self.assertIn("Object.keys(exactOils).length!==controls.oil_hands.length",js)
-        self.assertIn("request.selected_oil_item_ids_by_hand=exactOils",js)
-        self.assertIn("...buildRequest(),max_native_calls:budget",js)
-        self.assertIn("const payload={...buildRequest(),max_native_calls:budget,",js)
-        self.assertIn("payload.verified_oil_item_ids_by_hand||{}",js)
-        self.assertIn('$("optimizer-oil-main-id").value="";',js)
-        self.assertIn('$("optimizer-oil-off-id").value="";',js)
-        self.assertIn("WEB_FRESH_SELECTED_OIL_ITEM_IDS_NOT_INSTALLED",js)
-        # Neither free-form oil ratings nor arbitrary SimC effects are accepted.
-        self.assertNotIn('controls.fixed_O=',js)
-        self.assertNotIn('request.static_CHMV_vector=',js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+oilUseIntent=true;
+state.seasonGear.weapon_forms[f.spec]="dual_one_hand";
+state.oilLoadouts=[{installed_manifest_sha256:f.sha,
+ selected_oil_item_ids_by_hand:{main_hand:241123,off_hand:241124}}];
+node("oil_main").checked=true;node("oil_off").checked=true;
+setFields({"optimizer-oil-main-id":241123,"optimizer-oil-off-id":241124});
+const calls=[];
+api=async (path,options)=>{calls.push({path,...options});return {session_id:"a".repeat(20)};};
+withBusy=fn=>fn();pollOnce=async()=>{};
+prepareSeasonBeforeOptimizerStart=async()=>false;
+window.confirm=()=>true;registerHandlers();
+for(const id of ["plan-btn","longrun-prepare-btn","longrun-start-btn","start-btn"])
+ await node(id).listeners.click[0]();
+assert.equal(calls.map(x=>x.path).join("|"),
+ "/api/v1/sessions/plan|/api/v1/longrun/prepare|/api/v1/longrun/start|/api/v1/longrun/start");
+for(const c of calls){
+ assert.equal(c.method,"POST");
+ assert.equal(c.payload.selected_oil_item_ids_by_hand.main_hand,241123);
+ assert.equal(c.payload.selected_oil_item_ids_by_hand.off_hand,241124);
+ assert.equal(c.payload.controls.oil_hands.join("|"),"main_hand|off_hand");
+ assert.equal(c.payload.installed_manifest_sha256,f.sha);
+ assert(!Object.hasOwn(c.payload.controls,"fixed_O"));
+ assert(!Object.hasOwn(c.payload,"static_CHMV_vector"));
+}
+node("optimizer-oil-off-id").value="";
+await assert.rejects(node("plan-btn").listeners.click[0](),/기름/);
+assert.equal(calls.length,4);
+node("optimizer-oil-off-id").value="241124";
+node("oil_off").checked=false;
+await assert.rejects(node("longrun-start-btn").listeners.click[0](),/기름/);
+assert.equal(calls.length,4);
+oilUseIntent=false;
+node("oil_main").checked=false;node("oil_off").checked=false;
+node("optimizer-oil-main-id").value="";node("optimizer-oil-off-id").value="";
+const request=buildRequest();
+assert.equal(request.controls.oil_hands.length,0);
+assert(!Object.hasOwn(request,"selected_oil_item_ids_by_hand"));
+""")
 
     def test_dk_runeforge_ui_selection_restore_and_distinct_oil(self):
         page=self.client.get("/").text
@@ -1647,141 +1673,124 @@ const run=Function("$","field","valueInt","state","window","api",
                       result.stdout)
 
     def test_m1_m2_completed_build_response_cannot_bind_changed_gjfo_inputs(self):
-        """Execute actual JS scope and response guard; no server or Native."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node missing")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const src=fs.readFileSync(process.argv[1],"utf8");
-const a=src.indexOf("function seasonBuildInputScope(forUserVariant=false) {");
-const b=src.indexOf("async function buildSeasonEnvironment(",a);
-const c=src.indexOf("const rejectStaleBuildResponse=()=>{",b);
-const first=src.indexOf("if(seasonBuildInputScope(forUserVariant)!==requestedInputScope) {",c);
-const d=src.indexOf("showSeasonEnvironmentBuild(report,forUserVariant);",first);
-const second=src.indexOf("if(seasonBuildInputScope(forUserVariant)!==requestedInputScope) {",d);
-const afterSecond=src.indexOf('if(gear.status!=="CURRENT_SEASON_CANDIDATE_SELECTION_ONLY"',second);
-assert(a>=0&&b>a&&c>b&&first>c&&d>first&&second>d&&afterSecond>second);
-const nodes={};
-const $=id=>{
- if(!nodes[id])nodes[id]={value:"",type:"text",checked:false,textContent:""};
- return nodes[id];
-};
-const field=id=>String($(id).value).trim();
-for(const id of ["oil_main","oil_off","optimizer-oil-enabled",
- "season-auto-core","season-native-g","season-native-f",
- "season-native-o","season-auto-f-no-oil"])$(id).type="checkbox";
-$("ilevel").value="334";
-$("season-target-ilevel").value="334";
-$("season-target-socket-count").value="4";
-$("season-game-build").value="12.1.5.70783";
-$("season-selected-flask-id").value="241327";
-const scope=Function("$","field","oilUseIntent",src.slice(a,b)+
- "return seasonBuildInputScope;")($,field,false);
-let shown=[],revoked=[],budgetResets=0;
-const state={verifiedInstalledBuildFromThisPage:"12.1.5.70783"};
-const args=["state","$","seasonBuildInputScope",
- "installSeasonGearHints","renderSeasonOptionCatalog",
- "updateBudgetPreview","showSeasonEnvironmentBuild",
- "displaySeasonBuildRecovery","displaySeasonEnvironmentAttempt",
- "game_build","target_ilevel","requestedInputScope","forUserVariant","report"];
-const apply=Function(...args,
- src.slice(c,d)+"showSeasonEnvironmentBuild(report,forUserVariant);");
-const afterGear=Function(...args,
- src.slice(c,first)+src.slice(second,afterSecond)+
- "showSeasonEnvironmentBuild(report,forUserVariant);");
-const check=(saved,variant,guard=apply)=>{
- guard(state,$,scope,
-  v=>revoked.push(["gear",v]),v=>revoked.push(["options",v]),
-  ()=>{budgetResets++},v=>shown.push(v),()=>{},()=>{},
-  "12.1.5.70783",334,saved,variant,{environment_ready:true,T:3333});
-};
-const original=scope(true);
-check(original,true);
-assert.strictEqual(shown.length,1,"unchanged installed result may display");
-$("season-target-socket-count").value="5";
-check(original,true);
-assert.strictEqual(shown.length,1,"changed J cannot display old T");
-assert.deepStrictEqual(revoked.slice(-2),[["gear",null],["options",null]]);
-assert.strictEqual(state.verifiedInstalledBuildFromThisPage,null);
-assert.strictEqual(budgetResets,1);
-assert($("season-build-summary").textContent.includes("현재 구성"));
-$("season-target-socket-count").value="4";
-const fresh=scope(true);
-$("season-selected-flask-id").value="241328";
-check(fresh,true);
-assert.strictEqual(shown.length,1,"changed F cannot bind previous v212");
-// Input can also change during the second async GET after the POST guard.
-// Execute that exact second guard with the same stale-result invalidation.
-const afterGetStart=scope(true);
-$("optimizer-oil-main-id").value="241123";
-check(afterGetStart,true,afterGear);
-assert.strictEqual(shown.length,1,"gear GET cannot bind stale O source");
-assert.strictEqual(budgetResets,3);
-$("optimizer-oil-main-id").value="";
-const common=scope(false);
-$("season-target-ilevel").value="340";
-check(common,false);
-assert.strictEqual(shown.length,1,"changed G ilvl cannot show past READY");
-assert.strictEqual(budgetResets,4);
-$("season-target-ilevel").value="334";
-check(scope(false),false);
-assert.strictEqual(shown.length,2,"stable common build accepted");
-console.log("M1_M2_BUILD_RESPONSE_GJFO_SCOPE_STALE_REJECT_PASS");
-"""
-        result=subprocess.run([node,"-e",script,
-            str(ROOT/"runner/webui/app.js")],
-            capture_output=True,text=True,timeout=15,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("M1_M2_BUILD_RESPONSE_GJFO_SCOPE_STALE_REJECT_PASS",
-                      result.stdout)
+        """Run complete async build twice-boundary guard with actual input edits, not extracted snippets."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+node("season-game-build").value="";
+f.report=f.ready;
+const scenarios=[
+ {variant:true,field:"season-target-socket-count",value:"5",boundary:"onPost"},
+ {variant:true,field:"season-selected-flask-id",value:"241328",boundary:"onPost"},
+ {variant:true,field:"optimizer-oil-main-id",value:"241123",boundary:"onGear"},
+ {variant:false,field:"season-target-ilevel",value:"340",boundary:"onPost"}
+];
+for(const s of scenarios){
+ setFields({"season-target-socket-count":4,"season-selected-flask-id":241324,
+  "optimizer-oil-main-id":"","season-target-ilevel":334});
+ node("budget-preview-total").textContent="old result";
+ state.session="a".repeat(20);state.budgetPreviewDirty=false;
+ const start=f.calls.length;
+ f.gearInstalls.length=0;f.optionRenders.length=0;
+ f[s.boundary]=async()=>{node(s.field).value=s.value;};
+ assert.equal(await buildSeasonEnvironment(s.variant),null);
+ f[s.boundary]=null;
+ assert.equal(f.calls.length-start,s.boundary==="onGear"?2:1);
+ assert.equal(state.verifiedInstalledBuildFromThisPage,null);
+ assert.equal(state.seasonGear,null);
+ assert.equal(state.seasonGearTargetIlevel,null);
+ assert(f.gearInstalls.every(x=>x.gear===null));
+ assert(f.optionRenders.every(x=>x===null));
+ assert.equal(state.budgetPreviewDirty,true);
+ assert.match(node("season-build-summary").textContent,/변경/);
+ assert(!node("budget-preview-total").textContent.includes("3107"));
+ assert.equal(f.timers.size,0);
+}
+setFields({"season-target-ilevel":334,"season-target-socket-count":4,
+ "optimizer-oil-main-id":"","season-selected-flask-id":241324});
+assert.equal(await buildSeasonEnvironment(false),f.ready);
+assert.equal(state.verifiedInstalledBuildFromThisPage,f.build);
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+""")
 
     def test_v349_season_build_activity_socket_total_and_advanced_ids(self):
-        """Activity is indeterminate; user scope is separate from source IDs."""
+        """Exercise socket validation and real indeterminate activity start/stop."""
         html=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        css=(ROOT/"runner/webui/styles.css").read_text(encoding="utf8")
-        for ident in ("season-build-running","season-build-elapsed",
-                      "season-build-summary","season-socket-breakdown",
-                      "season-gem-layout","optimizer-season-itemid-expert"):
+        for ident in ("season-build-running","season-build-elapsed","season-build-summary",
+                      "season-socket-breakdown","season-gem-layout","optimizer-season-itemid-expert"):
             self.assertIn('id="'+ident+'"',html)
-        self.assertIn("특수보석을 포함한 전체 소켓 수",html)
-        self.assertIn("새 J 예산·보석 배치가 검증",html)
-        self.assertIn("일반 사용자가 시즌 구축을 위해 조사하는 항목이 아닙니다",html)
-        self.assertIn("일반보석 "+'"+ordinary+"'+"개 + 특수보석",js)
-        self.assertIn('stopSeasonActivity=beginSeasonBuildActivity()',js)
-        self.assertIn('stopSeasonActivity();',js)
-        self.assertIn("실제 진행률은 서버 결과에서 확인",js)
-        self.assertIn("시즌 원본과 예산의 필수 검증이 남았습니다",js)
-        self.assertIn("아래 1차 미완료 원인",js)
-        self.assertIn("season-activity-track",css)
         self.assertNotIn('id="season-build-percent"',html)
-        self.assertNotIn("환경 구축 100%",js)
+        self.assertIn("특수보석을 포함한 전체 소켓 수",html)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+setFields({"season-target-socket-count":6,"season-existing-special-gem-id":12345});
+updateSeasonSocketBreakdown();
+assert.match(node("season-socket-breakdown").textContent,/일반보석 5개.*특수보석 1개.*6개/);
+node("season-target-socket-count").value=4;updateSeasonSocketBreakdown();
+assert.match(node("season-socket-breakdown").textContent,/5개 이상/);
+node("season-existing-special-gem-id").value="";updateSeasonSocketBreakdown();
+assert.match(node("season-socket-breakdown").textContent,/일반보석 4개.*특수보석 0개/);
+node("season-target-socket-count").value=65;updateSeasonSocketBreakdown();
+assert.match(node("season-socket-breakdown").textContent,/4~64/);
+let started=0,stopped=0,redraw;
+let now=1000;
+Date.now=()=>now;
+window.setInterval=(fn,ms)=>{assert.equal(ms,1000);started++;redraw=fn;return 7;};
+window.clearInterval=id=>{assert.equal(id,7);stopped++;};
+const stop=beginSeasonBuildActivity();
+assert.equal(node("season-build-running").hidden,false);
+now=4000;redraw();
+assert.match(node("season-build-elapsed").textContent,/3초/);
+assert(!node("season-build-elapsed").textContent.includes("%"));
+stop();
+assert.equal(node("season-build-running").hidden,true);
+assert.equal(started,1);assert.equal(stopped,1);
+node("season-target-socket-count").value=4;
+await buildSeasonEnvironment(false);
+assert.equal(node("season-build-running").hidden,true);
+assert.match(node("season-build-summary").textContent,/보류/);
+assert.equal(f.calls.length,1);
+""")
 
     def test_v350_approved_common_season_vs_individual_inputs_separation(self):
+        """Keep actual common and individual build payloads distinct."""
         page=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        common=page.split('<section class="panel environment-setup"',1)[1].split(
-            '</section>',1)[0]
-        optimization=page.split('<form id="optimizer-form"',1)[1].split(
-            '</form>',1)[0]
+        common=page.split('<section class="panel environment-setup"',1)[1].split('</section>',1)[0]
+        optimization=page.split('<form id="optimizer-form"',1)[1].split('</form>',1)[0]
         for ident in ("season-target-socket-count","season-existing-special-gem-id",
                       "season-verified-flask","season-selected-flask-id",
                       "optimizer-season-itemid-expert","user-variant-prepare-btn"):
             self.assertNotIn('id="'+ident+'"',common)
             self.assertIn('id="'+ident+'"',optimization)
-        self.assertIn("시즌 환경 자동 확인·구축",common)
-        self.assertIn("보석 소켓 수",optimization)
-        self.assertIn("시즌 공통 원본·아이템·품질·적용 조건",common)
-        self.assertIn('async function buildSeasonEnvironment(forUserVariant=false)',js)
-        self.assertIn('const requested_sockets=forUserVariant?valueInt("season-target-socket-count"):4',js)
-        self.assertIn('const selectedFlask=forUserVariant?field("season-selected-flask-id"):""',js)
-        self.assertIn('user_socket_total:gemSocketTotal',js)
-        self.assertIn('user_special_gem_id:userSpecialGem',js)
-        self.assertIn('selected_flask_item_id:flaskId',js)
-        self.assertIn('buildSeasonEnvironment(true)',js)
-        self.assertIn('payload.verified_user_variant',js)
-        self.assertNotIn("data.environment_ready=true",js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+setFields({ilevel:330,"season-target-ilevel":334,"season-refresh-reason":"season_change",
+ "season-target-socket-count":6,"season-existing-special-gem-id":12345,
+ "season-selected-flask-id":241324});
+await buildSeasonEnvironment(false);
+await buildSeasonEnvironment(true);
+const [a,b]=f.calls.map(x=>x.payload);
+assert.equal(f.calls.length,2);
+assert.equal(a.target_ilevel,334);assert.equal(b.target_ilevel,330);
+assert.equal(a.refresh_reason,"season_change");assert.equal(b.refresh_reason,null);
+assert.equal(a.source_target_socket_count,4);assert.equal(b.source_target_socket_count,6);
+assert.equal(a.existing_special_gem_id,null);assert.equal(b.existing_special_gem_id,12345);
+assert.equal(a.selected_flask_item_id,null);assert.equal(b.selected_flask_item_id,241324);
+assert.equal(b.socket_profile_spec,"hunter/survival");
+assert.equal(f.report.web_environment_scope.environment_ready,false);
+assert.equal(state.verifiedInstalledBuildFromThisPage,null);
+setupOptimizerRequestFixture();
+setFields({"season-target-socket-count":6,"season-existing-special-gem-id":12345,
+ "season-selected-flask-id":241324});
+const request=buildRequest();
+assert.equal(request.user_socket_total,6);
+assert.equal(request.user_special_gem_id,12345);
+assert.equal(request.selected_flask_item_id,241324);
+assert.equal(request.controls.final_T,null);
+assert(!Object.hasOwn(request,"F_rating"));
+""")
 
     def test_v347_unscoped_credentialless_season_is_pending_not_ready(self):
         """Real v347 negative evidence gets an actionable user-facing reason."""
@@ -2069,30 +2078,43 @@ console.log("V477_PINNED_TRINKET_GEAR_PREFLIGHT_PASS");
         self.assertIn("V477_PINNED_TRINKET_GEAR_PREFLIGHT_PASS",done.stdout)
 
     def test_v460_new_installed_season_replaces_packaged_gear_candidates(self):
-        """Build result refreshes verified current source; no older fallback."""
-        js=self.client.get("/assets/app.js").text
-        self.assertIn("source_scope",js)
-        self.assertIn("VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",js)
-        self.assertIn("&installed_manifest_sha256=",js)
-        self.assertIn("report.installed_manifest_sha256",js)
-        self.assertIn("installSeasonGearHints(gear)",js)
-        self.assertIn("installSeasonGearHints(null)",js)
-        self.assertIn("다른 시즌 패키지 목록을 대신 사용하지 않습니다.",js)
-        self.assertIn('setTrinketSelection("trinket1",priorTrinkets[0],true);',js)
-        self.assertIn('setTrinketSelection("trinket2",priorTrinkets[1],true);',js)
-        self.assertIn('fillGearRows("special-rows",priorSpecial);',js)
-        self.assertIn("option_source_build:row.dataset?.optionSourceBuild",js)
-        self.assertNotIn("priorSpecial.filter(entry=>",js)
-        self.assertNotIn("oldSpecial.filter(entry=>",js)
-        # Never restore stale equipment captured before the asynchronous GET.
-        build=js[js.index("async function buildSeasonEnvironment("):
-                 js.index("function showEnvironmentBuild(")]
-        self.assertGreater(build.index('const priorTrinkets=['),
-                           build.index('const gear=await api("/api/v1/season-gear'))
-        self.assertLess(build.index('const priorTrinkets=['),
-                        build.index('installSeasonGearHints(gear)'))
-        self.assertGreater(build.index('const priorSpecial='),
-                           build.index('const gear=await api("/api/v1/season-gear'))
+        """Check exact installed gear source, latest user edits and no old packaged fallback."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+f.report=f.ready;
+node("special-rows").querySelectorAll=()=>[row];
+const values={item_id:"123456",slot:"neck",ilevel:"330",bonus_id:"123",redirected_base_stats:""};
+const row={dataset:{optionSourceBuild:f.oldBuild,optionSourceLevel:"330"},
+ querySelector(selector){const k=selector.match(/data-field="([^"]+)"/)?.[1];return {value:values[k]||""};}};
+f.onGear=async()=>{
+ node("trinket1").value="270176";
+ values.item_id="654321";
+ values.bonus_id="456";
+};
+await buildSeasonEnvironment(false);
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+assert.equal(state.seasonGearTargetIlevel,334);
+assert.equal(f.trinkets.map(x=>x.value).join("|"),"270176|270173");
+assert(f.trinkets.every(x=>x.restored));
+const restored=f.preservedGear[0].rows[0];
+assert.equal(restored.item_id,654321);
+assert.equal(restored.ilevel,330);
+assert.equal(restored.option_source_build,f.oldBuild);
+assert.equal(restored.option_source_level,"330");
+assert.equal(restored.options.bonus_id,"456");
+assert.equal(f.calls[1].path,"/api/v1/season-gear?game_build="+f.build+"&target_ilevel=334&installed_manifest_sha256="+f.sha);
+assert.equal(f.calls[1].method,"GET");
+assert.match(node("season-build-stage").textContent,/재사용/);
+assert.equal(node("season-build-pending").hidden,true);
+f.onGear=null;
+f.gear={...f.gear,season_build:f.oldBuild,source_scope:"PACKAGED_V167_LEGACY"};
+await buildSeasonEnvironment(false);
+assert.equal(state.seasonGear,null);
+assert.equal(state.seasonGearTargetIlevel,null);
+assert.equal(f.gearInstalls.at(-1).options.preserveSelection,true);
+assert.match(node("season-gear-note").textContent,/다른 시즌/);
+""")
 
     def test_v489_ambiguous_base_budget_guides_existing_user_variant(self):
         """Explain the existing user UI path; never choose F/J client-side."""
@@ -2162,65 +2184,97 @@ const recover=eval("("+raw.slice(start,end).trim()+")");
         self.assertEqual(result.returncode,0,result.stderr)
 
     def test_environment_build_surface_is_not_optimizer_plan(self):
+        """Verify actual build request separation, native input ownership, and unadmitted diagnostics."""
+        from html.parser import HTMLParser
+        class Controls(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.attrs={}
+            def handle_starttag(self,tag,attrs):
+                a=dict(attrs)
+                if a.get("id"):self.attrs[a["id"]]=(tag,a)
         page=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        for ident in ("season-game-build","season-target-ilevel",
-                      "season-native-g","season-native-f","season-native-o",
-                      "season-auto-core","season-build-btn",
-                      "season-build-stage","season-build-missing",
-                      "season-refresh-reason",
-                      "season-existing-special-gem-id",
-                      "season-target-socket-count",
-                      "season-selected-flask-id"):
-            self.assertIn('id="'+ident+'"',page)
-        self.assertIn('"/api/v1/environment/season-build"',js)
-        self.assertIn("const refresh_reason=forUserVariant?null:",js)
-        self.assertIn('(field("season-refresh-reason")||null);',js)
-        self.assertIn("VERIFIED_INSTALLED_SAME_SEASON_SOURCE_REUSED",js)
-        self.assertIn('id="season-build-technical-panel"',page)
-        self.assertIn('id="season-build-technical"',page)
-        self.assertIn("technical.textContent=node.textContent;",js)
-        self.assertIn("후속 티어·장비·G/J/F/O 조건이 함께 보류될 수 있습니다.",js)
-        self.assertIn("시즌 환경 자동 확인·구축 (검증된 동일 시즌 원본 재사용)",page)
-        self.assertIn("BLIZZARD_PUBLIC_RETAIL_KR",js)
-        self.assertIn("현재 Retail(KR) 자동 조회",page)
-        self.assertIn("const game_build=supplied_build||null",js)
-        self.assertIn("existing_special_gem_id",js)
-        self.assertIn("source_target_socket_count",js)
-        self.assertIn('id="season-target-socket-count" type="number" min="4" max="64" step="1" value="4"',page)
-        self.assertIn("보석 소켓 수",page)
-        self.assertIn("selected_flask_item_id",js)
-        self.assertIn("J/F 원본: ",js)
-        self.assertIn("J/F 품질: ",js)
-        self.assertIn("정확한 영약 ItemID 선택",js)
-        self.assertIn("기존 같은 시즌 v281 원본",page)
-
-        self.assertIn("일반보석 4종 기본 배치 요청",js)
+        parser=Controls()
+        parser.feed(page)
+        for ident in ("season-game-build","season-target-ilevel","season-native-g",
+                      "season-native-f","season-native-o","season-auto-core",
+                      "season-build-btn","season-build-stage","season-build-missing",
+                      "season-refresh-reason","season-existing-special-gem-id",
+                      "season-target-socket-count","season-selected-flask-id",
+                      "season-build-technical-panel","season-build-technical"):
+            self.assertIn(ident,parser.attrs)
+        self.assertIn("checked",parser.attrs["season-auto-core"][1])
+        sockets=parser.attrs["season-target-socket-count"][1]
+        self.assertEqual({k:sockets.get(k) for k in ("type","min","max","step","value")},
+                         {"type":"number","min":"4","max":"64","step":"1","value":"4"})
+        self.assertNotIn("season-optimizer-submit",parser.attrs)
         self.assertIn("모든 효과 계산은 SimC",page)
-        self.assertIn("이미 선택된 특수보석",page)
-
-        self.assertIn('"/api/v1/sessions/plan"',js)
-        self.assertIn("user_character_or_trinkets_required",js)
-        self.assertIn("DPS 최적화 0회",js)
-        self.assertIn("관측 수치(미승인)",js)
-        self.assertIn("F/O 자동 발견",js)
-        self.assertIn("F Native",js)
-        self.assertIn("auto_native_F_requested",js)
-        self.assertIn('id="season-auto-core" type="checkbox" checked',page)
-        self.assertIn("auto_initial_core_build",js)
-        self.assertIn("auto_initial_core_simc_binary",js)
-        self.assertIn("auto_native_O_requested",js)
-        self.assertIn("consumable_native_binary",js)
-        self.assertIn("G 실측 불필요",page)
-        self.assertIn("native_G_binary=nativeRequested?executable:null",js)
-        self.assertIn("consumable_native_binary=native_F_O_requested?executable:null",js)
-        self.assertNotIn("F/O 측정을 위해 위 G Native 선택도 필요합니다.",js)
-        self.assertIn("O Native",js)
-        self.assertIn("기름 미적용 가정(공식 선택 아님)",js)
-        self.assertIn("automatic_F_O_measurement_candidates_unadmitted",js)
-        self.assertIn("numeric_preview_only",js)
-        self.assertIn("신규 Native",js)
-        self.assertNotIn('id="season-optimizer-submit"',page)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+node("season-game-build").value="";
+node("binary").value="";
+node("season-refresh-reason").value="season_change";
+node("season-target-socket-count").value="6";
+node("season-existing-special-gem-id").value="12345";
+node("season-selected-flask-id").value="241324";
+window.confirm=()=>false;
+assert.equal(await buildSeasonEnvironment(false),null);
+assert.equal(f.calls.length,0);
+window.confirm=()=>true;
+f.report={...f.pending,
+ web_environment_scope:{...f.pending.web_environment_scope,
+  game_build_source:"BLIZZARD_PUBLIC_RETAIL_KR",
+  user_character_or_trinkets_required:false,
+  four_stat_ordinary_default_requested:true},
+ season_join:{status:"AUTHENTICATED_SEASON_JOIN_NOT_READY"},
+ source_compilation:{missing:["TIER_V168"],
+  automatic_F_O_measurement_candidates_unadmitted:{source_only:true,candidate_count:2},
+  automatic_F_native_measurements_unadmitted:{status:"AUTO_F_NATIVE_MEASURED_SOURCE_ONLY",attempted:2,total_source_candidates:3},
+  automatic_O_native_measurements_unadmitted:{status:"AUTO_O_NATIVE_MEASURED_SOURCE_ONLY",attempted:1,total_source_candidates:2},
+  auto_observed_flask_budget_preview_unadmitted:{status:"ONE_OBSERVED_FLASK_NO_OIL_NUMERIC_PREVIEW_UNADMITTED"},
+  selected_J_F_source_owner_numeric_unadmitted:{missing:["F_NUMERIC"]},
+  selected_J_F_source_owner_quality_unadmitted:{missing:["J_QUALITY"]}},
+ zero_history_build:{selected_auto_v222_numeric_preview_unadmitted:{calculation:{
+  numeric_preview_only:true,environment_ready:false,reference_G:2850,J:92,F:165,
+  fixed_O:{crit_rating:16},base_B:3107,final_T:3123}}}};
+await buildSeasonEnvironment(false);
+assert.equal(f.calls.length,1);
+const first=f.calls[0];
+assert.equal(first.path,"/api/v1/environment/season-build");
+assert.equal(first.method,"POST");
+assert.equal(first.payload.game_build,null);
+assert.equal(first.payload.refresh_reason,"season_change");
+assert.equal(first.payload.source_target_socket_count,4);
+assert.equal(first.payload.existing_special_gem_id,null);
+assert.equal(first.payload.selected_flask_item_id,null);
+assert.equal(first.payload.auto_initial_core_build,true);
+assert.equal(first.payload.auto_initial_core_simc_binary,null);
+assert.equal(first.payload.native_G_binary,null);
+assert.equal(first.payload.consumable_native_binary,null);
+assert.equal(state.verifiedInstalledBuildFromThisPage,null);
+const diagnostic=node("season-build-technical").textContent;
+for(const pattern of [/Retail 자동/,/사용자 장비 입력 없음/,/DPS 최적화 0회/,
+ /관측 수치.*미승인/,/F\/O 자동 발견.*2/,/F Native 2\/3/,/O Native 1\/2/,
+ /일반보석 4종/,/공식 선택 아님/])assert.match(diagnostic,pattern);
+const missing=node("season-build-missing").children.map(x=>x.textContent).join("|");
+assert.match(missing,/F_NUMERIC/);assert.match(missing,/J_QUALITY/);
+assert.equal(node("season-environment-status-facts").dataset.state,"pending");
+assert(!node("budget-preview-total").textContent.includes("3123"));
+node("binary").value="C:/local/simc.exe";
+node("season-native-f").checked=true;
+node("season-native-o").checked=true;
+await buildSeasonEnvironment(false);
+const second=f.calls[1].payload;
+assert.equal(second.native_G_binary,null);
+assert.equal(second.consumable_native_binary,"C:/local/simc.exe");
+assert.equal(second.auto_native_F_requested,true);
+assert.equal(second.auto_native_O_requested,true);
+assert.equal(second.auto_initial_core_build,false);
+assert.equal(second.auto_initial_core_simc_binary,null);
+assert.equal(f.timers.size,0);
+assert(f.calls.every(c=>c.path==="/api/v1/environment/season-build"));
+""")
 
     def test_all_26_spec_labels_are_neutral_not_historical_native_claims(self):
         js=self.client.get("/assets/app.js").text
@@ -2245,28 +2299,65 @@ const recover=eval("("+raw.slice(start,end).trim()+")");
         self.assertNotIn("innerHTML",js)
 
     def test_optional_simc_import_only_extracts_identity_and_talents(self):
+        """Exercise actual local parser and import button, file priority, invalid inputs and unchanged gear/budget."""
         page=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('id="simc-import-text"',page)
-        self.assertIn('id="simc-import-file"',page)
-        self.assertIn('id="simc-import-btn"',page)
+        for ident in ("simc-import-text","simc-import-file","simc-import-btn"):
+            self.assertIn('id="'+ident+'"',page)
         self.assertIn("현재 장비·스탯은 가져오지 않음",page)
-        self.assertIn("function parseSimcCharacter(source)",js)
-        self.assertIn('["spec","race","talents"]',js)
-        self.assertIn('const source=file?await file.text()',js)
-        self.assertIn('if(actors.length!==1||!info.spec)',js)
-        self.assertIn('const race=(info.race||"").toLowerCase()',js)
-        self.assertIn('talents:info.talents||""',js)
-        self.assertIn("미입력 종족/특성은 기본값 사용",js)
-        self.assertIn('if(name==="copy")',js)
-        self.assertIn('if(field("spec")!==parsed.key)',js)
-        self.assertIn('fillDefault(parsed.defaults);',js)
-        self.assertIn('  if(parsed.race)$("race").value=displayRace(parsed.race);',js)
-        self.assertIn('  $("talents").value=parsed.talents;',js)
-        self.assertIn('withBusy(importSimcCharacter)',js)
-        self.assertNotIn("FormData(",js)
-        self.assertNotIn("FileReader(",js)
-        self.assertNotIn("innerHTML",js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const raw="hunter=Player\nspec=survival\nrace=HUMAN\ntalents=ABCDEFGHIJK\n"+
+ "trinket1=id=999999\nhead=id=111111\ngear_crit_rating=98765\nilevel=999\n"+
+ "food=unapproved\npotion=unapproved\n# race=orc";
+const parsed=parseSimcCharacter(raw);
+assert.equal(parsed.key,f.spec);assert.equal(parsed.race,"human");
+assert.equal(parsed.talents,"ABCDEFGHIJK");
+assert.equal(Object.keys(parsed).sort().join("|"),"defaults|key|race|talents");
+for(const bad of ["",raw+"\ncopy=other",raw+"\nhunter=Other",raw+"\nrace=orc",
+ "hunter=X\nspec=unknown","hunter=X","hunter=X\nspec=survival\ntalents=!!!",
+ "hunter=X\nspec=survival\nrace=bad race","x".repeat(250001)])
+ assert.throws(()=>parseSimcCharacter(bad));
+node("simc-import-text").value=raw;
+node("simc-import-file").files=[];
+const before=buildRequest();
+withBusy=fn=>fn();registerHandlers();
+await node("simc-import-btn").listeners.click[0]();
+const after=buildRequest();
+assert.equal(after.controls.talents,"ABCDEFGHIJK");
+assert.equal(after.controls.race,"human");
+assert.equal(after.controls.ilevel,before.controls.ilevel);
+assert.equal(after.controls.trinket_ids.join("|"),before.controls.trinket_ids.join("|"));
+assert.equal(after.controls.consumable_choices.food,before.controls.consumable_choices.food);
+assert.equal(after.controls.consumable_choices.potion,before.controls.consumable_choices.potion);
+assert.equal(after.controls.final_T,before.controls.final_T);
+assert.equal(storage.size,0);
+assert.match(node("notice").textContent,/장비\/스탯.*가져오지 않/);
+node("simc-import-file").files=[{size:200,text:async()=>raw.replace("ABCDEFGHIJK","LMNOPQRSTUV")}];
+await importSimcCharacter();
+assert.equal(field("talents"),"LMNOPQRSTUV");
+node("simc-import-file").files=[{size:250001,text:async()=>{throw Error("MUST_NOT_READ");}}];
+await assert.rejects(importSimcCharacter(),/250KB/);
+node("simc-import-file").files=[];
+node("simc-import-text").value="hunter=X\nspec=survival";
+const priorRace=field("race");
+await importSimcCharacter();
+assert.equal(field("race"),priorRace);
+assert.equal(field("talents"),"");
+const mage={class:"mage",spec:"fire",race:"human",trinket_ids:[270175,270173],
+ ilevel:334,targets:1,duration_seconds:300,raid_buffs:true};
+state.defaults.push(mage);
+renderInstalledOilLoadouts=()=>{};refreshEquipmentSelectionUI=()=>{};
+refreshDefaultConsumableSummaries=()=>{};fillGearRows=()=>{};
+node("class-choice-tiles").hidden=true;node("spec-choice-tiles").hidden=true;
+node("simc-import-text").value="mage=X\nspec=fire\nrace=human\ntalents=ABCDEFGHIJK\ngear_haste_rating=999";
+await importSimcCharacter();
+assert.equal(field("class-choice"),"mage");
+assert.equal(field("spec"),"mage/fire");
+assert.equal(field("talents"),"ABCDEFGHIJK");
+assert.equal(field("ilevel"),"334");
+assert.equal(storage.size,0);
+""")
 
     def test_local_cache_is_optional_and_auto_use_is_explained(self):
         html=self.client.get("/").text
@@ -3725,86 +3816,104 @@ assert.throws(()=>renderResult({user_result:{...r,global_optimum_proven:true}}),
             self.assertFalse(root.exists())
 
     def test_missing_session_is_not_saved_as_verified_and_polling_backs_off(self):
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('await restoreInstalledSeasonGearChoices(inputs);\n  await restoreInstalledSeasonOptionCatalog(inputs);\n  fillSessionInputs(inputs);\n  markSession(id);',js)
-        self.assertIn('api("/api/v1/sessions/"+id+"/inputs")',js)
-        self.assertIn('function fillGearRows(nodeId, entries)',js)
-        self.assertIn('fillGearRows("special-rows",u.special_items||[])',js)
-        self.assertIn('fillGearRows("crafted-rows",u.embellishments||[])',js)
-        restored=js.split("function fillSessionInputs(payload) {",1)[1].split(
-            "function selectedGear(",1)[0]
-        for field in ("binary","revision","static_cache"):
-            self.assertNotIn(f'$("{field}").value=',restored)
-        self.assertIn('field(key)!==String(inputs[key]??"").trim()',js)
-        self.assertNotIn('localStorage.setItem("simc_binary',js)
-        self.assertIn('if(err.message==="SESSION_NOT_FOUND")',js)
-        self.assertIn('localStorage.removeItem("simc_secondary_session_id")',js)
-        self.assertIn('return; // Stop polling this missing ID.',js)
-        self.assertIn('state.nextPollAt=Date.now()+Math.min(30000',js)
-        self.assertIn('state.pollBusy=true;',js)
-        self.assertIn('setNotice("기존 세션·입력 복원 성공',js)
+        """Execute failed restore and passive polling, verify bounded backoff, overlap prevention and no missing-session promotion."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const id="a".repeat(20),missing="b".repeat(20);
+state.session=id;state.token="local";
+storage.set("simc_secondary_session_id",id);
+const calls=[];
+api=async path=>{calls.push(path);throw Error("SESSION_NOT_FOUND");};
+await assert.rejects(restore(missing),/SESSION_NOT_FOUND/);
+assert.equal(state.session,id);
+assert.equal(storage.get("simc_secondary_session_id"),id);
+assert.equal(calls.length,2);
+assert(calls.some(x=>x.endsWith("/"+missing+"/inputs")));
+assert(calls.some(x=>x.endsWith("/"+missing+"/longrun/status")));
+let now=10000;Date.now=()=>now;
+state.pollFailures=0;state.nextPassivePollAt=0;
+buttonState=()=>{};
+handlePollFailure(Error("HTTP_503"),missing);
+assert.equal(state.pollFailures,0);
+let previous=0;
+for(let i=0;i<8;i++){
+ handlePollFailure(Error("HTTP_503"),id);
+ assert(state.nextPollAt-now>=previous);
+ assert(state.nextPollAt-now<=30000);
+ previous=state.nextPollAt-now;
+}
+assert.equal(state.pollFailures,5);
+let tick,reads=0,finish;
+setInterval=fn=>{tick=fn;return 1;};
+clearInterval=()=>{};
+pollOnce=()=>{reads++;return new Promise(resolve=>finish=resolve);};
+beginPolling();
+tick();assert.equal(reads,0);
+now=state.nextPollAt+1;tick();tick();
+assert.equal(reads,1);assert.equal(state.pollBusy,true);
+finish();await new Promise(resolve=>setTimeout(resolve,0));
+assert.equal(state.pollBusy,false);assert.equal(state.pollFailures,0);
+node("filled-result").hidden=false;state.cancelPending=true;
+handlePollFailure(Error("SESSION_NOT_FOUND"),id);
+assert.equal(state.session,"");assert.equal(state.cancelPending,false);
+assert.equal(storage.has("simc_secondary_session_id"),false);
+assert.equal(node("filled-result").hidden,true);
+assert.equal(node("empty-result").hidden,false);
+tick();assert.equal(reads,1);
+assert.match(node("notice").textContent,/없습니다/);
+""")
 
     def test_v943_history_keeps_current_connection_and_resumes_sealed_session(self):
-        """Execute the actual restore and resume handlers, with no Native/IO."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node unavailable")
-        code=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const part=(a,b)=>{const i=raw.indexOf(a),j=raw.indexOf(b,i+a.length);
-  assert(i>=0&&j>i,a);return raw.slice(i,j);};
-const fill=part("function fillSessionInputs(payload) {","function selectedGear(");
-for(const key of ["binary","revision","static_cache"])
-  assert(!fill.includes('$("'+key+'").value='),"history must not write "+key);
-const tail=part("  // Historical execution identity belongs","function selectedGear(");
-const restore=part("async function restore(id) {","function exactUserEnchantInputsMatch(");
-const resume=part('  $("resume-btn").addEventListener("click",','  $("cache-btn").addEventListener("click",');
-const historical={binary:"old/simc.exe",revision:"1234567",static_cache:"old.json"};
-const id="0123456789abcdef0123";
-async function scenario(current,expectedDirty,longrun){
-  const nodes=Object.fromEntries(Object.entries(current).map(([k,v])=>[k,{value:v}]));
-  let resumeHandler;
-  nodes["resume-btn"]={addEventListener:(event,handler)=>{resumeHandler=handler;}};
-  nodes["filled-result"]={hidden:true};nodes["empty-result"]={hidden:false};
-  const state={session:null,budgetPreviewDirty:false,longrunEnabled:longrun};
-  const calls=[],events=[];
-  const $=k=>nodes[k],field=k=>$(k).value.trim();
-  const args={state,$,field,showRepresentativeScope:()=>{},syncSearchChoices:()=>{},
-    readSession:async sid=>{assert.equal(sid,id);return {progress:{},result:{}};},
-    api:async (url,options)=>{calls.push([url,options]);return historical;},
-    restoreInstalledSeasonGearChoices:async()=>events.push("gear"),
-    restoreInstalledSeasonOptionCatalog:async()=>events.push("options"),
-    markSession:sid=>{state.session=sid;state.budgetPreviewDirty=false;events.push("mark");},
-    refreshInstalledOilLoadouts:async()=>events.push("oil"),
-    updateBudgetPreview:()=>{state.budgetPreviewDirty=true;events.push("dirty");},
-    renderProgress:()=>{assert.equal(state.budgetPreviewDirty,expectedDirty);},
-    renderResult:()=>events.push("result"),setNotice:()=>{},pollOnce:async()=>{},
-    withBusy:fn=>fn(),window:{confirm:()=>true}};
-  const app=Function(...Object.keys(args),
-     "function fillSessionInputs(payload){"+tail+restore+resume+"\nreturn {restore};")
-     (...Object.values(args));
-  await app.restore(id);
-  for(const [key,value] of Object.entries(current))assert.equal(field(key),value);
-  assert.deepStrictEqual(events,["gear","options","mark","oil",
-     ...(expectedDirty?["dirty"]:[]),"result"]);
-  assert.deepStrictEqual(calls,[["/api/v1/sessions/"+id+"/inputs",undefined]]);
-  await resumeHandler();
-  assert.deepStrictEqual(calls[1],["/api/v1/sessions/"+id+
-    (longrun?"/longrun/resume":"/resume"),
-    {method:"POST",payload:longrun?{continuous:true}:{}}]);
+        """Run actual history input restoration and resume click for all connection identities."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupHistoryFixture(),id="0123456789abcdef0123";
+const calls=[];
+const historical=f.input;
+const originalUpdate=updateBudgetPreview;
+let previewUpdates=0;
+updateBudgetPreview=()=>{previewUpdates++;originalUpdate();};
+let longrun=true;
+restoreInstalledSeasonGearChoices=async()=>{};
+restoreInstalledSeasonOptionCatalog=async()=>{};
+readSession=async sid=>{assert.equal(sid,id);return {progress:{enabled:longrun,
+ active:false,result_ready:false,progress:{worker:{status:"PAUSED_USER_CANCEL"}}},result:null};};
+api=async (path,options)=>{calls.push({path,options});return historical;};
+withBusy=fn=>fn();pollOnce=async()=>{};buttonState=()=>{};
+window.confirm=()=>true;registerHandlers();
+for(const [current,dirty,isLongrun] of [
+ [{binary:"C:/new/simc.exe",revision:"abcdef0",static_cache:"new.json"},true,true],
+ [{binary:"",revision:"",static_cache:""},true,false],
+ [{binary:historical.binary,revision:historical.revision,static_cache:historical.static_cache},false,true],
+ [{binary:historical.binary,revision:historical.revision,static_cache:"new.json"},true,false]
+]){
+ longrun=isLongrun;state.session="b".repeat(20);previewUpdates=0;
+ setFields(current);
+ f.gearRows.length=0;
+ await restore(id);
+ for(const [key,value] of Object.entries(current))assert.equal(field(key),value);
+ assert.equal(state.session,id);assert.equal(state.budgetPreviewDirty,dirty);
+ assert.equal(field("spec"),"hunter/survival");
+ assert.equal(field("talents"),historical.user.character.talents);
+ assert.equal(field("ilevel"),"334");
+ assert.equal(field("trinket1"),"270175");assert.equal(field("trinket2"),"270173");
+ assert.equal(field("targets"),"5");assert.equal(field("duration"),"180");
+ assert.equal(field("season-target-socket-count"),"5");
+ assert.equal(field("season-existing-special-gem-id"),"12345");
+ assert.equal(field("season-selected-flask-id"),"241324");
+ assert.equal(field("optimizer-oil-main-id"),"241123");
+ assert.equal(field("optimizer-oil-off-id"),"");
+ assert(f.gearRows.some(x=>x.id==="special-rows"&&x.rows===f.special));
+ assert(f.gearRows.some(x=>x.id==="crafted-rows"&&x.rows===f.crafted));
+ assert.equal(calls.at(-1).path,"/api/v1/sessions/"+id+"/inputs");
+ await node("resume-btn").listeners.click[0]();
+ assert.equal(calls.at(-1).path,"/api/v1/sessions/"+id+(longrun?"/longrun/resume":"/resume"));
+ assert.equal(calls.at(-1).options.method,"POST");
+ assert.equal(JSON.stringify(calls.at(-1).options.payload),longrun?'{"continuous":true}':'{}');
 }
-(async()=>{
-  await scenario({binary:"new/simc.exe",revision:"abcdef0",static_cache:"new.json"},true,true);
-  await scenario({binary:"",revision:"",static_cache:""},true,false);
-  await scenario({...historical},false,true);
-  await scenario({...historical,static_cache:"new.json"},true,false);
-})().catch(err=>{console.error(err);process.exitCode=1;});
-"""
-        result=subprocess.run([node,"-e",code,str(ROOT/"runner/webui/app.js")],
-            cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
+assert.equal(storage.size,1);
+assert.equal(storage.get("simc_secondary_session_id"),id);
+""")
 
     def test_v464_unapproved_saved_enchant_is_read_only_not_restore_failure(self):
         """Execute real restored-enchant JS, keep new-plan approval separate."""
@@ -4297,22 +4406,35 @@ console.log("V467_FRESH_DK_RUNES_NO_ENCHANT_APPROVAL_PASS");
                       result.stdout)
 
     def test_v467_build_restores_exact_v212_dk_not_unscoped_v196(self):
-        """Build and saved restore use the same sealed source-bound helper."""
-        js=self.client.get("/assets/app.js").text
-        build=js[js.index("async function buildSeasonEnvironment("):
-                 js.index("async function restoreInstalledSeasonGearChoices(")]
-        self.assertIn("const installedSha=report.installed_manifest_sha256 ||",build)
-        self.assertIn("const installedBuild=installedScope.game_build;",build)
-        self.assertIn("await restoreInstalledSeasonOptionCatalog({",build)
-        self.assertIn("installed_manifest_sha256:installedSha",build)
-        self.assertIn("installed_season_game_build:installedBuild",build)
-        self.assertNotIn('api("/api/v1/season-option-catalog")',build)
-        self.assertIn("else renderSeasonOptionCatalog(null);",build)
-        self.assertIn(
-            'catalog.status==="FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY"',
-            js)
-        self.assertIn("catalog.automatic_admission?.approved_count===0",js)
-        self.assertIn('catalog.source_scope!=="VERIFIED_INSTALLED_V212_OPTION_CATALOG"',js)
+        """Exercise exact catalog lookup and reject stale or promoted catalog replies."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();f.report=f.ready;
+await buildSeasonEnvironment(false);
+const route="/api/v1/season-option-catalog?game_build="+f.build+
+ "&target_ilevel=334&installed_manifest_sha256="+f.sha;
+assert.equal(f.calls[2].path,route);assert.equal(f.calls[2].method,"GET");
+assert.equal(f.optionRenders.at(-1),f.catalog);
+const original=f.catalog;
+for(const changed of [
+ {...original,source_scope:"PACKAGED_V196"},
+ {...original,installed_manifest_sha256:"c".repeat(64)},
+ {...original,season_build:f.oldBuild},
+ {...original,automatic_admission:{approved_count:1}},
+ {...original,enchant_candidates:{selectable_count:1}},
+ {...original,environment_ready:true}
+]){
+ f.catalog=changed;f.optionRenders.length=0;
+ await buildSeasonEnvironment(false);
+ assert(f.optionRenders.length>0&&f.optionRenders.every(x=>x===null));
+}
+f.catalog=original;f.report=f.pending;
+const n=f.calls.length;f.optionRenders.length=0;
+await buildSeasonEnvironment(false);
+assert.equal(f.calls.length,n+1);
+assert.equal(f.optionRenders.at(-1),null);
+assert(!f.calls.some(c=>c.path==="/api/v1/season-option-catalog"));
+""")
 
     def test_v474_stale_installed_option_response_cannot_restore_old_approval(self):
         """Use actual async JS: edits and newer restores supersede stale SHA replies."""
