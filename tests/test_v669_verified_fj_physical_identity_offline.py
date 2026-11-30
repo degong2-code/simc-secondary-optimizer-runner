@@ -63,8 +63,10 @@ class VerifiedPhysicalFJIdentity(unittest.TestCase):
             def read_json(path, max_bytes=None):
                 return json.loads(path.read_text("utf8")), b""
             def verified_find(*args, **kwargs):
-                return {"installed_manifest_sha256":
-                        kwargs["expected_installed_manifest_sha256"]}
+                self.assertTrue(kwargs["exact_catalog_documents"])
+                key=kwargs["expected_installed_manifest_sha256"]
+                document=json.loads((docs/("v212_installed_"+key[:20]+".json")).read_text("utf8"))
+                return document,{"game_build":build}
             jobs = web.LocalJobs(root, source_credential_store=object())
             with mock.patch.object(web.environment_manifest, "read_json",
                                    side_effect=read_json), \
@@ -212,8 +214,10 @@ class SealedFJCollisionReceipt(unittest.TestCase):
                     json.dumps(profile),encoding="utf8")
             before={p.name:p.read_bytes() for p in folder.iterdir()}
             def exact(*args,**kwargs):
-                return {"installed_manifest_sha256":
-                        kwargs["expected_installed_manifest_sha256"]}
+                self.assertTrue(kwargs["exact_catalog_documents"])
+                key=kwargs["expected_installed_manifest_sha256"]
+                document=json.loads((folder/("v212_installed_"+key[:20]+".json")).read_text("utf8"))
+                return document,{"game_build":build}
             def read(path,*args):
                 return json.loads(path.read_text("utf8")), "synthetic"
             jobs=web.LocalJobs(root,source_credential_store=object())

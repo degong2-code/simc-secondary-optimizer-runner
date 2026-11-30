@@ -168,6 +168,7 @@ class SelectedWebSession(unittest.TestCase):
         user={"character":{"class":"paladin","spec":"retribution"},
               "target":{"final_T":None}}
         identity.update(user=user,current_season_product=True,
+                        simc_revision="abcdef0",
                         current_season_source_catalog={"game_build":self.base.build})
         digest=web.sessions.sha(web.sessions.canonical(identity).encode("utf8"))
         renamed=self.base.root/digest[:20]
@@ -185,7 +186,17 @@ class SelectedWebSession(unittest.TestCase):
         check={k:v for k,v in identity.items() if k!="v435_selected_source_identity"}
         child=mock.Mock()
         child.poll.return_value=0
+        # Keep the real v106 immutable generation resolver; only the
+        # semantic identity of this deliberately synthetic v213 is mocked.
+        catalog_raw=self.base.catalog.read_bytes()
+        def exact_catalog(source,revision):
+            self.assertEqual(source.resolve(),self.base.catalog.resolve())
+            self.assertEqual(source.read_bytes(),catalog_raw)
+            self.assertEqual(revision,"abcdef0")
+            return identity["current_season_source_catalog"]
         with (
+            mock.patch.object(web.sessions,"source_catalog_identity",
+                              side_effect=exact_catalog) as catalog_identity,
             mock.patch.object(web.environment_manifest,
                               "verify_fresh_installed_environment"),
             mock.patch.object(web.environment_build,
@@ -204,6 +215,7 @@ class SelectedWebSession(unittest.TestCase):
             self.assertEqual(self.jobs.args_for_existing(folder),
                              (self.binary.resolve(),"abcdef0",str(self.cache)))
             self.assertEqual((verify.call_count,source.call_count),(1,1))
+            catalog_identity.assert_called_once()
             self.assertEqual(self.jobs.launch(folder)["status"],"WORKER_STARTED")
             self.assertEqual((verify.call_count,source.call_count),(2,2))
             self.assertEqual(self.jobs.longrun_launch(folder,budget=64)["status"],

@@ -627,7 +627,9 @@ class FreshOrdinaryGearSource(unittest.TestCase):
             stage_id="fresh-v163-token-provenance",stage_version="test",
             inputs={"build":self.BUILD},outputs={"candidate":parent_rel},
             execute=write_parent)
-        compact_paths={self.root/first["source_stage"]["output_paths"][name]:0
+        # v217._safe_paths resolves the Windows temporary directory alias
+        # before the real read. Count the canonical paths, not 8.3 spellings.
+        compact_paths={(self.root/first["source_stage"]["output_paths"][name]).resolve():0
                        for name in ("candidate","expanded_source","delve")}
         original_open=Path.open
         def counted_open(path,*args,**kwargs):

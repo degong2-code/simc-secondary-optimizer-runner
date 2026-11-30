@@ -165,7 +165,25 @@ class LocalLongRunHTTP(unittest.TestCase):
         output=self.stage/"simc_results"
         output.mkdir(parents=True,exist_ok=True)
         previous=output/"V291_RESULT.json"
-        previous.write_bytes(b'{"old_result":"durable_observation"}')
+        # A result file alone is not evidence of observed DPS. Seed the
+        # current v291 observation/progress contract, as a fake worker would.
+        base={"crit_rating":1,"haste_rating":1552,
+              "mastery_rating":1553,"versatility_rating":1}
+        report={"status":"PAUSED_INVOCATION_NATIVE_BUDGET",
+                "confidence_for_display":0.95,"no_global_optimum_proof":True,
+                "summary":{"final_T":3107,"underlying_B":3107,
+                           "fixed_O":{k:0 for k in base},
+                           "observed_best_T":base,"observed_best_dps":10000.0,
+                           "observed_best_sem":100.0,"observed_unique_targets":1,
+                           "material_alternatives":[]},
+                "native_attempts_cumulative":1,
+                "verified_cache_cases_this_invocation":0}
+        old_result=json.dumps(report).encode("utf8")
+        previous.write_bytes(old_result)
+        progress_file=output/"V291_PROGRESS.json"
+        old_progress=json.dumps({"completed_cases":1,"native_attempts_cumulative":1,
+                                 "status":"PAUSED_INVOCATION_NATIVE_BUDGET"}).encode("utf8")
+        progress_file.write_bytes(old_progress)
         cancel=self.stage/"CANCEL"
         cancel.touch()
         web.subprocess.Popen.side_effect=OSError(
@@ -184,13 +202,19 @@ class LocalLongRunHTTP(unittest.TestCase):
         self.assertTrue(payload["enabled"])
         self.assertFalse(payload["active"])
         self.assertTrue(payload["result_ready"])
+        observed=self.client.get(
+            "/api/v1/sessions/"+self.folder.name+"/longrun/result",
+            headers=self.auth)
+        self.assertEqual(observed.status_code,200,observed.text)
+        self.assertEqual(observed.json()["user_result"]["observed_first_choice"][
+            "observed_dps_mean"],10000.0)
         self.assertEqual(payload["progress"]["worker"]["status"],
                          "BLOCKED_OR_PARTIAL")
         self.assertEqual(payload["progress"]["worker"]["reason"],
                          "V293_WORKER_LAUNCH_FAILED_BEFORE_NATIVE")
         self.assertFalse(cancel.exists())
-        self.assertEqual(previous.read_bytes(),
-                         b'{"old_result":"durable_observation"}')
+        self.assertEqual(previous.read_bytes(),old_result)
+        self.assertEqual(progress_file.read_bytes(),old_progress)
         self.assertNotIn(self.folder.name,self.app.state.jobs.children)
         self.assertEqual(web.subprocess.Popen.call_count,1)
 
@@ -205,8 +229,8 @@ class LocalLongRunHTTP(unittest.TestCase):
         self.assertTrue(self.client.get(
             "/api/v1/sessions/"+self.folder.name+"/longrun/status",
             headers=self.auth).json()["active"])
-        self.assertEqual(previous.read_bytes(),
-                         b'{"old_result":"durable_observation"}')
+        self.assertEqual(previous.read_bytes(),old_result)
+        self.assertEqual(progress_file.read_bytes(),old_progress)
         self.assertEqual(web.subprocess.Popen.call_count,2)
 
     def test_restart_with_stale_running_status_preserves_result_and_resume(self):

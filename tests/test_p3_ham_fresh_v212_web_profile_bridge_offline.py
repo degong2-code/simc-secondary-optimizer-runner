@@ -54,6 +54,16 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
                     "official_T":3107,"environment_ready":True}},
             "fresh_one_spec_simc_representative":{"candidate_path":"probe"}}
 
+    def verified_install(self, **updates):
+        # Synthetic response from the original v216 verified-reuse owner,
+        # not a claim these test-only v212 bytes have been authenticated.
+        return {"status":"VERIFIED_INSTALLED_SAME_SEASON_SOURCE_REUSED",
+                "installed_manifest_sha256":self.digest,
+                "installed_source_game_build":self.build,
+                "target_ilevel":334,"environment_ready":True,
+                "environment_installed":True,
+                "selected_oil_item_ids_by_hand":{},**updates}
+
     def remember(self):
         with (
             mock.patch.object(web.environment_manifest,
@@ -427,13 +437,15 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
                 "selected_oil_item_ids_by_hand":selected}}))
         (docs/("v113_profile_"+digest[:20]+".json")).write_text(
             json.dumps({"environment_result":{}}))
+        verified=self.verified_install(
+            installed_manifest_sha256=digest,selected_oil_item_ids_by_hand=selected)
         with (
             mock.patch.object(
                 web.environment_manifest,"verify_fresh_installed_environment"),
             mock.patch.object(
                 web.environment_build,
                 "find_verified_installed_season_environment",
-                return_value={"installed_manifest_sha256":digest}) as lookup,
+                return_value=verified) as lookup,
             mock.patch.object(
                 self.jobs,"restore_verified_fresh_profile",
                 return_value={"verified_target_ilevel":334}) as restore
@@ -450,7 +462,8 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
             target_ilevel=334,game_build=self.build,
             selected_oil_item_ids_by_hand=selected,
             expected_installed_manifest_sha256=digest,
-            required_gem_layout=None)
+            required_gem_layout=None,_verified_install=verified)
+        self.assertIs(restore.call_args.kwargs["_verified_install"],verified)
 
     def test_exact_oil_selection_requires_same_hands_and_real_install(self):
         """No O=0 substitution or legacy fallback for a named positive oil."""
@@ -598,7 +611,7 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
                               "verify_fresh_installed_environment"),
             mock.patch.object(web.environment_build,
                 "find_verified_installed_season_environment",
-                return_value={"installed_manifest_sha256":self.digest})
+                return_value=self.verified_install())
         ):
             self.jobs.remember_verified_fresh_environment(self.original)
             receipt=self.jobs.persist_verified_fresh_profile()
@@ -709,10 +722,7 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
                 "status":"PHYSICAL_GEMS_STAGED_SOURCE_AND_SOCKET_PROOFS_PENDING",
                 "special_gem_id":None,"socket_total":4,
                 "ordinary_gem_ids":[101,102,103,104]}}
-        budget={"status":"VERIFIED_INSTALLED_SAME_SEASON_SOURCE_REUSED",
-                "installed_manifest_sha256":self.digest,
-                "environment_ready":True,"environment_installed":True,
-                "G":2850,"J":92,"F":165,"B":3107,"T":3107}
+        budget=self.verified_install(G=2850,J=92,F=165,B=3107,T=3107)
         binary=self.root/"offline-simc.exe"
         binary.write_bytes(b"fixture-not-executed")
         snapshot=self.installed.parent/("v113_profile_"+self.digest[:20]+".json")

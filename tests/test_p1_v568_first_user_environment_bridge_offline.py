@@ -85,7 +85,10 @@ const a=raw.indexOf("function explicitOilPreparationRequested()");
 const b=raw.indexOf("\nfunction buildRequest()",a);
 const ha=raw.indexOf("function validTargetIlevel()");
 const hb=raw.indexOf("\nfunction hasRequiredSelections()",ha);
-const src=raw.slice(ha,hb)+"\n"+raw.slice(a,b);
+const ca=raw.indexOf("function installedConsumableScopeMatches(data)");
+const cb=raw.indexOf("function renderInstalledFlaskChoices(data)",ca);
+assert(ca>=0&&cb>ca);
+const src=raw.slice(ha,hb)+"\n"+raw.slice(ca,cb)+"\n"+raw.slice(a,b);
 const factory=Function("field","$","valueInt","state","oilUseIntent",
   "verifiedInstalledGearScopeMatchesRun","matchingInstalledGemVariants",
   "reuseVerifiedGemVariant","prepareSelectedExistingEnvironment",
@@ -100,11 +103,13 @@ function run({sockets="5",special="240967",ready=true,active=A,hit=false,
   const $=id=>(nodes[id]??={value:"",checked:false});
   const field=id=>$(id).value;
   $("ilevel").value="334";
+  $("season-game-build").value="12.1.5.70961";
   $("season-target-socket-count").value=sockets;
   $("season-existing-special-gem-id").value=special;
   $("season-verified-budget").value=staleBudget?A:"";
   const state={ready,seasonGear:{installed_manifest_sha256:active},
-    oilCatalog:{verified_gem_installs:[base,expanded]},
+    oilCatalog:{schema:"v113_verified_installed_oil_loadouts_v1",
+      game_build:"12.1.5.70961",target_ilevel:334,verified_gem_installs:[base,expanded]},
     verifiedExistingBudget:staleBudget?{}:null,verifiedBaseFlaskInstalls:[]};
   const chosen=()=>field("season-target-socket-count")==="4"?base:expanded;
   const bind=()=>{state.ready=true;state.seasonGear.installed_manifest_sha256=chosen().installed_manifest_sha256;};

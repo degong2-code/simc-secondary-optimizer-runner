@@ -269,7 +269,8 @@ assert(nodes['food-application-status'].textContent.includes('이번 시즌 음�
 nodes.potion.value='potion_of_recklessness_2';
 nodes.potion.selectedOptions=[{dataset:{historic:'true'}}];
 f.refresh();
-assert(nodes['potion-application-status'].textContent.includes('이번 시즌에서는 다시 선택해 주세요.'));
+assert(nodes['potion-application-status'].textContent.includes('현재 설치본에서 검증되지 않은 기존 물약 선택'));
+assert(nodes['potion-application-status'].textContent.includes('환경을 재확인하거나 다른 선택(미사용 포함)을 지정해 주세요.'));
 assert(!nodes['potion-application-status'].textContent.includes('효과 없이 계산합니다.'));
 delete state.options.current_season_product_choices;
 assert(f.status('food').includes('정보를 아직 가져오지 못했습니다.'));
