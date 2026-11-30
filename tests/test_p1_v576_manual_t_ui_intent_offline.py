@@ -135,17 +135,31 @@ assert.strictEqual(buildRequest().controls.final_T,3414);
         self.assertEqual(run.returncode,0,run.stderr)
 
     def test_source_html_explicit_manual_validation(self):
-        js=(ROOT/"runner/webui/app.js").read_text("utf8")
         html=(ROOT/"runner/webui/index.html").read_text("utf8")
         self.assertIn('id="manual-t-mode" type="checkbox"',html)
         self.assertIn('id="final_T" type="number" min="1" max="100000"',html)
-        self.assertIn('$("final_T").required=manual;',js)
-        self.assertIn('final_T:manualFinalT,',js)
-        self.assertIn('if(!field("final_T"))',js)
-        self.assertIn('const manualFinalT=manualFinalTOrNull();',js)
-        first=js.index('$("start-btn").addEventListener("click",')
-        self.assertLess(js.index('manualFinalTOrNull();',first),
-                        js.index('if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;',first))
-        self.assertNotIn('final_T:field("final_T") ? valueInt("final_T"):null',js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();state.token="fixture";
+let prepares=0,posts=[],confirms=0;
+prepareSeasonBeforeOptimizerStart=async()=>{prepares++;return false;};
+api=async(path,opt)=>{posts.push([path,opt]);return {session_id:"a".repeat(20)};};
+window.confirm=()=>{confirms++;return true;};pollOnce=async()=>{};
+const input=node("final_T");
+input.checkValidity=()=>/^[1-9][0-9]*$/.test(input.value)&&Number(input.value)<=100000;
+node("manual-t-mode").checked=true;await emitControlEvent("manual-t-mode","change");
+assert.equal(input.required,true);assert.equal(input.disabled,false);
+for(const value of ["","0","100001","1.5"]){
+ input.value=value;await emitControlEvent("start-btn","click");
+ assert.equal(prepares,0);assert.equal(posts.length,0);assert.equal(confirms,0);
+}
+input.value="3414";await emitControlEvent("start-btn","click");
+assert.equal(prepares,1);assert.equal(confirms,1);assert.equal(posts[0][1].payload.controls.final_T,3414);
+node("manual-t-mode").checked=false;await emitControlEvent("manual-t-mode","change");
+assert.equal(input.required,false);assert.equal(input.disabled,true);assert.equal(input.value,"");
+input.value="3414";await emitControlEvent("start-btn","click");
+assert.equal(posts[1][1].payload.controls.final_T,null);
+""")
 
 if __name__=="__main__":unittest.main()

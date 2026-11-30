@@ -3,19 +3,38 @@ import pathlib,shutil,subprocess,unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 class FirstUserBridge(unittest.TestCase):
     def test_static_start_source_and_user_consent_boundary(self):
-        js=(ROOT/"runner/webui/app.js").read_text("utf8")
         html=(ROOT/"runner/webui/index.html").read_text("utf8")
         self.assertIn('id="season-auto-core" type="checkbox" checked',html)
-        self.assertIn("async function prepareSeasonBeforeOptimizerStart(",js)
-        event=js.index('$("start-btn").addEventListener("click",')
-        self.assertLess(js.index("if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;",event),
-                        js.index('api("/api/v1/longrun/start"',event))
-        self.assertIn('if(report===null)return true;',js)
-        self.assertIn('return report;',js)
-        self.assertIn('(!hasRequiredSelections()||oilPending||combined?.blocked===true)',js)
-        self.assertIn('!needsEnvironment&&',js)
-        self.assertNotIn("prepareSeasonBeforeOptimizerStart()",js[
-            js.index("async function initialize()"):])
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();state.token="fixture";
+let builds=0,consents=0,posts=[];
+window.confirm=()=>{consents++;return true;};
+api=async(path,opt)=>{posts.push([path,opt]);return {session_id:"a".repeat(20)};};
+pollOnce=async()=>{};
+const original=state.seasonGear;
+let mode="cancel";
+buildSeasonEnvironment=async()=>{
+ builds++;
+ if(mode==="cancel")return null;
+ if(mode==="pending")return {web_environment_scope:{environment_ready:false,environment_installed:false}};
+ state.seasonGear=original;state.seasonGearTargetIlevel=334;
+ if(mode==="changed")node("trinket2").value="";
+ return {web_environment_scope:{environment_ready:true,environment_installed:true}};
+};
+assert.equal(posts.length,0);assert.equal(builds,0);
+for(const m of ["cancel","pending","changed","ready"]){
+ mode=m;state.seasonGearTargetIlevel=null;node("trinket2").value="270173";
+ await emitControlEvent("start-btn","click");
+ if(m!=="ready"){assert.equal(posts.length,0);assert.equal(consents,0);}
+}
+assert.equal(builds,4);assert.equal(consents,1);assert.equal(posts.length,1);
+assert.equal(posts[0][0],"/api/v1/longrun/start");
+assert.equal(posts[0][1].payload.installed_manifest_sha256,f.sha);
+assert.deepEqual(posts[0][1].payload.controls.trinket_ids,[270175,270173]);
+""")
+
     def test_actual_js_helper_ready_reuse_pending_cancel_no_dps(self):
         node=shutil.which("node")
         if node is None:self.skipTest("node unavailable")

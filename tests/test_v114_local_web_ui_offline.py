@@ -927,24 +927,76 @@ assert.equal(buildRequest().controls.max_single_stat_percent,63);
 
     def test_p3_hah_longrun_controls_and_http_routes_are_explicit_only(self):
         html=(ROOT/"runner/webui/index.html").read_text(encoding="utf8")
-        js=(ROOT/"runner/webui/app.js").read_text(encoding="utf8")
         for token in ("longrun-panel","longrun-budget","longrun-batch",
                       "longrun-start-btn","longrun-resume-btn",
                       "longrun-cache-btn","longrun-cancel-btn",
                       "longrun-import-btn","longrun-archive-sha"):
             self.assertIn('id="'+token+'"',html)
-        for token in ("/api/v1/longrun/start","/longrun/resume",
-                      "/longrun/cancel","/longrun/cache-only",
-                      "/longrun/import","/longrun/status",
-                      "/longrun/result",
-                      "selected_pair_95_only"):
-            self.assertIn(token,js)
-        self.assertIn("const longrun=await api(",js)
-        self.assertIn("if(longrun.enabled===true)",js)
-        self.assertIn("max_native_calls:64,continuous:true",js)
-        self.assertIn('state.longrunEnabled?"/longrun/resume":"/resume"',js)
-        self.assertIn('state.longrunEnabled?"/longrun/cancel":"/cancel"',js)
-        self.assertIn('''$("start-btn").addEventListener''',js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();state.token="fixture";
+const id="a".repeat(20),prefix="/api/v1/sessions/"+id;
+const requests=[];
+let consent=false,confirms=0,reads=0;
+window.confirm=()=>{confirms++;return consent;};
+api=async(path,opt)=>{requests.push([path,opt?.method||"GET",opt?.payload]);return {session_id:id};};
+const actualPoll=pollOnce;
+pollOnce=async()=>{reads++;};
+await emitControlEvent("longrun-start-btn","click");
+assert.equal(confirms,1);assert.equal(requests.length,0);
+consent=true;node("longrun-budget").value="11";
+await emitControlEvent("longrun-start-btn","click");
+assert.equal(requests.length,0);assert.equal(confirms,1);
+node("longrun-budget").value="64";
+await emitControlEvent("longrun-start-btn","click");
+assert.equal(requests.length,1);assert.equal(requests[0][0],"/api/v1/longrun/start");
+assert.equal(requests[0][1],"POST");assert.equal(requests[0][2].max_native_calls,64);
+assert.equal(requests[0][2].max_new_native_this_invocation,8);
+assert.equal(requests[0][2].installed_manifest_sha256,f.sha);
+assert.equal(state.session,id);
+state.longrunEnabled=true;
+await emitControlEvent("resume-btn","click");
+assert.deepEqual(requests.at(-1),[prefix+"/longrun/resume","POST",{continuous:true}]);
+await emitControlEvent("longrun-resume-btn","click");
+assert.deepEqual(requests.at(-1),[prefix+"/longrun/resume","POST",{max_new_native_this_invocation:8}]);
+await emitControlEvent("longrun-cache-btn","click");
+assert.deepEqual(requests.at(-1),[prefix+"/longrun/cache-only","POST",{}]);
+await emitControlEvent("longrun-import-btn","click");
+assert.equal(requests.length,4);
+node("longrun-archive-path").value="C:/fixture/archive.zip";
+node("longrun-archive-sha").value="b".repeat(64);
+await emitControlEvent("longrun-import-btn","click");
+assert.deepEqual(requests.at(-1),[prefix+"/longrun/import","POST",{archive_path:"C:/fixture/archive.zip",archive_sha256:"b".repeat(64)}]);
+await emitControlEvent("longrun-cancel-btn","click");
+assert.deepEqual(requests.at(-1),[prefix+"/longrun/cancel","POST",{}]);
+await emitControlEvent("cancel-btn","click");assert.equal(requests.length,6);
+state.cancelPending=false;state.longrunEnabled=false;
+await emitControlEvent("resume-btn","click");
+assert.deepEqual(requests.at(-1),[prefix+"/resume","POST",{}]);
+await emitControlEvent("cancel-btn","click");
+assert.deepEqual(requests.at(-1),[prefix+"/cancel","POST",{}]);
+assert.equal(reads,8);
+pollOnce=actualPoll;
+let status={enabled:true,active:false,result_ready:true,progress:{status:"PASS"}};
+requests.length=0;
+api=async(path,opt)=>{
+ requests.push([path,opt?.method||"GET"]);
+ if(path===prefix+"/longrun/status")return status;
+ if(path===prefix+"/longrun/result")return {user_result:{selected_pair_95_only:true}};
+ if(path===prefix+"/status")return {active:false,result_ready:true,progress:{status:"PASS"}};
+ if(path===prefix+"/result")return {legacy:true};
+ throw Error("UNEXPECTED "+path);
+};
+assert.equal((await readSession(id)).result.user_result.selected_pair_95_only,true);
+assert.deepEqual(requests,[[prefix+"/longrun/status","GET"],[prefix+"/longrun/result","GET"]]);
+requests.length=0;status={...status,active:true};
+assert.equal((await readSession(id)).result,null);
+assert.deepEqual(requests,[[prefix+"/longrun/status","GET"]]);
+requests.length=0;status={enabled:false};
+assert.equal((await readSession(id)).result.legacy,true);
+assert.deepEqual(requests,[[prefix+"/longrun/status","GET"],[prefix+"/status","GET"],[prefix+"/result","GET"]]);
+""")
 
     def test_default_oil_on_does_not_invent_fixed_O_or_override_restored_zero_o(self):
         """Fresh default is intent only; exact restored zero-oil survives catalogue refresh."""
@@ -1124,25 +1176,40 @@ console.log("V843_GROUPED_EXACT_INSTALL_DISPLAY_PASS");
         self.assertIn("V843_GROUPED_EXACT_INSTALL_DISPLAY_PASS",result.stdout)
 
     def test_v490_verified_base_F_rebinds_exact_v212_without_new_native(self):
-        """The user's flask selector must bind the same installed SHA as gear."""
-        js=self.client.get("/assets/app.js").text
-        for needle in (
-            "verified_base_flask_installs||[]",
-            "async function chooseInstalledFlask()",
-            "const equivalent=exact.length>1",
-            "if(!chosen) {",
-            "state.seasonGearTargetIlevel=null",
-            "verifiedInstalledGearScopeMatchesRun(build,level)",
-            '"/api/v1/season-gear?game_build="+',
-            '"&installed_manifest_sha256="+sha',
-            "gear.installed_manifest_sha256!==sha",
-            "restoreInstalledSeasonOptionCatalog({",
-            "G/F 재측정은 하지 않았습니다.",
-            'await chooseInstalledFlask();',
-            '$("season-verified-flask").disabled=busy'):
-            self.assertIn(needle,js)
-        self.assertNotIn("request.G=",js)
-        self.assertNotIn("request.F=",js)
+        """Actual registered flask event binds exact gear/options, not a Build."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();state.token="fixture";
+const target="c".repeat(64);
+state.verifiedBaseFlaskInstalls=[{installed_manifest_sha256:target,flask_item_id:241327,socket_total:4,J:92,F:165}];
+node("season-verified-flask").value="241327";
+const calls=[];
+const gear={...state.seasonGear,installed_manifest_sha256:target};
+const catalog={schema:"v196_current_season_ui_catalog_v1",status:"SOURCE_COMBINED_WITH_CLEAR_APPROVAL_BOUNDARY",
+ source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",installed_manifest_sha256:target,season_build:f.build};
+installSeasonGearHints=value=>{state.seasonGear=value;state.seasonGearTargetIlevel=null;};
+renderSeasonOptionCatalog=value=>{};
+api=async(path,opt)=>{
+ calls.push([path,opt?.method||"GET"]);
+ if(path.startsWith("/api/v1/season-gear?"))return gear;
+ if(path.startsWith("/api/v1/season-option-catalog?"))return catalog;
+ throw Error("UNEXPECTED "+path);
+};
+await emitControlEvent("season-verified-flask","change");
+assert.equal(state.seasonGear.installed_manifest_sha256,target);
+assert.equal(state.seasonGearTargetIlevel,334);
+assert.equal(field("season-selected-flask-id"),"241327");
+assert.deepEqual(calls,[["/api/v1/season-gear?game_build="+f.build+"&target_ilevel=334&installed_manifest_sha256="+target,"GET"],
+ ["/api/v1/season-option-catalog?game_build="+f.build+"&target_ilevel=334&installed_manifest_sha256="+target,"GET"]]);
+assert.match(node("season-verified-flask-status").textContent,/G\/F 재측정은 하지 않았습니다/);
+const request=buildRequest();assert.equal(request.installed_manifest_sha256,target);
+assert.equal(request.selected_flask_item_id,241327);
+assert.equal(Object.hasOwn(request,"G"),false);assert.equal(Object.hasOwn(request,"F"),false);
+await emitControlEvent("season-verified-flask","change");assert.equal(calls.length,2);
+state.busy=true;buttonState();assert.equal(node("season-verified-flask").disabled,true);
+state.busy=false;buttonState();assert.equal(node("season-verified-flask").disabled,false);
+""")
 
     def test_v490_actual_flask_ui_resolves_unique_sha_but_rejects_ambiguous_J(self):
         """Execute actual JS selection and exact rebind; no environment Build."""

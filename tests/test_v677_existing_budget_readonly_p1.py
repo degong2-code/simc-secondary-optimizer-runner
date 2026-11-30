@@ -461,18 +461,36 @@ const funcs=Function("state","field","valueInt","$","oilUseIntent",
         self.assertEqual(result.returncode,0,result.stderr)
 
     def test_optimizer_and_UI_hooks_use_read_only_selected_source(self):
-        s=(ROOT/"runner/webui/app.js").read_text(encoding="utf8")
-        self.assertIn('"user-variant-prepare-btn").addEventListener("click",()=>withBusy(prepareUserSelectedEnvironment)',s)
-        self.assertIn("return prepareSelectedExistingEnvironment();",s)
-        self.assertIn("await prepareUserSelectedEnvironment():await buildSeasonEnvironment(false);",s)
-        self.assertIn("/api/v1/environment/installed-budget?",s)
-        self.assertIn("verifiedExistingBudgetScopeMatchesRun()",s)
-        self.assertIn("state.verifiedExistingBudget=null;",s)
-        self.assertIn('rating (검증된 설치본)',s)
-        self.assertIn('return buildSeasonEnvironment(true)',s)
-        self.assertNotIn(
-            '"user-variant-prepare-btn").addEventListener("click",()=>withBusy(()=>buildSeasonEnvironment(true))',s)
-
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();state.token="fixture";
+const O={crit_rating:0,haste_rating:0,mastery_rating:0,versatility_rating:0};
+const report={schema:"v677_verified_existing_installed_budget_v1",status:"VERIFIED_EXISTING_INSTALLED_BUDGET",
+ game_build:f.build,target_ilevel:334,installed_manifest_sha256:f.sha,selected_flask_item_id:241320,
+ reference_G_track:"general",verified_saved_v113_profile:true,current_retail_build_verified:false,
+ native_calls_now:0,G:2850,J:92,F:165,O,B:3107,T:3107};
+state.verifiedBaseFlaskInstalls=[{installed_manifest_sha256:f.sha,flask_item_id:241320,individually_verified:true}];
+setFields({"season-verified-budget":f.sha,"season-verified-flask":241320,"season-selected-flask-id":241320});
+let response=report;
+const calls=[];
+api=async(path,opt)=>{calls.push([path,opt?.method||"GET"]);return response;};
+refreshExistingSeasonTrinkets=async()=>{};
+await emitControlEvent("user-variant-prepare-btn","click");
+assert.deepEqual(calls,[["/api/v1/environment/installed-budget?game_build="+f.build+"&target_ilevel=334&installed_manifest_sha256="+f.sha+"&selected_flask_item_id=241320&reference_G_track=general","GET"]]);
+assert.equal(state.verifiedExistingBudget,report);
+assert.equal(verifiedExistingBudgetScopeMatchesRun(),true);
+assert.match(node("budget-preview-total").textContent,/3,?107 rating \(검증된 설치본\)/);
+node("ilevel").value="335";updateBudgetPreview();
+assert.equal(verifiedExistingBudgetScopeMatchesRun(),false);
+assert.match(node("budget-preview-total").textContent,/시즌 구성 검증 후 표시/);
+node("ilevel").value="334";
+response={...report,T:3108};
+await emitControlEvent("user-variant-prepare-btn","click");
+assert.equal(state.verifiedExistingBudget,null);
+assert.equal(state.lastUserBlocker.technical,"EXISTING_INSTALLED_BUDGET_SCOPE_CHANGED");
+assert.equal(calls.length,2);
+""")
 
     def test_first_blocker_user_text_and_safe_codes_real_js(self):
         node=shutil.which("node")
