@@ -588,53 +588,111 @@ const apply=Function("state","$","field","valueInt",
 
     def test_v362_default_consumable_summaries_reflect_restored_choices(self):
         page=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
         for ident in ("env-flask-summary","env-potion-summary","env-oil-options"):
             self.assertIn('id="'+ident+'"',page)
-        self.assertIn('function refreshDefaultConsumableSummaries()',js)
-        self.assertIn('refreshDefaultConsumableSummaries();',js)
-        self.assertIn('$("env-oil-options").open=true;',js)
-        self.assertNotIn('advanced.open=true;',js)
-        self.assertIn('function applyOilUseToggle()',js)
-        self.assertIn('if(matches.length!==1)',js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+renderVerifiedGemChoices=()=>{}; // Separate gem renderer has its own coverage.
+state.optionalAuto={food:false,potion:false};
+node("season-verified-flask").appendChild(option("241324","선택 영약"));
+node("season-selected-flask-id").value="241324";
+node("potion").selectedOptions=[option("verified_potion","선택 물약")];
+refreshDefaultConsumableSummaries();
+assert.equal(node("env-flask-summary").textContent,"선택 영약");
+assert.equal(node("env-potion-summary").textContent,"선택 물약");
+assert.match(node("potion-application-status").textContent,/선택한 물약/);
+node("season-selected-flask-id").value="999999";
+node("potion").value="source_default";
+refreshDefaultConsumableSummaries();
+assert.match(node("env-flask-summary").textContent,/999999.*검증 필요/);
+assert.equal(node("env-potion-summary").textContent,"미사용");
+assert.equal(node("potion").value,"source_default");
+node("season-selected-flask-id").value="";
+refreshDefaultConsumableSummaries();
+assert.equal(node("env-flask-summary").textContent,"시즌 기본값");
+// Ambiguous or missing oil opens the ordinary selection, not technical settings.
+updateBudgetPreview=()=>{};
+for(const loadouts of [[],[1,2].map(i=>({
+ installed_manifest_sha256:String(i).repeat(64),
+ selected_oil_item_ids_by_hand:{main_hand:241123+i}
+}))]){
+ state.oilLoadouts=loadouts;
+ node("optimizer-oil-enabled").checked=true;
+ node("env-oil-options").open=false;
+ node("simc-technical-panel").open=false;
+ await applyOilUseToggle();
+ assert.equal(node("env-oil-options").open,true);
+ assert.equal(node("simc-technical-panel").open,false);
+ assert.equal(node("optimizer-oil-main-id").value,"");
+ assert.equal(node("optimizer-oil-loadout").value,"");
+ assert.match(node("optimizer-oil-toggle-status").textContent,/검증·선택 필요/);
+}
+""")
 
     def test_v361_trinket_toggle_uses_owning_slot_not_current_focus(self):
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('const owned=used1?"trinket1":used2?"trinket2":null;',js)
-        self.assertIn('node.value=owned?"":id;',js)
-        self.assertIn('disabled:false,',js)
-        self.assertIn('node.dispatchEvent(new Event("change",{bubbles:true}))',js)
-        self.assertIn('장신구 1 선택 · 다시 클릭하여 해제',js)
-        self.assertIn('장신구 2 선택 · 다시 클릭하여 해제',js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+const events=[];
+globalThis.Event=class {constructor(type,options){this.type=type;this.bubbles=options?.bubbles;}};
+for(const id of ["trinket1","trinket2"])
+ node(id).dispatchEvent=e=>events.push([id,e.type,e.bubbles]);
+const cards=()=>node("equipment-trinket-grid").children;
+function click(id){
+ drawInlineEquipment();
+ const card=cards().find(b=>b.dataset.itemId===String(id));
+ assert(card,"missing trinket card "+id);
+ assert.equal(card.disabled,false);
+ card.listeners.click[0]();
+}
+activeTrinketSlot="trinket2";
+drawInlineEquipment();
+assert.match(cards().find(b=>b.dataset.itemId==="270175").title,/장신구 1.*해제/);
+assert.match(cards().find(b=>b.dataset.itemId==="270173").title,/장신구 2.*해제/);
+click(270175);
+assert.equal(node("trinket1").value,"");
+assert.equal(node("trinket2").value,"270173");
+assert.deepEqual(events.at(-1),["trinket1","change",true]);
+click(270175);
+assert.equal(node("trinket1").value,"270175");
+activeTrinketSlot="trinket1";
+click(270173);
+assert.equal(node("trinket1").value,"270175");
+assert.equal(node("trinket2").value,"");
+assert.deepEqual(events.at(-1),["trinket2","change",true]);
+""")
 
     def test_v841_historic_trinkets_replaced_in_distinct_slots(self):
-        """Actual slot resolver: two stale IDs cannot consume two valid clicks."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function nextUnapprovedTrinketSlot(");
-const b=raw.indexOf("function drawInlineEquipment()",a);
-assert(a>=0&&b>a);
-const values={trinket1:"270173",trinket2:"270175"};
-const valid=new Set(["910001","910002","910003"]);
-const next=Function("seasonChoice","field",raw.slice(a,b)+
- "\nreturn nextUnapprovedTrinketSlot;")((group,id)=>group==="trinket"&&valid.has(id),
- id=>values[id]);
-assert.equal(next("trinket2"),"trinket1");
-values.trinket1="910001";assert.equal(next("trinket1"),"trinket2");
-values.trinket2="910002";assert.equal(next("trinket2"),"trinket2");
-values.trinket1="";assert.equal(next("trinket2"),"trinket1");
-assert(raw.includes('const target=owned||nextUnapprovedTrinketSlot(activeTrinketSlot);'));
-assert(raw.includes('activeTrinketSlot=owned||nextUnapprovedTrinketSlot(target);'));
-console.log("V841_HISTORIC_TRINKET_REPLACEMENT_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-                              cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V841_HISTORIC_TRINKET_REPLACEMENT_PASS",result.stdout)
+        """Actual rendered card actions replace both stale selections independently."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+state.seasonGear.choices.trinket=[910001,910002,910003].map(item_id=>({item_id}));
+globalThis.Event=class {constructor(type,options){this.type=type;this.bubbles=options?.bubbles;}};
+const events=[];
+for(const id of ["trinket1","trinket2"])
+ node(id).dispatchEvent=e=>events.push([id,e.type,e.bubbles]);
+activeTrinketSlot="trinket2";
+assert.equal(nextUnapprovedTrinketSlot("trinket2"),"trinket1");
+function click(id){
+ drawInlineEquipment();
+ const card=node("equipment-trinket-grid").children.find(b=>b.dataset.itemId===String(id));
+ assert(card&&!card.disabled,"missing selectable trinket "+id);
+ card.listeners.click[0]();
+}
+click(910001);
+assert.equal(node("trinket1").value,"910001");
+assert.equal(node("trinket2").value,"270173");
+assert.equal(nextUnapprovedTrinketSlot("trinket1"),"trinket2");
+click(910002);
+assert.equal(node("trinket1").value,"910001");
+assert.equal(node("trinket2").value,"910002");
+assert.equal(nextUnapprovedTrinketSlot("trinket2"),"trinket2");
+assert.deepEqual(events,[["trinket1","change",true],["trinket2","change",true]]);
+node("trinket1").value="";
+assert.equal(nextUnapprovedTrinketSlot("trinket2"),"trinket1");
+""")
 
     def test_v842_selected_special_visible_controls_keep_single_owner(self):
         """The visible per-item level and clear operate on the original row."""
@@ -1592,16 +1650,43 @@ assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION
 
     def test_v336_official_source_terms_are_not_simc_control_tokens(self):
         page=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
         self.assertIn('id="season-terms-status"',page)
-        self.assertIn("function applyOfficialGameTerms(doc)",js)
-        self.assertIn("function refreshOfficialGameTerms(build)",js)
-        self.assertIn('verifiedTerms.spec[token]',js)
-        self.assertIn('verifiedTerms.race[token]',js)
-        self.assertIn("refreshOfficialGameTerms(state.oilCatalog.game_build)",js)
-        self.assertIn("refreshOfficialGameTerms(report.web_environment_scope.game_build)",js)
-        self.assertIn("function simcRace(value)",js)
-        self.assertNotIn("verifiedTerms.spec[field",js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+setFields({"class-choice":"hunter",race:"인간"});
+state.allowedRacesBySpec[f.spec]=["human"];
+const calls=[];
+const names={class:{hunter:"사냥꾼 확인명",unknown:"가짜 직업"},
+ spec:{[f.spec]:"생존 확인명","hunter/unknown":"가짜 전문화"},
+ race:{human:"인간 확인명",unknown:"가짜 종족"}};
+api=async path=>{
+ calls.push(path);
+ return {schema:"v336_verified_official_playable_terms_ko_KR_v1",
+   status:"PARTIAL_VERIFIED_NAMES",names};
+};
+await refreshOfficialGameTerms("invalid");
+assert.equal(calls.length,0);
+await refreshOfficialGameTerms(f.build);
+assert.deepEqual(calls,["/api/v1/environment/official-game-terms?game_build="+f.build]);
+assert.equal(node("class-choice").value,"hunter");
+assert.equal(node("spec").value,f.spec);
+assert.equal(node("class-choice").options[0].textContent,"사냥꾼 확인명");
+assert.equal(node("spec").options[0].textContent,"생존 확인명");
+assert.equal(node("race").value,"인간 확인명");
+assert.equal(simcRace(node("race").value),"human");
+assert.equal(simcRace("인간"),"human");
+assert.deepEqual(node("race-list").options.map(o=>[o.value,o.label]),[["인간 확인명","human"]]);
+assert.equal(classLabel("unknown"),"unknown");
+assert.equal(specLabel("hunter/unknown"),"hunter/unknown");
+assert.equal(displayRace("unknown"),"unknown");
+assert.match(node("season-terms-status").textContent,/공식 한국어.*확인/);
+api=async()=>({schema:"wrong",status:"COMPLETE",names:{race:{human:"잘못된 이름"}}});
+await refreshOfficialGameTerms(f.build);
+assert.equal(node("race").value,"인간 확인명");
+assert.equal(simcRace(node("race").value),"human");
+assert.match(node("season-terms-status").textContent,/보류/);
+""")
 
     def test_official_korean_names_are_environment_build_stage(self):
         page=self.client.get("/").text
@@ -2449,17 +2534,30 @@ assert(f.calls.every(c=>c.path==="/api/v1/environment/season-build"));
 """)
 
     def test_all_26_spec_labels_are_neutral_not_historical_native_claims(self):
-        js=self.client.get("/assets/app.js").text
-        labels=js.split("const specLabels = {",1)[1].split("};",1)[0]
-        for cl,sp in api.sessions.SUPPORTED:
-            self.assertIn('"'+cl+'/'+sp+'":"',labels)
-        self.assertEqual(labels.count('":"'),26)
-        self.assertNotIn("최적화 미검증",labels)
-        self.assertNotIn("목표 프로필 Native 시험 전",labels)
-        self.assertNotIn("기본334 단발",labels)
-        self.assertIn('"demonhunter/havoc":"악마사냥꾼 · 파멸"',labels)
-        self.assertIn('"druid/balance":"드루이드 · 조화"',labels)
-        self.assertIn('"evoker/devastation":"기원사 · 황폐"',labels)
+        import json
+        from tests.webui_behavior import run_web_behavior
+        supported=sorted(cl+"/"+sp for cl,sp in api.sessions.SUPPORTED)
+        self.assertEqual(len(supported),26)
+        run_web_behavior(self, "const supported="+json.dumps(supported)+";\n"+r"""
+state.defaults=supported.map(key=>{
+ const [cls,spec]=key.split("/");return {class:cls,spec,race:"human"};
+});
+installClassSpecChoices();
+const seen=[];
+for(const cls of node("class-choice").options){
+ populateSpecializationsForClass(cls.value);
+ for(const opt of node("spec").options){
+  seen.push(opt.value);
+  assert.match(opt.textContent,/[가-힣]/,"missing Korean label: "+opt.value);
+  assert.doesNotMatch(opt.textContent,/최적화 미검증|목표 프로필 Native 시험 전|기본334 단발/);
+ }
+}
+assert.deepEqual(seen.sort(),supported);
+assert.deepEqual(Object.keys(specLabels).sort(),supported);
+assert.equal(classLabel("demonhunter")+" · "+specLabel("demonhunter/havoc"),"악마사냥꾼 · 파멸");
+assert.equal(classLabel("druid")+" · "+specLabel("druid/balance"),"드루이드 · 조화");
+assert.equal(classLabel("evoker")+" · "+specLabel("evoker/devastation"),"기원사 · 황폐");
+""")
 
     def test_environment_source_join_audit_is_visible_without_new_approvals(self):
         js=self.client.get("/assets/app.js").text
@@ -2575,17 +2673,33 @@ assert.equal(storage.size,0);
 """)
 
     def test_representative_gear_limit_is_permanent_on_form_and_restore(self):
-        # Expose the source-backed scope, never claim all non-tier ordinary
-        # pieces are completely standardized just because Native passes.
         page=self.client.get("/").text
-        js=self.client.get("/assets/app.js").text
         self.assertIn('id="gear-scope-note"',page)
-        self.assertIn("일반 장비·무기·티어 4세트는 자동 구성합니다.",js)
-        self.assertIn("선택한 목표 레벨의 대표 장비를 자동 구성합니다.",js)
         self.assertNotIn('id="current_season_product"',page)
-        self.assertIn('  showRepresentativeScope();\n  syncSearchChoices();\n}',js)
-        self.assertIn('function fillSessionInputs(payload)',js)
-        self.assertNotIn("innerHTML",js)
+        # The security boundary (no raw HTML injection) is a static contract.
+        self.assertNotIn("innerHTML",self.client.get("/assets/app.js").text)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupHistoryFixture();
+node("spec").value="hunter/survival";
+node("ilevel").value="334";
+showRepresentativeScope();
+assert.equal(node("gear-scope-note").hidden,false);
+assert.match(node("gear-scope-note").textContent,/일반 장비·무기·티어 4세트.*자동 구성/);
+node("ilevel").value="330";
+showRepresentativeScope();
+assert.match(node("gear-scope-note").textContent,/대표 장비.*자동 구성/);
+node("spec").value="";
+showRepresentativeScope();
+assert.equal(node("gear-scope-note").hidden,true);
+fillSessionInputs(f.input);
+assert.equal(node("gear-scope-note").hidden,false);
+assert.match(node("gear-scope-note").textContent,/일반 장비·무기·티어 4세트.*자동 구성/);
+f.input.user.target.ilevel=330;
+fillSessionInputs(f.input);
+assert.equal(node("ilevel").value,"330");
+assert.match(node("gear-scope-note").textContent,/대표 장비.*자동 구성/);
+""")
 
     def test_v457_exact_crafted_item_id_source_bound_and_restored(self):
         """Actual JS: manual/saved craft ID never silently falls back."""
