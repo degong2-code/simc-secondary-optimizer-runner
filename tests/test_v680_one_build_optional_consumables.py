@@ -176,6 +176,72 @@ class OneBuildOptionalChoices(unittest.TestCase):
         families[0]["signed_component_coverage_complete"]=False
         self.assertEqual(result()["quality_comparison_pending_item_ids"],[101,102])
 
+    def test_v939_automatic_default_follows_only_unique_proven_quality_winner(self):
+        rows=[exact_row("potion",101,"future_potion_1",1,"spell:101"),
+              exact_row("potion",102,"future_potion_2",2,"spell:101")]
+        family={"rows":rows,"effect_and_use_scope_verified":True,
+                "signed_component_coverage_complete":True,
+                "source_evidence_sha256":"e"*64,
+                "signed_components":{"101":{"benefit":10,"penalty":-2},
+                                     "102":{"benefit":12,"penalty":-2}}}
+        evidence={"schema":fresh_build.optional_source_join.QUALITY_EVIDENCE_SCHEMA,
+                  "game_build":BUILD,"simc_revision":REV,
+                  "item_data_sha256":SHA,"item_source_receipt_sha256":"d"*64,
+                  "families":[family]}
+        source={**self.source(rows),"signed_quality_source_evidence":evidence,
+                "parser_first_match_item_ids":{"101":101,"102":102},
+                "parser_shadowed_item_ids":[]}
+        def project():
+            return manifest.project_fresh_optional_consumables(
+                game_build=BUILD,simc_revision=REV,source=source)
+        def defaults(installed):
+            group=installed["categories"]["potion"]
+            approved={"food":["source_default"],"potion":["source_default"]+
+                [r["simc_token"] for r in group["options"]]}
+            with mock.patch.object(fresh_build.optional_source_join,
+                    "reviewed_apl_default_groups",return_value={
+                        "food":{},"potion":{"future_potion_1":"mage/fire"}}):
+                return web_api._v775_source_optional_defaults(
+                    {"game_build":BUILD,"simc_revision":REV,
+                     "installed_optional_consumables":installed},approved)
+        installed=project()
+        self.assertEqual(installed["categories"]["potion"][
+            "dominated_default_token_replacements"],{"future_potion_1":"future_potion_2"})
+        self.assertTrue(manifest.verify_fresh_optional_consumables(
+            installed,game_build=BUILD,simc_revision=REV))
+        self.assertEqual(defaults(installed),{"mage/fire":{"potion":"future_potion_2"}})
+        # The old explicit token is NOT admitted to a new session.
+        with mock.patch.object(profile.installed_manifest,"verify_fresh_installed_environment",
+                               return_value=True):
+            self.assertEqual(profile.current_season_approved_optional_choices(
+                {"installed_optional_consumables":installed})["potion"],
+                ["source_default","future_potion_2"])
+        bad=copy.deepcopy(installed)
+        bad["categories"]["potion"]["dominated_default_token_replacements"]={
+            "future_potion_1":"not_installed"}
+        with self.assertRaisesRegex(Exception,"DOMINATED_DEFAULT_REPLACEMENT_INVALID"):
+            manifest.verify_fresh_optional_consumables(bad,game_build=BUILD,simc_revision=REV)
+        family["signed_components"]["102"]["penalty"]=-3
+        tradeoff=project()
+        self.assertNotIn("dominated_default_token_replacements",tradeoff["categories"]["potion"])
+        self.assertEqual(defaults(tradeoff),{"mage/fire":{"potion":"future_potion_1"}})
+        family["signed_components"]["102"]["penalty"]=-2
+        source["parser_first_match_item_ids"]["102"]=999
+        source["parser_shadowed_item_ids"]=[102]
+        shadowed=project()
+        self.assertEqual(defaults(shadowed),{})
+        self.assertNotIn("dominated_default_token_replacements",shadowed["categories"]["potion"])
+        source["parser_first_match_item_ids"]={"101":999,"102":102}
+        source["parser_shadowed_item_ids"]=[101]
+        self.assertEqual(defaults(project()),{})
+        source.pop("parser_first_match_item_ids")
+        source["parser_shadowed_item_ids"]=[]
+        self.assertEqual(defaults(project()),{},"legacy no exact parser evidence")
+        family["effect_and_use_scope_verified"]=False
+        pending=project()
+        self.assertEqual(defaults(pending),{})
+        self.assertEqual(pending["categories"]["potion"]["quality_comparison_pending_item_ids"],[101,102])
+
     def test_v792_source_proof_requires_exact_row_identity(self):
         rows=[exact_row("potion",101,"future_potion_1",1,"spell:101"),
               exact_row("potion",102,"future_potion_2",2,"spell:101")]

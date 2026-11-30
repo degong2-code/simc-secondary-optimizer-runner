@@ -633,6 +633,11 @@ def project_fresh_optional_consumables(*,game_build,simc_revision,source=None):
         # Source-owned numerical evidence, with exact row/scope matching.
         # Old projections remain readable through the exact legacy adapter.
         # Never fall back to rank-only if current evidence is insufficient.
+        # Preserve proven dominance for automatic SimC default intent.
+        # Do not rewrite explicit user selections or historical sessions.
+        # A sole undominated rank is noninferior to every excluded member
+        # by transitivity of the existing signed-component comparison.
+        replacement_candidates=[]
         for key,rows in groups.items():
             if len(rows)==1:
                 chosen_rows=rows
@@ -649,6 +654,11 @@ def project_fresh_optional_consumables(*,game_build,simc_revision,source=None):
                     "quality_comparison_pending_item_ids",[])
                 pending.extend(row["physical_item_id"] for row in rows)
                 continue
+            if len(rows)>1 and len(chosen_rows)==1:
+                winner=chosen_rows[0]
+                replacement_candidates.extend((key[0],row,winner)
+                    for row in rows if row!=winner and
+                    row["crafting_quality"]<winner["crafting_quality"])
             for chosen in chosen_rows:
                 kinds[key[0]]["options"].append({
                     "item_id":chosen["physical_item_id"],
@@ -729,6 +739,34 @@ def project_fresh_optional_consumables(*,game_build,simc_revision,source=None):
             kinds[name]["status"]=(
                 "SOURCE_BACKED_OPTIONS_READY" if kinds[name]["options"]
                 else "SOURCE_OPTIONS_UNAVAILABLE")
+        # Both original and replacement parser tokens must resolve to
+        # their exact physical IDs. A shadowed winner cannot authorize
+        # substitution, and a shadowed original token is not that item.
+        # Old sources lacking ordered parser evidence retain their menus
+        # without automatic replacements. No extra source read or Native.
+        if first_matches is not None and replacement_candidates:
+            source_token_counts={}
+            source_id_counts={}
+            for row in source["rows"]:
+                token=row["simc_input_token"];iid=row["physical_item_id"]
+                source_token_counts[token]=source_token_counts.get(token,0)+1
+                source_id_counts[iid]=source_id_counts.get(iid,0)+1
+            admitted={name:{row["simc_token"]:row["item_id"]
+                            for row in kinds[name]["options"]}
+                      for name in ("food","potion")}
+            for name,old,winner in replacement_candidates:
+                old_token=old["simc_input_token"];new_token=winner["simc_input_token"]
+                old_id=old["physical_item_id"];new_id=winner["physical_item_id"]
+                if (old_token==new_token or old_token in admitted[name] or
+                    admitted[name].get(new_token)!=new_id or
+                    any(source_token_counts.get(token)!=1
+                        for token in (old_token,new_token)) or
+                    any(source_id_counts.get(iid)!=1 for iid in (old_id,new_id)) or
+                    first_matches.get(str(old_id))!=old_id or
+                    first_matches.get(str(new_id))!=new_id):
+                    continue
+                kinds[name].setdefault("dominated_default_token_replacements",{})[
+                    old_token]=new_token
     observation=source.get("native_default_observation") if source else None
     if observation is not None:
         optional_source_join.verify_default_observation(
@@ -791,6 +829,16 @@ def verify_fresh_optional_consumables(doc,*,game_build,simc_revision):
                  row["simc_token"] not in tokens,
                  "OPTIONAL_INSTALLED_ROW_ID_OR_TOKEN_INVALID")
             tokens.add(row["simc_token"])
+        replacements=group.get("dominated_default_token_replacements",{})
+        allowed_tokens={row["simc_token"] for row in group["options"]}
+        need(type(replacements) is dict and
+             (name in ("food","potion") or not replacements) and
+             all(type(old) is str and re.fullmatch(r"[a-z0-9_]{1,100}",old)
+                 and old not in ("source_default","disabled")
+                 and old not in allowed_tokens
+                 and type(new) is str and new in allowed_tokens
+                 for old,new in replacements.items()),
+             "OPTIONAL_INSTALLED_DOMINATED_DEFAULT_REPLACEMENT_INVALID")
     return True
 
 def verify_exact_J_socket_source(scope,*,game_build,simc_revision,target_ilevel,J):

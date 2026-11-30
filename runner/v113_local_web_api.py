@@ -1083,8 +1083,16 @@ def _v775_source_optional_defaults(doc,approved):
     defaults={}
     for kind,tokens in groups.items():
         for token,specs in tokens.items():
+            # The installed v212 projection owns the proof of dominance.
+            # Only automatic source defaults may follow its unique winner.
+            # No rank suffix guessing, explicit choice migration, or fallback
+            # when the winner was removed by the exact parser checks.
             if token not in approved[kind]:
-                continue
+                replacements=source.get("categories",{}).get(kind,{}).get(
+                    "dominated_default_token_replacements",{})
+                token=replacements.get(token)
+                if token not in approved[kind]:
+                    continue
             for spec in specs.split():
                 defaults.setdefault(spec,{})[kind]=token
     return defaults
