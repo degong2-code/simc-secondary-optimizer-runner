@@ -3773,96 +3773,100 @@ const report=(active,cancel_requested,worker,ready=false,enabled=true)=>({
         self.assertEqual(result.returncode,0,result.stderr)
 
     def test_v900_known_selection_blocker_reaches_user_before_consent(self):
-        """Real UI guard, diagnostic and start handler; no server or Native."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        source=ROOT/"runner/webui/app.js"
-        script=r"""
-const fs=require('fs'),assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-function cut(a,b){const i=raw.indexOf(a),j=raw.indexOf(b,i+1);assert(i>=0&&j>i,a);return raw.slice(i,j);}
-const nodes={},$=id=>nodes[id]??={value:'source_default',checkValidity:()=>true,reportValidity:()=>true,focus:()=>{},hidden:true,textContent:''};
-const field=id=>$(id).value;
-const approved={schema:'v113_current_season_optional_consumables_v1',source_default_simc_token:'disabled',food:['source_default','approved_food'],potion:['source_default','approved_potion'],augmentation:['source_default'],diamond_id:[0],omnium_talents:['source_default']};
-const state={options:{current_season_product_choices:approved}};$('diamond').value='0';
-const guard=Function('state','field',cut('  const approvedOptional=state.options?.current_season_product_choices;','  const controls={'));
-const explain=Function('slotNames',cut('function describeUserBlocker(err,context) {','function clearUserBlocker()')+'return describeUserBlocker;')({feet:'발',off_hand:'보조무기'});
-for(const [name,label] of [['food','음식'],['potion','물약'],['augmentation','증강 룬']]){
- $(name).value='unapproved';let error;try{guard(state,field);}catch(e){error=e;}assert(error);const result=explain(error,'optimizer');assert(result.message.includes('차단 단계: '+label));assert(result.technical.includes('USER_OPTIONAL_'+name.toUpperCase()+'_UNVERIFIED'));$(name).value='source_default';
+        """Actual start event, request builder and diagnostics reject unapproved inputs before consent."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();
+state.token="fixture";
+let prepared=false,consent=false,confirms=[],posts=[];
+prepareSeasonBeforeOptimizerStart=async()=>prepared;
+window.confirm=text=>{confirms.push(text);return consent;};
+api=async(path,opt)=>{posts.push([path,opt]);return {session_id:"a".repeat(20)};};
+pollOnce=async()=>{};
+const actualBuild=buildRequest;let validations=0;
+buildRequest=()=>{validations++;return actualBuild();};
+for(const [name,label] of [["food","음식"],["potion","물약"],["augmentation","증강 룬"]]){
+ node(name).value="unapproved";
+ await emitControlEvent("start-btn","click");
+ assert.equal(state.lastUserBlocker.technical,"USER_OPTIONAL_"+name.toUpperCase()+"_UNVERIFIED");
+ assert(state.lastUserBlocker.message.includes("차단 단계: "+label));
+ assert(node("optimizer-submit-note").textContent.includes(label));
+ assert.equal(confirms.length,0);assert.equal(posts.length,0);
+ node(name).value="source_default";
 }
-const gem=Object.assign(Error('fixture'),{localInputCode:'USER_OPTIONAL_GEM_MODULE_UNVERIFIED'});assert(explain(gem,'optimizer').message.includes('특수보석·시즌 모듈'));
-const armor=Object.assign(Error('UNVERIFIED_ENCHANT_SELECTION_BLOCKED'),{localInputSlot:'feet'});assert(explain(armor,'optimizer').message.includes('영구 마부 · 발'));
-const rune=Object.assign(Error('fixture'),{localInputCode:'USER_RUNEFORGE_SELECTION_UNVERIFIED',localInputSlot:'off_hand'});assert(explain(rune,'optimizer').message.includes('룬벼리기 · 보조무기'));
-const unknown=Object.assign(Error('private path fixture'),{localInputCode:'untrusted secret',localInputSlot:'untrusted secret'});assert(!JSON.stringify(explain(unknown,'optimizer')).includes('secret'));assert(explain(unknown,'optimizer').technical==='기술 코드 미관측');
-let click,prepared=false,confirm=true,confirms=0,validations=0,posts=[],marked=[],failure=null;
-$('start-btn').addEventListener=(name,fn)=>{assert(name==='click');click=fn;};
-const withBusy=async fn=>{failure=null;try{await fn();}catch(e){failure=e;}};
-const buildRequest=()=>{validations++;guard(state,field);return {controls:{consumable_choices:{food:field('food')}},installed_manifest_sha256:'b'.repeat(64)};};
-const api=async(path,init)=>{posts.push([path,init]);return {session_id:'a'.repeat(20)}};
-Function('$','state','withBusy','manualFinalTOrNull','switchView','prepareSeasonBeforeOptimizerStart','buildRequest','field','window','api','markSession','setNotice','pollOnce',cut('  $("start-btn").addEventListener("click"','  $("resume-btn").addEventListener("click"'))($,state,withBusy,()=>null,()=>{},async()=>prepared,buildRequest,field,{confirm(){confirms++;return confirm;}},api,id=>marked.push(id),()=>{},async()=>{});
-(async()=>{
- $('food').value='unapproved';await click();assert(failure);assert(explain(failure,'optimizer').technical==='USER_OPTIONAL_FOOD_UNVERIFIED');assert.strictEqual(confirms,0);assert.strictEqual(posts.length,0);assert.strictEqual(validations,1);
- prepared=true;await click();assert.strictEqual(validations,1);assert.strictEqual(confirms,0);prepared=false;
- $('food').value='approved_food';confirm=false;await click();assert.strictEqual(confirms,1);assert.strictEqual(posts.length,0);assert.strictEqual(validations,2);
- confirm=true;await click();assert.strictEqual(confirms,2);assert.strictEqual(validations,3);assert.strictEqual(posts.length,1);assert.strictEqual(posts[0][0],'/api/v1/longrun/start');assert.strictEqual(posts[0][1].payload.controls.consumable_choices.food,'approved_food');assert.strictEqual(posts[0][1].payload.max_native_calls,64);assert.strictEqual(posts[0][1].payload.continuous,true);assert.deepStrictEqual(marked,['a'.repeat(20)]);
- console.log('V900_TYPED_LOCAL_SELECTION_BLOCKER_AND_PRECONFIRM_PASS');
-})().catch(e=>{console.error(e);process.exitCode=1});
-"""
-        result=subprocess.run([node,"-e",script,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V900_TYPED_LOCAL_SELECTION_BLOCKER_AND_PRECONFIRM_PASS",result.stdout)
+const gem=Object.assign(Error("fixture"),{localInputCode:"USER_OPTIONAL_GEM_MODULE_UNVERIFIED"});
+assert(describeUserBlocker(gem,"optimizer").message.includes("특수보석·시즌 모듈"));
+const armor=Object.assign(Error("UNVERIFIED_ENCHANT_SELECTION_BLOCKED"),{localInputSlot:"feet"});
+assert(describeUserBlocker(armor,"optimizer").message.includes("영구 마부 · 발"));
+const rune=Object.assign(Error("fixture"),{localInputCode:"USER_RUNEFORGE_SELECTION_UNVERIFIED",localInputSlot:"off_hand"});
+assert(describeUserBlocker(rune,"optimizer").message.includes("룬벼리기 · 보조무기"));
+const unknown=Object.assign(Error("private path fixture"),{localInputCode:"untrusted secret",localInputSlot:"untrusted secret"});
+assert(!JSON.stringify(describeUserBlocker(unknown,"optimizer")).includes("secret"));
+assert.equal(describeUserBlocker(unknown,"optimizer").technical,"기술 코드 미관측");
+assert.equal(validations,3);
+prepared=true;await emitControlEvent("start-btn","click");
+assert.equal(validations,3);assert.equal(confirms.length,0);assert.equal(posts.length,0);
+prepared=false;node("food").value="verified_food";
+await emitControlEvent("start-btn","click");
+assert.equal(validations,4);assert.equal(confirms.length,1);assert.equal(posts.length,0);
+assert.match(confirms[0],/물약.*미사용/);
+consent=true;await emitControlEvent("start-btn","click");
+assert.equal(validations,5);assert.equal(confirms.length,2);assert.equal(posts.length,1);
+assert.equal(posts[0][0],"/api/v1/longrun/start");
+assert.equal(posts[0][1].method,"POST");
+assert.equal(posts[0][1].payload.controls.consumable_choices.food,"verified_food");
+assert.equal(posts[0][1].payload.installed_manifest_sha256,f.sha);
+assert.equal(posts[0][1].payload.max_native_calls,64);
+assert.equal(posts[0][1].payload.continuous,true);
+assert.equal(state.session,"a".repeat(20));
+""")
 
     def test_v899_ready_scope_uses_exact_selected_fjo_variant(self):
-        """Actual browser preparation dispatch, synthetic verified receipts; no HTTP/Native."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        source=ROOT/"runner/webui/app.js"
-        script=r"""
-const fs=require('fs'),assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-function cut(a,b){const i=raw.indexOf(a),j=raw.indexOf(b,i+1);assert(i>=0&&j>i,a);return raw.slice(i,j)+'\n';}
-const build='12.1.5.70961',A='a'.repeat(64),B='b'.repeat(64),C='c'.repeat(64),D='d'.repeat(64),E='e'.repeat(64),F='f'.repeat(64);
-const nodes={},$=id=>nodes[id]??={value:'',checked:false,disabled:false,textContent:''};
-const field=id=>String($(id).value).trim(),valueInt=id=>Number(field(id));
-const set=(id,v)=>$(id).value=String(v);
-const calls=[];const state={verifiedInstalledBuildFromThisPage:build,verifiedBaseFlaskInstalls:[],token:'fixture',seasonGearTargetIlevel:334};
-const variant=(sha,flask,oils={},extra={})=>({installed_manifest_sha256:sha,flask_item_id:flask,special_gem_id:null,socket_total:4,selected_oil_item_ids_by_hand:oils,reference_G_track:'general',...extra});
-const a=variant(A,101),b=variant(B,102),c=variant(C,101,{main_hand:201}),d=variant(D,101,{}, {socket_total:5,special_gem_id:301,socket_profile_spec:'hunter/survival'}),e=variant(E,101,{}, {reference_G_track:'fury_dual_2h'}),f=variant(F,101,{main_hand:201,off_hand:201},{reference_G_track:'fury_dual_2h'});
-const bind=(sha)=>{state.seasonGear={status:'CURRENT_SEASON_CANDIDATE_SELECTION_ONLY',source_scope:'VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES',season_build:build,installed_manifest_sha256:sha,reference_G_track:state.oilCatalog.verified_gem_installs.find(v=>v.installed_manifest_sha256===sha)?.reference_G_track||'general',weapon_forms:{'hunter/survival':'two_hand','warrior/fury':'dual_two_hand'}};state.seasonGearTargetIlevel=334;};
-function reset(){for(const n of Object.values(nodes)){n.value='';n.checked=false;}
- set('ilevel',334);set('season-game-build',build);set('spec','hunter/survival');set('season-target-socket-count',4);state.verifiedBaseFlaskInstalls=[{flask_item_id:101,reference_G_track:'general'},{flask_item_id:102,reference_G_track:'general'}];state.oilCatalog={schema:'v113_verified_installed_oil_loadouts_v1',game_build:build,target_ilevel:334,verified_gem_installs:[a,b,c,d,e,f]};state.oilLoadouts=[c,f];bind(A);calls.length=0;app.setOil(false);}
-const code=[cut('function validTargetIlevel() {','function hasRequiredSelections'),cut('function oilNeedsOffhand() {','function syncOilUseToggle()'),cut('function installedConsumableScopeMatches(data) {','function renderInstalledFlaskChoices'),cut('function matchingInstalledGemVariants(','function renderVerifiedGemChoices'),cut('async function reuseVerifiedGemVariant(','async function chooseVerifiedGem'),cut('function verifiedInstalledGearScopeMatchesRun(','function verifiedExistingBudgetScopeMatchesRun'),cut('function explicitOilPreparationRequested()','function buildRequest()')].join('\n');
-const app=Function('state','$','field','valueInt','calls','bind','assert',
- 'let oilUseIntent=false;const setNotice=()=>{},switchView=()=>{};async function bindExactInstalledGearVariant({sha,build,level,stillMatches}){assert(stillMatches());calls.push(["read-only-bind",sha]);bind(sha);return true;} async function buildSeasonEnvironment(selected){calls.push(["Build",selected,field("season-selected-flask-id")]);return null;} async function prepareSelectedExistingEnvironment(){calls.push(["exact-budget",field("season-verified-budget")]);bind(field("season-verified-budget"));return true;}'+code+'return {setOil:v=>oilUseIntent=v,optimizerNeedsSeasonPreparation,prepareSeasonBeforeOptimizerStart,matchingInstalledGemVariants};')(state,$,field,valueInt,calls,bind,assert);
-(async()=>{
- const needs=app.optimizerNeedsSeasonPreparation,prepare=app.prepareSeasonBeforeOptimizerStart;
- reset();assert(!needs(),'DEFAULT_READY');assert.strictEqual(await prepare(),false);assert.deepStrictEqual(calls,[]);
- set('season-selected-flask-id',102);assert(needs(),'EXPLICIT_F_SHA_MISMATCH');assert.strictEqual(await prepare(),true);assert.deepStrictEqual(calls,[['read-only-bind',B]]);assert(!needs());assert.strictEqual(await prepare(),false);assert.strictEqual(calls.length,1);
- reset();set('season-selected-flask-id',999);assert(needs());assert.strictEqual(await prepare(),true);assert.deepStrictEqual(calls,[['Build',true,'999']],'F_ONLY_BUILD_MUST_NOT_DROP_F');
- reset();set('season-selected-flask-id',102);state.seasonGearTargetIlevel=null;assert(needs());assert.strictEqual(await prepare(),true);assert.deepStrictEqual(calls,[['read-only-bind',B]],'F_ONLY_MISSING_GEAR_REUSE');
- reset();set('season-selected-flask-id',102);state.oilCatalog.verified_gem_installs.push(variant('1'.repeat(64),102));await assert.rejects(prepare,/여러 개/);assert.deepStrictEqual(calls,[],'AMBIGUITY_NO_BUILD');
- reset();state.oilCatalog.verified_gem_installs.push(variant('1'.repeat(64),101));assert(needs(),'ACTIVE_SHA_CANNOT_BYPASS_CONFLICT');await assert.rejects(prepare,/여러 개/);assert.deepStrictEqual(calls,[]);
- reset();set('season-selected-flask-id',101);state.oilCatalog.conflicting_flask_item_ids=[101];assert(needs(),'ACTIVE_PHYSICAL_F_CONFLICT');await assert.rejects(prepare,/서로 다릅니다/);assert.deepStrictEqual(calls,[]);
+        """Full production preparation dispatch with exact synthetic F/J/O variant receipts."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const fixture=setupOptimizerRequestFixture();
+const build=fixture.build,A="a".repeat(64),B="b".repeat(64),C="c".repeat(64),D="d".repeat(64),E="e".repeat(64),F="f".repeat(64);
+const set=(id,v)=>node(id).value=v;
+const calls=[];
+const variant=(sha,flask,oils={},extra={})=>({installed_manifest_sha256:sha,flask_item_id:flask,special_gem_id:null,socket_total:4,selected_oil_item_ids_by_hand:oils,reference_G_track:"general",...extra});
+const a=variant(A,101),b=variant(B,102),c=variant(C,101,{main_hand:201}),d=variant(D,101,{}, {socket_total:5,special_gem_id:301,socket_profile_spec:"hunter/survival"}),e=variant(E,101,{}, {reference_G_track:"fury_dual_2h"}),f=variant(F,101,{main_hand:201,off_hand:201},{reference_G_track:"fury_dual_2h"});
+const bind=sha=>{state.seasonGear={status:"CURRENT_SEASON_CANDIDATE_SELECTION_ONLY",source_scope:"VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",season_build:build,installed_manifest_sha256:sha,reference_G_track:state.oilCatalog.verified_gem_installs.find(v=>v.installed_manifest_sha256===sha)?.reference_G_track||"general",weapon_forms:{"hunter/survival":"two_hand","warrior/fury":"dual_two_hand"},choices:{trinket:[]}};state.seasonGearTargetIlevel=334;};
+function reset(){
+ for(const id of ["season-selected-flask-id","season-verified-budget","season-existing-special-gem-id","optimizer-oil-main-id","optimizer-oil-off-id","season-oil-main-id","season-oil-off-id"])set(id,"");
+ for(const id of ["manual-t-mode","oil_main","oil_off"])node(id).checked=false;
+ set("ilevel",334);set("season-game-build",build);set("spec","hunter/survival");set("season-target-socket-count",4);
+ state.verifiedBaseFlaskInstalls=[{flask_item_id:101,reference_G_track:"general"},{flask_item_id:102,reference_G_track:"general"}];
+ state.oilCatalog={schema:"v113_verified_installed_oil_loadouts_v1",game_build:build,target_ilevel:334,verified_gem_installs:[a,b,c,d,e,f]};
+ state.oilLoadouts=[c,f];bind(A);calls.length=0;oilUseIntent=false;
+}
+// Exact binding and Build have dedicated tests; observe dispatch without IO.
+bindExactInstalledGearVariant=async({sha,build:requestedBuild,level,stillMatches})=>{
+ assert.equal(requestedBuild,build);assert.equal(level,334);assert(stillMatches());
+ calls.push(["read-only-bind",sha]);bind(sha);return true;
+};
+buildSeasonEnvironment=async selected=>{calls.push(["Build",selected,field("season-selected-flask-id")]);return null;};
+prepareSelectedExistingEnvironment=async()=>{calls.push(["exact-budget",field("season-verified-budget")]);bind(field("season-verified-budget"));return true;};
+const needs=optimizerNeedsSeasonPreparation,prepare=prepareSeasonBeforeOptimizerStart;
+ reset();assert(!needs(),'DEFAULT_READY');assert.strictEqual(await prepare(),false);assert.deepEqual(calls,[]);
+ set('season-selected-flask-id',102);assert(needs(),'EXPLICIT_F_SHA_MISMATCH');assert.strictEqual(await prepare(),true);assert.deepEqual(calls,[['read-only-bind',B]]);assert(!needs());assert.strictEqual(await prepare(),false);assert.strictEqual(calls.length,1);
+ reset();set('season-selected-flask-id',999);assert(needs());assert.strictEqual(await prepare(),true);assert.deepEqual(calls,[['Build',true,'999']],'F_ONLY_BUILD_MUST_NOT_DROP_F');
+ reset();set('season-selected-flask-id',102);state.seasonGearTargetIlevel=null;assert(needs());assert.strictEqual(await prepare(),true);assert.deepEqual(calls,[['read-only-bind',B]],'F_ONLY_MISSING_GEAR_REUSE');
+ reset();set('season-selected-flask-id',102);state.oilCatalog.verified_gem_installs.push(variant('1'.repeat(64),102));await assert.rejects(prepare,/여러 개/);assert.deepEqual(calls,[],'AMBIGUITY_NO_BUILD');
+ reset();state.oilCatalog.verified_gem_installs.push(variant('1'.repeat(64),101));assert(needs(),'ACTIVE_SHA_CANNOT_BYPASS_CONFLICT');await assert.rejects(prepare,/여러 개/);assert.deepEqual(calls,[]);
+ reset();set('season-selected-flask-id',101);state.oilCatalog.conflicting_flask_item_ids=[101];assert(needs(),'ACTIVE_PHYSICAL_F_CONFLICT');await assert.rejects(prepare,/서로 다릅니다/);assert.deepEqual(calls,[]);
  reset();state.oilCatalog.verified_gem_installs=[{...a,automatic_reuse_group:A},variant('1'.repeat(64),101,{}, {automatic_reuse_group:A})];assert(!needs(),'PROVEN_DUPLICATE_ACTIVE_READY');
- reset();set('season-selected-flask-id',102);set('season-verified-budget',B);assert(needs());await prepare();assert.deepStrictEqual(calls,[['exact-budget',B]]);assert(!needs());
- reset();app.setOil(true);$('oil_main').checked=true;set('optimizer-oil-main-id',201);assert(needs(),'EXPLICIT_O_SHA_MISMATCH');await prepare();assert.deepStrictEqual(calls,[['read-only-bind',C]]);assert(!needs());
- set('season-oil-main-id',999);assert(needs(),'ADVANCED_O_CONFLICT_NOT_READY');assert.deepStrictEqual(app.matchingInstalledGemVariants({allowPendingOil:true}),[]);
- reset();bind(C);assert(needs(),'O_OFF_FROM_POSITIVE_SHA');await prepare();assert.deepStrictEqual(calls,[['read-only-bind',A]]);assert(!needs());
- reset();app.setOil(true);assert(!needs(),'DEFAULT_O_PENDING_NO_FORCED_BUILD');
- reset();set('season-target-socket-count',5);set('season-existing-special-gem-id',301);assert(needs());await prepare();assert.deepStrictEqual(calls,[['read-only-bind',D]]);assert(!needs());set('season-target-socket-count',4);set('season-existing-special-gem-id','');assert(needs());await prepare();assert.deepStrictEqual(calls,[['read-only-bind',D],['read-only-bind',A]]);assert(!needs());
- reset();set('spec','warrior/fury');$('manual-t-mode').checked=true;bind(E);set('season-selected-flask-id',101);assert(!needs(),'MANUAL_FURY_ACTIVE_TRACK_MUST_REMAIN_READY');assert.strictEqual(await prepare(),false);assert.deepStrictEqual(calls,[]);
+ reset();set('season-selected-flask-id',102);set('season-verified-budget',B);assert(needs());await prepare();assert.deepEqual(calls,[['exact-budget',B]]);assert(!needs());
+ reset();oilUseIntent=true;node('oil_main').checked=true;set('optimizer-oil-main-id',201);assert(needs(),'EXPLICIT_O_SHA_MISMATCH');await prepare();assert.deepEqual(calls,[['read-only-bind',C]]);assert(!needs());
+ set('season-oil-main-id',999);assert(needs(),'ADVANCED_O_CONFLICT_NOT_READY');assert.deepEqual(matchingInstalledGemVariants({allowPendingOil:true}),[]);
+ reset();bind(C);assert(needs(),'O_OFF_FROM_POSITIVE_SHA');await prepare();assert.deepEqual(calls,[['read-only-bind',A]]);assert(!needs());
+ reset();oilUseIntent=true;assert(!needs(),'DEFAULT_O_PENDING_NO_FORCED_BUILD');
+ reset();set('season-target-socket-count',5);set('season-existing-special-gem-id',301);assert(needs());await prepare();assert.deepEqual(calls,[['read-only-bind',D]]);assert(!needs());set('season-target-socket-count',4);set('season-existing-special-gem-id','');assert(needs());await prepare();assert.deepEqual(calls,[['read-only-bind',D],['read-only-bind',A]]);assert(!needs());
+ reset();set('spec','warrior/fury');node('manual-t-mode').checked=true;bind(E);set('season-selected-flask-id',101);assert(!needs(),'MANUAL_FURY_ACTIVE_TRACK_MUST_REMAIN_READY');assert.strictEqual(await prepare(),false);assert.deepEqual(calls,[]);
  reset();set('ilevel','');assert(needs(),'INVALID_ILEVEL');
  reset();set('season-selected-flask-id',102);state.oilCatalog.target_ilevel=333;assert(needs(),'STALE_CATALOG_NOT_READY');
- console.log('V899_READY_SCOPE_PREPARE_ROUTING_PASS');
-})().catch(e=>{console.error(e);process.exitCode=1});
-"""
-        result=subprocess.run([node,"-e",script,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V899_READY_SCOPE_PREPARE_ROUTING_PASS",result.stdout)
+""")
 
     def test_v898_enchant_rune_selection_rebind_and_history(self):
         """Actual catalogue renderer, physical-slot/rune guards and history restoration."""
@@ -4020,168 +4024,95 @@ for(const status of ["RUNNING","QUEUED"]){
 """)
 
     def test_v623_completed_result_stops_repeated_readonly_poll_and_dom_work(self):
-        """Actual UI interval logic; never stop if result rendering is missing."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function beginPolling() {");
-const b=raw.indexOf("async function loadRecentSessions() {",a);
-assert(a>=0 && b>a,"polling JS source not found");
-const state={pollTimer:null,pollBusy:false,busy:false,
-    session:"a".repeat(20),longrunCompleted:true,
-    pollFailures:0,nextPollAt:0};
-const filled={hidden:false},$=id=>filled;
-let tick=null,reads=0,period=null;
-const setInterval=(f,ms)=>{tick=f;period=ms;return 1;};
-const clearInterval=()=>{throw Error("UNEXPECTED_INTERVAL_RESET")};
-const pollOnce=()=>{reads++;return Promise.resolve();};
-const handlePollFailure=e=>{throw e;};
-const begin=Function("state","$","setInterval","clearInterval",
-    "Date","pollOnce","handlePollFailure",
-    raw.slice(a,b)+"return beginPolling;")(
-    state,$,setInterval,clearInterval,Date,pollOnce,handlePollFailure);
-(async()=>{
-  begin();
-  assert.strictEqual(period,1400,"active run cadence must not change");
-  tick();tick();
-  assert.strictEqual(reads,0,
-    "full-budget rendered result cannot trigger repeated status/DOM");
-  state.longrunCompleted=false;
-  tick();await new Promise(resolve=>setImmediate(resolve));
-  assert.strictEqual(reads,1,"active or paused session stays observable");
-  state.longrunCompleted=true;
-  filled.hidden=true;
-  tick();await new Promise(resolve=>setImmediate(resolve));
-  assert.strictEqual(reads,2,
-    "missing rendered result must retry rather than silently stop");
-  filled.hidden=false;
-  tick();
-  assert.strictEqual(reads,2,"completed visible result stops again");
-  console.log("V623_FINAL_RESULT_POLL_STOP_ZERO_NATIVE_PASS");
-})().catch(err=>{console.error(err);process.exitCode=1;});
-"""
-        r=subprocess.run([node,"-e",script,
-            str(ROOT/"runner/webui/app.js")],
-            capture_output=True,text=True,timeout=15,check=False)
-        self.assertEqual(r.returncode,0,r.stderr)
-        self.assertIn("V623_FINAL_RESULT_POLL_STOP_ZERO_NATIVE_PASS",r.stdout)
+        """Production polling cadence and completed-result read suppression."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+state.session="a".repeat(20);
+state.longrunCompleted=true;
+node("filled-result").hidden=false;
+let tick,period,reads=0;
+globalThis.setInterval=(fn,ms)=>{tick=fn;period=ms;return 1;};
+globalThis.clearInterval=()=>{throw Error("UNEXPECTED_INTERVAL_RESET");};
+pollOnce=async()=>{reads++;};
+const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
+beginPolling();
+assert.equal(period,1400);
+tick();tick();assert.equal(reads,0);
+state.longrunCompleted=false;
+tick();await flush();assert.equal(reads,1);
+state.longrunCompleted=true;node("filled-result").hidden=true;
+tick();await flush();assert.equal(reads,2);
+node("filled-result").hidden=false;tick();assert.equal(reads,2);
+""")
 
     def test_v855_old_passive_poll_cannot_overwrite_same_session_user_action(self):
-        """Actual JS, deferred status/response ordering; no Native or server."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-function part(a,b){
-  const start=raw.indexOf(a),end=raw.indexOf(b,start);
-  assert(start>=0&&end>start);return raw.slice(start,end);
-}
-const state={session:"a".repeat(20),pollEpoch:0,pollTimer:null,
-  pollBusy:false,busy:false,running:false,longrunCompleted:false,
-  pollFailures:0,nextPollAt:0,nextPassivePollAt:0};
-const nodes={},$=id=>(nodes[id]??={hidden:false});
-const pending=[],shown=[],errors=[];
+        """Actual withBusy, poll epoch, failure backoff and stale response suppression."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+state.session="a".repeat(20);state.token="fixture";
+const pending=[],shown=[];
 let tick;
-const readSession=id=>new Promise((resolve,reject)=>pending.push({id,resolve,reject}));
-const app=Function("state","$","readSession","renderProgress","renderResult",
-  "setInterval","clearInterval","handlePollFailure","buttonState","setNotice",
-  "clearUserBlocker","prepareUserSelectedEnvironment",
-  part("async function withBusy(fn) {"," // An explicitly copied diagnosis")+
-  part("async function pollOnce() {","function handlePollFailure(err,id) {")+
-  part("function beginPolling() {","async function loadRecentSessions() {")+
-  "return {withBusy,pollOnce,beginPolling};")(
-    state,$,readSession,p=>shown.push(p),r=>shown.push(r),
-    f=>{tick=f;return 1;},()=>{},e=>errors.push(e),
-    ()=>{},()=>{},()=>{},()=>{});
-const flush=()=>new Promise(resolve=>setImmediate(resolve));
-(async()=>{
-  app.beginPolling();tick();
-  assert.strictEqual(pending.length,1);
-  const resume=app.withBusy(async()=>{await app.pollOnce();});
-  assert.strictEqual(pending.length,2);
-  pending[1].resolve({progress:"new running",result:null});
-  await resume;
-  pending[0].resolve({progress:"old paused",result:"old result"});
-  await flush();
-  assert.deepStrictEqual(shown,["new running"]);
-  assert.strictEqual(state.pollBusy,false);
-  tick();
-  assert.strictEqual(pending.length,3);
-  await app.withBusy(async()=>{state.pollFailures=2;state.nextPollAt=123;});
-  pending[2].reject(Error("SESSION_NOT_FOUND"));
-  await flush();
-  assert.deepStrictEqual(errors,[]);
-  assert.strictEqual(state.pollFailures,2);
-  assert.strictEqual(state.nextPollAt,123);
-  state.nextPollAt=0;
-  tick();assert.strictEqual(pending.length,4);
-  pending[3].resolve({progress:"current paused",result:"current result"});
-  await flush();
-  assert.deepStrictEqual(shown,["new running","current paused","current result"]);
-  assert.strictEqual(state.pollFailures,0);
-  tick();assert.strictEqual(pending.length,5);
-  pending[4].reject(Error("REAL_CURRENT_FAILURE"));await flush();
-  assert.strictEqual(errors.length,1);
-  assert.strictEqual(errors[0].message,"REAL_CURRENT_FAILURE");
-  console.log("V855_SAME_SESSION_POLL_EPOCH_PASS");
-})().catch(e=>{console.error(e);process.exitCode=1});
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V855_SAME_SESSION_POLL_EPOCH_PASS",result.stdout)
+readSession=id=>new Promise((resolve,reject)=>pending.push({id,resolve,reject}));
+renderProgress=p=>shown.push(p);renderResult=r=>shown.push(r);
+globalThis.setInterval=fn=>{tick=fn;return 1;};
+const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
+beginPolling();tick();assert.equal(pending.length,1);
+const resume=withBusy(async()=>{await pollOnce();});
+assert.equal(pending.length,2);
+pending[1].resolve({progress:"new running",result:null});await resume;
+pending[0].resolve({progress:"old paused",result:"old result"});await flush();
+assert.deepEqual(shown,["new running"]);assert.equal(state.pollBusy,false);
+tick();assert.equal(pending.length,3);
+await withBusy(async()=>{state.pollFailures=2;state.nextPollAt=123;});
+node("notice").textContent="current action";
+pending[2].reject(Error("SESSION_NOT_FOUND"));await flush();
+assert.equal(state.session,"a".repeat(20));
+assert.equal(node("notice").textContent,"current action");
+assert.equal(state.pollFailures,2);assert.equal(state.nextPollAt,123);
+state.nextPollAt=0;tick();assert.equal(pending.length,4);
+pending[3].resolve({progress:"current paused",result:"current result"});await flush();
+assert.deepEqual(shown,["new running","current paused","current result"]);
+assert.equal(state.pollFailures,0);
+tick();assert.equal(pending.length,5);
+pending[4].reject(Error("REAL_CURRENT_FAILURE"));await flush();
+assert.equal(state.pollFailures,1);
+assert(state.nextPollAt>Date.now());
+assert.match(node("notice").textContent,/상태 조회 오류/);
+""")
 
     def test_v861_recent_session_list_shows_saved_conditions_without_defaulting(self):
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("async function loadRecentSessions() {");
-const b=raw.indexOf("// A restored new-season session",a);
-assert(a>=0&&b>a);
-const base={class:"paladin",spec:"retribution",target_ilevel:334,
-  result_saved:true,recorded_status:"PASS",updated_unix:1700000000};
+        """Actual read-only saved-session menu preserves recorded conditions and rejects invalid responses."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const base={class:"paladin",spec:"retribution",target_ilevel:334,result_saved:true,recorded_status:"PASS",updated_unix:1700000000};
 const ids=["a".repeat(20),"b".repeat(20),"c".repeat(20)];
 const rows=[
  {...base,session_id:ids[0],requested_final_T:null,combat_targets:1,combat_duration_seconds:300},
  {...base,session_id:ids[1],requested_final_T:3500,combat_targets:5,combat_duration_seconds:180},
- {...base,session_id:ids[2],combat_targets:true,combat_duration_seconds:"300"}
+ {...base,session_id:ids[2],combat_targets:true,combat_duration_seconds:"300"},
+ {...base,session_id:"invalid"}
 ];
-const select={value:ids[1],options:[],replaceChildren(...x){this.options=x;this.value=x[0].value;},
- appendChild(x){this.options.push(x)}};
-const button={},note={};
-const nodes={"recent-session-id":select,"recent-open-btn":button,"recent-session-note":note};
+const select=node("recent-session-id");
+select.value=ids[1];
 let calls=0;
-const get=Function("$","api","option","specLabels","number","refreshResultNavigation",
- raw.slice(a,b)+"\nreturn loadRecentSessions;")(
- id=>nodes[id],async path=>{assert.equal(path,"/api/v1/sessions");calls++;
- return {read_only:true,native_calls_now:0,sessions:rows};},
- (value,text)=>({value,text}),{"paladin/retribution":"징벌 성기사"},x=>String(x),()=>{});
-(async()=>{
- await get();
- assert.equal(calls,1);
- const labels=select.options.map(x=>x.text);
- assert(labels[1].includes("자동 총합 · 대상 1명 · 300초"));
- assert(labels[2].includes("수동 총합 3500 · 대상 5명 · 180초"));
- assert(labels[3].includes("총합 입력 미확인"));
- assert(!labels[3].includes("자동 총합")&&!labels[3].includes("300초"));
- assert(labels[2].includes("ID bbbbbb"));
- assert.equal(select.value,ids[1]);assert.equal(button.disabled,false);
- console.log("V861_SAVED_SESSION_CONDITIONS_PASS");
-})().catch(e=>{console.error(e);process.exitCode=1});
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-                              cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V861_SAVED_SESSION_CONDITIONS_PASS",result.stdout)
+api=async(path,opt)=>{assert.equal(path,"/api/v1/sessions");assert.equal(opt?.method||"GET","GET");calls++;
+ return {read_only:true,native_calls_now:0,sessions:rows};};
+await loadRecentSessions();
+assert.equal(calls,1);assert.equal(select.options.length,4);
+const labels=Array.from(select.options,x=>x.textContent);
+assert.match(labels[1],/자동 총합 · 대상 1명 · 300초/);
+assert.match(labels[2],/수동 총합 3,?500 · 대상 5명 · 180초/);
+assert.match(labels[3],/총합 입력 미확인/);
+assert.doesNotMatch(labels[3],/자동 총합|300초/);
+assert.match(labels[2],/ID bbbbbb/);
+assert.equal(select.value,ids[1]);assert.equal(node("recent-open-btn").disabled,false);
+assert.equal(node("results-nav-btn").hidden,false);assert.equal(state.session,"");
+assert.match(node("recent-session-note").textContent,/3개.*새 계산은 시작되지 않습니다/);
+api=async()=>({read_only:false,native_calls_now:1,sessions:[]});
+await assert.rejects(loadRecentSessions,/SESSION_LIST_READ_ONLY_CONTRACT/);
+assert.equal(select.options.length,4);
+""")
 
     def test_v622_recent_session_index_uses_readable_status_not_raw_worker_code(self):
         """Check actual populated history labels; no dependency on source formatting."""
@@ -5241,76 +5172,37 @@ const inputs={current_season_product:true,
         self.assertNotIn("bis",str(options).lower())
 
     def test_v598_invalid_target_ilevel_does_not_throw_during_button_refresh(self):
-        """Real UI functions: editing/blank ilvl must not break buttonState."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node is not installed on this runner")
-        source=ROOT/"runner/webui/app.js"
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-function cut(start,end) {
-  const a=raw.indexOf(start);
-  const b=raw.indexOf(end,a);
-  assert(a>=0&&b>a,"real UI source block missing: "+start);
-  return raw.slice(a,b)+"\n";
+        """Actual UI button state tolerates transient invalid ilvl and separates preparation from run readiness."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+state.token="local-token";
+const actualValueInt=valueInt;
+valueInt=()=>{throw Error("STATUS_MUST_NOT_CALL_VALUEINT");};
+for(const bad of ["","0","1001","1e2","-2","foo","334.5"]){
+ node("ilevel").value=bad;
+ assert.equal(validTargetIlevel(),false,bad);
+ assert.equal(optimizerNeedsSeasonPreparation(),true,bad);
+ buttonState();
+ assert.equal(node("start-btn").disabled,true,bad);
+ assert.equal(node("equipment-prepare-btn").disabled,true,bad);
 }
-const code=[
-  cut("function validTargetIlevel() {","function setNotice("),
-  cut("function explicitOilPreparationRequested()","async function prepareUserSelectedEnvironment()"),
-  cut("function selectedInstalledEnvironmentConflict() {","// v568:"),
-  cut("function buttonState(active=false,ready=false) {","async function withBusy(")
-].join("\n");
-const nodes={};
-const $=id=>nodes[id]??={value:"",textContent:"",disabled:false};
-const field=id=>String($(id).value).trim();
-for(const [id,value] of Object.entries({
-  "season-game-build":"12.1.5.70783","spec":"hunter/survival",
-  "race":"human","trinket1":"270175","trinket2":"270173"
-}))$(id).value=value;
-const state={token:"local-token",verifiedInstalledBuildFromThisPage:
- "12.1.5.70783",busy:false,session:"",longrunEnabled:false,
- longrunResultReady:false,longrunCompleted:false};
-const matches=(build,level)=>build==="12.1.5.70783"&&level===334;
-const funcs=Function("state","$","field","verifiedInstalledGearScopeMatchesRun",
- "valueInt",code+
- "return {validTargetIlevel,hasRequiredSelections,"+
- "optimizerNeedsSeasonPreparation,buttonState};")(
-  state,$,field,matches,()=>{throw Error("STATUS_MUST_NOT_CALL_VALUEINT");});
-for(const bad of ["","0","1001","1e2","-2","foo","334.5"]) {
-  $("ilevel").value=bad;
-  assert.strictEqual(funcs.validTargetIlevel(),false,bad);
-  assert.strictEqual(funcs.optimizerNeedsSeasonPreparation(),true,bad);
-  funcs.buttonState();
-  assert.strictEqual($("start-btn").disabled,true,
-     "invalid ilvl must not enable a season Build: "+bad);
-}
-$("ilevel").value="334";
-assert.strictEqual(funcs.validTargetIlevel(),true);
-assert.strictEqual(funcs.optimizerNeedsSeasonPreparation(),false);
-funcs.buttonState();
-assert.strictEqual($("start-btn").disabled,false);
-assert.strictEqual($("start-btn").textContent,"최적 스탯 찾기");
-$("ilevel").value="335";
-assert.strictEqual(funcs.optimizerNeedsSeasonPreparation(),true);
-funcs.buttonState();
-assert.strictEqual($("start-btn").disabled,false);
-assert.strictEqual($("start-btn").textContent,"최적 스탯 찾기");
-assert($("optimizer-submit-note").textContent.includes("자동으로 준비"));
-$("trinket2").value="";
-funcs.buttonState();
-assert.strictEqual($("start-btn").disabled,false,
- "preparation may start before two trinkets are chosen");
-$("ilevel").value="";
-funcs.buttonState();
-assert.strictEqual($("start-btn").disabled,true);
-console.log("V598_TARGET_ILEVEL_INPUT_REFRESH_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V598_TARGET_ILEVEL_INPUT_REFRESH_PASS",result.stdout)
+node("ilevel").value="334";
+assert.equal(validTargetIlevel(),true);
+assert.equal(optimizerNeedsSeasonPreparation(),false);
+buttonState();assert.equal(node("start-btn").disabled,false);
+assert.equal(node("start-btn").textContent,"최적 스탯 찾기");
+node("ilevel").value="335";
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+buttonState();assert.equal(node("start-btn").disabled,false);
+assert.equal(node("start-btn").textContent,"최적 스탯 찾기");
+assert.match(node("optimizer-submit-note").textContent,/자동으로 준비/);
+node("trinket2").value="";
+buttonState();assert.equal(node("start-btn").disabled,false);
+node("ilevel").value="";
+buttonState();assert.equal(node("start-btn").disabled,true);
+valueInt=actualValueInt;
+""")
 
     def test_ui_static_get_and_options_do_not_touch_user_sessions(self):
         # API test uses a different root and no configured SimC binary.
