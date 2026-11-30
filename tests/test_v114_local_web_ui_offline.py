@@ -2124,7 +2124,7 @@ const seasonBuildInputScope=()=>scope;
 const refreshInstalledOilLoadouts=async()=>{
   reads++;
   assert.strictEqual(state.verifiedInstalledBuildFromThisPage,"12.1.5.70961");
-  state.verifiedBaseFlaskInstalls=[{},{}];
+  state.verifiedBaseFlaskInstalls=[{flask_item_id:101},{flask_item_id:102}];
 };
 const updateBudgetPreview=()=>{};
 const switchView=x=>{view=x;};
@@ -2140,7 +2140,7 @@ const recover=eval("("+raw.slice(start,end).trim()+")");
   assert.strictEqual(await recover({...err,safeCheck:"DIFFERENT_VERIFIED_RUNTIME_INPUTS"},334,scope,false),false);
   assert.strictEqual(await recover({...err,safeCheck:"INSTALLED_LAYOUT_PROOF_UNAVAILABLE"},334,scope,false),false);
   assert.strictEqual(reads,0);
-  assert.strictEqual(await recover(err,334,scope,false),true);
+  assert.strictEqual(await recover({...err,safeCheck:"DISTINCT_FLASK_CHOICES"},334,scope,false),true);
   assert.strictEqual(reads,1);
   assert.strictEqual(values["season-game-build"],"");
   assert.strictEqual(state.verifiedExistingBudget,null);

@@ -2659,6 +2659,19 @@ class LocalWebAPIOffline(unittest.TestCase):
             held=self.post("/api/v1/environment/season-build",payload)
             self.assertEqual(held.json()["detail"]["check"],"INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
             restore.assert_not_called()
+            # Authenticated exact J on an unrelated install can exclude it
+            # without requiring a saved profile or extra comparison.
+            originals[b]["official_J_physical_socket_source"]={
+                "socket_total":5,"special_gem_id":None}
+            unique_again=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(unique_again.status_code,200,unique_again.text)
+            self.assertEqual(unique_again.json()["installed_manifest_sha256"],a)
+            # If the selected snapshot disappears AFTER selection, fail
+            # closed rather than initiate an automatic fresh build.
+            restore.return_value=None
+            stale=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(stale.status_code,422,stale.text)
+            self.assertEqual(stale.json()["detail"]["check"],"INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
             builder.assert_not_called()
 
     def test_v696_live_build_identity_survives_multiple_fj_selection(self):

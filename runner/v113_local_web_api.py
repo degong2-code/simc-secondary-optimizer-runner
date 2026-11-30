@@ -711,6 +711,14 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
             oil=doc.get("official_O_physical_source")
             if type(oil) is dict and oil.get("selected_oil_item_ids_by_hand"):continue
             authenticated_count+=1
+            # v212 already verified this optional exact J source. A
+            # different physical layout cannot compete for the requested
+            # ordinary sockets, even if its v113 snapshot is unavailable.
+            physical_J=doc.get("official_J_physical_socket_source")
+            if (type(physical_J) is dict and
+                    (physical_J.get("socket_total")!=sockets or
+                     physical_J.get("special_gem_id") is not None)):
+                continue
             snapshot=docs/("v113_profile_"+key[:20]+".json")
             profile=_verified_saved_profile_snapshot(docs,doc,snapshot)
             if profile is None:
@@ -2042,6 +2050,13 @@ class LocalJobs:
                             if source_target_socket_count is not None else 4)})
                     if type(prior.get("installed_manifest_sha256")) is str
                     else None)
+                if resolution is not None and snapshot is None:
+                    # A proof accepted moments ago cannot authorize a new
+                    # measurement when the selected snapshot disappears.
+                    raise InstalledFjSelectionRequired(
+                        game_build,(discovered_build or {}).get("source_sha256"),
+                        target_ilevel,{"status":"INSTALLED_LAYOUT_PROOF_UNAVAILABLE",
+                                       "difference_codes":[]})
                 # A sealed profile must match its gems. A verified v212
                 # budget without a saved v113 profile is budget-READY only.
                 # A user-requested automatic core Build must not get stuck
