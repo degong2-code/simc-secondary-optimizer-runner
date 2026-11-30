@@ -565,6 +565,69 @@ def _flask_preparation_rows(compilation):
     return out
 
 
+def _flask_preparation_from_sealed_sources(stage_root, game_build):
+    """Browse original v281/v284 source independently of any v113 install.
+
+    Read only the bounded sealed candidate and the existing exact worklist
+    owner. No new collection, Native, quality admission, snapshot rewrite
+    or F/B/T authority. Both historical stage names can exist; disagreement
+    is withheld rather than resolved by timestamp or filename preference.
+    """
+    relation=environment_build.consumable_simc_relation
+    root=pathlib.Path(stage_root)
+    rows={}; conflicts=set()
+    if not root.is_dir() or root.is_symlink():return rows,conflicts
+    for stage_id,version,relative in (
+            ("fresh-consumable-simc-spell-effect-source-other",
+             "v281-real-other-consumables-v2",
+             "source/v284_simc_consumable_relations.json"),
+            ("fresh-consumable-simc-spell-effect-source",
+             "v281-same-build-db2-simc-source-join-v1",
+             relation.OUT["candidate"])):
+        path=root/".stage_receipts"/(stage_id+".json")
+        if path.is_symlink() or not path.is_file():continue
+        try:
+            receipt=stage_engine._read_receipt(path)
+            if (receipt.get("status")!="COMPLETE" or
+                    receipt.get("stage_id")!=stage_id or
+                    receipt.get("stage_version")!=version or
+                    receipt.get("output_paths",{}).get("candidate")!=relative):
+                continue
+            locator={"candidate_path":str(root/relative),
+                     "source_stage":{**receipt,"status":"REUSED_VERIFIED"}}
+            # The pinned revision is inside the already sealed candidate,
+            # not the currently selected executable or a guessed revision.
+            source,_,_=oil_preparation._verified_candidate(
+                root.resolve(),locator,"FLASK")
+            origin=source.get("source") or {}
+            rev=origin.get("simc_revision")
+            if origin.get("wago_snapshot_build")!=game_build:continue
+            plan=relation.plan_physical_native_measurements(
+                stage_root=root,relation=locator,build=game_build,
+                simc_revision=rev)
+            conflicts.update(plan.get("ambiguous_flask_token_item_ids_source_only",[]))
+            names={item["item_id"]:item.get("name_enUS") for item in source["items"]
+                   if type(item) is dict and type(item.get("item_id")) is int}
+            for row in _flask_preparation_rows(
+                    {"automatic_F_O_measurement_candidates_unadmitted":plan}):
+                i=row["physical_item_id"]
+                old=rows.get(i)
+                if old is not None and any(old[k]!=row[k] for k in
+                        ("simc_input_token","crafting_quality")):
+                    conflicts.add(i)
+                else:
+                    name=names.get(i)
+                    rows[i]={**row,**({"source_name":name}
+                        if type(name) is str and name.strip() else {})}
+        except (OSError,ValueError,KeyError,TypeError,
+                stage_engine.StageExecutionBlocked):
+            continue
+    tokens={}
+    for i,row in rows.items():tokens.setdefault(row["simc_input_token"],set()).add(i)
+    conflicts.update(i for ids in tokens.values() if len(ids)>1 for i in ids)
+    return {i:row for i,row in rows.items() if i not in conflicts},conflicts
+
+
 def _annotate_equivalent_installed_layouts(result, verified, docs):
     """Compare ONLY duplicate gameplay layouts using the existing v672 proof.
 
@@ -2178,14 +2241,15 @@ class LocalJobs:
         preparation=oil_preparation.preparation_options_from_sealed_stage(
             stage_root=stage_root,game_build=build)
         result["oil_preparation_source"]=preparation
+        flask_preparation_by_id,conflicting_flask_preparation=(
+            _flask_preparation_from_sealed_sources(stage_root,build))
         docs=stage_root/"fresh_source"
-        if not docs.is_dir() or docs.is_symlink():
-            return result
         candidates=[]
         # Browse every local install receipt: arbitrary first-64 truncation
         # hid valid F/O variants. Exact per-receipt SHA and v113 profile
         # verification below keep this read-only, without fresh Native/HTTP.
-        for path in docs.glob("v212_installed_*.json"):
+        for path in (docs.glob("v212_installed_*.json")
+                     if docs.is_dir() and not docs.is_symlink() else ()):
             if (path.is_symlink() or not path.is_file() or
                 re.fullmatch(r"v212_installed_[a-f0-9]{20}\.json",path.name)
                     is None):continue
@@ -2196,8 +2260,6 @@ class LocalJobs:
         conflicting_flasks=set()
         prep_by_id={}
         conflicting_gems=set()
-        flask_preparation_by_id={}
-        conflicting_flask_preparation=set()
         verified_layout_inputs={}
         # Each receipt is admitted independently, never by comparison
         # against another installation with the same F/J.
@@ -2249,14 +2311,6 @@ class LocalJobs:
                              if type(runtime) is dict else None)
                 layout=(compilation.get("physical_gem_layout_unadmitted")
                         if type(compilation) is dict else None)
-                for row in _flask_preparation_rows(compilation):
-                    i=row["physical_item_id"]
-                    if i in conflicting_flask_preparation:continue
-                    prior=flask_preparation_by_id.get(i)
-                    if prior is not None and prior!=row:
-                        flask_preparation_by_id.pop(i,None)
-                        conflicting_flask_preparation.add(i)
-                    else:flask_preparation_by_id[i]=row
                 for row in _special_gem_preparation_rows(
                         (compilation or {}).get("primary_gem_rank_source_unadmitted"),
                         game_build=build,simc_revision=doc.get("simc_revision"),
@@ -2386,11 +2440,17 @@ class LocalJobs:
                     environment_manifest.EnvironmentBlocked):
                 continue
         _annotate_equivalent_installed_layouts(result,verified_layout_inputs,docs)
+        # An original source disagreement is not a static cache correction.
+        # Keep all receipts, withhold only the affected new calculation choice.
+        conflicting_flasks.update(conflicting_flask_preparation)
+        for i,row in flask_preparation_by_id.items():
+            installed=flasks_by_id.get(i)
+            if installed is not None and any(installed.get(k)!=row[k] for k in
+                    ("simc_input_token","crafting_quality")):
+                conflicting_flasks.add(i)
         if conflicting_flasks:
-            # Preserve the reason independently of preparation candidates.
             result["conflicting_flask_item_ids"]=sorted(conflicting_flasks)
-        # Conflicting source-only projections are withheld; verified options
-        # remain governed by their original runtime owners.
+        for i in conflicting_flasks:flasks_by_id.pop(i,None)
         for i in set(flasks_by_id)|conflicting_flasks:
             flask_preparation_by_id.pop(i,None)
         # One source-sealed cache read for all visible flask/oil IDs.

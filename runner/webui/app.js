@@ -1876,11 +1876,16 @@ function renderInstalledFlaskChoices(data) {
   blank.disabled=Boolean(prior);
   selector.replaceChildren(blank);
   const choices=new Map();
-  if(scoped) {
+  const preparationScoped=scoped||(
+    !field("season-game-build")&&
+    data?.schema==="v113_verified_installed_oil_loadouts_v1"&&
+    data.game_build===state.flaskPreparationBuildFromThisPage&&
+    Number(data.target_ilevel)===Number(field("ilevel")));
+  if(preparationScoped) {
     const preparation=data?.flask_preparation_source;
     const sourceRows=preparation?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"?
       (preparation.items||[]).filter(r=>r.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&r.user_selectable===false):[];
-    const verifiedRows=(data.verified_flasks||[]).filter(r=>
+    const verifiedRows=(scoped?data.verified_flasks||[]:[]).filter(r=>
       Number.isInteger(r.F_rating)&&r.F_rating>=0);
     // Same physical choice, whether previously installed or requiring preparation.
     for(const item of [...sourceRows,...verifiedRows]){
@@ -1889,7 +1894,7 @@ function renderInstalledFlaskChoices(data) {
          !/^[a-z0-9_]{1,90}$/.test(item.simc_input_token||"")||
          (data.conflicting_flask_item_ids||[]).includes(item.physical_item_id))continue;
       const name=typeof item.official_name_ko==="string"&&item.official_name_ko.trim()?
-        item.official_name_ko:item.simc_input_token.replace(/_/g," ");
+        item.official_name_ko:(item.source_name||item.simc_input_token.replace(/_/g," "));
       choices.set(item.physical_item_id,{name,quality:item.crafting_quality});
     }
   }
@@ -2254,14 +2259,14 @@ async function refreshInstalledOilLoadouts() {
   for(let attempt=0;attempt<2;attempt++) {
     const ilevel=valueInt("ilevel");
     const build=field("season-game-build") ||
-      state.verifiedInstalledBuildFromThisPage;
+      state.verifiedInstalledBuildFromThisPage||state.flaskPreparationBuildFromThisPage;
     const extra=build?"&game_build="+encodeURIComponent(build):"";
     let data,readError;
     try {
       data=await api("/api/v1/verified-oil-loadouts?ilevel="+ilevel+extra);
     }catch(error){readError=error;}
     const currentBuild=field("season-game-build") ||
-      state.verifiedInstalledBuildFromThisPage;
+      state.verifiedInstalledBuildFromThisPage||state.flaskPreparationBuildFromThisPage;
     if(valueInt("ilevel")!==ilevel || currentBuild!==build) {
       if(attempt===0)continue;
       // Repeated edits are not grounds for unbounded HTTP or stale approval.
@@ -3263,12 +3268,31 @@ async function prepareUserSelectedEnvironment() {
     throw Error("검증된 기존 환경을 먼저 선택하세요. 새 측정은 시작하지 않았습니다.");
   return buildSeasonEnvironment(true);
 }
+function selectedInstalledEnvironmentConflict() {
+  if(!installedConsumableScopeMatches(state.oilCatalog))return false;
+  const active=state.oilCatalog.verified_gem_installs?.find(v=>
+    v.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256);
+  const flask=Number(field("season-selected-flask-id")||active?.flask_item_id);
+  if((state.oilCatalog.conflicting_flask_item_ids||[]).includes(flask))return true;
+  const special=field("season-existing-special-gem-id");
+  const sockets=Number(field("season-target-socket-count"));
+  let rows=matchingInstalledGemVariants({allowPendingOil:true}).filter(v=>
+    v.socket_total===sockets&&v.special_gem_id===(special?Number(special):null));
+  // A bound manual Fury G track is a legitimate distinct execution scope,
+  // not a competing proof of the general automatic G track.
+  if(field("spec")==="warrior/fury"&&$("manual-t-mode").checked&&
+     active?.reference_G_track==="fury_dual_2h"&&rows.includes(active))
+    rows=rows.filter(v=>v.reference_G_track==="fury_dual_2h");
+  return rows.length>1&&(!rows[0].automatic_reuse_group||
+    rows.some(v=>v.automatic_reuse_group!==rows[0].automatic_reuse_group));
+}
 function optimizerNeedsSeasonPreparation() {
   const build=field("season-game-build") ||
     state.verifiedInstalledBuildFromThisPage;
   // Status refresh must not raise before withBusy() can show an input error.
   // A temporarily invalid ilvl is not a verified installed season scope.
   if(!validTargetIlevel())return true;
+  if(selectedInstalledEnvironmentConflict())return true;
   if(!verifiedInstalledGearScopeMatchesRun(build,Number(field("ilevel"))))return true;
   // The gear list alone proves neither the selected F/J/O configuration
   // nor its physical layout. Compare the same installed SHA against the
@@ -3301,6 +3325,10 @@ function prepareEquipmentFromStep() {
 }
 async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
   if(!optimizerNeedsSeasonPreparation())return false;
+  if(selectedInstalledEnvironmentConflict()){
+    state.seasonGearTargetIlevel=null;
+    throw Error("같은 조건의 환경 데이터가 여러 개이거나 영약 원본이 서로 다릅니다. 내부 정합성 확인이 필요합니다. 새 계산은 시작하지 않았습니다.");
+  }
   const priorTrinkets=continueWhenReady?[field("trinket1"),field("trinket2")]:[];
   const canContinue=()=>continueWhenReady&&hasRequiredSelections()&&
     priorTrinkets.every((id,i)=>id&&id===field("trinket"+(i+1))&&
@@ -4781,6 +4809,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
       // Keep its diagnostic receipt, but never bind its GJFO/T or v212 SHA
       // after either the initial POST or the subsequent gear GET completes.
       state.verifiedInstalledBuildFromThisPage=null;
+      state.flaskPreparationBuildFromThisPage=null;
       installSeasonGearHints(null,{preserveSelection:true});
       renderSeasonOptionCatalog(null);
       updateBudgetPreview();
@@ -4802,6 +4831,13 @@ async function buildSeasonEnvironment(forUserVariant=false) {
     }
     showSeasonEnvironmentBuild(report,forUserVariant);
     rememberVerifiedSeasonBuildForRun(report);
+    // A live-build source response may expose names before installation.
+    // This separate display scope confers NO READY/gear/run authority.
+    const preparationScope=report?.web_environment_scope;
+    state.flaskPreparationBuildFromThisPage=
+      preparationScope?.active_season_reverified_in_this_lookup===true&&
+      /^\d+(?:\.\d+){3}$/.test(preparationScope.game_build||"")?
+      preparationScope.game_build:null;
     // Refresh user equipment options from the exact installed v212/v213
     // candidate source, never promote this runtime's packaged older build.
     const installedScope=report.web_environment_scope||{};

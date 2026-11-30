@@ -88,7 +88,8 @@ class SeasonFailureReceipt(unittest.TestCase):
         self.assertIn('field("season-verified-budget")!==selectedBudget',ui)
         self.assertIn('const exact=state.verifiedBaseFlaskInstalls.find(item=>',ui)
         self.assertIn('await chooseInstalledFlask();',ui)
-        self.assertIn('if(exact.length!==1) {',ui)
+        self.assertIn('const equivalent=exact.length>1',ui)
+        self.assertIn('if(!chosen) {',ui)
         # The browser receives only read-only v212 receipts, not a fabricated
         # budget and never calls season-build on choosing one.
         self.assertNotIn('sessionStorage.setItem("v212_',ui)

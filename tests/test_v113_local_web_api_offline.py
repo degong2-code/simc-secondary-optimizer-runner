@@ -1166,6 +1166,43 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(len(res.json()["verified_flasks"]),1)
         self.assertEqual(res.json()["native_calls"],0)
 
+    def test_v929_source_flask_name_available_without_installed_profile(self):
+        from tests.test_v281_consumable_simc_relation import SOURCE,TMP,FLASK,CSV,BUILD
+        relation=web.environment_build.consumable_simc_relation
+        root=self.app.state.jobs.root/"_fresh_season_sources"/("wago_"+BUILD)
+        root.mkdir(parents=True)
+        spell=root/"effects.csv";spell.write_bytes(CSV)
+        source={**SOURCE,"source":{**SOURCE["source"],"simc_revision":"a"*40}}
+        derived=relation.correlate(source,relation.scan_spell_effects(
+            spell,{111,211,212}),TMP,build=BUILD,flask_dbc_rows=FLASK)
+        output=root/"source"/"v284_simc_consumable_relations.json"
+        output.parent.mkdir()
+        def execute():
+            output.write_text(json.dumps(derived),encoding="utf8")
+            (root/"source"/"v284_SpellEffect.csv").write_bytes(CSV)
+        web.stage_engine.execute_stage(root=root,
+            stage_id="fresh-consumable-simc-spell-effect-source-other",
+            stage_version="v281-real-other-consumables-v2",inputs={"build":BUILD},
+            outputs={"candidate":"source/v284_simc_consumable_relations.json",
+                     "spell_effect":"source/v284_SpellEffect.csv"},execute=execute)
+        url="/api/v1/verified-oil-loadouts?ilevel=334&game_build="+BUILD
+        before={str(p):p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        with mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE")), \
+             mock.patch.object(web.retail_build_source,"discover",side_effect=AssertionError("NO_NETWORK")):
+            data=self.client.get(url,headers=self.headers).json()
+        self.assertEqual(data["verified_flasks"],[])
+        self.assertEqual(data["verified_gem_installs"],[])
+        self.assertEqual(data["flask_preparation_source"]["status"],"SOURCE_IDENTIFIED_PREPARATION_ONLY")
+        rows=data["flask_preparation_source"]["items"]
+        self.assertEqual([r["physical_item_id"] for r in rows],[501])
+        self.assertFalse(rows[0]["user_selectable"])
+        self.assertNotIn("F_rating",rows[0])
+        self.assertEqual((data["native_calls"],data["network_calls"]),(0,0))
+        self.assertEqual(before,{str(p):p.read_bytes() for p in root.rglob("*") if p.is_file()})
+        output.write_text("{}",encoding="utf8")
+        rejected=self.client.get(url,headers=self.headers).json()
+        self.assertFalse(rejected.get("flask_preparation_source",{}).get("items"))
+
     def test_v928_duplicate_layout_proof_and_flask_preparation_intent(self):
         a,b,c,d=("a"*64,"b"*64,"c"*64,"d"*64)
         def row(sha,flask=101):

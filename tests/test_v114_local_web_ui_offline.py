@@ -966,7 +966,8 @@ console.log("V843_GROUPED_EXACT_INSTALL_DISPLAY_PASS");
         for needle in (
             "verified_base_flask_installs||[]",
             "async function chooseInstalledFlask()",
-            "exact.length!==1",
+            "const equivalent=exact.length>1",
+            "if(!chosen) {",
             "state.seasonGearTargetIlevel=null",
             "verifiedInstalledGearScopeMatchesRun(build,level)",
             '"/api/v1/season-gear?game_build="+',
@@ -3147,6 +3148,9 @@ const app=Function('state','$','field','valueInt','calls','bind','assert',
  reset();set('season-selected-flask-id',999);assert(needs());assert.strictEqual(await prepare(),true);assert.deepStrictEqual(calls,[['Build',true,'999']],'F_ONLY_BUILD_MUST_NOT_DROP_F');
  reset();set('season-selected-flask-id',102);state.seasonGearTargetIlevel=null;assert(needs());assert.strictEqual(await prepare(),true);assert.deepStrictEqual(calls,[['read-only-bind',B]],'F_ONLY_MISSING_GEAR_REUSE');
  reset();set('season-selected-flask-id',102);state.oilCatalog.verified_gem_installs.push(variant('1'.repeat(64),102));await assert.rejects(prepare,/여러 개/);assert.deepStrictEqual(calls,[],'AMBIGUITY_NO_BUILD');
+ reset();state.oilCatalog.verified_gem_installs.push(variant('1'.repeat(64),101));assert(needs(),'ACTIVE_SHA_CANNOT_BYPASS_CONFLICT');await assert.rejects(prepare,/여러 개/);assert.deepStrictEqual(calls,[]);
+ reset();set('season-selected-flask-id',101);state.oilCatalog.conflicting_flask_item_ids=[101];assert(needs(),'ACTIVE_PHYSICAL_F_CONFLICT');await assert.rejects(prepare,/서로 다릅니다/);assert.deepStrictEqual(calls,[]);
+ reset();state.oilCatalog.verified_gem_installs=[{...a,automatic_reuse_group:A},variant('1'.repeat(64),101,{}, {automatic_reuse_group:A})];assert(!needs(),'PROVEN_DUPLICATE_ACTIVE_READY');
  reset();set('season-selected-flask-id',102);set('season-verified-budget',B);assert(needs());await prepare();assert.deepStrictEqual(calls,[['exact-budget',B]]);assert(!needs());
  reset();app.setOil(true);$('oil_main').checked=true;set('optimizer-oil-main-id',201);assert(needs(),'EXPLICIT_O_SHA_MISMATCH');await prepare();assert.deepStrictEqual(calls,[['read-only-bind',C]]);assert(!needs());
  set('season-oil-main-id',999);assert(needs(),'ADVANCED_O_CONFLICT_NOT_READY');assert.deepStrictEqual(app.matchingInstalledGemVariants({allowPendingOil:true}),[]);
