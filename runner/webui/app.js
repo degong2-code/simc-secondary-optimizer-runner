@@ -5652,12 +5652,21 @@ function syncInstalledOptionalConsumables(catalog){
     const allowed=Array.isArray(next[name])&&
       next[name].includes("source_default")?
         next[name]:["source_default"];
-    const names=new Map((exact&&Array.isArray(payload.items)?
-      payload.items:[]).filter(item=>item.kind===name).map(item=>[
-         item.simc_token,(typeof item.official_name_ko==="string"&&
+    const displayRows=(exact&&Array.isArray(payload.items)?
+      payload.items:[]).filter(item=>item.kind===name&&allowed.includes(item.simc_token))
+      .map(item=>({token:item.simc_token,quality:item.quality,
+        label:(typeof item.official_name_ko==="string"&&
            item.official_name_ko.trim()===item.official_name_ko&&
            item.official_name_ko.length>0&&item.official_name_ko.length<=200?
-           item.official_name_ko:item.label)]));
+           item.official_name_ko:item.label)}));
+    const labelCounts=new Map();
+    for(const row of displayRows)
+      labelCounts.set(row.label,(labelCounts.get(row.label)||0)+1);
+    // A quality tradeoff is a real gameplay choice, not a duplicate.
+    // Add quality only when names collide; a sole verified rank stays simple.
+    const names=new Map(displayRows.map(row=>[row.token,row.label+
+      (labelCounts.get(row.label)>1&&Number.isSafeInteger(row.quality)&&row.quality>0?
+        " · 품질 "+row.quality:"")]));
     const node=$(name),previously=field(name);
     const prior=node.selectedOptions?.[0];
     const explicit=state.optionalAuto?.[name]!==true;

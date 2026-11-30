@@ -535,6 +535,17 @@ f(exact);
 assert.deepStrictEqual(nodes.food.options.map(x=>x.value),['source_default','food_3']);
 assert(nodes.food.options[1].label==='영웅의 식사');
 assert(nodes.potion.options[1].label==='특급 전투 물약');
+const tradeoff={...exact,installed_optional_consumable_choices:{
+ ...exact.installed_optional_consumable_choices,
+ potion:['source_default','potion_2','potion_3'],
+ items:[exact.installed_optional_consumable_choices.items[0],
+  {...exact.installed_optional_consumable_choices.items[1],simc_token:'potion_2',quality:2},
+  {...exact.installed_optional_consumable_choices.items[1],quality:3}]}};
+f(tradeoff);
+assert.deepStrictEqual(nodes.potion.options.map(x=>x.label),
+ ['미사용','특급 전투 물약 · 품질 2','특급 전투 물약 · 품질 3']);
+assert.deepStrictEqual(nodes.potion.options.map(x=>x.value),
+ ['source_default','potion_2','potion_3']);
 assert(exact.installed_optional_consumable_choices.items[0].label==='English food');
 const fallback={...exact,installed_optional_consumable_choices:{
  ...exact.installed_optional_consumable_choices,items:[
