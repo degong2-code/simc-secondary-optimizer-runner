@@ -258,12 +258,13 @@ function run(binaryOK,revisionOK,needsSeason) {
 const fs=require("fs"),assert=require("assert");
 const src=fs.readFileSync(process.argv[1],"utf8");
 const cut=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return src.slice(i,j);};
-const code=cut("function selectedInstalledEnvironmentConflict() {","function optimizerNeedsSeasonPreparation()")+
+const code="const selectedFullVerifiedOil=()=>oilIntent.verified?{}:null;"+cut("function selectedInstalledEnvironmentConflict() {","function optimizerNeedsSeasonPreparation()")+
  cut("async function prepareSeasonBeforeOptimizerStart(","function buildRequest()")+
  cut('  $("start-btn").addEventListener("click"','  $("resume-btn").addEventListener("click"');
 const nodes={},$=id=>nodes[id]??={value:"",hidden:false,checkValidity:()=>true,reportValidity:()=>true,focus(){}};
 const field=id=>$(id).value;
 const state={};let ready=false,selected=true,result="ready",calls=[],click;
+const oilIntent={use:false,verified:false};
 $("start-btn").addEventListener=(name,fn)=>click=fn;
 const hasRequiredSelections=()=>!!field("trinket1")&&!!field("trinket2")&&field("trinket1")!==field("trinket2");
 const seasonChoice=(group,id)=>group==="trinket"&&[111,222].includes(id);
@@ -278,14 +279,15 @@ const prepare=async()=>{
 };
 Function("$","field","state","hasRequiredSelections","seasonChoice","optimizerNeedsSeasonPreparation",
  "explicitSelectedEnvironmentRequested","prepareUserSelectedEnvironment","buildSeasonEnvironment",
- "switchView","setNotice","withBusy","manualFinalTOrNull","buildRequest","window","api","markSession","pollOnce",
- code)($,field,state,hasRequiredSelections,seasonChoice,()=>!ready,()=>selected,prepare,prepare,()=>{},()=>{},
+ "switchView","setNotice","withBusy","manualFinalTOrNull","buildRequest","window","api","markSession","pollOnce","oilIntent",
+ code.replace("!oilUseIntent||","!oilIntent.use||"))($,field,state,hasRequiredSelections,seasonChoice,()=>!ready,()=>selected,prepare,prepare,()=>{},()=>{},
  fn=>fn(),()=>null,()=>{calls.push("validate");return {fixture:true};},
  {confirm(){calls.push("confirm");return result!=="decline";}},
  async(path,init)=>{assert.equal(path,"/api/v1/longrun/start");assert.equal(init.payload.continuous,true);calls.push("dps");return {session_id:"fixture"};},
- ()=>{},async()=>{});
+ ()=>{},async()=>{},oilIntent);
 const reset=(mode,opts={})=>{
  ready=false;selected=opts.selected??true;result=mode;calls=[];
+ oilIntent.use=opts.oil??false;oilIntent.verified=opts.verifiedOil??false;
  state.equipmentPreparationOnly=opts.equipmentOnly??false;
  $("trinket1").value=opts.empty?"":"111";$("trinket2").value=opts.empty?"":"222";
 };
@@ -294,6 +296,8 @@ const reset=(mode,opts={})=>{
  calls=[];await click();assert.deepStrictEqual(calls,["validate","confirm","dps"]);
  reset("ready",{selected:false});await click();assert.deepStrictEqual(calls,["prepare","validate","confirm","dps"]);
  reset("ready",{empty:true,selected:false});await click();assert.deepStrictEqual(calls,["prepare"]);
+ reset("ready",{oil:true,selected:false});await click();assert.deepStrictEqual(calls,["prepare"],"pending oil stops before DPS validation");
+ reset("ready",{oil:true,verifiedOil:true});await click();assert.deepStrictEqual(calls,["prepare","validate","confirm","dps"]);
  reset("ready",{equipmentOnly:true});await click();assert.deepStrictEqual(calls,["prepare"]);
  ready=true;calls=[];await click();assert.deepStrictEqual(calls,[]);
  for(const mode of ["cancel","changed","missing"]){reset(mode);await click();assert.deepStrictEqual(calls,["prepare"]);}

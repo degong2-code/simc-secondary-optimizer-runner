@@ -3359,6 +3359,7 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
   }
   const priorTrinkets=continueWhenReady?[field("trinket1"),field("trinket2")]:[];
   const canContinue=()=>continueWhenReady&&hasRequiredSelections()&&
+    (!oilUseIntent||Boolean(selectedFullVerifiedOil()))&&
     priorTrinkets.every((id,i)=>id&&id===field("trinket"+(i+1))&&
       seasonChoice("trinket",Number(id)))&&!optimizerNeedsSeasonPreparation();
   // Exact selected sources must not invoke Native Build from optimizer entry.
