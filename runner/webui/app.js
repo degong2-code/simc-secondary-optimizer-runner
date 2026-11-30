@@ -1635,6 +1635,10 @@ function applyOilUseToggle(){
       if(menu)menu.value="";
     }
     oilCompatibility();syncOilUseToggle();updateBudgetPreview();
+    // Nondefault layouts already have an exact F/J/O resolver.
+    if(valueInt("season-target-socket-count")!==4||
+       field("season-existing-special-gem-id"))
+      return rebindSelectedGemLayout();
     if(boundOil){
       const flask=boundOil.verified_flask_item_id;
       const selectedF=field("season-selected-flask-id");
@@ -1971,6 +1975,9 @@ async function chooseInstalledFlask() {
     await bindUniqueInstalledOilVariant();
     return;
   }
+  if(valueInt("season-target-socket-count")!==4||
+     field("season-existing-special-gem-id"))
+    return rebindSelectedGemLayout();
   // A verified physical F can belong to several installed J/F/O budgets.
   // Only a UNIQUE O=0, ordinary four-gem installation is auto-bound here;
   // other user-selected variants keep the original explicit validation.
@@ -2240,6 +2247,16 @@ async function bindUniqueInstalledOilVariant() {
   const menuSha=field("optimizer-oil-loadout");
   const candidate=state.oilLoadouts.find(x=>x.installed_manifest_sha256===menuSha);
   if(!candidate)return;
+  // Grouped oil menu SHA is not the exact F/J/O layout identity.
+  if(valueInt("season-target-socket-count")!==4||
+     field("season-existing-special-gem-id")){
+    if(selectedFullVerifiedOil()!==candidate){
+      state.seasonGearTargetIlevel=null;
+      setNotice("현재 기름 선택과 검증 목록이 일치하지 않습니다. 다시 선택하세요.");
+      return;
+    }
+    return rebindSelectedGemLayout();
+  }
   const build=field("season-game-build")||
     state.verifiedInstalledBuildFromThisPage;
   const level=valueInt("ilevel");
@@ -2450,6 +2467,15 @@ async function reuseVerifiedGemVariant(){
   // to an automatic Build after the user has changed the request scope.
   if(!bound)throw Error("보석 구성 조회 중 선택 조건이 변경되었습니다. 다시 선택하세요.");
   return true;
+}
+// Existing ordinary-budget selector cannot own expanded gem layouts.
+async function rebindSelectedGemLayout(){
+  $("season-verified-budget").value="";
+  state.verifiedExistingBudget=null;
+  if(await reuseVerifiedGemVariant())return true;
+  state.seasonGearTargetIlevel=null;
+  setNotice("선택한 영약·보석·기름 구성의 검증 설치본이 없습니다. 선택 환경 검증·준비를 실행하세요.");
+  return false;
 }
 async function chooseVerifiedGem(){
   const value=field("season-verified-special-gem");

@@ -449,6 +449,83 @@ assert.deepStrictEqual(run($,field,valueInt,true),{
                               text=True,encoding="utf8",timeout=20)
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
 
+    def test_v919_expanded_fjo_menu_changes_rebind_exact_existing_layout(self):
+        import shutil, subprocess
+        from pathlib import Path
+        node=shutil.which("node")
+        if node is None:self.skipTest("Node required")
+        raw=Path(__file__).resolve().parents[1]/"runner/webui/app.js"
+        script=r"""
+const fs=require("fs"),assert=require("assert");
+const src=fs.readFileSync(process.argv[1],"utf8");
+const block=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return src.slice(i,j);};
+const sections=[
+ block("let oilUseIntent=true;","function oilCompatibility()"),
+ block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),
+ block("async function chooseInstalledFlask()","function renderOilPreparationChoices("),
+ block("function chooseInstalledOilLoadout()","function renderVerifiedGemChoices()"),
+ block("async function reuseVerifiedGemVariant()","async function chooseVerifiedGem()"),
+ block("function verifiedInstalledGearScopeMatchesRun(","function verifiedExistingBudgetScopeMatchesRun()"),
+ block("function explicitOilPreparationRequested()","function explicitGemPreparationRequested()"),
+ block("function seasonBuildInputScope(forUserVariant=false)","async function recoverVerifiedFjSelection(")
+].join("\n");
+const nodes={},$=id=>nodes[id]??={value:"",checked:false,type:"text",options:[],querySelectorAll:()=>[]};
+for(const k of ["oil_main","oil_off","optimizer-oil-enabled","manual-t-mode"])$(k).type="checkbox";
+const field=id=>String($(id).value).trim(),valueInt=id=>Number(field(id));
+const build="12.1.5.70961",A="a".repeat(64),B="b".repeat(64),C="c".repeat(64),D="d".repeat(64),X="e".repeat(64);
+const make=(sha,F,oil)=>({installed_manifest_sha256:sha,flask_item_id:F,
+ reference_G_track:"general",socket_profile_spec:"mage/frost",socket_total:5,
+ special_gem_id:240983,selected_oil_item_ids_by_hand:oil?{main_hand:243734}:{}});
+const a=make(A,241324,true),b=make(B,241325,true),c=make(C,241325,false),d=make(D,241324,false);
+const menu={...a,verified_variant_count:2,display_name:"oil"};
+const gear=sha=>({installed_manifest_sha256:sha,season_build:build,
+ status:"CURRENT_SEASON_CANDIDATE_SELECTION_ONLY",source_scope:"VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",
+ reference_G_track:"general",weapon_forms:{"mage/frost":"one_hand"}});
+const state={seasonGear:gear(A),seasonGearTargetIlevel:334,seasonOptionRequestEpoch:0,
+ verifiedExistingBudget:{old:true},verifiedBaseFlaskInstalls:[],oilLoadouts:[menu],
+ oilCatalog:{schema:"v113_verified_installed_oil_loadouts_v1",game_build:build,target_ilevel:334,verified_gem_installs:[a,b,c,d]}};
+for(const [id,val] of Object.entries({"season-game-build":build,"ilevel":"334",spec:"mage/frost",
+ "season-target-socket-count":"5","season-existing-special-gem-id":"240983","season-selected-flask-id":"241324",
+ "season-verified-flask":"241324","optimizer-oil-loadout":A,"optimizer-oil-main-id":"243734",
+ "season-verified-budget":"f".repeat(64),final_T:"3500",trinket1:"111",trinket2:"222"}))$(id).value=val;
+$("oil_main").checked=true;$("optimizer-oil-enabled").checked=true;$("manual-t-mode").checked=true;
+const calls=[],notices=[];let stale=false;
+const run=Function("state","$","field","valueInt","api","installSeasonGearHints","setTrinketSelection","fillGearRows",
+ "renderSeasonOptionCatalog","restoreInstalledSeasonOptionCatalog","updateBudgetPreview","setNotice","oilCompatibility",
+ "refreshDefaultConsumableSummaries",sections+"\nreturn {chooseInstalledFlask,applyOilUseToggle,bindUniqueInstalledOilVariant};"
+)(state,$,field,valueInt,async url=>{
+ assert(url.startsWith("/api/v1/season-gear?"));const sha=url.split("installed_manifest_sha256=")[1];
+ calls.push("gear:"+sha);if(stale)$("season-target-socket-count").value="6";return gear(sha);
+},g=>{state.seasonGear=g;state.seasonGearTargetIlevel=null;},(id,v)=>$(id).value=v,()=>{},()=>{},
+ async obj=>{calls.push("options:"+obj.installed_manifest_sha256);},()=>{},s=>notices.push(s),()=>{},()=>{});
+const expected=sha=>["gear:"+sha,"options:"+sha];
+(async()=>{
+ $("season-verified-flask").value="241325";await run.chooseInstalledFlask();
+ assert.equal(state.seasonGear.installed_manifest_sha256,B);assert.deepStrictEqual(calls,expected(B));
+ assert.equal(field("season-verified-budget"),"");assert.equal(state.verifiedExistingBudget,null);
+ calls.length=0;await run.chooseInstalledFlask();assert.deepStrictEqual(calls,[]);
+ $("optimizer-oil-enabled").checked=false;await run.applyOilUseToggle();
+ assert.equal(state.seasonGear.installed_manifest_sha256,C);assert.deepStrictEqual(calls,expected(C));
+ calls.length=0;$("optimizer-oil-enabled").checked=true;await run.applyOilUseToggle();
+ assert.equal(state.seasonGear.installed_manifest_sha256,B);assert.deepStrictEqual(calls,expected(B));
+ assert.equal(field("season-existing-special-gem-id"),"240983");assert.equal(field("season-target-socket-count"),"5");
+ assert.equal(field("final_T"),"3500");assert.deepStrictEqual([field("trinket1"),field("trinket2")],["111","222"]);
+ calls.length=0;$("season-verified-flask").value="999999";await run.chooseInstalledFlask();
+ assert.equal(state.seasonGearTargetIlevel,null);assert.deepStrictEqual(calls,[]);
+ assert(notices.at(-1).includes("검증 설치본이 없습니다"));
+ $("season-verified-flask").value="241324";state.oilCatalog.verified_gem_installs.push(make(X,241324,true));
+ await assert.rejects(()=>run.chooseInstalledFlask(),/설치본이 여러 개/);assert.deepStrictEqual(calls,[]);
+ state.oilCatalog.verified_gem_installs.pop();stale=true;
+ await assert.rejects(()=>run.chooseInstalledFlask(),/조회 중 선택 조건/);
+ assert.deepStrictEqual(calls,["gear:"+A]);assert.equal(state.seasonGearTargetIlevel,null);
+ console.log("V919_EXPANDED_FJO_EXACT_MENU_REUSE_PASS");
+})().catch(e=>{console.error(e.stack);process.exitCode=1;});
+"""
+        result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
+                              text=True,encoding="utf8",timeout=20)
+        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+        self.assertIn("V919_EXPANDED_FJO_EXACT_MENU_REUSE_PASS",result.stdout)
+
     def test_actual_js_select_and_start_reuse_or_build_selected_only(self):
         import shutil, subprocess
         from pathlib import Path
