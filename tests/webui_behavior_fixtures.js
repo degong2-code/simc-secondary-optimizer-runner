@@ -140,3 +140,58 @@ function setupHistoryFixture(){
   node("class-choice-tiles").hidden=true;node("spec-choice-tiles").hidden=true;
   return {input,special,crafted,gearRows};
 }
+
+// Local gear-control DOM adapter: only selectors/actions used by actual
+// gearInputs/fillGearRows are supported. No layout or event bubbling claim.
+function setupGearRowsFixture(){
+  const create=document.createElement;
+  const descendants=el=>Array.from(el.children||[]).flatMap(c=>[c,...descendants(c)]);
+  function adapt(el){
+    el.querySelectorAll=selector=>{
+      const matches=x=>{
+        if(selector==="[data-field]")return Boolean(x.dataset?.field);
+        if(selector===".gear-group > button")return x.tagName==="BUTTON"&&x.parentNode?.className==="gear-group";
+        if(selector.startsWith("."))return (x.className||"").split(" ").includes(selector.slice(1));
+        const m=/^(select)?\[data-field="([^"]+)"\]$/.exec(selector);
+        if(m)return (!m[1]||x.tagName==="SELECT")&&x.dataset?.field===m[2];
+        throw Error("UNSUPPORTED_GEAR_SELECTOR "+selector);
+      };
+      return descendants(el).filter(matches);
+    };
+    el.querySelector=selector=>el.querySelectorAll(selector)[0]||null;
+    el.before=other=>{
+      const p=el.parentNode;other.parentNode=p;
+      p.children.splice(p.children.indexOf(el),0,other);
+    };
+    const replace=el.replaceChildren;
+    el.replaceChildren=function(...items){
+      replace.apply(this,items);
+      if(this.tagName==="SELECT")this.value=this.options[0]?.value||"";
+    };
+    if(el.tagName==="SELECT")Object.defineProperty(el,"selectedOptions",{
+      get(){return this.options.filter(o=>o.value===this.value);}
+    });
+    el.dispatchEvent=event=>{
+      for(const fn of el.listeners[event.type]||[])fn(event);
+      return true;
+    };
+    el.click=()=>el.dispatchEvent({type:"click",target:el});
+    return el;
+  }
+  globalThis.Event=class{constructor(type,options){this.type=type;this.bubbles=options?.bubbles;}};
+  document.createElement=tag=>adapt(create(tag));
+  try{
+    for(const [id,config] of Object.entries(gearGroups)){
+      const host=adapt(node(id));host.replaceChildren();
+      gearInputs(id,config);
+    }
+  }finally{document.createElement=create;}
+  const rows=id=>Array.from(node(id).querySelectorAll(".gear-row"));
+  const fieldOf=(row,name)=>row.querySelector('[data-field="'+name+'"]');
+  const edit=(row,name,value)=>{
+    const el=fieldOf(row,name);el.value=value;
+    el.dispatchEvent({type:el.tagName==="SELECT"?"change":"input",target:el});
+  };
+  const assign=(row,values)=>{for(const [name,value] of Object.entries(values))fieldOf(row,name).value=value;};
+  return {rows,fieldOf,edit,assign};
+}

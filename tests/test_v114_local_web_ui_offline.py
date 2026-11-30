@@ -706,51 +706,43 @@ assert.equal(nextUnapprovedTrinketSlot("trinket2"),"trinket1");
 """)
 
     def test_v842_selected_special_visible_controls_keep_single_owner(self):
-        """The visible per-item level and clear operate on the original row."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function renderSelectedSpecialControls(");
-const b=raw.indexOf("/* v354",a);
-assert(a>=0&&b>a);
-const make=()=>({dataset:{},children:[],listeners:{},
- appendChild(x){this.children.push(x)},append(...x){this.children.push(...x)},
- replaceChildren(){this.children=[]},setAttribute(){},
- addEventListener(k,f){this.listeners[k]=f}});
-const host=make(),level={value:"334",dispatchEvent(e){events.push(e.type)}};
-const events=[];let cleared=0,preview=0;
-const row={querySelector(q){return q===".gear-clear"?{click(){cleared++}}:level}};
-const select={value:"100",selectedOptions:[{textContent:"Special"}]};
-const state={};
-const render=Function("$","document","state","updateBudgetPreview","buttonState",
- "Event",raw.slice(a,b)+"\nreturn renderSelectedSpecialControls;")(
- ()=>host,{createElement:make},state,()=>preview++,()=>{},class{constructor(type){this.type=type}});
-render([{row,select}]);
-assert(!host.hidden);assert.equal(host.children.length,1);
+        """Real generated gear row, visible level proxy and complete-row clear."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const g=setupGearRowsFixture();
+const row=g.rows("special-rows")[0],select=g.fieldOf(row,"item_id"),level=g.fieldOf(row,"ilevel");
+const set={name:"Fixture set",member_ids:[100,101,102],bonuses:[{threshold:2,spell_id:900}]};
+state.seasonGear.selected_slot_inventory={two_hand:{head:[1],neck:[2]}};
+state.seasonGear.choices.special_effect_gear_candidate=[
+ {item_id:100,name:"Special",inventory_type:1,crafted_set_input:set},
+ {item_id:101,name:"Other",inventory_type:2,crafted_set_input:set}];
+select.appendChild(option("100","Special"));
+g.assign(row,{item_id:"100",ilevel:"334",slot:"head",bonus_id:"777",redirected_base_stats:"200"});
+syncGearOptionOwnership(row,true);
+const host=node("equipment-selected-specials");
+renderSelectedSpecialControls([{row,select}]);
+assert.equal(host.hidden,false);assert.equal(host.children.length,1);
 const [name,label,button]=host.children[0].children;
 const input=label.children[0];
-assert.equal(input.value,"334");assert.equal(name.textContent,"Special");
-input.value="330";input.listeners.input();
-assert.equal(level.value,"330");assert.deepStrictEqual(events,["input"]);
-assert.equal(preview,1);button.listeners.click();assert.equal(cleared,1);
-const set={name:"Fixture set",member_ids:[100,101,102],bonuses:[{threshold:2,spell_id:900}]};
-state.seasonGear={choices:{special_effect_gear_candidate:[
- {item_id:100,crafted_set_input:set},{item_id:101,crafted_set_input:set}]}};
-render([{row,select}]);
-assert.equal(host.children[0].children[0].textContent,"Special · Fixture set (1/2세트)");
-render([{row,select},{row,select:{value:"101",selectedOptions:[{textContent:"Other"}]}}]);
+assert.equal(input.value,"334");
+assert.equal(name.textContent,"Special · Fixture set (1/2세트)");
+input.value="330";input.listeners.input[0]();
+assert.equal(level.value,"330");
+assert.equal(g.fieldOf(row,"bonus_id").value,"");
+assert.equal(g.fieldOf(row,"redirected_base_stats").value,"200");
+const other=g.rows("special-rows")[1],otherSelect=g.fieldOf(other,"item_id");
+otherSelect.appendChild(option("101","Other"));otherSelect.value="101";
+renderSelectedSpecialControls([{row,select},{row:other,select:otherSelect}]);
 assert.equal(host.children[0].children[0].textContent,"Special · Fixture set (2/2세트)");
 assert.equal(host.children[1].children[0].textContent,"Other · Fixture set (2/2세트)");
-render([{row,select:{value:""}}]);assert(host.hidden);assert.equal(host.children.length,0);
-console.log("V842_SELECTED_SPECIAL_CONTROL_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-                              cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V842_SELECTED_SPECIAL_CONTROL_PASS",result.stdout)
+// Invoke the visible proxy's real listener; it must clear the original row.
+host.children[0].children[2].listeners.click[0]();
+for(const field of row.querySelectorAll("[data-field]"))assert.equal(field.value,"");
+assert.equal(otherSelect.value,"101");
+renderSelectedSpecialControls([{row,select}]);
+assert.equal(host.hidden,true);assert.equal(host.children.length,0);
+""")
 
     def test_v359_inline_equipment_and_stat_cap_location(self):
         page=self.client.get("/").text
@@ -2789,204 +2781,124 @@ assert.match(node("gear-scope-note").textContent,/대표 장비.*자동 구성/)
 """)
 
     def test_v457_exact_crafted_item_id_source_bound_and_restored(self):
-        """Actual JS: manual/saved craft ID never silently falls back."""
-        import shutil,subprocess
-        binary=shutil.which("node")
-        if binary is None:
-            self.skipTest("node is not installed on this runner")
-        source=ROOT/"runner/webui/app.js"
-        code=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function craftSlot(item) {");
-const b=raw.indexOf("function gearInputs(",a);
-const c=raw.indexOf("function selectedGear(nodeId, group) {",b);
-const d=raw.indexOf("function buildRequest()",c);
-assert(a>=0&&b>a&&c>b&&d>c,"actual crafted JS required");
-const harness=String.raw`
-const state={
-  options:{embellishments:{arcanoweave_lining:{slots:["head"]}}},
-  seasonGear:{choices:{selectable_stat_craft:[
-    {item_id:246001,class_id:4,subclass_id:1,slot_hint:"head"},
-    {item_id:246002,class_id:4,subclass_id:1,slot_hint:"head"},
-    {item_id:246003,class_id:4,subclass_id:3,slot_hint:"head"},
-    {item_id:246004,class_id:4,subclass_id:1,slot_hint:"shoulders"}
-  ]}}
-};
-const classArmor={mage:1};
-const craftStats={crit:"32",haste:"36",mastery:"49",vers:"40"};
-function field(name){if(name==="spec")return "mage/frost";throw Error(name);}
-let exactId="",bonus="";
-const row={querySelectorAll(){
-  return [["slot","head"],["embellishment","arcanoweave_lining"],
-    ["stat_a","crit"],["stat_b","haste"],["item_id",exactId],
-    ["bonus_id",bonus]].map(([field,value])=>({dataset:{field},value}));
-}};
-function $(name){
-  if(name!=="crafted-rows")throw Error(name);
-  return {querySelectorAll(){return [row]}};
+        """Actual generated numeric field, exact source-bound serialization and restore."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+const g=setupGearRowsFixture();
+state.options.embellishments={arcanoweave_lining:{slots:["head"]}};
+state.seasonGear.choices.selectable_stat_craft=[
+ {item_id:246001,class_id:4,subclass_id:1,slot_hint:"head"},
+ {item_id:246002,class_id:4,subclass_id:1,slot_hint:"head"},
+ {item_id:246003,class_id:4,subclass_id:3,slot_hint:"head"},
+ {item_id:246004,class_id:4,subclass_id:1,slot_hint:"shoulders"}];
+node("spec").value="mage/frost";
+const row=g.rows("crafted-rows")[0],input=g.fieldOf(row,"item_id");
+assert.equal(input.type,"number");assert.equal(input.min,"1");assert.equal(input.max,"999999999");assert.equal(input.step,"1");
+g.assign(row,{slot:"head",embellishment:"arcanoweave_lining",stat_a:"crit",stat_b:"haste"});
+const get=()=>selectedGear("crafted-rows","embellishments");
+for(const [id,expected,bonus] of [["",246001,undefined],["246002",246002,"777"]]){
+ g.assign(row,{item_id:id,bonus_id:"777"});syncGearOptionOwnership(row,true);
+ const result=get();
+ assert.equal(result.length,1);assert.equal(result[0].slot,"head");assert.equal(result[0].item_id,expected);
+ assert.equal(result[0].options.crafted_stats,"32/36");
+ assert.equal(result[0].options.bonus_id,bonus);
 }
-function check(id,expected,expectBonus){
-  exactId=id;bonus="777";
-  const got=selectedGear("crafted-rows","embellishments");
-  assert.strictEqual(got.length,1);
-  assert.strictEqual(got[0].slot,"head");
-  assert.strictEqual(got[0].item_id,expected);
-  assert.strictEqual(got[0].options.crafted_stats,"32/36");
-  assert.strictEqual(got[0].options.bonus_id,expectBonus);
-}
-check("",246001,undefined);
-check("246002",246002,"777");
 for(const id of ["246003","246004","999999","-1","abc","1000000000"]){
-  exactId=id;
-  assert.throws(()=>selectedGear("crafted-rows","embellishments"));
+ input.value=id;assert.throws(get);
 }
-console.log("V457_EXACT_CRAFT_ITEM_ID_SOURCE_BOUND_PASS");
-`;
-const fn=Function("assert",harness+raw.slice(a,b)+raw.slice(c,d)+"return true;");
-assert.strictEqual(fn(assert),true);
-"""
-        result=subprocess.run(
-            [binary,"-e",code,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V457_EXACT_CRAFT_ITEM_ID_SOURCE_BOUND_PASS",result.stdout)
-        self.assertIn('input.type="number";input.min="1";input.max="999999999";',
-                      source.read_text(encoding="utf8"))
+fillGearRows("crafted-rows",[{slot:"head",item_id:246002,options:{
+ embellishment:"arcanoweave_lining",crafted_stats:"32/36",bonus_id:"777"}}]);
+assert.equal(input.value,"246002");assert.equal(get()[0].item_id,246002);
+assert.equal(get()[0].options.bonus_id,"777");
+""")
 
     def test_v837_hidden_gear_options_are_owned_by_restored_item_and_level(self):
-        """Actual edit helper: do not transfer sealed options to another selection."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function syncGearOptionOwnership(");
-const b=raw.indexOf("function gearInputs(",a);
-assert(a>=0&&b>a);
-const sync=Function(raw.slice(a,b)+"\nreturn syncGearOptionOwnership;")();
-function row(group,values){
- const nodes=Object.fromEntries(Object.entries(values).map(([k,value])=>[k,{value}]));
- return {nodes,dataset:{group},querySelector(sel){return nodes[sel.split('"')[1]];}};
-}
-const special=row("special-rows",{item_id:"100",ilevel:"330",bonus_id:"13846",
- redirected_base_stats:"200"});
-const n=special.nodes;
-sync(special,true);sync(special);
-assert.equal(n.bonus_id.value,"13846");assert.equal(n.redirected_base_stats.value,"200");
-n.ilevel.value="334";sync(special);
-assert.equal(n.bonus_id.value,"");assert.equal(n.redirected_base_stats.value,"200");
-n.bonus_id.value="999";sync(special,true);
-n.item_id.value="101";sync(special);
-assert.equal(n.bonus_id.value,"");assert.equal(n.redirected_base_stats.value,"");
-const crafted=row("crafted-rows",{item_id:"244579",ilevel:"330",slot:"head",
- embellishment:"arcanoweave_lining",stat_a:"crit",stat_b:"haste",bonus_id:"777"});
-sync(crafted,true);sync(crafted);
-assert.equal(crafted.nodes.bonus_id.value,"777");
-crafted.nodes.item_id.value="244580";sync(crafted);
-assert.equal(crafted.nodes.bonus_id.value,"");
-crafted.nodes.bonus_id.value="888";sync(crafted,true);
-crafted.nodes.stat_b.value="mastery";sync(crafted);
-assert.equal(crafted.nodes.bonus_id.value,"");
-assert(raw.includes('()=>syncGearOptionOwnership(row)'));
-assert(raw.includes('syncGearOptionOwnership(row,true);'));
-console.log("V837_GEAR_OPTION_OWNERSHIP_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-                              cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V837_GEAR_OPTION_OWNERSHIP_PASS",result.stdout)
+        """Actual fillGearRows and generated input listeners enforce hidden option ownership."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+const g=setupGearRowsFixture();
+state.seasonGear.selected_slot_inventory={two_hand:{head:[1],neck:[2]}};
+state.seasonGear.choices.special_effect_gear_candidate=[
+ {item_id:100,name:"A",inventory_type:1},{item_id:101,name:"B",inventory_type:2}];
+state.options.embellishments={arcanoweave_lining:{slots:["head"]}};
+state.seasonGear.choices.selectable_stat_craft=[{item_id:244579,class_id:4,subclass_id:2,slot_hint:"head"}];
+const special=g.rows("special-rows")[0],craft=g.rows("crafted-rows")[0];
+const read=(row,k)=>g.fieldOf(row,k).value;
+fillGearRows("special-rows",[{slot:"head",item_id:100,ilevel:330,options:{bonus_id:"13846",redirected_base_stats:"200"}}]);
+syncGearOptionOwnership(special);
+assert.equal(read(special,"bonus_id"),"13846");assert.equal(read(special,"redirected_base_stats"),"200");
+g.edit(special,"ilevel","334");
+assert.equal(read(special,"bonus_id"),"");assert.equal(read(special,"redirected_base_stats"),"200");
+g.assign(special,{bonus_id:"999"});syncGearOptionOwnership(special,true);
+g.edit(special,"item_id","101");
+assert.equal(read(special,"bonus_id"),"");assert.equal(read(special,"redirected_base_stats"),"");
+fillGearRows("crafted-rows",[{slot:"head",item_id:244579,ilevel:330,options:{embellishment:"arcanoweave_lining",crafted_stats:"32/36",bonus_id:"777"}}]);
+syncGearOptionOwnership(craft);assert.equal(read(craft,"bonus_id"),"777");
+g.edit(craft,"item_id","244580");assert.equal(read(craft,"bonus_id"),"");
+g.assign(craft,{bonus_id:"888"});syncGearOptionOwnership(craft,true);
+g.edit(craft,"stat_b","mastery");assert.equal(read(craft,"bonus_id"),"");
+""")
 
     def test_v838_preserved_gear_option_provenance_blocks_stale_new_plan(self):
-        """Actual serialization: saved source/level never silently becomes current."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function selectedGear(nodeId, group) {");
-const b=raw.indexOf("function verifiedInstalledGearScopeMatchesRun(",a);
-assert(a>=0&&b>a);
-const old="12.1.5.70961",next="12.1.5.71000";
-const state={seasonGear:{season_build:old}};
-let level="334",values={item_id:"100",slot:"head",ilevel:"",
-  bonus_id:"13846",redirected_base_stats:"200"},compatible=true;
-const row={dataset:{optionSourceBuild:old,optionSourceLevel:"334"},
- querySelectorAll:()=>Object.entries(values).map(([field,value])=>({dataset:{field},value}))};
-const $=()=>({querySelectorAll:()=>[row]});
-const f=Function("state","$","field","refreshSpecialSlots","seasonChoice",
- raw.slice(a,b)+"\nreturn selectedGear;")(state,$,()=>level,()=>{},()=>compatible);
-const get=()=>f("special-rows","special_items");
-assert.deepStrictEqual(get(),[{slot:"head",item_id:100,
+        """Actual source-bound serialization after restore, scope changes and reselection."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const g=setupGearRowsFixture(),row=g.rows("special-rows")[0];
+const old=f.build,next="12.1.5.71000";
+state.seasonGear.selected_slot_inventory={two_hand:{head:[1]}};
+state.seasonGear.choices.special_effect_gear_candidate=[
+ {item_id:100,name:"A",inventory_type:1},{item_id:101,name:"B",inventory_type:1}];
+fillGearRows("special-rows",[{item_id:100,slot:"head",option_source_build:old,option_source_level:"334",
  options:{bonus_id:"13846",redirected_base_stats:"200"}}]);
-state.seasonGear={season_build:old,installed_manifest_sha256:"b".repeat(64)};
-assert.equal(get().length,1); // F/J/O SHA changes are not source build changes.
-level="330";assert.throws(get,/이전 시즌\/레벨/);
-values.ilevel="334";assert.equal(get()[0].ilevel,334);
+const get=()=>selectedGear("special-rows","special_items");
+assert.deepEqual(get(),[{slot:"head",item_id:100,options:{bonus_id:"13846",redirected_base_stats:"200"}}]);
+state.seasonGear.installed_manifest_sha256="c".repeat(64);assert.equal(get().length,1);
+node("ilevel").value="330";assert.throws(get,/이전 시즌\/레벨/);
+g.assign(row,{ilevel:"334"});assert.equal(get()[0].ilevel,334);
 state.seasonGear.season_build=next;assert.throws(get,/이전 시즌\/레벨/);
 state.seasonGear.season_build=old;row.dataset.optionSourceBuild="";
 assert.throws(get,/이전 시즌\/레벨/);
 row.dataset.optionSourceBuild=old;
-compatible=false;assert.throws(get,/이번 시즌 특수효과 장비 목록/);
-compatible=true;values={item_id:"101",slot:"head",ilevel:"330",
- bonus_id:"",redirected_base_stats:""};
+state.seasonGear.choices.special_effect_gear_candidate[0].compatible_dps_specs=["mage/fire"];
+assert.throws(get,/이번 시즌 특수효과 장비 목록/);
 state.seasonGear.season_build=next;
-assert.deepStrictEqual(get(),[{slot:"head",item_id:101,ilevel:330,options:{}}]);
-values={item_id:"",slot:"",ilevel:"",bonus_id:"",redirected_base_stats:""};
-assert.deepStrictEqual(get(),[]);
-console.log("V838_GEAR_OPTION_SOURCE_SCOPE_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-                              cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V838_GEAR_OPTION_SOURCE_SCOPE_PASS",result.stdout)
+fillGearRows("special-rows",[{item_id:101,slot:"head",ilevel:330,options:{}}]);
+assert.deepEqual(get(),[{slot:"head",item_id:101,ilevel:330,options:{}}]);
+fillGearRows("special-rows",[]);assert.deepEqual(get(),[]);
+""")
 
     def test_v839_failed_environment_revokes_authority_without_erasing_gear(self):
-        """Real catalogue replacement with mock DOM; stale intent cannot approve a run."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function installSeasonGearHints(");
-const b=raw.indexOf("// Item.InventoryType",a);
-assert(a>=0&&b>a);
-const opt=(value,textContent)=>({value:String(value),textContent,dataset:{}});
-function select(value){
- return {value,options:[],replaceChildren(...items){this.options=items;this.value=items[0]?.value||"";},
- appendChild(x){this.options.push(x);}};
-}
-const item=select("100"),level={value:"330"},bonus={value:"13846"},redirect={value:"200"};
-const row={dataset:{optionSourceBuild:"12.1.5.70961",optionSourceLevel:"330"},
- querySelector(sel){return {"item_id":item,ilevel:level,bonus_id:bonus,redirected_base_stats:redirect}[sel.split('"')[1]];}};
-const controls={trinket1:select("101"),trinket2:select("102"),
- "season-gear-note":{},"special-rows":{querySelectorAll:()=>[row]}};
-const state={seasonGear:{season_build:"12.1.5.70961"},seasonGearTargetIlevel:334,
- verifiedExistingBudget:{T:3107}};
-const install=Function("state","$","option","field","refreshOfficialEquipmentIcons",
- "refreshSpecialSlots","refreshEquipmentSelectionUI","refreshCraftChoices",raw.slice(a,b)+
- "\nreturn installSeasonGearHints;")(state,id=>controls[id],opt,()=>"334",()=>{},()=>{},()=>{},()=>{});
-install(null,{preserveSelection:true});
-assert.equal(state.seasonGear,null);assert.equal(state.seasonGearTargetIlevel,null);
-assert.equal(state.verifiedExistingBudget,null);
-assert.equal(controls.trinket1.value,"101");assert.equal(controls.trinket2.value,"102");
-assert.equal(item.value,"100");assert.equal(level.value,"330");
-assert.equal(bonus.value,"13846");assert.equal(redirect.value,"200");
+        """Actual catalogue revocation preserves unapproved intent but rejects execution."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const g=setupGearRowsFixture(),row=g.rows("special-rows")[0],item=g.fieldOf(row,"item_id");
+state.seasonGear.selected_slot_inventory={two_hand:{head:[1]}};
+state.seasonGear.choices.special_effect_gear_candidate=[{item_id:100,name:"Special",inventory_type:1}];
+state.seasonGear.choices.trinket=[{item_id:101,name:"A"},{item_id:102,name:"B"}];
+setFields({trinket1:101,trinket2:102});
+fillGearRows("special-rows",[{slot:"head",item_id:100,ilevel:330,options:{bonus_id:"13846",redirected_base_stats:"200"}}]);
+state.verifiedExistingBudget={T:3107};
+refreshOfficialEquipmentIcons=async()=>{};
+installSeasonGearHints(null,{preserveSelection:true});
+assert.equal(state.seasonGear,null);assert.equal(state.seasonGearTargetIlevel,null);assert.equal(state.verifiedExistingBudget,null);
+assert.equal(node("trinket1").value,"101");assert.equal(node("trinket2").value,"102");
+assert.equal(item.value,"100");assert.equal(g.fieldOf(row,"ilevel").value,"330");
+assert.equal(g.fieldOf(row,"bonus_id").value,"13846");assert.equal(g.fieldOf(row,"redirected_base_stats").value,"200");
 assert.equal(item.options[1].dataset.historic,"true");
-assert.equal(row.dataset.optionSourceBuild,"12.1.5.70961");
-install(null,{preserveSelection:true});assert.equal(item.value,"100");
-assert.equal(row.dataset.optionSourceBuild,"12.1.5.70961");
-install(null);assert.equal(item.value,"");assert.equal(controls.trinket1.value,"");
-assert.equal((raw.match(/installSeasonGearHints\(null,\{preserveSelection:true\}\)/g)||[]).length,3);
-console.log("V839_FAILED_BUILD_GEAR_INTENT_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-                              cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V839_FAILED_BUILD_GEAR_INTENT_PASS",result.stdout)
+assert.equal(row.dataset.optionSourceBuild,f.build);
+assert.throws(()=>selectedGear("special-rows","special_items"));
+installSeasonGearHints(null,{preserveSelection:true});assert.equal(item.value,"100");
+assert.equal(row.dataset.optionSourceBuild,f.build);
+installSeasonGearHints(null);assert.equal(item.value,"");
+// Fake native select outside generated rows has no default-selection logic;
+// verify actual options instead of pretending the stub implements it.
+assert.deepEqual(Array.from(node("trinket1").options,o=>o.value),[""]);
+assert.deepEqual(Array.from(node("trinket2").options,o=>o.value),[""]);
+""")
 
     def test_v7002_real_browser_refresh_posts_json_and_preserves_budget(self):
         """Execute the production refresh AND api transport, not a mocked api."""
@@ -4397,65 +4309,35 @@ console.log("V464_HISTORICAL_ENCHANT_READONLY_RESTORE_PASS");
                       result.stdout)
 
     def test_v473_edit_build_or_ilevel_revokes_rune_enchant_ui_authority(self):
-        """Actual registered browser handlers revoke source-bound approvals."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node is not installed on this runner")
-        source=ROOT/"runner/webui/app.js"
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const buildA=raw.indexOf('  $("season-game-build").addEventListener("input",()=>{');
-const buildB=raw.indexOf('  $("season-game-build").addEventListener("change"',buildA);
-const levelA=raw.indexOf('  $("ilevel").addEventListener("input",()=>{');
-const levelB=raw.indexOf('  $("ilevel").addEventListener("change"',levelA);
-assert(buildA>=0&&buildB>buildA&&levelA>=0&&levelB>levelA);
-const events={},calls=[];
-const nodes={ilevel:{value:"340"},"season-target-ilevel":{value:"334"}};
-const $=id=>{
-  if(!nodes[id])nodes[id]={value:""};
-  nodes[id].addEventListener=(name,callback)=>{events[id+":"+name]=callback;};
-  return nodes[id];
-};
-const field=id=>String($(id).value||"").trim();
-const state={verifiedInstalledBuildFromThisPage:"12.1.5.70783",
-             seasonBuildTargetManualOverride:false,
-             seasonOptionRequestEpoch:0,running:false,longrunResultReady:false};
-const syncA=raw.indexOf("function syncSeasonTargetIlevel() {");
-const syncB=raw.indexOf("function updateBudgetPreview() {",syncA);
-assert(syncA>=0&&syncB>syncA);
-const syncSeasonTargetIlevel=Function("state","$","field",
-   raw.slice(syncA,syncB)+"return syncSeasonTargetIlevel;")(state,$,field);
-const renderSeasonOptionCatalog=v=>calls.push(v);
-const buttonState=()=>{};
-Function("state","$","renderSeasonOptionCatalog","buttonState",
-         "syncSeasonTargetIlevel",
-    raw.slice(buildA,buildB)+"\n"+raw.slice(levelA,levelB))(
-    state,$,renderSeasonOptionCatalog,buttonState,syncSeasonTargetIlevel);
-events["season-game-build:input"]();
-assert.strictEqual(state.verifiedInstalledBuildFromThisPage,null);
-assert.deepStrictEqual(calls,[null],"build edit revokes prior E and DK");
-assert.strictEqual(state.seasonOptionRequestEpoch,1,
-    "build edit invalidates in-flight option catalogue");
-state.verifiedInstalledBuildFromThisPage="12.1.5.70783";
-events["ilevel:input"]();
-assert.strictEqual(nodes["season-target-ilevel"].value,"340",
-    "changing user ilvl also updates the default season Build scope");
-assert.deepStrictEqual(calls,[null,null],"ilevel edit revokes prior E and DK");
-assert.strictEqual(state.seasonOptionRequestEpoch,2,
-    "ilevel edit invalidates in-flight option catalogue");
-assert.strictEqual(state.verifiedInstalledBuildFromThisPage,"12.1.5.70783",
-    "ilevel edit does not silently change pinned build identity");
-// v467 executes renderSeasonOptionCatalog(null) and proves it clears
-// both rune IDs and the eagle-enchant selectable state.
-console.log("V473_BUILD_ILEVEL_REVOKE_ENCHANT_RUNE_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V473_BUILD_ILEVEL_REVOKE_ENCHANT_RUNE_PASS",
-                      result.stdout)
+        """Production input events and real option renderer revoke old rune and enchant approvals."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();
+state.verifiedInstalledBuildFromThisPage=f.build;
+state.flaskPreparationBuildFromThisPage=f.build;
+state.lastVerifiedSeasonTarget={target_ilevel:334};
+const calls=[];
+const render=renderSeasonOptionCatalog;
+renderSeasonOptionCatalog=v=>{calls.push(v);render(v);};
+function seed(){
+ state.dkRuneIds=new Set([3370]);state.installedE0Ids=new Set([89999]);
+ state.installedOtherE0Choices=new Set(["feet:91234"]);
+}
+seed();const epoch=state.seasonOptionRequestEpoch;
+node("season-game-build").value="12.1.5.71000";
+await emitControlEvent("season-game-build","input");
+assert.equal(state.verifiedInstalledBuildFromThisPage,null);
+assert.equal(state.flaskPreparationBuildFromThisPage,null);assert.equal(state.lastVerifiedSeasonTarget,null);
+assert.deepEqual(calls,[null]);assert.equal(state.seasonOptionRequestEpoch,epoch+1);
+assert.equal(state.dkRuneIds.size,0);assert.equal(state.installedE0Ids.size,0);assert.equal(state.installedOtherE0Choices.size,0);
+seed();state.verifiedInstalledBuildFromThisPage=f.build;
+node("ilevel").value="340";await emitControlEvent("ilevel","input");
+assert.equal(node("season-target-ilevel").value,"340");
+assert.deepEqual(calls,[null,null]);assert.equal(state.seasonOptionRequestEpoch,epoch+2);
+assert.equal(state.verifiedInstalledBuildFromThisPage,f.build);
+assert.equal(state.dkRuneIds.size,0);assert.equal(state.installedE0Ids.size,0);assert.equal(state.installedOtherE0Choices.size,0);
+""")
 
     def test_v600_signed_E0_single_finger2_real_browser_request(self):
         """Original single-ring, now also same-ID two-ring and armor options."""
@@ -4584,71 +4466,32 @@ console.log("V626_ALL_SIGNED_SLOTS_SAME_ID_RINGS_WEAPONS_FAIL_CLOSED_PASS");
                       r.stdout)
 
     def test_v620_visible_armor_enchant_is_exact_existing_one_choice(self):
-        """Legacy single-select remains a mirror; no slot erases a different one."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node missing")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function synchronizeInstalledEnchantChoice(sourceId) {");
-const b=raw.indexOf("function registerHandlers() {",a);
-assert(a>=0&&b>a);
+        """Production independent slot synchronization and legacy mirror, no unsigned choice."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
 const physical=[
-  ["head","env-enchant-helm",7951],["neck","env-enchant-neck",7954],
-  ["shoulders","env-enchant-shoulders",7952],["back","env-enchant-back",7955],
-  ["chest","env-enchant-chest",7957],["wrists","env-enchant-wrists",7958],
-  ["hands","env-enchant-hands",7959],["waist","env-enchant-waist",7960],
-  ["legs","env-enchant-legs",7961],["feet","env-enchant-boots",7953],
-  ["main_hand","env-enchant-weapon",89990],
-  ["off_hand","env-enchant-offhand",89990]];
-const el={};
-for(const name of [...physical.map(x=>x[1]),"season_enchant_other",
-  "season_enchant_finger1","season_enchant_finger2"])
-  el[name]={value:"",options:[]};
-const allowed=new Set();
-for(const [slot,name,id] of physical){
-  const key=slot+":"+id;
-  el[name].options.push({value:key,disabled:false});
-  el.season_enchant_other.options.push({value:key,disabled:false});
-  allowed.add(key);
+ ["head","env-enchant-helm",7951],["neck","env-enchant-neck",7954],
+ ["shoulders","env-enchant-shoulders",7952],["back","env-enchant-back",7955],
+ ["chest","env-enchant-chest",7957],["wrists","env-enchant-wrists",7958],
+ ["hands","env-enchant-hands",7959],["waist","env-enchant-waist",7960],
+ ["legs","env-enchant-legs",7961],["feet","env-enchant-boots",7953],
+ ["main_hand","env-enchant-weapon",89990],["off_hand","env-enchant-offhand",89990]];
+state.installedOtherE0Choices=new Set();
+for(const [slot,id,eid] of physical){
+ const key=slot+":"+eid;node(id).appendChild(option(key,key));
+ node("season_enchant_other").appendChild(option(key,key));state.installedOtherE0Choices.add(key);
 }
-const $=name=>el[name],field=name=>el[name].value;
 let updates=0;
-const state={installedOtherE0Choices:allowed};
-const sync=Function("state","$","field","updateBudgetPreview",
-  raw.slice(a,b)+"return synchronizeInstalledEnchantChoice;")(
-    state,$,field,()=>updates++);
-el["env-enchant-chest"].value="chest:7957";
-sync("env-enchant-chest");
-assert.strictEqual(el.season_enchant_other.value,"chest:7957");
-el["env-enchant-boots"].value="feet:7953";
-sync("env-enchant-boots");
-assert.strictEqual(el["env-enchant-chest"].value,"chest:7957");
-assert.strictEqual(el.season_enchant_other.value,"");
-el.season_enchant_finger1.value="89999";
-sync("season_enchant_finger1");
-assert.strictEqual(el["env-enchant-boots"].value,"feet:7953");
-el.season_enchant_finger2.value="89999";
-sync("season_enchant_finger2");
-assert.strictEqual(el.season_enchant_finger1.value,"89999");
-el.season_enchant_other.value="head:7951";
-sync("season_enchant_other");
-assert.strictEqual(el["env-enchant-helm"].value,"head:7951");
-assert.strictEqual(el["env-enchant-boots"].value,"feet:7953");
-el["env-enchant-chest"].value="chest:99999";
-sync("env-enchant-chest");
-assert.strictEqual(el["env-enchant-chest"].value,"",
-  "unsigned ID must never persist in a per-slot selector");
-assert.strictEqual(updates,6);
-console.log("V620_ALL_VISIBLE_ENCHANT_SLOTS_INDEPENDENT_PASS");
-"""
-        result=subprocess.run([node,"-e",script,
-            str(ROOT/"runner/webui/app.js")],capture_output=True,
-            text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V620_ALL_VISIBLE_ENCHANT_SLOTS_INDEPENDENT_PASS",
-                      result.stdout)
+const actual=updateBudgetPreview;updateBudgetPreview=()=>{updates++;actual();};
+const choose=(id,value)=>{node(id).value=value;synchronizeInstalledEnchantChoice(id);};
+choose("env-enchant-chest","chest:7957");assert.equal(field("season_enchant_other"),"chest:7957");
+choose("env-enchant-boots","feet:7953");assert.equal(field("env-enchant-chest"),"chest:7957");assert.equal(field("season_enchant_other"),"");
+choose("season_enchant_finger1","89999");assert.equal(field("env-enchant-boots"),"feet:7953");
+choose("season_enchant_finger2","89999");assert.equal(field("season_enchant_finger1"),"89999");
+choose("season_enchant_other","head:7951");assert.equal(field("env-enchant-helm"),"head:7951");assert.equal(field("env-enchant-boots"),"feet:7953");
+choose("env-enchant-chest","chest:99999");assert.equal(field("env-enchant-chest"),"");assert.equal(updates,6);
+""")
 
     def test_v467_fresh_v212_dk_runes_survive_unapproved_v213_enchants(self):
         """Real UI: sealed installed DK runes stay usable; E stays blocked."""
@@ -4855,68 +4698,35 @@ assert(!f.calls.some(c=>c.path==="/api/v1/season-option-catalog"));
 """)
 
     def test_v474_stale_installed_option_response_cannot_restore_old_approval(self):
-        """Use actual async JS: edits and newer restores supersede stale SHA replies."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node is not installed on this runner")
-        source=ROOT/"runner/webui/app.js"
-        code=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("async function restoreInstalledSeasonOptionCatalog(inputs) {");
-const b=raw.indexOf("async function restore(id) {",a);
-assert(a>=0&&b>a);
+        """Actual input event and async source loader reject stale replies and invalid current SHA."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();
 const pending=[],rendered=[];
-const state={seasonOptionRequestEpoch:0};
-const api=url=>new Promise(resolve=>pending.push({url,resolve}));
-const renderSeasonOptionCatalog=v=>rendered.push(v);
-const load=Function("state","api","renderSeasonOptionCatalog",
-  raw.slice(a,b)+"return restoreInstalledSeasonOptionCatalog;")(
-  state,api,renderSeasonOptionCatalog);
-const sha="a".repeat(64),build="12.1.5.70783";
-const base={current_season_product:true,
-  installed_season_game_build:build,
-  installed_manifest_sha256:sha,user:{target:{ilevel:334}}};
+api=url=>new Promise(resolve=>pending.push({url,resolve}));
+renderSeasonOptionCatalog=v=>rendered.push(v);
+const sha=f.sha,build=f.build;
+const base={current_season_product:true,installed_season_game_build:build,
+ installed_manifest_sha256:sha,user:{target:{ilevel:334}}};
 const valid={schema:"v196_current_season_ui_catalog_v1",
-  status:"SOURCE_COMBINED_WITH_CLEAR_APPROVAL_BOUNDARY",
-  source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",
-  installed_manifest_sha256:sha,season_build:build};
-(async()=>{
-  const older=load(base);
-  assert.strictEqual(pending.length,1);
-  // Mimic the registered v473 build/ilevel input handler: revoke immediately.
-  state.seasonOptionRequestEpoch++;
-  renderSeasonOptionCatalog(null);
-  pending[0].resolve(valid);
-  await older;
-  assert.deepStrictEqual(rendered,[null,null],
-    "stale async reply cannot re-authorize old E or DK choices");
-  const first=load(base), second=load(base);
-  assert.strictEqual(pending.length,3);
-  pending[2].resolve(valid);
-  await second;
-  assert.strictEqual(rendered.at(-1),valid,
-    "latest verified sealed source can populate its own choices");
-  pending[1].resolve({...valid,installed_manifest_sha256:"b".repeat(64)});
-  await first;
-  assert.strictEqual(rendered.at(-1),valid,
-    "older restore cannot revoke the newer valid choice");
-  const third=load(base), fourth=load(base);
-  pending[4].resolve(valid);
-  await fourth;
-  pending[3].resolve(null);
-  await third;
-  assert.strictEqual(rendered.at(-1),valid,
-    "older failed request cannot clear newer verified options");
-  console.log("V474_STALE_OPTIONS_RESPONSE_IGNORED_PASS");
-})().catch(e=>{console.error(e);process.exitCode=1;});
-"""
-        result=subprocess.run([node,"-e",code,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V474_STALE_OPTIONS_RESPONSE_IGNORED_PASS",
-                      result.stdout)
+ status:"SOURCE_COMBINED_WITH_CLEAR_APPROVAL_BOUNDARY",
+ source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",installed_manifest_sha256:sha,season_build:build};
+const load=restoreInstalledSeasonOptionCatalog;
+const older=load(base);assert.equal(pending.length,1);
+node("ilevel").value="335";await emitControlEvent("ilevel","input");
+pending[0].resolve(valid);await older;assert.deepEqual(rendered,[null,null]);
+const first=load(base),second=load(base);assert.equal(pending.length,3);
+pending[2].resolve(valid);await second;assert.equal(rendered.at(-1),valid);
+pending[1].resolve({...valid,installed_manifest_sha256:"c".repeat(64)});await first;
+assert.equal(rendered.at(-1),valid);
+const third=load(base),fourth=load(base);
+pending[4].resolve(valid);await fourth;pending[3].resolve(null);await third;
+assert.equal(rendered.at(-1),valid);
+const fifth=load(base);
+pending[5].resolve({...valid,installed_manifest_sha256:"d".repeat(64)});await fifth;
+assert.equal(rendered.at(-1),null);
+""")
 
     def test_v463_sealed_rune_options_reloaded_before_saved_rune_ids(self):
         """Execute actual JS; never reuse packaged DK rune IDs on restore."""
