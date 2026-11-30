@@ -262,12 +262,14 @@ function $(id){
   });
 }
 function field(id){return String($(id).value).trim()}
+function valueInt(id){return Number(field(id))}
 function option(value,label){return {value:String(value),textContent:String(label)}}
 function updateBudgetPreview(){}
 function setNotice(){}
 const document={querySelector(){return {open:false}}};
 $("spec").value="warrior/fury";
 $("ilevel").value="334";
+$("season-target-socket-count").value="4";
 `;
 const test=String.raw`
 const source=items=>({schema:"v113_verified_installed_oil_loadouts_v1",
