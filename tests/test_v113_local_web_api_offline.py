@@ -2579,6 +2579,88 @@ class LocalWebAPIOffline(unittest.TestCase):
             required_reference_G_track="general")
         builder.assert_not_called()
 
+    def test_v932_initial_build_resolves_equivalent_and_different_layouts_only(self):
+        jobs=self.app.state.jobs
+        build="12.1.5.70961";a,b,c=("a"*64,"b"*64,"c"*64)
+        docs=jobs.root/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
+        docs.mkdir(parents=True)
+        originals={}
+        layouts={a:4,b:4,c:5}
+        for sha in (a,b,c):
+            doc={"manifest_sha256":sha,"game_build":build,"target_ilevel":334,
+                 "official_F_physical_source":{"physical_item_id":241326},
+                 "official_O_physical_source":None}
+            originals[sha]=doc
+            (docs/("v212_installed_"+sha[:20]+".json")).write_text(json.dumps(doc))
+        def exact(root,level,**kw):
+            if kw.get("require_unique_unqualified"):
+                raise web.environment_build.EnvironmentBuildBlocked(
+                    "V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA")
+            sha=kw["expected_installed_manifest_sha256"]
+            if kw.get("exact_catalog_documents"):return originals[sha],{}
+            return {"installed_manifest_sha256":sha,"environment_ready":True,
+                    "environment_installed":True,"native_calls":0}
+        def saved(docs,doc,path):
+            sha=doc["manifest_sha256"];count=layouts[sha]
+            if count is None:return None
+            return {"environment_result":{"source_compilation":{
+                "physical_gem_layout_unadmitted":{
+                    "schema":"v271_user_socket_gem_layout_stage_v1",
+                    "status":"PHYSICAL_GEMS_STAGED_SOURCE_AND_SOCKET_PROOFS_PENDING",
+                    "special_gem_id":None,"socket_total":count,
+                    "ordinary_gem_ids":[11,12,13,14]+[11]*(count-4)}}}}
+        proof={sha:{"installed":"same","source_stage":"same",
+                    "runtime_snapshot":"same","runtime_fields":{"COMPILATION_GEM_LAYOUT":"same"}}
+               for sha in (a,b,c)}
+        payload={"game_build":build,"target_ilevel":334,"auto_initial_core_build":True}
+        with (mock.patch.object(web.environment_build,"find_verified_installed_season_environment",
+                  side_effect=exact),
+              mock.patch.object(web,"_verified_saved_profile_snapshot",side_effect=saved),
+              mock.patch.object(web,"_v672_verified_runtime_inputs_digest",
+                  side_effect=lambda docs,doc,path,**kw:proof[doc["manifest_sha256"]]) as compare,
+              mock.patch.object(jobs,"restore_verified_fresh_profile",
+                  return_value={"source_compilation":{}}) as restore,
+              mock.patch.object(web.environment_build,"refresh_existing_embellishments",return_value={}),
+              mock.patch.object(jobs,"_with_verified_ko_localization",
+                  side_effect=lambda _b,_l,result,**kw:result),
+              mock.patch.object(web.environment_build,"build_environment",
+                  side_effect=AssertionError("NO_REBUILD")) as builder):
+            result=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.json()["installed_manifest_sha256"],a)
+            self.assertEqual(result.json()["automatic_installed_layout_resolution"]["status"],
+                             "EQUIVALENT_RUNTIME_INPUTS")
+            self.assertEqual(compare.call_count,2)
+            self.assertEqual(restore.call_args.kwargs["expected_installed_manifest_sha256"],a)
+            self.assertEqual(restore.call_args.kwargs["_verified_install"]["installed_manifest_sha256"],a)
+            # Same F, actual different sealed runtime inputs: no restore.
+            restore.reset_mock()
+            proof[b]={**proof[b],"runtime_snapshot":"different",
+                      "runtime_fields":{"COMPILATION_GEM_LAYOUT":"different"}}
+            conflict=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(conflict.status_code,422,conflict.text)
+            self.assertEqual(conflict.json()["detail"]["check"],"DIFFERENT_VERIFIED_RUNTIME_INPUTS")
+            self.assertIn("COMPILATION_GEM_LAYOUT",conflict.json()["detail"]["difference_codes"])
+            restore.assert_not_called()
+            # Actual different physical flask is a gameplay choice, not a duplicate.
+            originals[b]["official_F_physical_source"]["physical_item_id"]=241327
+            distinct=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(distinct.json()["detail"]["check"],"DISTINCT_FLASK_CHOICES")
+            restore.assert_not_called()
+            # Only a matches the requested four-socket layout. No comparison needed.
+            layouts[b]=5;compare.reset_mock()
+            unique=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(unique.status_code,200,unique.text)
+            self.assertEqual(unique.json()["automatic_installed_layout_resolution"]["status"],
+                             "UNIQUE_REQUESTED_LAYOUT")
+            compare.assert_not_called()
+            # An authentic but unreadable competing profile cannot be guessed away.
+            layouts[b]=None;restore.reset_mock()
+            held=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(held.json()["detail"]["check"],"INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+            restore.assert_not_called()
+            builder.assert_not_called()
+
     def test_v696_live_build_identity_survives_multiple_fj_selection(self):
         code="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA"
         with (mock.patch.object(web.retail_build_source,"discover",

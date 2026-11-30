@@ -668,6 +668,105 @@ def _annotate_equivalent_installed_layouts(result, verified, docs):
             row.update(annotations.get(row["installed_manifest_sha256"],{}))
 
 
+def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
+    """Second pass ONLY after v216 proved multiple authentic O=0 installs.
+
+    Resolve the actual requested layout, not the newest receipt. Every
+    relevant v212 candidate must have an authenticated v113 profile;
+    compare the complete existing v672 runtime proof for duplicate intent.
+    Return an exact original v216 result, or a bounded non-secret reason.
+    No source edits, additional admission gate, Native or network.
+    """
+    docs=root/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
+    def unresolved(reason, fields=()):
+        return None,{"status":reason,"difference_codes":list(fields)}
+    if docs.is_symlink() or not docs.is_dir() or docs.parent.is_symlink():
+        return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+    matching=[]
+    authenticated_count=0
+    for path in docs.glob("v212_installed_*.json"):
+        if (path.is_symlink() or not path.is_file() or
+                re.fullmatch(r"v212_installed_[a-f0-9]{20}\.json",path.name) is None):
+            continue
+        try:
+            if path.stat().st_size>environment_build.MAX_RECEIPT_BYTES:continue
+            preview,_=environment_manifest.read_json(
+                path,environment_build.MAX_RECEIPT_BYTES)
+            key=preview.get("manifest_sha256")
+            if (type(key) is not str or not re.fullmatch(r"[a-f0-9]{64}",key)
+                    or path.name!="v212_installed_"+key[:20]+".json"
+                    or preview.get("game_build")!=build
+                    or preview.get("target_ilevel")!=level
+                    or preview.get("official_G_reference_track","general")!=track):
+                continue
+            matched=environment_build.find_verified_installed_season_environment(
+                root,level,expected_game_build=build,
+                expected_installed_manifest_sha256=key,exact_catalog_documents=True)
+            if matched is None:continue
+            doc,_=matched
+            if (doc.get("manifest_sha256")!=key or doc.get("game_build")!=build
+                    or doc.get("target_ilevel")!=level
+                    or doc.get("official_G_reference_track","general")!=track):
+                return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+            oil=doc.get("official_O_physical_source")
+            if type(oil) is dict and oil.get("selected_oil_item_ids_by_hand"):continue
+            authenticated_count+=1
+            snapshot=docs/("v113_profile_"+key[:20]+".json")
+            profile=_verified_saved_profile_snapshot(docs,doc,snapshot)
+            if profile is None:
+                return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+            runtime=profile["environment_result"]
+            compilation=runtime["source_compilation"]
+            layout=compilation.get("physical_gem_layout_unadmitted")
+            if (type(layout) is not dict or
+                    not _verified_snapshot_gem_layout_matches(runtime,
+                        special_gem_id=layout.get("special_gem_id"),
+                        socket_total=layout.get("socket_total"))):
+                return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+            if not _verified_snapshot_gem_layout_matches(runtime,
+                    special_gem_id=None,socket_total=sockets):
+                # Independently authenticated different socket intent.
+                continue
+            flask=doc.get("official_F_physical_source")
+            if type(flask) is not dict or type(flask.get("physical_item_id")) is not int:
+                return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+            matching.append((key,doc,snapshot,flask["physical_item_id"]))
+        except (OSError,ValueError,TypeError,KeyError,
+                stage_engine.StageExecutionBlocked,
+                environment_manifest.EnvironmentBlocked,
+                environment_build.EnvironmentBuildBlocked):
+            return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+    if authenticated_count<2 or not matching:
+        return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+    if len({r[3] for r in matching})!=1:
+        return unresolved("DISTINCT_FLASK_CHOICES")
+    if len(matching)>1:
+        proof=[_v672_verified_runtime_inputs_digest(
+            docs,doc,snapshot,return_component_digests=True)
+            for _,doc,snapshot,_ in matching]
+        if any(p is None for p in proof):
+            return unresolved("RUNTIME_INPUT_PROOF_UNAVAILABLE")
+        if any(p!=proof[0] for p in proof[1:]):
+            fields=sorted(k.upper() for k in ("installed","source_stage","runtime_snapshot")
+                          if any(p.get(k)!=proof[0].get(k) for p in proof[1:]))
+            runtime_fields=proof[0].get("runtime_fields",{})
+            fields.extend(sorted(k for k,v in runtime_fields.items()
+                                 if any(p.get("runtime_fields",{}).get(k)!=v for p in proof[1:])))
+            return unresolved("DIFFERENT_VERIFIED_RUNTIME_INPUTS",fields)
+    # A deterministic SHA is used only after full equivalence or after
+    # authenticated layout filtering leaves exactly one physical variant.
+    key=min(row[0] for row in matching)
+    found=environment_build.find_verified_installed_season_environment(
+        root,level,expected_game_build=build,selected_oil_item_ids_by_hand={},
+        expected_installed_manifest_sha256=key,required_reference_G_track=track)
+    if found is None or found.get("installed_manifest_sha256")!=key:
+        return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+    return found,{"status":("EQUIVALENT_RUNTIME_INPUTS" if len(matching)>1 else
+                           "UNIQUE_REQUESTED_LAYOUT"),
+                  "matched_install_count":len(matching),
+                  "difference_codes":[]}
+
+
 def _v677_verified_existing_budget(jobs, *, game_build, target_ilevel,
                                   installed_manifest_sha256,
                                   selected_flask_item_id,
@@ -1025,11 +1124,12 @@ def _v680_preflight_optional_consumables(root,params,user):
 
 class InstalledFjSelectionRequired(environment_manifest.EnvironmentBlocked):
     """A verified live build may be known before a budget is selected."""
-    def __init__(self, game_build, source_sha256, target_ilevel):
+    def __init__(self, game_build, source_sha256, target_ilevel, resolution=None):
         super().__init__("V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA")
         self.game_build=game_build
         self.source_sha256=source_sha256
         self.target_ilevel=target_ilevel
+        self.resolution=resolution
 
 
 def blocked(exc, *, stage=None):
@@ -1043,9 +1143,13 @@ def blocked(exc, *, stage=None):
         # session identity or permission to use an unselected environment.
         return HTTPException(422,detail={
             "code":str(exc),"stage":"SEASON_ENVIRONMENT_BUILD",
-            "verified_retail_game_build":exc.game_build,
-            "retail_build_source_sha256":exc.source_sha256,
+            **({"verified_retail_game_build":exc.game_build,
+                "retail_build_source_sha256":exc.source_sha256}
+               if exc.source_sha256 is not None else {}),
             "target_ilevel":exc.target_ilevel,
+            **({"check":exc.resolution["status"],
+                "difference_codes":exc.resolution.get("difference_codes",[])}
+               if exc.resolution is not None else {}),
             "environment_ready":False})
     if isinstance(exc, (longrun_sessions.LocalLongRunBlocked,
                          sessions.SessionBlocked, bootstrap.UserScenarioBlocked,
@@ -1898,6 +2002,7 @@ class LocalJobs:
             selected_flask_item_id is None and not selected_oils and
             not auto_select_observed_F_no_oil and
             existing_special_gem_id is None and socket_profile_spec is None):
+            resolution=None
             try:
                 with self.season_source_lock:
                     prior=environment_build.find_verified_installed_season_environment(
@@ -1905,16 +2010,21 @@ class LocalJobs:
                         require_unique_unqualified=True,
                         required_reference_G_track=reference_G_track)
             except environment_build.EnvironmentBuildBlocked as exc:
-                if (str(exc)=="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA"
-                    and discovered_build is not None
-                    and re.fullmatch(r"[a-f0-9]{64}",
-                        discovered_build.get("source_sha256","")) is not None):
-                    # The selection failure does not invalidate the
-                    # independently authenticated live Retail build.
+                if str(exc)!="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA":
+                    raise
+                with self.season_source_lock:
+                    prior,resolution=_resolve_unqualified_installed_layout(
+                        self.root,game_build,target_ilevel,reference_G_track,
+                        source_target_socket_count if source_target_socket_count is not None else 4)
+                if prior is None:
+                    # Preserve the original public live-build evidence and
+                    # add only fixed diagnostic codes; no receipt selection.
+                    live_sha=(discovered_build or {}).get("source_sha256")
+                    if (discovered_build is not None and not
+                            re.fullmatch(r"[a-f0-9]{64}",live_sha or "")):
+                        raise
                     raise InstalledFjSelectionRequired(
-                        game_build,discovered_build["source_sha256"],
-                        target_ilevel) from exc
-                raise
+                        game_build,live_sha,target_ilevel,resolution) from exc
             if prior is not None:
                 # A true original v212 receipt carries its installed SHA.
                 # Previous API mocks/legacy reuse results retain old behavior.
@@ -1922,6 +2032,9 @@ class LocalJobs:
                     target_ilevel=target_ilevel,game_build=game_build,
                     **({"required_reference_G_track":reference_G_track}
                        if reference_G_track=="fury_dual_2h" else {}),
+                    **({"expected_installed_manifest_sha256":prior["installed_manifest_sha256"],
+                        "_verified_install":prior}
+                       if resolution is not None else {}),
                     required_gem_layout={
                         "special_gem_id":None,
                         "socket_total":(
@@ -1959,6 +2072,8 @@ class LocalJobs:
                                    +optional_enchants.get("network_calls",0))
                     return self._with_verified_ko_localization(
                         game_build,target_ilevel,{**prior,
+                    **({"automatic_installed_layout_resolution":resolution}
+                       if resolution is not None else {}),
                     "verified_v113_profile_source_restored":snapshot is not None,
                     **({"optional_embellishment_refresh":optional_emb} if optional_emb else {}),
                     **({"optional_permanent_enchant_refresh":optional_enchants} if optional_enchants else {}),
