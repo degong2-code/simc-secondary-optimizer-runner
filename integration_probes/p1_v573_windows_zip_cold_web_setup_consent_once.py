@@ -40,50 +40,55 @@ def start_server(root,env,log):
     wait_for_http(p)
     return p
 
+def check_cold_browser_state(browser,evidence,*,observation_key="cold_browser_observed"):
+    info=browser.execute_script("""
+      const start=document.getElementById("start-btn");
+      const prep=document.getElementById("equipment-prepare-btn");
+      const paths=performance.getEntriesByType("resource")
+        .map(e=>new URL(e.name,location.href).pathname)
+        .filter(n=>n==="/api/v1/environment/season-build"||
+                   n==="/api/v1/longrun/start"||
+                   n==="/api/v1/sessions/plan"||
+                   n==="/api/v1/sessions/start");
+      return {
+        supported:state.defaults.length, token:!!state.token,
+        session_present:!!state.session, active:!!state.running,
+        busy:!!state.busy, catalog_present:state.seasonGear!=null,
+        environment_needed:optimizerNeedsSeasonPreparation(),
+        start_present:!!start, start_enabled:!!start&&!start.disabled,
+        prep_present:!!prep, prep_enabled:!!prep&&!prep.disabled,
+        prep_hidden:!!prep&&prep.hidden, setup_calls:paths
+      };
+    """)
+    evidence[observation_key]=info
+    need(info["supported"]==26,"COLD_BROWSER_SUPPORTED_SPEC_COUNT")
+    need(info["token"],"COLD_BROWSER_LOCAL_CONNECTION_MISSING")
+    need(not info["session_present"] and not info["active"] and
+         not info["busy"],"COLD_BROWSER_UNEXPECTED_SESSION_OR_WORK")
+    need(not info["catalog_present"] and info["environment_needed"],
+         "COLD_BROWSER_UNEXPECTED_ENVIRONMENT")
+    need(not info["setup_calls"],"FRESH_USER_CHROME_TRIGGERED_NATIVE_OR_BUILD")
+    need(info["start_present"] and info["start_enabled"] and
+         browser.find_element(By.ID,"start-btn").is_displayed(),
+         "COLD_BROWSER_START_CONTROL_UNAVAILABLE")
+    # Current UI has a separate equipment preparation action; older
+    # replay packages can use the enabled start control alone.
+    if info["prep_present"]:
+        need(info["prep_enabled"] and not info["prep_hidden"] and
+             browser.find_element(By.ID,"equipment-prepare-btn").is_displayed(),
+             "COLD_BROWSER_EQUIPMENT_PREPARE_UNAVAILABLE")
+    return {"visible_26_dps":True,
+            "first_user_environment_button":True,
+            "no_implicit_source_or_dps_request":True}
+
+
 def check_browser(evidence):
     browser=actual_chrome()
     try:
-        info=browser.execute_script("""
-          const start=document.getElementById("start-btn");
-          const prep=document.getElementById("equipment-prepare-btn");
-          const paths=performance.getEntriesByType("resource")
-            .map(e=>new URL(e.name,location.href).pathname)
-            .filter(n=>n==="/api/v1/environment/season-build"||
-                       n==="/api/v1/longrun/start"||
-                       n==="/api/v1/sessions/plan"||
-                       n==="/api/v1/sessions/start");
-          return {
-            supported:state.defaults.length, token:!!state.token,
-            session_present:!!state.session, active:!!state.running,
-            busy:!!state.busy, catalog_present:state.seasonGear!=null,
-            environment_needed:optimizerNeedsSeasonPreparation(),
-            start_present:!!start, start_enabled:!!start&&!start.disabled,
-            prep_present:!!prep, prep_enabled:!!prep&&!prep.disabled,
-            prep_hidden:!!prep&&prep.hidden, setup_calls:paths
-          };
-        """)
-        evidence["cold_browser_observed"]=info
-        need(info["supported"]==26,"COLD_BROWSER_SUPPORTED_SPEC_COUNT")
-        need(info["token"],"COLD_BROWSER_LOCAL_CONNECTION_MISSING")
-        need(not info["session_present"] and not info["active"] and
-             not info["busy"],"COLD_BROWSER_UNEXPECTED_SESSION_OR_WORK")
-        need(not info["catalog_present"] and info["environment_needed"],
-             "COLD_BROWSER_UNEXPECTED_ENVIRONMENT")
-        need(not info["setup_calls"],"FRESH_USER_CHROME_TRIGGERED_NATIVE_OR_BUILD")
-        need(info["start_present"] and info["start_enabled"] and
-             browser.find_element(By.ID,"start-btn").is_displayed(),
-             "COLD_BROWSER_START_CONTROL_UNAVAILABLE")
-        # Current UI has a separate equipment preparation action; older
-        # replay packages can use the enabled start control alone.
-        if info["prep_present"]:
-            need(info["prep_enabled"] and not info["prep_hidden"] and
-                 browser.find_element(By.ID,"equipment-prepare-btn").is_displayed(),
-                 "COLD_BROWSER_EQUIPMENT_PREPARE_UNAVAILABLE")
-        return {"visible_26_dps":True,
-                "first_user_environment_button":True,
-                "no_implicit_source_or_dps_request":True}
+        return check_cold_browser_state(browser,evidence)
     finally:
         browser.quit()
+
 
 def run(zip_file,out,*,before_first_server=None,continue_after_cold_browser=None):
     need(os.name=="nt","WINDOWS_ONLY")
@@ -226,8 +231,8 @@ def run(zip_file,out,*,before_first_server=None,continue_after_cold_browser=None
             extra=continue_after_cold_browser(root,env,work)
             evidence["one_contiguous_first_user_check"]=extra
             if extra.get("status")!="PASS_REAL_FIRST_USER_SOURCE_AND_DPS":
-                evidence["status"]="PENDING_FIRST_USER_"+str(
-                    extra.get("first_blocker") or extra.get("status"))
+                evidence["first_blocker"]=extra.get("first_blocker") or extra.get("status")
+                evidence["status"]="PENDING_FIRST_USER_"+str(evidence["first_blocker"])
                 save()
                 return 2
         evidence["status"]=(
