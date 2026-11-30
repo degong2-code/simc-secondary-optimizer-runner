@@ -46,32 +46,32 @@ jobs:
           name: v181-windows-source-beta-46111099825
           path: out/v690
           github-token: ${{ github.token }}
-      # The unchanged v181 legacy packaging contract requires the prior
-      # sealed v213 *metadata source* during ZIP creation. This is historical
-      # packaging data, NOT a new-season install or user runtime authority.
-      # v690 quarantines all current_season_* files after extraction BEFORE
-      # launching the user browser. No season measurement is copied.
-      - uses: actions/download-artifact@v4
+      # Fresh-user packages now exclude historical sources in v181 itself.
+      # An explicitly supplied package run is reusable only after all runtime
+      # paths and bytes are matched against the checked-out current source.
+      - name: Resolve optional current-source package reuse
+        id: current-package
         if: ${{ !contains(github.event.head_commit.message, '[v842-existing-zip-acceptance]') }}
-        with:
-          repository: degong2-code/simc-secondary-optimizer-runner
-          run-id: 41360273361
-          name: v213-source-to-catalog-41360273361
-          path: out/v690/legacy-package-only
-          github-token: ${{ github.token }}
-      - name: Validate legacy package-only source seal, never install as current season
-        if: ${{ !contains(github.event.head_commit.message, '[v842-existing-zip-acceptance]') }}
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         shell: pwsh
         run: |
-          $ErrorActionPreference='Stop'
-          $raw=Join-Path $PWD 'out/v690/legacy-package-only/v213_current_season_source_to_catalog.json'
-          if (!(Test-Path $raw -PathType Leaf)) { throw 'V690_V181_LEGACY_PACKAGE_CATALOG_MISSING' }
-          Copy-Item $raw 'data/current_season_source_to_catalog.json' -Force
-          python -c "import json,sys;sys.path.insert(0,'runner');import v213_source_to_catalog as v;d=json.load(open('data/current_season_source_to_catalog.json',encoding='utf8'));assert v.verify_catalog(d) and not d['automatic_ui_promotion'] and d['native_calls']==0 and d['network_calls']==0;print('V690_PACKAGE_ONLY_OLD_CATALOG_SEAL_VALID_NOT_LIVE')"
-          if ($LASTEXITCODE -ne 0) { throw 'V690_UNVERIFIED_LEGACY_PACKAGE_SOURCE' }
+          if ($env:COMMIT_MESSAGE -match '\[v690-package-run:([0-9]+)\]') {
+            "run-id=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          }
+      - name: Reuse explicitly selected current-source CI package
+        if: steps.current-package.outputs.run-id != ''
+        uses: actions/download-artifact@v4
+        with:
+          repository: degong2-code/simc-secondary-optimizer-runner
+          run-id: ${{ steps.current-package.outputs.run-id }}
+          name: v181-windows-source-beta-${{ steps.current-package.outputs.run-id }}
+          path: out/v690
+          github-token: ${{ github.token }}
       - name: Prepare exact source ZIP and CI Python Selenium harness
         env:
           REUSE_V842_ZIP: ${{ contains(github.event.head_commit.message, '[v842-existing-zip-acceptance]') }}
+          REUSE_CURRENT_PACKAGE_RUN: ${{ steps.current-package.outputs.run-id }}
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -91,8 +91,37 @@ jobs:
             if ($actual -ne '030fa97c29e08d2cf4ac8d6454943eb220c61b7b0713a15c9ec542ed18120b1a') { throw "V690_V842_EXISTING_ZIP_SHA_DRIFT:$actual" }
             Write-Output "V690_V842_EXACT_EXISTING_ZIP_PASS $actual"
           } else {
-            python integration_probes/v181_windows_beta_packager.py --legacy-source-catalog --out out/v690/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA.zip
-            if ($LASTEXITCODE -ne 0) { throw 'V690_CURRENT_HEAD_ZIP_PACKAGER' }
+            $zip='out/v690/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA.zip'
+            if (!$env:REUSE_CURRENT_PACKAGE_RUN) {
+              python integration_probes/v181_windows_beta_packager.py --out $zip
+              if ($LASTEXITCODE -ne 0) { throw 'V690_CURRENT_HEAD_ZIP_PACKAGER' }
+            }
+            if (!(Test-Path $zip -PathType Leaf)) { throw 'V690_CURRENT_PACKAGE_MISSING' }
+            @'
+          import hashlib, json, pathlib, zipfile
+          from integration_probes import v181_windows_beta_packager as p
+          target=pathlib.Path("out/v690/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA.zip")
+          sha=lambda raw:hashlib.sha256(raw).hexdigest()
+          choices=p.select()
+          prefix=p.PREFIX+"/"
+          manifest_name=prefix+"V181_PACKAGE_MANIFEST.json"
+          with zipfile.ZipFile(target) as z:
+              m=json.loads(z.read(manifest_name))
+              assert m["schema"]==p.SCHEMA and m["archive_root"]==p.PREFIX, "PACKAGE_SCHEMA"
+              assert m["historical_season_sources_bundled"] is False and m["source_catalog"] is None, "PACKAGE_HISTORY"
+              rows=m["files"]
+              assert m["file_count"]==len(rows)==len(choices), "PACKAGE_COUNT"
+              assert len({r["path"] for r in rows})==len(rows), "PACKAGE_DUPLICATE_MANIFEST_PATH"
+              assert {r["path"] for r in rows}==set(choices), "PACKAGE_CURRENT_SOURCE_PATHS"
+              assert len(z.namelist())==len(rows)+1 and set(z.namelist())=={prefix+r["path"] for r in rows}|{manifest_name}, "PACKAGE_ZIP_PATHS"
+              for row in rows:
+                  rel=row["path"]
+                  raw=z.read(prefix+rel)
+                  assert len(raw)==row["size"] and sha(raw)==row["sha256"], ("PACKAGE_MANIFEST_BYTES",rel)
+                  assert raw==choices[rel].read_bytes(), ("PACKAGE_CURRENT_SOURCE_BYTES",rel)
+          print("V690_CURRENT_SOURCE_ZIP_VERIFIED",len(choices),sha(target.read_bytes()))
+          '@ | python -
+            if ($LASTEXITCODE -ne 0) { throw 'V690_CURRENT_PACKAGE_SOURCE_IDENTITY_FAILED' }
           }
       - name: One contiguous real user new ZIP consent SimC auto install source build browser DPS
         shell: pwsh
