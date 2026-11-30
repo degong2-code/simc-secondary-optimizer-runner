@@ -242,6 +242,64 @@ class OneBuildOptionalChoices(unittest.TestCase):
         self.assertEqual(defaults(pending),{})
         self.assertEqual(pending["categories"]["potion"]["quality_comparison_pending_item_ids"],[101,102])
 
+    def test_multirank_default_replacement_is_unique_for_each_excluded_rank(self):
+        # Three qualities: rank 2 improves rank 1 without a worse penalty;
+        # rank 3 has a tradeoff and is not a safe automatic substitute.
+        rows=[exact_row("potion",100+i,"future_potion_"+str(i),i,"spell:101")
+              for i in (1,2,3)]
+        family={"rows":rows,"effect_and_use_scope_verified":True,
+                "signed_component_coverage_complete":True,
+                "source_evidence_sha256":"e"*64,
+                "signed_components":{"101":{"benefit":10,"penalty":-2},
+                                     "102":{"benefit":12,"penalty":-2},
+                                     "103":{"benefit":15,"penalty":-3}}}
+        evidence={"schema":fresh_build.optional_source_join.QUALITY_EVIDENCE_SCHEMA,
+                  "game_build":BUILD,"simc_revision":REV,
+                  "item_data_sha256":SHA,"item_source_receipt_sha256":"d"*64,
+                  "families":[family]}
+        source={**self.source(rows),"signed_quality_source_evidence":evidence,
+                "parser_first_match_item_ids":{str(i):i for i in (101,102,103)},
+                "parser_shadowed_item_ids":[]}
+        def project():
+            result=manifest.project_fresh_optional_consumables(
+                game_build=BUILD,simc_revision=REV,source=source)
+            self.assertTrue(manifest.verify_fresh_optional_consumables(
+                result,game_build=BUILD,simc_revision=REV))
+            return result
+        def defaults(installed):
+            group=installed["categories"]["potion"]
+            approved={"food":["source_default"],"potion":["source_default"]+
+                [r["simc_token"] for r in group["options"]]}
+            with mock.patch.object(fresh_build.optional_source_join,
+                    "reviewed_apl_default_groups",return_value={
+                        "food":{},"potion":{"future_potion_1":"mage/fire"}}):
+                return web_api._v775_source_optional_defaults(
+                    {"game_build":BUILD,"simc_revision":REV,
+                     "installed_optional_consumables":installed},approved)
+        result=project()
+        group=result["categories"]["potion"]
+        self.assertEqual([r["item_id"] for r in group["options"]],[102,103])
+        self.assertEqual(group["dominated_default_token_replacements"],
+                         {"future_potion_1":"future_potion_2"})
+        self.assertEqual(defaults(result),{"mage/fire":{"potion":"future_potion_2"}})
+        # Both survivors can now replace rank 1; neither is universally
+        # superior, so do not choose one arbitrarily.
+        family["signed_components"]["101"]["penalty"]=-4
+        result=project()
+        self.assertEqual([r["item_id"] for r in result["categories"]["potion"]["options"]],
+                         [102,103])
+        self.assertNotIn("dominated_default_token_replacements",result["categories"]["potion"])
+        self.assertEqual(defaults(result),{})
+        # The unique proven winner must actually be selectable by its
+        # exact physical token; a parser shadow is not a fallback license.
+        family["signed_components"]["101"]["penalty"]=-2
+        source["parser_first_match_item_ids"]["102"]=999
+        source["parser_shadowed_item_ids"]=[102]
+        result=project()
+        self.assertEqual([r["item_id"] for r in result["categories"]["potion"]["options"]],[103])
+        self.assertEqual(defaults(result),{})
+        self.assertNotIn("dominated_default_token_replacements",result["categories"]["potion"])
+
     def test_v792_source_proof_requires_exact_row_identity(self):
         rows=[exact_row("potion",101,"future_potion_1",1,"spell:101"),
               exact_row("potion",102,"future_potion_2",2,"spell:101")]

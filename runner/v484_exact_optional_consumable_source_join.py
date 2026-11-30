@@ -409,7 +409,7 @@ def _reviewed_quality_family_components(game_build, simc_revision, rows, evidenc
     return None
 
 
-def signed_quality_family_winners(rows, components):
+def signed_quality_family_winners(rows, components, *, with_replacements=False):
     """Compare complete, direction-normalized signed component maps.
 
     Internal source owners establish equivalent effects/use scope and
@@ -438,17 +438,34 @@ def signed_quality_family_winners(rows, components):
             keys=set(values)
         elif set(values)!=keys:
             return None
-    return [row for row in rows if not any(
-        other["crafting_quality"] > row["crafting_quality"] and
-        all(components[str(other["physical_item_id"])][key] >=
-            components[str(row["physical_item_id"])][key] for key in keys)
-        for other in rows)]
+    def dominates(other, row):
+        return (other["crafting_quality"] > row["crafting_quality"] and
+                all(components[str(other["physical_item_id"])][key] >=
+                    components[str(row["physical_item_id"])][key]
+                    for key in keys))
+
+    winners = [row for row in rows
+               if not any(dominates(other, row) for other in rows)]
+    if not with_replacements:
+        return winners
+    # Default intent is evaluated per excluded rank, not per entire family.
+    # Several incomparable winners may remain, but only a unique winner
+    # proven noninferior to that exact old rank can replace its default.
+    replacements = []
+    for row in rows:
+        if row in winners:
+            continue
+        eligible = [winner for winner in winners if dominates(winner, row)]
+        if len(eligible) == 1:
+            replacements.append((row, eligible[0]))
+    return winners, replacements
 
 
 QUALITY_EVIDENCE_SCHEMA="v792_optional_signed_quality_source_v1"
 
 
-def source_quality_family_winners(game_build, simc_revision, rows, evidence):
+def source_quality_family_winners(game_build, simc_revision, rows, evidence, *,
+                                  with_replacements=False):
     """Consume one source-owned comparable family, not a caller rank guess.
 
     v216 seals this internal evidence with the exact item/effect source.
@@ -474,13 +491,16 @@ def source_quality_family_winners(game_build, simc_revision, rows, evidence):
             type(family.get("source_evidence_sha256")) is not str or
             not HEX64.fullmatch(family["source_evidence_sha256"])):
         return None
-    return signed_quality_family_winners(rows,family.get("signed_components"))
+    return signed_quality_family_winners(rows,family.get("signed_components"),
+                                         with_replacements=with_replacements)
 
 
-def reviewed_quality_family_winners(game_build, simc_revision, rows, evidence):
+def reviewed_quality_family_winners(game_build, simc_revision, rows, evidence, *,
+                                    with_replacements=False):
     """Legacy exact-source adapter; preserve historical installed choices."""
     return signed_quality_family_winners(rows,
-        _reviewed_quality_family_components(game_build,simc_revision,rows,evidence))
+        _reviewed_quality_family_components(game_build,simc_revision,rows,evidence),
+        with_replacements=with_replacements)
 
 
 def reviewed_as_source_quality_evidence(game_build,simc_revision,rows,metadata,

@@ -635,30 +635,30 @@ def project_fresh_optional_consumables(*,game_build,simc_revision,source=None):
         # Never fall back to rank-only if current evidence is insufficient.
         # Preserve proven dominance for automatic SimC default intent.
         # Do not rewrite explicit user selections or historical sessions.
-        # A sole undominated rank is noninferior to every excluded member
-        # by transitivity of the existing signed-component comparison.
+        # A unique surviving noninferior rank may replace that exact
+        # excluded default, even when other incomparable survivors remain.
         replacement_candidates=[]
         for key,rows in groups.items():
             if len(rows)==1:
-                chosen_rows=rows
+                quality_result=(rows,[])
             elif "signed_quality_source_evidence" in source:
-                chosen_rows=optional_source_join.source_quality_family_winners(
+                quality_result=optional_source_join.source_quality_family_winners(
                     game_build,simc_revision,rows,
-                    source["signed_quality_source_evidence"])
+                    source["signed_quality_source_evidence"],
+                    with_replacements=True)
             else:
-                chosen_rows=optional_source_join.reviewed_quality_family_winners(
+                quality_result=optional_source_join.reviewed_quality_family_winners(
                     game_build,simc_revision,rows,
-                    source.get("reviewed_quality_item_evidence"))
-            if chosen_rows is None:
+                    source.get("reviewed_quality_item_evidence"),
+                    with_replacements=True)
+            if quality_result is None:
                 pending=kinds[key[0]].setdefault(
                     "quality_comparison_pending_item_ids",[])
                 pending.extend(row["physical_item_id"] for row in rows)
                 continue
-            if len(rows)>1 and len(chosen_rows)==1:
-                winner=chosen_rows[0]
-                replacement_candidates.extend((key[0],row,winner)
-                    for row in rows if row!=winner and
-                    row["crafting_quality"]<winner["crafting_quality"])
+            chosen_rows,replacements=quality_result
+            replacement_candidates.extend((key[0],old,winner)
+                for old,winner in replacements)
             for chosen in chosen_rows:
                 kinds[key[0]]["options"].append({
                     "item_id":chosen["physical_item_id"],
