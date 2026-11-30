@@ -464,7 +464,7 @@ const sections=[
  block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),
  block("async function chooseInstalledFlask()","function renderOilPreparationChoices("),
  block("function chooseInstalledOilLoadout()","function renderVerifiedGemChoices()"),
- block("async function reuseVerifiedGemVariant()","async function chooseVerifiedGem()"),
+ block("async function reuseVerifiedGemVariant(","async function chooseVerifiedGem()"),
  block("function verifiedInstalledGearScopeMatchesRun(","function verifiedExistingBudgetScopeMatchesRun()"),
  block("function explicitOilPreparationRequested()","function explicitGemPreparationRequested()"),
  block("function seasonBuildInputScope(forUserVariant=false)","async function recoverVerifiedFjSelection(")
@@ -630,7 +630,7 @@ const sections=[
  block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),
  block("function chooseOilPreparationCandidate(hand) {","function renderInstalledOilLoadouts(data)"),
  block("function matchingInstalledGemVariants(","function renderVerifiedGemChoices()"),
- block("async function reuseVerifiedGemVariant()","async function chooseVerifiedGem()"),
+ block("async function reuseVerifiedGemVariant(","async function chooseVerifiedGem()"),
  block("function verifiedInstalledGearScopeMatchesRun(","function verifiedExistingBudgetScopeMatchesRun()"),
  block("function explicitOilPreparationRequested() {","function buildRequest()")
 ].join("\n");
