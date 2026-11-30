@@ -509,7 +509,7 @@ class CraftedEmbellishmentTwoColumnLayout(unittest.TestCase):
 
 
 class ConsumableDropdownLayoutRegression(unittest.TestCase):
-    def test_v674_verified_fj_is_direct_full_width_grid_sibling(self):
+    def test_v924_legacy_fj_controls_are_not_exposed_in_normal_grid(self):
         from html.parser import HTMLParser
         html=(ROOT/"runner/webui/index.html").read_text(encoding="utf8")
         class GridNesting(HTMLParser):
@@ -529,7 +529,8 @@ class ConsumableDropdownLayoutRegression(unittest.TestCase):
                     self.divs.pop()
         structure=GridNesting()
         structure.feed(html)
-        self.assertEqual(structure.parent.get("class"),"env-input-grid")
+        self.assertIn("hidden",structure.parent)
+        self.assertEqual(structure.parent.get("aria-hidden"),"true")
         segment=html.split('<div class="env-input-grid"',1)[1].split(
             '<div class="env-bottom-row">',1)[0]
         self.assertLess(segment.index('for="food"'),

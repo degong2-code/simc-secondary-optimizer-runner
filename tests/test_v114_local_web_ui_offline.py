@@ -716,7 +716,7 @@ console.log("V842_SELECTED_SPECIAL_CONTROL_PASS");
         script=r"""
 const fs=require("fs"),assert=require("assert");
 const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("function prepareEquipmentFromStep()"),b=raw.indexOf("async function prepareSeasonBeforeOptimizerStart()",a);
+const a=raw.indexOf("function prepareEquipmentFromStep()"),b=raw.indexOf("async function prepareSeasonBeforeOptimizerStart(",a);
 assert(a>=0&&b>a);
 let pending=true,valid=true,clicks=0;
 const state={busy:false,running:false,token:"test"};
@@ -1072,7 +1072,7 @@ const make=(oilUseIntent=false)=>Function(
  assert.strictEqual(state.seasonGearTargetIlevel,null,
     "AMBIGUOUS_CANNOT_REUSE_OLD_GEAR_SHA");
  assert($("season-verified-flask-status").textContent.includes(
-    "임의로 적용하지 않습니다"));
+    "자동 연결하지 못했습니다"));
  // Distinct G tracks are not ambiguous F/J variants for one spec.
  state.verifiedBaseFlaskInstalls[1].reference_G_track="fury_dual_2h";
  state.seasonGearTargetIlevel=334;
@@ -2076,8 +2076,7 @@ console.log("V477_PINNED_TRINKET_GEAR_PREFLIGHT_PASS");
             'err.message==="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA"',
             js)
         for label in ("같은 시즌·아이템레벨에 검증된 영약/보석 예산이 여러 개",
-                      "기타 직접 입력 · 고급 옵션","영약 변경",
-                      "선택 환경 검증·준비","구성이 구분되지 않으면"):
+                      "사용할 영약을 선택하세요","동일 조건의 원본 충돌은 내부 확인이 필요합니다"):
             self.assertIn(label,js)
         self.assertIn('id="season-verified-flask"',page)
         self.assertIn('id="user-variant-prepare-btn"',page)
@@ -2111,7 +2110,7 @@ const refreshInstalledOilLoadouts=async()=>{
 };
 const updateBudgetPreview=()=>{};
 const switchView=x=>{view=x;};
-const $=id=>({focus:()=>{focused=id==="season-verified-budget";}});
+const $=id=>({focus:()=>{focused=id==="season-verified-flask";}});
 const setNotice=x=>{notice=x;};
 const recover=eval("("+raw.slice(start,end).trim()+")");
 (async()=>{

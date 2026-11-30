@@ -2468,7 +2468,7 @@ async function rebindSelectedGemLayout(){
   state.verifiedExistingBudget=null;
   if(await reuseVerifiedGemVariant())return true;
   state.seasonGearTargetIlevel=null;
-  setNotice("선택한 영약·보석·기름 구성의 검증 설치본이 없습니다. 선택 환경 검증·준비를 실행하세요.");
+  setNotice("선택한 영약·보석·기름 구성은 계산 시작 시 준비합니다.");
   return false;
 }
 async function chooseVerifiedGem(){
@@ -3219,10 +3219,17 @@ function optimizerNeedsSeasonPreparation() {
 function prepareEquipmentFromStep() {
   if(state.busy||state.running||!state.token||!validTargetIlevel()||
      !optimizerNeedsSeasonPreparation())return;
-  $("start-btn").click();
+  // The early equipment action is explicitly preparation only, even if
+  // the user already selected two trinkets in another environment.
+  state.equipmentPreparationOnly=true;
+  try{$("start-btn").click();}finally{state.equipmentPreparationOnly=false;}
 }
-async function prepareSeasonBeforeOptimizerStart() {
+async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
   if(!optimizerNeedsSeasonPreparation())return false;
+  const priorTrinkets=continueWhenReady?[field("trinket1"),field("trinket2")]:[];
+  const canContinue=()=>continueWhenReady&&hasRequiredSelections()&&
+    priorTrinkets.every((id,i)=>id&&id===field("trinket"+(i+1))&&
+      seasonChoice("trinket",Number(id)))&&!optimizerNeedsSeasonPreparation();
   // Exact selected sources must not invoke Native Build from optimizer entry.
   const selectedVariant=explicitSelectedEnvironmentRequested();
   const report=selectedVariant?
@@ -3231,7 +3238,8 @@ async function prepareSeasonBeforeOptimizerStart() {
   // The exact installed read-only path returns true, not a Build receipt.
   if(selectedVariant&&report===true&&!optimizerNeedsSeasonPreparation()){
     switchView("optimizer");
-    setNotice("선택 구성의 기존 검증 환경 연결 완료 · 장신구·특성을 확인한 뒤 최적 스탯 찾기를 다시 눌러 주세요.");
+    if(canContinue())return false;
+    setNotice("환경 준비 완료 · 장신구와 계산 조건을 확인하세요.");
     return true;
   }
   if(report?.web_environment_scope?.environment_ready!==true ||
@@ -3241,7 +3249,8 @@ async function prepareSeasonBeforeOptimizerStart() {
     throw Error("SEASON_INITIAL_USER_BUILD_READY_REQUIRED");
   }
   switchView("optimizer");
-  setNotice("현재 시즌 환경과 장신구 목록 검증 완료 · 장신구 두 개를 선택한 뒤 최적 스탯 찾기를 다시 눌러주세요.");
+  if(canContinue())return false;
+  setNotice("시즌 준비 완료 · 장신구와 계산 조건을 확인하세요.");
   return true;
 }
 function buildRequest() {
@@ -3660,9 +3669,7 @@ function buttonState(active=false,ready=false) {
       needsEnvironment?"장비를 선택하기 전에 이번 시즌 장비 목록을 준비하세요.":
       "장비를 선택할 수 있습니다. 찾는 장비가 없으면 목록을 업데이트하세요.";
   }
-  $("start-btn").textContent=needsEnvironment?
-    (typeof explicitSelectedEnvironmentRequested==="function"&&explicitSelectedEnvironmentRequested()?
-      "선택 환경 검증·준비":"시즌 환경 준비 · 장신구 목록 불러오기"):"최적 스탯 찾기";
+  $("start-btn").textContent="최적 스탯 찾기";
   // An unavailable oil is a real executable-profile blocker, not a button
   // condition the user should discover only after a failed click. The
   // environment-preparation button still works before an install exists.
@@ -3676,7 +3683,7 @@ function buttonState(active=false,ready=false) {
     !state.token?"로컬 서버 연결을 확인하고 다시 시작하세요.":
     !validTargetIlevel()?"목표 아이템레벨을 1~1000의 정수로 입력하세요.":
     needsEnvironment?
-      "현재 빌드·아이템레벨의 시즌 환경이 아직 연결되지 않았습니다. 위 버튼을 누르면 환경 구축을 먼저 진행합니다.":
+      "계산에 필요한 시즌 환경을 자동으로 준비합니다. 장신구를 아직 선택하지 않았다면 목록을 먼저 불러옵니다.":
     !field("spec")?"직업과 전문화를 선택하세요.":
     !field("race")?"종족을 선택하세요.":
     !field("trinket1")||!field("trinket2")?
@@ -4850,9 +4857,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
       err.message==="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA";
     $("season-build-summary").textContent=multipleInstalledBudgets?
       "같은 시즌·아이템레벨에 검증된 영약/보석 예산이 여러 개 있어 임의로 선택하지 않았습니다. "+
-      "캐릭터 설정의 ‘기타 직접 입력 · 고급 옵션’에서 ‘영약 변경’을 확인하고 "+
-      "‘선택 환경 검증·준비’로 원하는 구성을 검증하세요. "+
-      "구성이 구분되지 않으면 원본 확인이 추가로 필요합니다.":
+      "사용할 영약을 선택하세요. 동일 조건의 원본 충돌은 내부 확인이 필요합니다.":
       "요청 차단 또는 오류 · 실행 완료가 아닙니다. 오류 코드를 확인하세요.";
     displaySeasonEnvironmentAttempt("error","시즌 환경 요청 실패",
       game_build,target_ilevel,safeError);
@@ -4867,7 +4872,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
     $("season-build-pending").hidden=true;
     displaySeasonBuildRecovery(multipleInstalledBudgets?{
       kind:"selection",
-      title:"검증된 F/J 설치본이 여러 개이며 구성 선택이 필요합니다.",
+      title:"시즌 환경을 자동으로 연결하지 못했습니다.",
       detail:"기존 자료를 보존하고, 정확한 영약·보석·기름 조건을 구분해야 합니다. "+
         "하나를 임의로 선택하거나 G/J/F/O를 재측정하지 않습니다.",
       action:"optimizer",button:"영약 선택 화면 열기"
@@ -4881,10 +4886,10 @@ async function buildSeasonEnvironment(forUserVariant=false) {
     if(multipleInstalledBudgets &&
        await recoverVerifiedFjSelection(
          err,target_ilevel,requestedInputScope,forUserVariant)){
-      displaySeasonEnvironmentAttempt("pending","기존 검증 환경 선택 필요",
+      displaySeasonEnvironmentAttempt("pending","시즌 환경 확인 필요",
         field("season-game-build")||state.verifiedInstalledBuildFromThisPage,
-        target_ilevel,"정확한 설치 환경을 선택하면 기존 원본을 연결합니다.");
-      $("season-build-stage").textContent="게임 빌드 확인 완료 · 기존 환경 선택 대기 · 재측정 없음";
+        target_ilevel,"영약 조건 또는 내부 원본 정합성을 확인해야 합니다.");
+      $("season-build-stage").textContent="게임 빌드 확인 완료 · 환경 확인 필요 · 재측정 없음";
       return null;
     }
     throw err;
@@ -6669,6 +6674,7 @@ function registerHandlers() {
     await pollOnce();
   }));
   $("start-btn").addEventListener("click",()=>withBusy(async()=>{
+    const equipmentOnly=typeof state!=="undefined"&&state.equipmentPreparationOnly===true;
     if(typeof state!=="undefined")state.userActionContext="optimizer";
     // Validate the SimC link before any costly season-source/API or Native work.
     // Explicit season-only setup in settings remains independently available.
@@ -6680,8 +6686,10 @@ function registerHandlers() {
       invalid.reportValidity();invalid.focus();
       throw Error("SimulationCraft 연결 설정을 먼저 완료해 주세요.");
     }
-    // Missing season: first explicit click builds and seals gear only.
-    if(await prepareSeasonBeforeOptimizerStart())return;
+    // Same explicit click continues after exact readiness, only when the
+    // originally selected trinkets remain available. The equipment-only
+    // action and incomplete/stale/cancelled preparation never start DPS.
+    if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;
     // Validate once before asking consent. An unapproved user choice must
     // not present a misleading execution confirmation or submit a request.
     const request=buildRequest();

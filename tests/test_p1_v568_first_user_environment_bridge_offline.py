@@ -6,9 +6,9 @@ class FirstUserBridge(unittest.TestCase):
         js=(ROOT/"runner/webui/app.js").read_text("utf8")
         html=(ROOT/"runner/webui/index.html").read_text("utf8")
         self.assertIn('id="season-auto-core" type="checkbox" checked',html)
-        self.assertIn("async function prepareSeasonBeforeOptimizerStart()",js)
+        self.assertIn("async function prepareSeasonBeforeOptimizerStart(",js)
         event=js.index('$("start-btn").addEventListener("click",')
-        self.assertLess(js.index("if(await prepareSeasonBeforeOptimizerStart())return;",event),
+        self.assertLess(js.index("if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;",event),
                         js.index('api("/api/v1/longrun/start"',event))
         self.assertIn('if(report===null)return true;',js)
         self.assertIn('return report;',js)
@@ -206,7 +206,7 @@ const b=raw.indexOf('\n  $("resume-btn").addEventListener("click",',a);
 assert(a>=0&&b>a);
 const source=raw.slice(a,b);
 assert(source.indexOf("checkValidity()")<
-       source.indexOf("if(await prepareSeasonBeforeOptimizerStart())return;"));
+       source.indexOf("if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;"));
 function run(binaryOK,revisionOK,needsSeason) {
   let handler=null;
   const calls={season:0,dps:0,focus:null,view:null,reported:0};
@@ -250,5 +250,60 @@ function run(binaryOK,revisionOK,needsSeason) {
         p=subprocess.run([node,"-e",harness,str(ROOT/"runner/webui/app.js")],
                          cwd=ROOT,capture_output=True,text=True,timeout=15)
         self.assertEqual(p.returncode,0,p.stderr)
+
+    def test_v925_one_click_prepare_then_dps_only_with_complete_inputs(self):
+        node=shutil.which("node")
+        if node is None:self.skipTest("node unavailable")
+        harness=r"""
+const fs=require("fs"),assert=require("assert");
+const src=fs.readFileSync(process.argv[1],"utf8");
+const cut=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return src.slice(i,j);};
+const code=cut("async function prepareSeasonBeforeOptimizerStart(","function buildRequest()")+
+ cut('  $("start-btn").addEventListener("click"','  $("resume-btn").addEventListener("click"');
+const nodes={},$=id=>nodes[id]??={value:"",hidden:false,checkValidity:()=>true,reportValidity:()=>true,focus(){}};
+const field=id=>$(id).value;
+const state={};let ready=false,selected=true,result="ready",calls=[],click;
+$("start-btn").addEventListener=(name,fn)=>click=fn;
+const hasRequiredSelections=()=>!!field("trinket1")&&!!field("trinket2")&&field("trinket1")!==field("trinket2");
+const seasonChoice=(group,id)=>group==="trinket"&&[111,222].includes(id);
+const prepare=async()=>{
+ calls.push("prepare");
+ if(result==="cancel")return null;
+ if(result==="stale")return {web_environment_scope:{environment_ready:true,environment_installed:true}};
+ if(result==="changed")$("trinket1").value="333";
+ if(result==="missing")$("trinket2").value="";
+ ready=true;
+ return selected?true:{web_environment_scope:{environment_ready:true,environment_installed:true}};
+};
+Function("$","field","state","hasRequiredSelections","seasonChoice","optimizerNeedsSeasonPreparation",
+ "explicitSelectedEnvironmentRequested","prepareUserSelectedEnvironment","buildSeasonEnvironment",
+ "switchView","setNotice","withBusy","manualFinalTOrNull","buildRequest","window","api","markSession","pollOnce",
+ code)($,field,state,hasRequiredSelections,seasonChoice,()=>!ready,()=>selected,prepare,prepare,()=>{},()=>{},
+ fn=>fn(),()=>null,()=>{calls.push("validate");return {fixture:true};},
+ {confirm(){calls.push("confirm");return result!=="decline";}},
+ async(path,init)=>{assert.equal(path,"/api/v1/longrun/start");assert.equal(init.payload.continuous,true);calls.push("dps");return {session_id:"fixture"};},
+ ()=>{},async()=>{});
+const reset=(mode,opts={})=>{
+ ready=false;selected=opts.selected??true;result=mode;calls=[];
+ state.equipmentPreparationOnly=opts.equipmentOnly??false;
+ $("trinket1").value=opts.empty?"":"111";$("trinket2").value=opts.empty?"":"222";
+};
+(async()=>{
+ reset("ready");await click();assert.deepStrictEqual(calls,["prepare","validate","confirm","dps"]);
+ calls=[];await click();assert.deepStrictEqual(calls,["validate","confirm","dps"]);
+ reset("ready",{selected:false});await click();assert.deepStrictEqual(calls,["prepare","validate","confirm","dps"]);
+ reset("ready",{empty:true,selected:false});await click();assert.deepStrictEqual(calls,["prepare"]);
+ reset("ready",{equipmentOnly:true});await click();assert.deepStrictEqual(calls,["prepare"]);
+ ready=true;calls=[];await click();assert.deepStrictEqual(calls,[]);
+ for(const mode of ["cancel","changed","missing"]){reset(mode);await click();assert.deepStrictEqual(calls,["prepare"]);}
+ reset("stale");await assert.rejects(()=>click(),/SEASON_INITIAL_USER_BUILD_READY_REQUIRED/);assert.deepStrictEqual(calls,["prepare"]);
+ reset("decline");await click();assert.deepStrictEqual(calls,["prepare","validate","confirm"]);
+ console.log("V925_SINGLE_CLICK_PREPARE_THEN_DPS_PASS");
+})().catch(e=>{console.error(e.stack);process.exitCode=1;});
+"""
+        p=subprocess.run([node,"-e",harness,str(ROOT/"runner/webui/app.js")],
+                         cwd=ROOT,capture_output=True,text=True,timeout=15)
+        self.assertEqual(p.returncode,0,p.stderr)
+        self.assertIn("V925_SINGLE_CLICK_PREPARE_THEN_DPS_PASS",p.stdout)
 
 if __name__=="__main__":unittest.main()
