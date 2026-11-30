@@ -50,7 +50,12 @@ class ThreeViewEditorial(unittest.TestCase):
         self.assertIn('node.classList.toggle("error",Boolean(error))',js)
         self.assertIn('function seasonBuildRecoveryPlan(data,errorCode=null)',js)
         self.assertIn('function showSeasonEnvironmentBuild(data,forUserVariant=false)',js)
-        self.assertIn('95% 비교 결과',html)
+        self.assertIn('선택 후보 95% 비교',html)
+        self.assertIn('선택된 두 후보의 방향 지지',js)
+        self.assertIn('우열 미확정',js)
+        self.assertIn('r.confirmation_pair_direction_supported_at_95',js)
+        self.assertIn('r.confidence_level!==0.95',js)
+        self.assertIn('r.global_optimum_proven!==false',js)
         self.assertIn('표준오차 (SEM)',html)
         self.assertIn('관측 1순위 · 전역 최적해 입증 아님',html)
         for text in (
