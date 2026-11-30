@@ -83,9 +83,35 @@ assert.strictEqual(equipmentDiagnosticCraftPending(undefined),null);
         self.assertEqual(doc["selected_slot_inventory"]["ranged"]["main_hand"],[15,26])
         self.assertEqual(doc["selected_slot_inventory"]["one_hand_frill"]["off_hand"],[23])
         self.assertEqual(doc["selected_slot_inventory"]["dual_two_hand"]["off_hand"],[17])
-        js=(ROOT/"runner/webui/app.js").read_text("utf8")
-        self.assertIn("specialAllowedSlots(item,spec)",js)
-        self.assertIn("state.seasonGear?.selected_slot_inventory?.[form]",js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, "const catalog="+json.dumps(doc)+";\n"+r"""
+setupOptimizerRequestFixture();
+const g=setupGearRowsFixture();
+state.seasonGear=catalog;
+const rows=g.rows("special-rows");
+for(const [spec,form] of Object.entries(catalog.weapon_forms)){
+ node("spec").value=spec;
+ const rules=catalog.selected_slot_inventory[form];
+ for(let type=0;type<=35;type++){
+  const expected=Object.entries(rules).filter(([,types])=>types.includes(type)).map(([slot])=>slot);
+  assert.deepEqual(specialAllowedSlots({inventory_type:type}),expected,spec+" inventory "+type);
+ }
+ // Actual row assignment: two distinct rings use distinct slots, a third
+ // or duplicate ID cannot occupy a nonexistent/free slot.
+ state.seasonGear.choices.special_effect_gear_candidate=[
+  {item_id:900001,inventory_type:11},{item_id:900002,inventory_type:11},
+  {item_id:900003,inventory_type:11}];
+ for(const [i,id] of [900001,900002,900003,900001].entries())
+  g.assign(rows[i],{item_id:String(id)});
+ refreshSpecialSlots();
+ assert.deepEqual(rows.slice(0,4).map(r=>g.fieldOf(r,"slot").value),["finger1","finger2","",""]);
+ for(const row of rows)g.assign(row,{item_id:""});
+}
+assert.equal(Object.keys(catalog.weapon_forms).length,26);
+node("spec").value="unsupported/spec";
+assert.deepEqual(specialAllowedSlots({inventory_type:11}),[]);
+assert.deepEqual(specialAllowedSlots(null),[]);
+""")
 
     def test_four_stat_runes_leave_source_rows_except_fourth(self):
         # An actual pinned-SimC execution rejected the invented name
@@ -150,16 +176,28 @@ assert.strictEqual(equipmentDiagnosticCraftPending(undefined),null);
         profile=(self.root/"craft"/"profile.simc").read_text("utf8")
         self.assertIn("embellishment=arcanoweave_lining",profile)
         self.assertIn("crafted_stats=32/36",profile)
-        js=(ROOT/"runner/webui/app.js").read_text("utf8")
+        from tests.webui_behavior import run_web_behavior
+        public=seasons.public_options(seasons.read())
+        run_web_behavior(self, "const source="+json.dumps(public)+";\n"+r"""
+setupOptimizerRequestFixture();
+const g=setupGearRowsFixture();
+state.seasonGear=source;
+state.options.embellishments={arcanoweave_lining:{slots:["back"]}};
+node("spec").value="mage/frost";
+const row=g.rows("crafted-rows")[0],id=g.fieldOf(row,"item_id");
+g.assign(row,{slot:"back",item_id:"239656",embellishment:"arcanoweave_lining",stat_a:"crit",stat_b:"haste"});
+assert.equal(id.tagName,"INPUT");assert.equal(id.type,"number");
+assert.equal(id.min,"1");assert.equal(id.max,"999999999");
+assert.equal(id.parentNode.hidden,false);
+assert.equal(g.fieldOf(row,"bonus_id").parentNode.hidden,true);
+const actual=selectedGear("crafted-rows","embellishments");
+assert.deepEqual(actual,[{slot:"back",item_id:239656,options:{embellishment:"arcanoweave_lining",crafted_stats:"32/36"}}]);
+id.value="999999999";assert.throws(()=>selectedGear("crafted-rows","embellishments"),/대체하지 않습니다/);
+fillGearRows("crafted-rows",actual);
+assert.equal(id.value,"239656");
+assert.deepEqual(selectedGear("crafted-rows","embellishments"),actual);
+""")
         html=(ROOT/"runner/webui/index.html").read_text("utf8")
-        for marker in ('function oilCompatibility()','function chosenCraft(slot,exactItemId=null,token=null)',
-            'function selectedGear(nodeId, group)','row4_crit','row4_vers',
-            'refreshSpecialSlots()', 'syncCraftRow(row)'):
-
-            self.assertIn(marker,js)
-        self.assertIn("label.hidden=isPrivate",js)
-        self.assertIn("정확한 제작장비 ItemID (선택 · 비우면 자동)",js)
-        self.assertIn('input.type="number";input.min="1";input.max="999999999";',js)
         self.assertIn('class="gear-section gear-trinkets"',html)
         self.assertIn('class="gear-section gear-special"',html)
         self.assertIn('class="gear-section gear-embellishments profile-embellishments"',html)

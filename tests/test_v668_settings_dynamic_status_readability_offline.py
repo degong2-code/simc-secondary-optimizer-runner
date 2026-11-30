@@ -132,14 +132,58 @@ console.log('V668_TRUTHFUL_STATUS_VALUES_PASS');
         self.assertIn('V668_TRUTHFUL_STATUS_VALUES_PASS',result.stdout)
 
     def test_state_change_hooks_distinguish_verified_from_loading_and_failure(self):
-        js=(ROOT/"runner/webui/app.js").read_text("utf8")
-        self.assertIn('displaySeasonEnvironmentFacts(data,forUserVariant)',js)
-        self.assertIn('displaySeasonEnvironmentAttempt("pending","시즌 환경 확인 중"',js)
-        self.assertIn('displaySeasonEnvironmentAttempt("error","시즌 환경 요청 실패"',js)
-        self.assertIn('displaySimcConnectionFacts(result,restored)',js)
-        self.assertIn('renderSettingsStatusFacts("simc-connection-status-facts","pending"',js)
-        self.assertIn('renderSettingsStatusFacts("simc-connection-status-facts","error"',js)
-        self.assertIn('const justVerified=result.verified_now===true&&!restored;',js)
-
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+const season=node("season-environment-status-facts"),simc=node("simc-connection-status-facts");
+const flatten=x=>[x.textContent,...Array.from(x.children||[],flatten)].join(" ");
+f.onPost=()=>{
+ assert.equal(season.dataset.state,"pending");
+ assert.match(flatten(season),/시즌 환경 확인 중/);
+ assert(!flatten(season).includes("3,107 rating"));
+};
+f.report=f.ready;
+await buildSeasonEnvironment(false);
+assert.equal(season.dataset.state,"ok");
+assert.match(flatten(season),/3,107 rating/);
+f.report=f.pending;
+await buildSeasonEnvironment(false);
+assert.equal(season.dataset.state,"pending");
+assert(!flatten(season).includes("3,107 rating"));
+f.onPost=()=>{assert.equal(season.dataset.state,"pending");throw Error("LOCAL_SESSION_PRECHECK_BLOCKED");};
+await assert.rejects(buildSeasonEnvironment(false),/LOCAL_SESSION_PRECHECK_BLOCKED/);
+assert.equal(season.dataset.state,"error");
+assert.match(flatten(season),/LOCAL_SESSION_PRECHECK_BLOCKED/);
+assert(!flatten(season).includes("3,107 rating"));
+assert.equal(node("season-build-remedy").hidden,false);
+const saved={revision:"abcdef0",observed_game_build:f.build,revision_identity:"USER_ENTERED_REVISION_NOT_ATTESTED"};
+displaySimcConnectionReceipt({saved,verified_now:true},true);
+assert.equal(simc.dataset.state,"pending");
+assert.match(flatten(simc),/현재 실행 검증 전/);
+const path=field("binary"),revision=field("revision");
+let count=0;
+api=async(url,opt)=>{
+ count++;
+ assert.equal(url,"/api/v1/simc-connection/confirm");
+ assert.equal(opt.method,"POST");
+ assert.equal(opt.payload.binary,path);assert.equal(opt.payload.revision,revision);
+ assert.equal(simc.dataset.state,"pending");
+ assert.match(flatten(simc),/CLI 연결 확인 중/);
+ if(count===2)throw Error("SIMC_CLI_PROBE_FAILED");
+ return {saved,verified_now:true};
+};
+await confirmSimcConnection();
+assert.equal(simc.dataset.state,"ok");
+assert.match(flatten(simc),/CLI 실행 확인/);
+assert.match(flatten(simc),/별도 원본 검증 필요/);
+await assert.rejects(confirmSimcConnection,/SIMC_CLI_PROBE_FAILED/);
+assert.equal(simc.dataset.state,"error");
+assert.match(flatten(simc),/SIMC_CLI_PROBE_FAILED/);
+assert.equal(field("binary"),path);assert.equal(field("revision"),revision);
+assert.equal(node("simc-connection-confirm-btn").disabled,false);
+node("revision").value="invalid";
+await assert.rejects(confirmSimcConnection,/SIMC_CONNECTION_INPUTS_INVALID/);
+assert.equal(count,2);assert.equal(simc.dataset.state,"error");
+""")
 
 if __name__=="__main__":unittest.main()

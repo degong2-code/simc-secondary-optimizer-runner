@@ -187,26 +187,86 @@ const funcs=Function(
                       result.stdout)
 
     def test_no_new_collection_or_unverified_default_approval(self):
-        text=(ROOT/"runner/webui/app.js").read_text(encoding="utf8")
-        self.assertIn("    const defaultOilChosen=renderInstalledOilLoadouts(data);",text)
-        self.assertIn("    renderInstalledFlaskChoices(data);\n"+
-                      "    if(defaultOilChosen)await bindUniqueInstalledOilVariant();",text)
-        self.assertIn("  return true;\n}\nfunction applyOilUseToggle()",text)
-        self.assertIn("if(matches.length!==1){syncOilUseToggle();return false;}",text)
-        self.assertIn("candidate.verified_variant_count===1",text)
-        self.assertIn("v.ordinary_four_gem_profile===true",text)
-        self.assertIn("if(seasonBuildInputScope(true)!==scope ||",text)
-        self.assertIn("if(gear.status!==\"CURRENT_SEASON_CANDIDATE_SELECTION_ONLY\"",text)
-        self.assertNotIn("automatic_O_approved_by_ui",text)
-        initialized=text[text.index("async function initialize() {"):]
-        self.assertLess(initialized.index("fillDefault(first);"),
-                        initialized.index("try{await refreshInstalledOilLoadouts();}"),
-                        "The first verified oil source read must follow default spec")
-        handlers=text[text.index("function registerHandlers() {"):
-                      text.index("async function initialize() {")]
-        self.assertEqual(handlers.count(
-            "if(state.oilCatalog)void withBusy(refreshInstalledOilLoadouts);"),2,
-            "Both class and spec edits must recheck weapon hands/source scope")
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+setupGearRowsFixture();
+const defaults=[
+ {class:"hunter",spec:"survival",race:"human",trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,raid_buffs:true},
+ {class:"warrior",spec:"fury",race:"human",trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,raid_buffs:true},
+ {class:"warrior",spec:"arms",race:"human",trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,raid_buffs:true}
+];
+const base={...state.seasonGear,weapon_forms:{"hunter/survival":"two_hand","warrior/fury":"dual_two_hand","warrior/arms":"two_hand"},
+ choices:{trinket:[{item_id:270175,name:"A"},{item_id:270173,name:"B"}]}};
+const options={...state.options,food:["source_default","verified_food"],potion:["source_default","verified_potion"],
+ augmentation:["source_default"],diamond_id:[0],omnium_talents:["source_default"]};
+const sha="c".repeat(64);
+const row={installed_manifest_sha256:sha,selected_oil_item_ids_by_hand:{main_hand:243734},
+ verified_flask_item_id:241324,verified_variant_count:1,ordinary_four_gem_profile:true,
+ display_name:"Verified oil"};
+const verified={schema:"v113_verified_installed_oil_loadouts_v1",status:"VERIFIED_INSTALLED_OIL_LOADOUTS",
+ game_build:f.build,target_ilevel:334,items:[row],verified_base_flask_installs:[]};
+let reply=verified,reads=[],lastBusy;
+const calls=[];
+const originalBusy=withBusy;
+withBusy=fn=>{lastBusy=originalBusy(fn);return lastBusy;};
+// The generated rows already exist. Keep startup and character selection
+// real, substitute only separate credential/connection/history renderers.
+gearInputs=()=>{};
+initializeSearchChoices=()=>{};
+refreshSourceCredentialStatus=async()=>{};
+refreshSavedSimcConnection=async()=>null;
+refreshSimcUpdater=async()=>{};
+loadRecentSessions=async()=>{};
+refreshOfficialGameTerms=async()=>{};
+refreshOfficialEquipmentIcons=async()=>{};
+renderSeasonOptionCatalog=()=>{};
+beginPolling=()=>{};
+state.oilCatalog=null;
+node("spec").value="";
+api=async(path,opt)=>{
+ calls.push([path,opt?.method||"GET"]);
+ if(path==="/api/v1/bootstrap")return {session_token:"fixture"};
+ if(path==="/api/v1/defaults")return {archetypes:defaults};
+ if(path==="/api/v1/options")return options;
+ if(path==="/api/v1/season-gear")return base;
+ if(path==="/api/v1/season-option-catalog")return {};
+ if(path.startsWith("/api/v1/verified-oil-loadouts?")){
+  reads.push([field("spec"),field("ilevel")]);return reply;
+ }
+ if(path==="/api/v1/season-gear?game_build="+f.build+"&target_ilevel=334&installed_manifest_sha256="+sha)
+  return {...base,installed_manifest_sha256:sha};
+ if(path==="/api/v1/season-option-catalog?game_build="+f.build+"&target_ilevel=334&installed_manifest_sha256="+sha)
+  return {schema:"v196_current_season_ui_catalog_v1",status:"SOURCE_COMBINED_WITH_CLEAR_APPROVAL_BOUNDARY",
+    source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",installed_manifest_sha256:sha,season_build:f.build};
+ throw Error("UNEXPECTED_API "+path);
+};
+await initialize();
+assert.deepEqual(reads,[["hunter/survival","334"]]);
+assert.equal(state.seasonGear.installed_manifest_sha256,sha);
+assert.equal(state.seasonGearTargetIlevel,334);
+assert.equal(node("oil_main").checked,true);
+assert.equal(field("optimizer-oil-main-id"),"243734");
+assert.equal(node("oil_off").checked,false);
+assert.equal(calls.filter(([p])=>p.startsWith("/api/v1/season-gear?")).length,1);
+await refreshInstalledOilLoadouts();
+assert.equal(calls.filter(([p])=>p.startsWith("/api/v1/season-gear?")).length,1);
+node("class-choice").value="warrior";
+await emitControlEvent("class-choice","change");await lastBusy;
+assert.equal(reads.at(-1)[0],"warrior/fury");
+assert.equal(node("oil_main").checked,false);assert.equal(node("oil_off").checked,false);
+assert.equal(selectedFullVerifiedOil(),null);
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+reply={...verified,items:[]};
+node("spec").value="warrior/arms";
+await emitControlEvent("spec","change");await lastBusy;
+assert.equal(reads.at(-1)[0],"warrior/arms");
+assert.equal(reads.length,4);
+assert.equal(selectedFullVerifiedOil(),null);
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+assert(calls.every(([,method])=>method==="GET"));
+assert.equal(calls.filter(([p])=>p.startsWith("/api/v1/season-gear?")).length,1);
+""")
 
 if __name__=="__main__":
     unittest.main()
