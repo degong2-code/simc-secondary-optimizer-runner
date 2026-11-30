@@ -19,7 +19,7 @@ function cut(a,b){
 }
 const code=cut('function validTargetIlevel() {','function setNotice(')+
  cut('function explicitOilPreparationRequested()','async function prepareUserSelectedEnvironment()')+
- cut('function optimizerNeedsSeasonPreparation() {','// v568:')+
+ cut('function selectedInstalledEnvironmentConflict() {','// v568:')+
  cut('function buttonState(active=false,ready=false) {','async function withBusy(');
 const nodes={};
 const $=id=>nodes[id]??={value:'',textContent:'',disabled:false,title:'',
