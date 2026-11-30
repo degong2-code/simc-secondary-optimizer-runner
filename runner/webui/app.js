@@ -5184,9 +5184,10 @@ function renderProgress(data) {
   // Its stored N56 session remains resumable; never label it as idle.
   const interrupted=!data.active && state.longrunEnabled &&
     (worker==="RUNNING"||worker==="QUEUED");
+  const blocked=["BLOCKED_OR_PARTIAL","PARTIAL_OR_BLOCKED"].includes(worker);
   const status=data.active?worker:
     cancelled?"사용자 요청으로 중단 · 완료한 후보 보존 · 같은 세션 재개 가능":
-    worker==="BLOCKED_OR_PARTIAL"?
+    blocked?
       (p.worker?.status?(p.worker?.reason||worker):(p.worker?.reason||p.error||worker)):
       (p.error||p.worker?.reason||worker);
   const environment=data?.environment_manifest;
@@ -5225,7 +5226,7 @@ function renderProgress(data) {
     cancelled?"취소됨 · 재개 가능":
     paused?"회차 중단 · 재개 가능":
     interrupted?"실행 중단 · 재개 가능":
-    ["BLOCKED_OR_PARTIAL","PARTIAL_OR_BLOCKED"].includes(worker)?"실행 차단":
+    blocked?"실행 차단":
     worker==="BUDGET_EXHAUSTED"?"탐색 상한 도달 · 결과 확인 필요":
     state.longrunEnabled&&data.result_ready?"관측 결과 저장 · 재개 가능":
     data.result_ready&&worker.startsWith("PASS")?"완료":"대기";

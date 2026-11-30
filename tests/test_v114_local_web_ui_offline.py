@@ -3427,6 +3427,11 @@ for(const worker of ["BLOCKED_OR_PARTIAL","PARTIAL_OR_BLOCKED"]){
   assert.match(node("stage-text").textContent,/EXACT_NATIVE_ERROR/);
   assert.equal(node("filled-result").hidden,true);
   assert.equal(state.longrunCompleted,false);
+  assert(!node("stage-text").textContent.includes("OLD_ERROR"));
+  renderProgress({enabled:true,active:false,result_ready:true,
+    progress:{worker:{status:worker},error:"OLD_ERROR"}});
+  assert(!node("stage-text").textContent.includes("OLD_ERROR"),
+    "new worker failure without a reason must not inherit a previous failure");
 }
 renderProgress({enabled:true,active:false,result_ready:false,
   progress:{worker:{status:"CANCELLED_PARTIAL"},completed_jobs:3}});

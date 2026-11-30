@@ -38,21 +38,29 @@ def scan(path):
     for fn in (n for n in ast.walk(tree)
                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
         tracked = set()
-        assignments = [n for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AnnAssign))]
-        # Follow simple aliases and transformations of source-text variables.
-        for _ in range(4):
-            for item in assignments:
-                value = item.value
-                if value is None:
-                    continue
-                targets = item.targets if isinstance(item, ast.Assign) else [item.target]
-                dest = set().union(*(names(t) for t in targets))
-                source = ast.get_source_segment(text, value) or ""
-                if ((SOURCE_SUFFIX.search(source) and ("read_text" in source or ".get(" in source))
-                    or ("read_text(" in source and dest & SOURCE_NAMES)
-                    or ("inspect.getsource(" in source)
-                    or (names(value) & tracked)):
+        assignments = []
+        for item in ast.walk(fn):
+            if not isinstance(item, (ast.Assign, ast.AnnAssign)) or item.value is None:
+                continue
+            value = item.value
+            targets = item.targets if isinstance(item, ast.Assign) else [item.target]
+            dest = set().union(*(names(t) for t in targets))
+            # Slice pre-split lines rather than ast.get_source_segment, which
+            # repeatedly splits the whole large test module for every assignment.
+            source = "\n".join(lines[value.lineno-1:value.end_lineno])
+            origin = ((SOURCE_SUFFIX.search(source) and
+                       ("read_text" in source or ".get(" in source))
+                      or ("read_text(" in source and dest & SOURCE_NAMES)
+                      or "inspect.getsource(" in source)
+            assignments.append((dest, names(value), bool(origin)))
+        # Iterate only until simple aliases reach a fixed point.
+        while True:
+            before = len(tracked)
+            for dest, dependencies, origin in assignments:
+                if origin or dependencies & tracked:
                     tracked.update(dest)
+            if len(tracked) == before:
+                break
         for n in ast.walk(fn):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in METHODS:
                 if (names(n) & (tracked | SOURCE_NAMES)) and string_literal(n):
