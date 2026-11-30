@@ -249,25 +249,53 @@ class AutoProvision(unittest.TestCase):
         self.assertEqual(self.manager.installs,0)
 
     def test_local_authenticated_api_and_ui_implement_single_action(self):
-        api=(ROOT/"runner/v113_local_web_api.py").read_text("utf8")
-        ui=(ROOT/"runner/webui/app.js").read_text("utf8")
-        html=(ROOT/"runner/webui/index.html").read_text("utf8")
-        self.assertIn('/api/v1/simc-updates/prepare-auto',api)
-        self.assertIn("simc_one_click.prepare_one_click(updater)",api)
-        self.assertIn('/api/v1/simc-updates/prepare-auto',ui)
-        self.assertEqual(html.count('id="simc-auto-prepare-btn"'),1)
-        self.assertEqual(html.count('id="simc-auto-prepare-status"'),1)
-        settings=html[html.index('id="view-settings"'):html.index('id="view-history"')]
-        self.assertLess(settings.index('id="simc-auto-prepare-btn"'),
-                        settings.index('id="simc-technical-panel"'))
-        self.assertLess(settings.index('id="simc-auto-prepare-status"'),
-                        settings.index('id="simc-technical-panel"'))
-        self.assertIn('id="simc-connection-confirm-btn"',settings)
-        self.assertEqual(ui.count('$("simc-auto-prepare-btn").focus();'),3)
-        self.assertIn('$("simc-technical-panel").open=false;',ui)
-        self.assertIn('if(!window.confirm(',ui[ui.index("async function autoPrepareSimc()"):
-                                               ui.index("async function checkSimcUpdater()")])
-        self.assertNotIn("workflow_dispatch",ui[ui.index("async function autoPrepareSimc()"):
-                                              ui.index("async function checkSimcUpdater()")])
+        from tests.webui_behavior import run_web_behavior
+        from html.parser import HTMLParser
+        class Elements(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.ids=[]
+            def handle_starttag(self,tag,attrs):
+                element=dict(attrs).get("id")
+                if element:self.ids.append(element)
+        html=Elements()
+        html.feed((ROOT/"runner/webui/index.html").read_text("utf8"))
+        for name in ("simc-auto-prepare-btn","simc-auto-prepare-status"):
+            self.assertEqual(html.ids.count(name),1)
+            self.assertLess(html.ids.index("view-settings"),html.ids.index(name))
+            self.assertLess(html.ids.index(name),html.ids.index("simc-technical-panel"))
+        self.assertIn("simc-connection-confirm-btn",html.ids)
+        run_web_behavior(self, r"""
+let calls=[],applied=[],remembered=0;
+rememberPreManagedBinary=()=>remembered++;
+displaySimcUpdater=()=>{};
+applyManagedSimc=data=>{applied.push(data);return true;};
+const installed={active_binary:"simc.exe",installed:{revision_short:"abcdef0"},
+ game_build:"12.1.5.70961"};
+let response={...installed,status:"OFFICIAL_BINARY_INSTALLED"};
+api=async (path,options)=>{
+ calls.push([path,options?.method||"GET"]);
+ if(path.endsWith("/prepare-auto"))return response;
+ if(path.endsWith("/status"))return {};
+ throw Error("UNEXPECTED_REQUEST "+path);
+};
+window.confirm=()=>false;
+await autoPrepareSimc();
+assert.equal(calls.length,0);
+assert.equal(remembered,0);
+window.confirm=()=>true;
+await autoPrepareSimc();
+assert.equal(calls.length,2);
+assert.equal(calls[0].join("|"),"/api/v1/simc-updates/prepare-auto|POST");
+assert.equal(calls[1].join("|"),"/api/v1/simc-updates/status|GET");
+assert.equal(applied.length,1);
+assert.equal(node("simc-auto-prepare-btn").disabled,false);
+calls=[];
+response={...installed,status:"SOURCE_BUILD_REQUIRES_REMOTE_BUILDER"};
+await autoPrepareSimc();
+assert.equal(calls.length,1);
+assert.equal(applied.length,1);
+assert.match(node("simc-auto-prepare-status").textContent,/변경하지 않았/);
+""")
 
 if __name__=="__main__":unittest.main()

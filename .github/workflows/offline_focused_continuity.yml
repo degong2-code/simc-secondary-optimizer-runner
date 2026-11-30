@@ -9,6 +9,7 @@ on:
       - 'integration_probes/**'
       - 'tests/**'
       - 'tools/check_development_ledger.py'
+      - 'tools/audit_test_source_assertions.py'
       - '.github/workflows/offline_focused_continuity.yml'
   workflow_dispatch:
 
@@ -32,6 +33,8 @@ jobs:
           python-version: '3.12'
       - name: Check current developer INDEX links (offline, no history gate)
         run: python tools/check_development_ledger.py
+      - name: Inventory source-text test assertions (diagnostic, not admission)
+        run: python tools/audit_test_source_assertions.py
       # Selected 5+ socket source-only probes remain callable separately;
       # they are not a default/base DPS runtime admission requirement.
       - name: Focused shared source/budget/SimC snapshot regression (offline)

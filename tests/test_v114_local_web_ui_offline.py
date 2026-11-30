@@ -2981,13 +2981,32 @@ console.log("V459_STALE_SESSION_BUDGET_PREVIEW_PASS");
         self.assertIn("V459_STALE_SESSION_BUDGET_PREVIEW_PASS",result.stdout)
 
     def test_new_plan_does_not_display_previous_specialization_dps(self):
-        js=self.client.get("/assets/app.js").text
-        self.assertIn("const changed=id!==state.session;",js)
-        self.assertIn('if(changed) {\n    // A different session must not inherit the previous idle poll cooldown.',js)
-        self.assertIn('state.nextPassivePollAt=0;\n    // A new plan is not the result',js)
-        self.assertIn('if(data?.active || !data?.result_ready || previousResultOnly) {\n    $("filled-result").hidden=true;',js)
-        self.assertIn('markSession(p.session_id);showPlan(p);await pollOnce();',js)
-        self.assertIn('if(snapshot.result)renderResult(snapshot.result);',js)
+        """Session change invalidates prior result and polling cooldown."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+state.session="a".repeat(20);
+state.nextPassivePollAt=50000;
+state.longrunCompleted=true;
+state.cancelPending=true;
+node("filled-result").hidden=false;
+node("empty-result").hidden=true;
+markSession("b".repeat(20));
+assert.equal(state.session,"b".repeat(20));
+assert.equal(state.nextPassivePollAt,0);
+assert.equal(state.longrunCompleted,false);
+assert.equal(state.cancelPending,false);
+assert.equal(node("filled-result").hidden,true);
+assert.equal(node("empty-result").hidden,false);
+assert.equal(storage.get("simc_secondary_session_id"),state.session);
+const shown=[];
+readSession=async id=>({progress:{session_id:id},result:null});
+renderProgress=data=>shown.push(data.session_id);
+renderResult=()=>{throw Error("NO_OLD_RESULT_RENDER");};
+await pollOnce();
+assert.equal(shown.length,1);
+assert.equal(shown[0],state.session);
+
+""")
 
     def test_m3_blocked_or_interrupted_resume_retains_but_hides_old_v291_result(self):
         """Real UI JS: prior result cannot masquerade as the failed new run."""
@@ -3378,32 +3397,58 @@ console.log('V897_EXPLICIT_OPTIONAL_INTENT_REBIND_PASS');
         self.assertIn("V897_EXPLICIT_OPTIONAL_INTENT_REBIND_PASS",result.stdout)
 
     def test_running_resume_never_shows_saved_partial_result_as_current(self):
-        # The v293 status endpoint can report result_ready from a prior batch
-        # while a newly resumed worker is active. Browser presentation must
-        # hide that older result without deleting or changing the real data.
-        js=self.client.get("/assets/app.js").text
-        self.assertIn("data?.active || !data?.result_ready",js)
-        self.assertIn("const result=longrun.result_ready&&!longrun.active",js)
-        self.assertIn('if(snapshot.result)renderResult(snapshot.result);',js)
+        """Old completed observation must not display while resumed worker is active."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const seen=[];
+api=async path=>{seen.push(path);return {enabled:true,active:true,result_ready:true,
+  progress:{worker:{status:"RUNNING"},completed_jobs:5,planned_jobs:64}};};
+const saved=await readSession("a".repeat(20));
+assert.equal(saved.result,null);
+assert.equal(seen.length,1);
+assert(seen[0].endsWith("/longrun/status"));
+buttonState=()=>{};
+node("filled-result").hidden=false;
+renderProgress(saved.progress);
+assert.equal(node("filled-result").hidden,true);
+assert.equal(node("empty-result").hidden,false);
+
+""")
 
     def test_blocked_worker_is_not_shown_as_idle_waiting(self):
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('["BLOCKED_OR_PARTIAL","PARTIAL_OR_BLOCKED"].includes(worker)?"실행 차단"',js)
-        self.assertIn('p.worker?.reason||p.error||worker',js)
-        self.assertIn('worker==="BLOCKED_OR_PARTIAL"?',js)
-        self.assertIn('const status=data.active?worker:',js)
-        self.assertIn('worker==="CANCELLED_PARTIAL"',js)
-        self.assertIn('cancelled?"취소됨 · 재개 가능"',js)
-        self.assertIn('완료한 후보 보존 · 같은 세션 재개 가능',js)
+        """Both worker failures and legacy cancellation are semantically distinct from idle."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+buttonState=()=>{};
+for(const worker of ["BLOCKED_OR_PARTIAL","PARTIAL_OR_BLOCKED"]){
+  renderProgress({enabled:true,active:false,result_ready:true,
+    progress:{worker:{status:worker,reason:"EXACT_NATIVE_ERROR"},error:"OLD_ERROR"}});
+  assert.match(node("run-label").textContent,/차단/);
+  assert.match(node("stage-text").textContent,/EXACT_NATIVE_ERROR/);
+  assert.equal(node("filled-result").hidden,true);
+  assert.equal(state.longrunCompleted,false);
+}
+renderProgress({enabled:true,active:false,result_ready:false,
+  progress:{worker:{status:"CANCELLED_PARTIAL"},completed_jobs:3}});
+assert.match(node("run-label").textContent,/재개/);
+assert.match(node("stage-text").textContent,/보존/);
+
+""")
 
     def test_inactive_stale_running_longrun_is_resumable_not_idle(self):
-        # Worker state survives an HTTP server restart; OS activity is the
-        # authority, not the prior V293_WORKER_STATE.json word RUNNING.
-        js=self.client.get("/assets/app.js").text
-        self.assertIn("const interrupted=!data.active && state.longrunEnabled",js)
-        self.assertIn('worker==="RUNNING"||worker==="QUEUED"',js)
-        self.assertIn('interrupted?"실행 중단 · 재개 가능"',js)
-        self.assertIn("저장된 세션을 재개할 수 있습니다",js)
+        """OS inactivity overrides stale persisted running or queued state."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+buttonState=()=>{};
+for(const status of ["RUNNING","QUEUED"]){
+  renderProgress({enabled:true,active:false,result_ready:true,progress:{worker:{status}}});
+  assert.match(node("run-label").textContent,/재개/);
+  assert.match(node("stage-text").textContent,/재개/);
+  assert.equal(node("filled-result").hidden,true);
+  assert.equal(state.longrunCompleted,false);
+}
+
+""")
 
     def test_v623_completed_result_stops_repeated_readonly_poll_and_dom_work(self):
         """Actual UI interval logic; never stop if result rendering is missing."""
@@ -3570,43 +3615,97 @@ const get=Function("$","api","option","specLabels","number","refreshResultNaviga
         self.assertIn("V861_SAVED_SESSION_CONDITIONS_PASS",result.stdout)
 
     def test_v622_recent_session_index_uses_readable_status_not_raw_worker_code(self):
-        """Completed and paused v293 sessions remain distinguishable after restart."""
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('const status=item.result_saved?"결과 저장":',js)
-        for raw,display in (
-            ("PAUSED_USER_CANCEL","사용자 중단 · 재개 가능"),
-            ("PAUSED_ELAPSED_BUDGET","시간 제한 중단 · 재개 가능"),
-            ("PAUSED_INVOCATION_NATIVE_BUDGET","회차 중단 · 재개 가능"),
-            ("BLOCKED_OR_PARTIAL","실행 차단 · 결과 확인 필요"),
-            ("BUDGET_EXHAUSTED","탐색 상한 도달 · 결과 미확인")):
-            self.assertIn(raw+':"'+display+'"',js)
-        self.assertIn("result_saved",js)
-        self.assertIn("loadRecentSessions()",js)
+        """Check actual populated history labels; no dependency on source formatting."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const statuses=["PAUSED_USER_CANCEL","PAUSED_ELAPSED_BUDGET",
+ "PAUSED_INVOCATION_NATIVE_BUDGET","BLOCKED_OR_PARTIAL","BUDGET_EXHAUSTED"];
+const expected=[/중단.*재개/,/시간.*재개/,/중단.*재개/,/차단/,/상한.*미확인/];
+const entries=statuses.map((recorded_status,i)=>({session_id:String(i+1).repeat(20),
+ class:"paladin",spec:"retribution",target_ilevel:334,result_saved:false,recorded_status}));
+entries.push({...entries[4],session_id:"f".repeat(20),result_saved:true});
+const list=node("recent-session-id");list.appendChild=function(o){this.options.push(o);};
+let calls=0;
+api=async path=>{assert.equal(path,"/api/v1/sessions");calls++;
+ return {read_only:true,native_calls_now:0,sessions:entries};};
+await loadRecentSessions();
+assert.equal(calls,1);
+assert.equal(list.options.length,7);
+for(let i=0;i<statuses.length;i++){
+  assert.match(list.options[i+1].textContent,expected[i]);
+  assert(!list.options[i+1].textContent.includes(statuses[i]));
+}
+assert.match(list.options[6].textContent,/결과.*저장/);
+
+""")
 
     def test_v342_cancelled_and_full_budget_are_distinct_from_idle(self):
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('worker==="PAUSED_USER_CANCEL"',js)
-        self.assertIn('worker==="BUDGET_EXHAUSTED" && data.result_ready===true',js)
-        self.assertIn('finished?"탐색 상한 완료 · 결과 저장"',js)
-        self.assertIn('paused?"회차 중단 · 재개 가능"',js)
-        self.assertIn('state.longrunCompleted=Boolean(finished);',js)
-        self.assertIn('!state.session||state.longrunCompleted',js)
-        self.assertIn('!state.longrunEnabled||state.longrunCompleted',js)
-        self.assertIn('state.longrunCompleted=false;',js)
+        """Resume eligibility follows actual terminal state, not a source ternary."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+state.token="local";state.session="a".repeat(20);
+optimizerNeedsSeasonPreparation=()=>false;validTargetIlevel=()=>true;
+selectedOilInputIssue=()=>null;hasRequiredSelections=()=>true;
+refreshCombinedEmbellishmentStatus=()=>null;selectedFullVerifiedOil=()=>true;
+const report=(status,ready)=>({enabled:true,active:false,result_ready:ready,
+ progress:{worker:{status},completed_jobs:ready?64:0,planned_jobs:64}});
+renderProgress(report("PAUSED_USER_CANCEL",false));
+assert.equal(state.longrunCompleted,false);
+assert.match(node("run-label").textContent,/재개/);
+assert.equal(node("resume-btn").disabled,false);
+renderProgress(report("BUDGET_EXHAUSTED",true));
+assert.equal(state.longrunCompleted,true);
+assert.equal(node("resume-btn").disabled,true);
+assert.equal(node("longrun-resume-btn").disabled,true);
+renderProgress(report("BUDGET_EXHAUSTED",false));
+assert.equal(state.longrunCompleted,false);
+assert.match(node("run-label").textContent,/결과 확인/);
+state.longrunCompleted=true;
+markSession("b".repeat(20));
+assert.equal(state.longrunCompleted,false);
+
+""")
 
     def test_near_alternative_presentation_reuses_native_result_statistics(self):
-        # No new SimC calculations: existing v096 user_result fields only.
-        js=self.client.get("/assets/app.js").text
-        self.assertIn('number(r.observed_unique_candidates)',js)
-        self.assertIn('if(!alts.length)',js)
-        self.assertIn('number(alt.simc_sem,2)',js)
-        self.assertIn('number(alt.observed_dps_loss_pct,3)',js)
-        self.assertIn('number(100*alt.rating_moved_fraction_B,1)',js)
-        self.assertIn('number(alt.percent_of_final_T[key],2)',js)
-        self.assertIn('OBSERVED_NEAR_BUT_LOWER_AT_95',js)
-        self.assertIn('OBSERVED_NEAR_UNRESOLVED_AT_95',js)
-        self.assertIn('미탐색 분배의 성능은 알 수 없습니다.',js)
-        self.assertNotIn('Math.random(',js)
+        """Check actual rendered statistics, alternatives, and rejection of invalid confidence claims."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const keys=statOrder.map(x=>x[0]);
+const vec=Object.fromEntries(keys.map((k,i)=>[k,[900,800,700,600][i]]));
+const pct=Object.fromEntries(keys.map(k=>[k,100*vec[k]/3000]));
+const best={observed_dps_mean:123456.7,simc_sem:123.45,absolute_rating_T:vec,percent_of_final_T:pct};
+const alt={...best,observed_dps_mean:122222.2,simc_sem:99.12,
+ observed_dps_loss_pct:1.234,rating_moved_fraction_B:0.15};
+const r={confidence_level:.95,global_optimum_proven:false,selected_pair_95_only:true,
+ observed_first_choice:best,final_T:3000,observed_unique_candidates:9,
+ confirmation_pair_direction_supported_at_95:true,material_near_alternatives:[
+ {...alt,pairwise_95_label:"OBSERVED_NEAR_BUT_LOWER_AT_95"},
+ {...alt,pairwise_95_label:"OBSERVED_NEAR_UNRESOLVED_AT_95"}]};
+renderResult({user_result:r});
+assert.equal(node("dps").textContent,number(best.observed_dps_mean,1));
+assert.equal(node("sem").textContent,number(best.simc_sem,2));
+assert.match(node("budget").textContent,/3,000/);
+assert.equal(node("stat-bars").children.length,4);
+assert.match(node("alt-count").textContent,/2.*9/);
+const rows=node("alt-list").children;
+assert.equal(rows.length,2);
+assert.match(rows[0].children[0].children[1].textContent,/95%.*낮/);
+assert.match(rows[1].children[0].children[1].textContent,/95%.*미확정/);
+const values=rows[0].children[1].children.map(kv=>kv.children[1].textContent);
+assert.equal(values.join("|"),[number(alt.observed_dps_mean,1),"±"+number(alt.simc_sem,2),
+ number(alt.observed_dps_loss_pct,3)+"%",number(15,1)+"%"].join("|"));
+for(const [key,label] of statOrder)
+ assert(rows[0].children[2].textContent.includes(label+" "+number(vec[key])+" ("+number(pct[key],2)+"%)"));
+assert.match(node("conf95").textContent,/두 후보.*지지/);
+r.confirmation_pair_direction_supported_at_95=false;
+r.material_near_alternatives=[];
+renderResult({user_result:r});
+assert.match(node("conf95").textContent,/미확정/);
+assert.match(node("alt-list").children[0].textContent,/미탐색/);
+assert.throws(()=>renderResult({user_result:{...r,confidence_level:.97}}),/ONLY_95_RESULT_ALLOWED/);
+assert.throws(()=>renderResult({user_result:{...r,global_optimum_proven:true}}),/ONLY_95_RESULT_ALLOWED/);
+
+""")
 
     def test_missing_session_returns_read_only_404_with_precise_code(self):
         import tempfile
