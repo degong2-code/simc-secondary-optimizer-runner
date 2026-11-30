@@ -2137,6 +2137,8 @@ const recover=eval("("+raw.slice(start,end).trim()+")");
   assert.strictEqual(await recover({message:err.message},334,scope,false),false);
   assert.strictEqual(await recover(err,335,scope,false),false);
   assert.strictEqual(await recover(err,334,"stale",false),false);
+  assert.strictEqual(await recover({...err,safeCheck:"DIFFERENT_VERIFIED_RUNTIME_INPUTS"},334,scope,false),false);
+  assert.strictEqual(await recover({...err,safeCheck:"INSTALLED_LAYOUT_PROOF_UNAVAILABLE"},334,scope,false),false);
   assert.strictEqual(reads,0);
   assert.strictEqual(await recover(err,334,scope,false),true);
   assert.strictEqual(reads,1);

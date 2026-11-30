@@ -3595,6 +3595,10 @@ async function api(path,{method="GET",payload=null,publicRoute=false}={}) {
     if(typeof check==="string"&&/^[A-Z][A-Z0-9_]{2,60}$/.test(check))
       error.safeCheck=check;
     if(code==="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA" &&
+       Array.isArray(data?.detail?.difference_codes))
+      error.safeDifferenceCodes=data.detail.difference_codes.slice(0,64).filter(v=>
+        typeof v==="string"&&/^[A-Z][A-Z0-9_]{2,80}$/.test(v));
+    if(code==="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA" &&
        stage==="SEASON_ENVIRONMENT_BUILD" &&
        /^\d+(?:\.\d+){3}$/.test(data?.detail?.verified_retail_game_build||"") &&
        /^[a-f0-9]{64}$/.test(data?.detail?.retail_build_source_sha256||"") &&
@@ -4575,6 +4579,10 @@ async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant) 
      (!explicit && err.verifiedRetailSelectionLevel!==targetLevel) ||
      Number(field("ilevel"))!==targetLevel ||
      seasonBuildInputScope(forUserVariant)!==scope)return false;
+  // Do not turn a missing/different internal proof into a flask choice.
+  // Only the server's confirmed distinct physical options (or old API
+  // responses with no reason code) use the existing named-flask route.
+  if(err.safeCheck&&err.safeCheck!=="DISTINCT_FLASK_CHOICES")return false;
   // This remembers only the verified build, NOT a chosen install. All
   // run-level gates still require exact v212 SHA and the saved v113 profile.
   if(!explicit)state.verifiedInstalledBuildFromThisPage=build;
@@ -4586,6 +4594,15 @@ async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant) 
      Number(field("ilevel"))!==targetLevel ||
      (field("season-game-build")||state.verifiedInstalledBuildFromThisPage)!==build ||
      state.verifiedBaseFlaskInstalls.length<2)return false;
+  if(err.safeCheck==="DISTINCT_FLASK_CHOICES"){
+    const track=field("spec")==="warrior/fury"&&!$("manual-t-mode").checked?
+      "fury_dual_2h":"general";
+    const options=new Set(state.verifiedBaseFlaskInstalls.filter(v=>
+      (v.reference_G_track||"general")===track&&
+      !(state.oilCatalog?.conflicting_flask_item_ids||[]).includes(v.flask_item_id))
+      .map(v=>v.flask_item_id).filter(id=>Number.isSafeInteger(id)&&id>0));
+    if(options.size<2)return false;
+  }
   updateBudgetPreview();
   switchView("optimizer");
   $("season-verified-flask").focus();
@@ -4958,6 +4975,8 @@ async function buildSeasonEnvironment(forUserVariant=false) {
       outcome:"REQUEST_FAILED_NO_SOURCE_REPORT",
       game_build,target_ilevel,error_code:safeError,
       error_kind:typeof err.safeKind==="string"?err.safeKind:null,
+      check:typeof err.safeCheck==="string"?err.safeCheck:null,
+      difference_codes:Array.isArray(err.safeDifferenceCodes)?err.safeDifferenceCodes:[],
       failure_stage:err.safeStage==="SEASON_ENVIRONMENT_BUILD"?
         err.safeStage:null,
       http_status:Number.isInteger(err.httpStatus)?err.httpStatus:null,
@@ -4968,9 +4987,13 @@ async function buildSeasonEnvironment(forUserVariant=false) {
     $("season-diagnostic-copy-btn").disabled=false;
     const multipleInstalledBudgets=
       err.message==="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA";
-    $("season-build-summary").textContent=multipleInstalledBudgets?
+    const actualFlaskChoice=multipleInstalledBudgets&&
+      (!err.safeCheck||err.safeCheck==="DISTINCT_FLASK_CHOICES");
+    $("season-build-summary").textContent=actualFlaskChoice?
       "같은 시즌·아이템레벨에 검증된 영약/보석 예산이 여러 개 있어 임의로 선택하지 않았습니다. "+
       "사용할 영약을 선택하세요. 동일 조건의 원본 충돌은 내부 확인이 필요합니다.":
+      multipleInstalledBudgets?
+      "현재 환경의 내부 실행 근거를 자동으로 확정하지 못했습니다. 영약이나 소켓을 다시 선택할 필요는 없습니다. 기존 자료를 보존했습니다.":
       "요청 차단 또는 오류 · 실행 완료가 아닙니다. 오류 코드를 확인하세요.";
     displaySeasonEnvironmentAttempt("error","시즌 환경 요청 실패",
       game_build,target_ilevel,safeError);
@@ -4983,7 +5006,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
       "선택 환경 검증이 실패했습니다. 준비 완료가 아닙니다. "+
       "‘진단 영수증 복사’에서 실패 코드·안전한 오류 유형을 확인하세요.";
     $("season-build-pending").hidden=true;
-    displaySeasonBuildRecovery(multipleInstalledBudgets?{
+    displaySeasonBuildRecovery(actualFlaskChoice?{
       kind:"selection",
       title:"시즌 환경을 자동으로 연결하지 못했습니다.",
       detail:"기존 자료를 보존하고, 정확한 영약·보석·기름 조건을 구분해야 합니다. "+
@@ -4996,7 +5019,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
         "근본 원인을 확정하거나 시즌 원본을 수정하지 않습니다.",
       action:"diagnostic",button:"진단 영수증 복사"
     });
-    if(multipleInstalledBudgets &&
+    if(actualFlaskChoice &&
        await recoverVerifiedFjSelection(
          err,target_ilevel,requestedInputScope,forUserVariant)){
       displaySeasonEnvironmentAttempt("pending","시즌 환경 확인 필요",
