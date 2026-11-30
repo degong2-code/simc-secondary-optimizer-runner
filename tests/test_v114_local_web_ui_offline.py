@@ -3103,6 +3103,92 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
         self.assertIn("M3_STALE_BLOCKED_RESUME_RESULT_HIDDEN_WITH_NO_NATIVE_PASS",
                       result.stdout)
 
+    def test_v944_cancel_acknowledgement_and_terminal_race(self):
+        """Production cancellation/refresh path, mocked HTTP and DOM, no worker."""
+        import shutil,subprocess
+        node=shutil.which("node")
+        if node is None:self.skipTest("node unavailable")
+        script=r"""
+const fs=require("fs"),assert=require("assert");
+const raw=fs.readFileSync(process.argv[1],"utf8");
+function cut(a,b){const i=raw.indexOf(a),j=raw.indexOf(b,i+a.length);
+  assert(i>=0&&j>i,a);return raw.slice(i,j);}
+const code=cut("function longrunSavedResultDisplayable(data) {","function renderResult(payload) {")
+ +cut("async function requestSessionCancel() {","function registerHandlers() {")
+ +cut("function buttonState(active=false,ready=false) {","async function withBusy(");
+const nodes={};
+const $=id=>nodes[id]??={value:"",textContent:"",style:{},hidden:false};
+const field=id=>$(id).value;
+const state={session:"a".repeat(20),running:true,longrunEnabled:true,
+  token:"token",busy:false,cancelPending:false};
+const requests=[],notices=[];
+let failure=null,pollFailure=null,observation=null,polls=0;
+const params={state,$,field,number:String,showEnvironmentBuild:()=>{},
+  optimizerNeedsSeasonPreparation:()=>false,validTargetIlevel:()=>true,
+  selectedOilInputIssue:()=>null,hasRequiredSelections:()=>true,
+  api:async(url,options)=>{requests.push([url,options]);if(failure)throw Error(failure);},
+  setNotice:v=>notices.push(v),
+  pollOnce:async()=>{polls++;if(pollFailure)throw Error(pollFailure);
+    if(observation)app.renderProgress(observation);}};
+const app=Function(...Object.keys(params),code+
+  "\nreturn {requestSessionCancel,renderProgress,buttonState};")(...Object.values(params));
+const report=(active,cancel_requested,worker,ready=false,enabled=true)=>({
+  enabled,active,cancel_requested,result_ready:ready,
+  progress:{worker:{status:worker},completed_jobs:ready?64:1,planned_jobs:64}
+});
+(async()=>{
+  app.renderProgress(report(true,false,"RUNNING"));
+  assert.equal($("cancel-btn").disabled,false);
+  assert.equal($("run-label").textContent,"진행 중");
+  observation=report(true,true,"RUNNING");
+  await app.requestSessionCancel();
+  assert.equal(requests.length,1);
+  assert(requests[0][0].endsWith("/longrun/cancel"));
+  assert.equal(state.cancelPending,true);
+  assert.equal($("run-label").textContent,"중단 요청됨");
+  assert.equal($("cancel-btn").disabled,true);
+  assert.equal($("longrun-cancel-btn").disabled,true);
+  assert.equal($("resume-btn").disabled,true);
+  await app.requestSessionCancel();
+  assert.equal(requests.length,1,"acknowledged stop cannot send duplicate POST");
+  app.renderProgress(report(false,true,"PAUSED_USER_CANCEL"));
+  assert.equal(state.cancelPending,false);
+  assert.equal($("cancel-btn").disabled,true);
+  assert.equal($("resume-btn").disabled,false);
+  assert.equal($("run-label").textContent,"취소됨 · 재개 가능");
+
+  app.renderProgress(report(true,true,"RUNNING"));
+  assert.equal(state.cancelPending,true,"refresh uses server cancel flag");
+  app.renderProgress(report(true,false,"RUNNING"));
+  failure="LONGRUN_NOT_RUNNING";observation=report(false,false,"BUDGET_EXHAUSTED",true);
+  await app.requestSessionCancel();
+  assert.equal(requests.length,2);
+  assert.equal(state.cancelPending,false);
+  assert.equal($("run-label").textContent,"탐색 상한 완료 · 결과 저장");
+  assert(notices.at(-1).includes("이미 종료"));
+  app.renderProgress(report(false,false,"BUDGET_EXHAUSTED"));
+  assert($("stage-text").textContent.includes("결과 확인 필요"));
+  assert($("run-label").textContent.includes("결과 확인 필요"));
+  app.renderProgress(report(false,false,"PARTIAL_OR_BLOCKED"));
+  assert.equal($("run-label").textContent,"실행 차단");
+
+  failure=null;observation=null;pollFailure="HTTP_503";
+  app.renderProgress(report(true,false,"RUNNING",false,false));
+  await assert.rejects(app.requestSessionCancel(),/HTTP_503/);
+  assert(requests.at(-1)[0].endsWith("/cancel"));
+  assert.equal(state.cancelPending,true,"POST ack survives failed status read");
+  app.buttonState(true,false);
+  assert.equal($("cancel-btn").disabled,true);
+  const count=requests.length;
+  await app.requestSessionCancel();
+  assert.equal(requests.length,count);
+  assert.equal(polls,3);
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
+            cwd=ROOT,capture_output=True,text=True,timeout=15)
+        self.assertEqual(result.returncode,0,result.stderr)
+
     def test_v900_known_selection_blocker_reaches_user_before_consent(self):
         """Real UI guard, diagnostic and start handler; no server or Native."""
         import shutil,subprocess

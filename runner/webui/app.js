@@ -147,7 +147,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 verifiedBaseFlaskInstalls:[], verifiedFjCollisionReport:[], eagleApproved:false,
                 lastUserBlocker:null,userActionContext:null,
                 exactUserEnchantIds:new Set(), exactUserEnchantScope:null,
-                session:"", running:false,
+                session:"", running:false, cancelPending:false,
                 longrunEnabled:false, longrunResultReady:false,
                 longrunCompleted:false,
                 busy:false, options:null, defaultOptionalChoices:null,
@@ -3653,6 +3653,7 @@ function markSession(id) {
     $("stage-text").textContent="이 세션의 상태를 조회 중입니다.";
     state.longrunEnabled=false;state.longrunResultReady=false;
     state.longrunCompleted=false;
+    state.cancelPending=false;
   }
   // This plan/restore is now sealed against its exact visible inputs.
   state.budgetPreviewDirty=false;
@@ -3851,14 +3852,15 @@ function buttonState(active=false,ready=false) {
   $("start-btn").setAttribute?.("aria-describedby","optimizer-submit-note");
   $("resume-btn").disabled=busy||active||!state.session||state.longrunCompleted;
   $("cache-btn").disabled=busy||active||!state.session||!ready;
-  $("cancel-btn").disabled=busy||!active;
+  $("cancel-btn").disabled=busy||!active||Boolean(state.cancelPending);
+  $("cancel-btn").textContent=state.cancelPending?"중단 요청됨":"계산 중단";
   $("longrun-prepare-btn").disabled=busy||active||!state.token;
   $("longrun-start-btn").disabled=busy||active||!state.token;
   $("longrun-resume-btn").disabled=busy||active||!state.session||
                                    !state.longrunEnabled||state.longrunCompleted;
   $("longrun-cache-btn").disabled=busy||active||!state.longrunEnabled||
                                   !state.longrunResultReady;
-  $("longrun-cancel-btn").disabled=busy||!active||!state.longrunEnabled;
+  $("longrun-cancel-btn").disabled=busy||!active||!state.longrunEnabled||Boolean(state.cancelPending);
   $("longrun-import-btn").disabled=busy||active||!state.longrunEnabled;
   $("resume-btn").disabled=busy||active||!state.session||state.longrunCompleted;
   $("cache-btn").disabled=busy||active||!state.session||!ready||state.longrunEnabled;
@@ -5143,6 +5145,8 @@ function longrunSavedResultDisplayable(data) {
 function renderProgress(data) {
   state.longrunEnabled=Boolean(data?.enabled);
   state.longrunResultReady=Boolean(data?.enabled && data?.result_ready);
+  // The existing server-side CANCEL flag is the authority after refresh.
+  state.cancelPending=Boolean(data?.active && data?.cancel_requested);
   const p=data?.progress||{};
   // Status GET reads durable worker files. Avoid repeatedly reading unchanged
   // paused/blocked results; keep active Native at the original 1.4s cadence.
@@ -5188,9 +5192,11 @@ function renderProgress(data) {
   const environment=data?.environment_manifest;
   const environmentText=environment?" · 환경 "+environment.status:"";
   showEnvironmentBuild(data?.environment_build);
-  $("stage-text").textContent=data.active?"SimC에서 후보를 평가 중입니다. 현재 "+n+"회 완료 / 세션 상한 "+limit+"회 · 확정된 관측만 결과에 표시합니다.":
+  $("stage-text").textContent=state.cancelPending?
+    "중단 요청이 접수되었습니다. 현재 후보의 계산이 끝나면 중단합니다. 완료된 계산은 보존됩니다.":
+    data.active?"SimC에서 후보를 평가 중입니다. 현재 "+n+"회 완료 / 세션 상한 "+limit+"회 · 확정된 관측만 결과에 표시합니다.":
     interrupted?"작업자가 실행 중이지 않습니다 · 저장된 세션을 재개할 수 있습니다":
-    ({BUDGET_EXHAUSTED:"탐색 완료",PAUSED_USER_CANCEL:"중단됨 · 재개 가능",PAUSED_ELAPSED_BUDGET:"시간 제한 도달 · 재개 가능",PAUSED_INVOCATION_NATIVE_BUDGET:"중단된 계산 · 재개 가능",PAUSED_CACHE_ONLY:"캐시 조회 완료 · 재개 가능",NOT_STARTED:"계산 대기"})[worker]||status;
+    ({BUDGET_EXHAUSTED:finished?"탐색 완료":"탐색 상한 도달 · 결과 확인 필요",PAUSED_USER_CANCEL:"중단됨 · 재개 가능",PAUSED_ELAPSED_BUDGET:"시간 제한 도달 · 재개 가능",PAUSED_INVOCATION_NATIVE_BUDGET:"중단된 계산 · 재개 가능",PAUSED_CACHE_ONLY:"캐시 조회 완료 · 재개 가능",NOT_STARTED:"계산 대기"})[worker]||status;
   if(state.longrunEnabled&&!data.active&&n===0&&(cancelled||paused))
     $("stage-text").textContent+=" · 아직 완료한 후보가 없습니다.";
   const diagnostic=data?.failure_diagnostic;
@@ -5213,15 +5219,16 @@ function renderProgress(data) {
   if(previousResultOnly && data.result_ready)
     $("stage-text").textContent+=
       " · 이전 관측 파일은 보존되지만 이번 중단·차단 회차의 완료 결과는 아닙니다.";
-  $("run-label").textContent=data.active?"진행 중":
+  $("run-label").textContent=state.cancelPending?"중단 요청됨":
+    data.active?"진행 중":
     finished?"탐색 상한 완료 · 결과 저장":
     cancelled?"취소됨 · 재개 가능":
     paused?"회차 중단 · 재개 가능":
     interrupted?"실행 중단 · 재개 가능":
-    worker==="BLOCKED_OR_PARTIAL"?"실행 차단":
+    ["BLOCKED_OR_PARTIAL","PARTIAL_OR_BLOCKED"].includes(worker)?"실행 차단":
+    worker==="BUDGET_EXHAUSTED"?"탐색 상한 도달 · 결과 확인 필요":
     state.longrunEnabled&&data.result_ready?"관측 결과 저장 · 재개 가능":
-    data.result_ready&&worker.startsWith("PASS")?"완료":
-    data.cancel_requested?"취소 요청":"대기";
+    data.result_ready&&worker.startsWith("PASS")?"완료":"대기";
   buttonState(Boolean(data.active),Boolean(data.result_ready));
 }
 function renderResult(payload) {
@@ -5328,6 +5335,7 @@ function handlePollFailure(err,id) {
   if(err.message==="SESSION_NOT_FOUND") {
     // A remembered ID from another PC is not evidence of a local session.
     state.session="";
+    state.cancelPending=false;
     $("session-id").textContent="없음";
     $("run-label").textContent="기록 없음";
     $("progress-label").textContent="평가 기록 없음";
@@ -6570,6 +6578,32 @@ function synchronizeInstalledEnchantChoice(sourceId) {
   // Rings and all other physical slots are independent selections.
   updateBudgetPreview();
 }
+// Both existing stop controls use the same acknowledged server action.
+// No retry, new worker, cache mutation or cancellation on navigation.
+async function requestSessionCancel() {
+  if(state.cancelPending)return;
+  const id=state.session;
+  const path="/api/v1/sessions/"+id+(state.longrunEnabled?"/longrun/cancel":"/cancel");
+  try{
+    await api(path,{method:"POST",payload:{}});
+  }catch(err){
+    // A worker may have finished between the last status and the click.
+    // Re-read once; never retry the cancellation or claim it was accepted.
+    if(!["LONGRUN_NOT_RUNNING","SESSION_NOT_RUNNING"].includes(err.message))throw err;
+    await pollOnce();
+    if(state.session===id&&!state.running){
+      setNotice("계산이 이미 종료되었습니다. 현재 저장된 실행 상태를 확인하세요.");
+      return;
+    }
+    throw err;
+  }
+  if(state.session!==id)return;
+  state.cancelPending=true;
+  $("run-label").textContent="중단 요청됨";
+  $("stage-text").textContent="중단 요청이 접수되었습니다. 현재 후보의 계산이 끝나면 중단합니다. 완료된 계산은 보존됩니다.";
+  setNotice("중단 요청됨 · 현재 후보 완료 후 중단");
+  await pollOnce();
+}
 function registerHandlers() {
   // The existing result continues to belong to its sealed session.
   // Ignore search text and unapplied profile drafts; track actual user choices.
@@ -6859,12 +6893,7 @@ function registerHandlers() {
     setNotice("기존 장기 Native 결과 SHA 재검증 · 신규 실행 0회");
     await pollOnce();
   }));
-  $("longrun-cancel-btn").addEventListener("click",()=>withBusy(async()=>{
-    await api("/api/v1/sessions/"+state.session+"/longrun/cancel",{
-      method:"POST",payload:{}});
-    setNotice("장기 세션 취소 요청 · 현재 Native 1건의 완료 후 중단");
-    await pollOnce();
-  }));
+  $("longrun-cancel-btn").addEventListener("click",()=>withBusy(requestSessionCancel));
   $("longrun-import-btn").addEventListener("click",()=>withBusy(async()=>{
     const archive=field("longrun-archive-path");
     const sha=field("longrun-archive-sha");
@@ -6924,12 +6953,7 @@ function registerHandlers() {
     setNotice("기존 Native 6/6 캐시 검증 시작 · 추가 Native 호출 0회");
     await pollOnce();
   }));
-  $("cancel-btn").addEventListener("click",()=>withBusy(async()=>{
-    await api("/api/v1/sessions/"+state.session+(state.longrunEnabled?"/longrun/cancel":"/cancel"),
-              {method:"POST",payload:{}});
-    setNotice("취소 요청됨 · 현재 SimC 한 건의 완료 후 다음 후보부터 중단.");
-    await pollOnce();
-  }));
+  $("cancel-btn").addEventListener("click",()=>withBusy(requestSessionCancel));
   $("recent-session-id").addEventListener("change",()=>{
     $("recent-open-btn").disabled=!field("recent-session-id");
   });
