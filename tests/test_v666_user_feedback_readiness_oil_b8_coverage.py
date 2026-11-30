@@ -84,15 +84,30 @@ console.log('V666_READINESS_OIL_DISABLED_REASONS_PASS');
         self.assertIn('state.seasonGearTargetIlevel=null;',ui)
 
     def test_partial_special_gear_list_not_a_full_season_or_a_display_limit(self):
-        ui=(ROOT/"runner/webui/app.js").read_text("utf8")
         html=(ROOT/"runner/webui/index.html").read_text("utf8")
-        gear=(ROOT/"runner/v167_product_season_gear_adapter.py").read_text("utf8")
-        self.assertIn("specials.length",ui)
-        self.assertIn("시즌 전체 목록 완성 확인 전",ui)
-        self.assertIn("시즌 전체 목록의 완전성은 아직 확인되지 않았습니다",ui)
-        self.assertIn('"full_season_completeness_confirmed":False',gear)
         self.assertIn('id="equipment-special-status"',html)
         self.assertIn('id="optimizer-submit-note" role="status" aria-live="polite"',html)
-
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+setupGearRowsFixture();
+const gear={...state.seasonGear,full_season_completeness_confirmed:false,
+ selected_slot_inventory:{two_hand:{neck:[2]}},choices:{
+ trinket:[{item_id:270175,name:"A"},{item_id:270173,name:"B"}],
+ special_effect_gear_candidate:Array.from({length:19},(_,i)=>({
+ item_id:1000+i,name:"Candidate "+i,inventory_type:2,compatible_dps_specs:[f.spec]}))}};
+refreshOfficialEquipmentIcons=async()=>{};
+installSeasonGearHints(gear);
+const status=()=>node("equipment-special-status").textContent;
+assert.match(status(),/현재 전문화 후보 19종.*시즌 전체 목록 완성 확인 전/);
+assert.equal(node("equipment-special-grid").children.filter(x=>x.dataset.itemId).length,19);
+assert.match(node("season-gear-note").textContent,/19종.*시즌 전체 목록의 완전성은 아직 확인되지 않았습니다/);
+node("equipment-special-search").value="1001";drawInlineEquipment();
+assert.match(status(),/19종 중 검색 결과 1종/);
+assert.equal(node("equipment-special-grid").children.filter(x=>x.dataset.itemId).length,1);
+gear.full_season_completeness_confirmed=true;drawInlineEquipment();
+assert.match(status(),/시즌 목록 확인됨/);
+installSeasonGearHints(null);assert.match(status(),/후보 검증·설치 필요/);
+""")
 
 if __name__=="__main__":unittest.main()

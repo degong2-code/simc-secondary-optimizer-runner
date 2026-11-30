@@ -939,6 +939,7 @@ class SourceToCatalogTests(unittest.TestCase):
                       if x["item_id"]==row["item_id"])
         self.assertEqual(selected["required_options"],{"bonus_id":"987654"})
         self.assertEqual(public["count"],season["gear"]["count"])
+        self.assertIs(public["full_season_completeness_confirmed"],False)
         del row["required_options"]
         with self.assertRaisesRegex(ValueError,"PRODUCT_REQUIRED_EFFECT_OPTION_INVALID"):
             self.compile(season,classification)

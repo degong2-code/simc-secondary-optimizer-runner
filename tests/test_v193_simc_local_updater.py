@@ -349,15 +349,39 @@ class SimCUpdateUnit(unittest.TestCase):
             mod.generated_source_build(rev,open_url=redirect)
 
     def test_v655_route_and_ui_display_provenance(self):
-        api=(ROOT/"runner"/"v113_local_web_api.py").read_text("utf8")
-        js=(ROOT/"runner"/"webui"/"app.js").read_text("utf8")
-        self.assertIn('/api/v1/simc-updates/check-compatible',api)
-        self.assertIn('check_for_retail_compatibility()',api)
-        self.assertIn('/api/v1/simc-updates/check-compatible',js)
-        self.assertIn('SOURCE_BUILD_MATCHED_BINARY_UNVERIFIED',js)
-        self.assertIn('SIMC_SOURCE_BUILD_MISMATCH',js)
-        self.assertIn('link.href=result.matching_download_url',js)
-        self.assertIn('실제 실행파일 내장 빌드',js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+const line=node("simc-update-candidate"),button=node("simc-check-btn"),install=node("simc-install-btn");
+const url="https://downloads.simulationcraft.org/nightly/simc-1215-01-win64-710c240.7z";
+let report={candidate:{filename:"simc-1215-01-win64-710c240.7z",revision_short:"710c240"},
+ retail_compatibility:{status:"SOURCE_BUILD_MATCHED_BINARY_UNVERIFIED",kr_game_build:"12.1.5.70961",
+ simc_generated_build:"12.1.5.70961",saved_simc_observed_build:"12.1.5.70575",saved_simc_matches_kr_build:false},
+ matching_download_url:url,archive_extractor_available:true};
+const requests=[];
+api=async(path,opt)=>{
+ requests.push([path,opt.method,opt.payload]);
+ assert.equal(button.disabled,true);assert.equal(install.disabled,true);
+ assert.match(line.textContent,/公式|공식 배포 목록 확인 중/);
+ return report;
+};
+const shown=()=>Array.from(line.children,c=>c.textContent).join("");
+const links=()=>Array.from(line.children).filter(c=>c.tagName==="A");
+await checkSimcUpdater();
+assert.deepEqual(requests,[["/api/v1/simc-updates/check-compatible","POST",{}]]);
+assert.match(shown(),/실제 실행파일 내장 빌드.*설치 후 검증 필요/);
+assert.match(shown(),/12\.1\.5\.70575 \(불일치\).*현재 재검증은 별도/);
+assert.equal(links()[0].href,url);assert.equal(links()[0].rel,"noopener noreferrer");
+assert.equal(install.disabled,false);assert.equal(button.disabled,false);
+report={...report,archive_extractor_available:false};await checkSimcUpdater();assert.equal(install.disabled,true);
+report={...report,matching_download_url:"https://evil.example/simc.7z"};
+await checkSimcUpdater();assert.equal(links().length,0);
+report={candidate:null,archive_extractor_available:true,retail_compatibility:{
+ status:"SIMC_SOURCE_BUILD_MISMATCH",kr_game_build:"12.1.5.70961",official_candidates_checked:4}};
+await checkSimcUpdater();
+assert.match(shown(),/일치하지 않았습니다.*자동 설치는 차단/);
+assert.equal(install.disabled,true);assert.equal(simcOffer,null);
+""")
 
     def test_inventory_blocks_absolute_traversal_duplicates_links_and_bombs(self):
         self.assertEqual(mod.verify_inventory(LIST),["simc.exe","profiles"])
@@ -406,15 +430,45 @@ class SimCUpdateUnit(unittest.TestCase):
             mod.verify_inventory(unknown)
 
     def test_github_run_page_and_manual_installer_warnings_are_connected(self):
-        ui=(ROOT/"runner"/"webui"/"app.js").read_text(encoding="utf8")
         page=(ROOT/"runner"/"webui"/"index.html").read_text(encoding="utf8")
-        self.assertIn('link.href=alt.run_url;',ui)
-        self.assertNotIn('link.href=alt.artifact_zip_url;',ui)
-        self.assertIn('Artifacts',ui)
-        self.assertIn('ARCHIVE_ATTRIBUTES_UNRECOGNIZED',ui)
-        self.assertIn('ARCHIVE_ENCRYPTION_REFUSED',ui)
         self.assertIn('7z.exe',page)
         self.assertIn('SimC 연결 확인·저장',page)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+const line=node("simc-update-candidate");
+const alt={source:"OFFICIAL_SIMC_GITHUB_ACTIONS",
+ run_url:"https://github.com/simulationcraft/simc-publish/actions/runs/123456",
+ artifact_zip_url:"https://api.github.com/repos/simulationcraft/simc-publish/actions/artifacts/123/zip",
+ created_at:"2026-11-01",name:"Windows x64"};
+let report={candidate:null,archive_extractor_available:false,
+ retail_compatibility:{status:"LIVE_BUILD_UNKNOWN"},github_alternative:alt};
+let calls=[];
+api=async(path,opt)=>{calls.push([path,opt.method,opt.payload]);return report;};
+await checkSimcUpdater();
+const links=()=>Array.from(line.children).filter(x=>x.tagName==="A");
+assert.equal(links().length,1);assert.equal(links()[0].href,alt.run_url);
+assert.match(Array.from(line.children,c=>c.textContent).join(""),/Artifacts.*일치한다는 뜻은 아닙니다/);
+assert.equal(node("simc-install-btn").disabled,true);
+report={...report,github_alternative:{...alt,run_url:"https://evil.example/actions/runs/1"}};
+await checkSimcUpdater();
+assert.equal(links()[0].href,"https://github.com/simulationcraft/simc-publish/actions");
+node("simc-local-archive").value="C:/fixture/simc.7z";
+const path=field("binary"),rev=field("revision");
+window.confirm=()=>false;
+await installLocalSimcUpdater();assert.equal(calls.length,2);
+window.confirm=()=>true;
+for(const [code,pattern] of [
+ ["ARCHIVE_ATTRIBUTES_UNRECOGNIZED",/안전하게 판별할 수 없어 설치하지 않았습니다/],
+ ["ARCHIVE_ENCRYPTION_REFUSED",/암호화된 항목.*설치하지 않았습니다/],
+ ["SEVEN_ZIP_REQUIRED",/7z.exe/]]){
+ api=async(url,opt)=>{calls.push([url,opt.method,opt.payload]);throw Error(code);};
+ await assert.rejects(installLocalSimcUpdater,new RegExp(code));
+ assert.deepEqual(calls.at(-1),["/api/v1/simc-updates/install-local","POST",{archive_path:"C:/fixture/simc.7z"}]);
+ assert.match(node("simc-local-install-status").textContent,pattern);
+ assert.equal(field("binary"),path);assert.equal(field("revision"),rev);
+}
+""")
 
     def test_status_read_only_offer_user_consent_install_and_first_rollback(self):
         self.assertFalse((self.path/"managed").exists())
