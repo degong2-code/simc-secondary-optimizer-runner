@@ -3390,10 +3390,8 @@ function buildRequest() {
   // Keep their same required/pattern validation before any session request.
   if(!$("binary").checkValidity()||!$("revision").checkValidity()){
     switchView("settings");
-    $("simc-technical-panel").open=true;
-    const invalid=!$("binary").checkValidity()?$("binary"):$("revision");
-    invalid.reportValidity();invalid.focus();
-    throw Error("SimulationCraft 실행 파일 경로와 Git revision을 확인해 주세요.");
+    $("simc-auto-prepare-btn").focus();
+    throw Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다.");
   }
   if(!field("trinket1")||!field("trinket2")){
     switchView("optimizer");
@@ -4167,9 +4165,7 @@ function displaySeasonBuildRecovery(plan) {
 function performSeasonBuildRecovery() {
   if(seasonBuildRemedyAction==="simc"){
     switchView("settings");
-    $("simc-technical-panel").open=true;
-    $("simc-update-panel").open=true;
-    $("revision").focus();
+    $("simc-auto-prepare-btn").focus();
   }else if(seasonBuildRemedyAction==="credentials"){
     switchView("settings");
     $("season-credentials-panel").open=true;
@@ -6868,10 +6864,8 @@ function registerHandlers() {
     manualFinalTOrNull();
     if(!$("binary").checkValidity()||!$("revision").checkValidity()) {
       switchView("settings");
-      $("simc-technical-panel").open=true;
-      const invalid=!$("binary").checkValidity()?$("binary"):$("revision");
-      invalid.reportValidity();invalid.focus();
-      throw Error("SimulationCraft 연결 설정을 먼저 완료해 주세요.");
+      $("simc-auto-prepare-btn").focus();
+      throw Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다.");
     }
     // Same explicit click continues after exact readiness, only when the
     // originally selected trinkets remain available. The equipment-only
@@ -6961,7 +6955,8 @@ async function initialize() {
     try{await refreshSimcUpdater(false);}catch(err){
       $("simc-update-status").textContent="SimC 관리 상태 조회 오류: "+err.message;
     }
-    $("simc-technical-panel").open=!field("binary")||!field("revision");
+    // Normal setup is the visible automatic install action; manual linkage remains optional.
+    $("simc-technical-panel").open=false;
     try{await loadRecentSessions();}
     catch(err){$("recent-session-note").textContent="세션 목록 조회 오류: "+err.message;}
     const paladin=state.defaults.find(v=>v.class==="paladin"&&v.spec==="retribution");

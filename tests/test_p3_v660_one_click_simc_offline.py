@@ -239,7 +239,18 @@ class AutoProvision(unittest.TestCase):
         self.assertIn('/api/v1/simc-updates/prepare-auto',api)
         self.assertIn("simc_one_click.prepare_one_click(updater)",api)
         self.assertIn('/api/v1/simc-updates/prepare-auto',ui)
-        self.assertIn('id="simc-auto-prepare-btn"',html)
+        self.assertEqual(html.count('id="simc-auto-prepare-btn"'),1)
+        self.assertEqual(html.count('id="simc-auto-prepare-status"'),1)
+        settings=html[html.index('id="view-settings"'):html.index('id="view-history"')]
+        self.assertLess(settings.index('id="simc-auto-prepare-btn"'),
+                        settings.index('id="simc-technical-panel"'))
+        self.assertLess(settings.index('id="simc-auto-prepare-status"'),
+                        settings.index('id="simc-technical-panel"'))
+        self.assertIn('id="simc-connection-confirm-btn"',settings)
+        self.assertEqual(ui.count('$("simc-auto-prepare-btn").focus();'),3)
+        self.assertIn('$("simc-technical-panel").open=false;',ui)
+        self.assertIn('if(!window.confirm(',ui[ui.index("async function autoPrepareSimc()"):
+                                               ui.index("async function checkSimcUpdater()")])
         self.assertNotIn("workflow_dispatch",ui[ui.index("async function autoPrepareSimc()"):
                                               ui.index("async function checkSimcUpdater()")])
 

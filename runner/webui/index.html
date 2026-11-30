@@ -247,7 +247,7 @@
 </form>
     </section>
     <section id="view-settings" data-view-panel="settings" hidden>
- <div class="view-intro"><div><p class="eyebrow">ENVIRONMENT & SIMULATIONCRAFT</p><h1>환경 <em>설정</em></h1><p class="intro-desc">시즌 원본·G/J/F/O 구축과 SimC 버전·경로는 여기에서 관리합니다.</p></div><button type="button" class="btn secondary" data-view="optimizer">최적화 화면으로</button></div>
+ <div class="view-intro"><div><p class="eyebrow">ENVIRONMENT & SIMULATIONCRAFT</p><h1>환경 <em>설정</em></h1><p class="intro-desc">시즌 데이터와 SimulationCraft를 준비하고 필요한 경우 문제를 해결합니다.</p></div><button type="button" class="btn secondary" data-view="optimizer">최적화 화면으로</button></div>
        <section class="panel environment-setup" aria-labelledby="season-build-title">
         <div class="section-head"><div><p class="eyebrow">준비 단계</p><h2 id="season-build-title">시즌 환경</h2></div><span class="micro">시즌 최초 1회 구축 · 이후 재사용</span></div>
         <details class="fold" id="season-credentials-panel">
@@ -300,7 +300,9 @@
  
 <section class="panel simc-settings-panel" aria-labelledby="simc-settings-title">
  <div class="section-head"><div><p class="eyebrow">시뮬레이터</p><h2 id="simc-settings-title">SimulationCraft 설정</h2></div></div>
- <details class="fold simc-technical-panel" id="simc-technical-panel"><summary>SimulationCraft 연결 및 업데이트 <small>처음 사용하거나 버전을 바꿀 때</small></summary><div class="field"><label for="binary">simc.exe 경로 <small>실행 파일은 서버로 업로드하지 않습니다</small></label><input id="binary" placeholder="C:\SimC\simc.exe" required spellcheck="false"></div>
+ <div class="actions"><button type="button" class="btn primary" id="simc-auto-prepare-btn">SimC 자동 확보·설치</button></div>
+ <p class="hint settings-live-status" id="simc-auto-prepare-status" role="status" aria-live="polite">처음 사용하거나 게임 버전이 바뀌면 호환되는 SimC를 자동으로 확인하고 설치할 수 있습니다. 이미 설치한 SimC는 아래 수동 연결에서 사용할 수 있습니다. 다운로드·설치는 사용자 승인 후에만 진행합니다.</p>
+ <details class="fold simc-technical-panel" id="simc-technical-panel"><summary>기존 SimC 직접 연결 및 고급 관리</summary><div class="field"><label for="binary">simc.exe 경로 <small>실행 파일은 서버로 업로드하지 않습니다</small></label><input id="binary" placeholder="C:\SimC\simc.exe" required spellcheck="false"></div>
             <div class="two"><div class="field"><label for="revision">SimC Git revision</label><input id="revision" required pattern="[a-fA-F0-9]{7,12}|[a-fA-F0-9]{40}" placeholder="예: 9933ffb" spellcheck="false"></div><div class="field"><label for="static_cache">정적 캐시 JSON 경로 <small>고급 · 선택</small></label><input id="static_cache" spellcheck="false" placeholder="기본 로컬 정적 캐시가 있으면 자동 사용"></div></div>
             <div class="actions simc-connection-actions"><button type="button" id="simc-connection-confirm-btn" class="btn primary">SimC 연결 확인·저장</button></div>
             <div id="simc-connection-status-facts" class="settings-status-facts" role="group" aria-label="SimC 연결 검증 결과" hidden></div>
@@ -310,12 +312,12 @@
               <p class="hint">공식 Windows x64 nightly를 우선 사용합니다. 공식 배포가 없다면 정확한 소스 SHA에서 별도로 빌드한 CLI ZIP을 직접 선택할 수 있습니다. 현재 지정한 simc.exe는 덮어쓰지 않으며 버전 변경으로 시즌 DB를 자동 갱신하지 않습니다.</p>
               <p class="hint settings-live-status" id="simc-update-status" role="status" aria-live="polite">관리 중인 SimC 조회 전 · 기존 직접 지정 경로도 계속 사용할 수 있습니다.</p>
               <div class="simc-update-actions">
-                <button type="button" class="btn primary" id="simc-auto-prepare-btn">SimC 자동 확보·설치</button>
+                
                 <button type="button" class="btn secondary" id="simc-check-btn">공식 업데이트 확인</button>
                 <button type="button" class="btn primary" id="simc-install-btn" disabled>확인한 버전 설치</button>
                 <button type="button" class="btn secondary" id="simc-rollback-btn" disabled>이전 버전 복원</button>
               </div>
-              <p class="hint settings-live-status" id="simc-auto-prepare-status" role="status" aria-live="polite">한 번의 사용자 승인으로 공식 SimC 또는 공개 배포된 자체 빌드 캐시를 확인해 설치합니다. 공개 바이너리가 전혀 없을 때 원격 컴파일 자동 요청은 아직 지원하지 않습니다. GitHub 로그인이나 개인 토큰은 요구하지 않습니다.</p>
+              
               <p class="hint settings-live-status" id="simc-update-candidate" role="status" aria-live="polite">새 버전 확인은 버튼을 누른 경우에만 인터넷에 접속합니다.</p>
               <div class="field"><label for="simc-local-archive">공식 사이트에서 직접 내려받은 .7z 경로 <small>자동 조회가 실패할 때 사용</small></label><input id="simc-local-archive" spellcheck="false" placeholder="C:\\Users\\...\\Downloads\\simc-1215-01-win64-xxxxxxx.7z"></div>
               <button type="button" class="btn secondary" id="simc-install-local-btn">내 PC의 .7z 파일 설치</button>
