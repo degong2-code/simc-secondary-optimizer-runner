@@ -32,18 +32,69 @@ class ExactEnchantUiScope(unittest.TestCase):
         self.assertIn('"new_approval_granted":False',api)
 
     def test_browser_rejects_other_class_race_items_or_unsupported_id(self):
-        js=(ROOT/"runner/webui/app.js").read_text("utf8")
-        self.assertIn('function exactUserEnchantInputsMatch()',js)
-        self.assertIn('state.exactUserEnchantIds?.has(eid)',js)
-        self.assertIn('exactUserEnchantInputsMatch();',js)
-        self.assertIn('exact.scope.trinket_ids.join(",")==="270175,270173"',js)
-        self.assertIn('exact.scope?.finger1_item_id===268266',js)
-        self.assertIn('Number(field("ilevel"))===334',js)
-        self.assertIn('oils.length===0 && specials.length===0 && crafted.length===0',js)
-        self.assertIn('exact.general_selectable===false',js)
-        self.assertIn('UNVERIFIED_ENCHANT_SELECTION_BLOCKED',js)
-        self.assertIn('selector.disabled=true',js)
-        self.assertIn('selector.disabled=false',js)
-        self.assertIn('catalog.enchant_candidates?.selectable_count===0',js)
+        """Execute actual catalog projection, scope controls and new-plan input guard."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const build="12.1.5.70961",sha="a".repeat(64);
+const scope={class:"hunter",spec:"survival",race:"human",finger1_item_id:268266,
+ trinket_ids:[270175,270173]};
+const data={schema:"v196_current_season_ui_catalog_v1",
+ status:"FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY",
+ source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",
+ season_build:build,installed_manifest_sha256:sha,
+ enchant_candidates:{items:[],selectable_count:0},
+ verified_exact_user_enchant_runtime:{status:"EXACT_V528_V530_V532_V533_USER_ONLY",
+ general_selectable:false,installed_manifest_sha256:sha,game_build:build,target_ilevel:334,
+ scope,items:[7965,7967,8025].map(enchant_id=>({enchant_id,name:"test",
+ status:"EXACT_RUNTIME_NATIVE_WITNESSED"}))}};
+state.defaults=[{class:"hunter",spec:"survival"},{class:"mage",spec:"fire"}];
+state.seasonGear={status:"CURRENT_SEASON_CANDIDATE_SELECTION_ONLY",
+ source_scope:"VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",
+ season_build:build,installed_manifest_sha256:sha};
+state.seasonGearTargetIlevel=334;
+state.options={current_season_product_choices:{food:["source_default"],potion:["source_default"],
+ augmentation:["source_default"],diamond_id:[0],omnium_talents:["source_default"]}};
+for(const [id,value] of Object.entries({spec:"hunter/survival",race:"human",ilevel:"334",
+ trinket1:"270175",trinket2:"270173",food:"source_default",potion:"source_default",
+ augmentation:"source_default",diamond:"0",omnium:"source_default",
+ "max-single-stat-percent":"60",targets:"1",duration:"300",
+ "season-target-socket-count":"4","season-game-build":build,
+ binary:"C:/local/simc.exe",revision:"abcdef0"}))node(id).value=value;
+oilUseIntent=false;
+runeCompatibility=()=>{};
+syncInstalledOptionalConsumables=()=>{};
+seasonChoice=()=>true;
+refreshCombinedEmbellishmentStatus=()=>null;
+let extra=[];
+selectedGear=(node,group)=>group==="special_items"?extra:[];
+renderSeasonOptionCatalog(data);
+const ring=node("season_enchant_finger1");
+assert.equal(ring.options.map(o=>o.value).join("|"),"|7965|7967|8025");
+assert.equal(ring.disabled,false);
+assert.equal(node("season_enchant_finger2").disabled,true);
+ring.value="8025";
+assert.equal(buildRequest().controls.enchant_choices.finger1,8025);
+for(const [key,bad] of [["race","orc"],["spec","mage/fire"],["ilevel","330"],
+ ["trinket1","270174"],["talents","not-default"],["optimizer-oil-main-id","123"]]){
+ const before=node(key).value;node(key).value=bad;
+ refreshExactEnchantAvailability();
+ assert.equal(exactUserEnchantInputsMatch(),false);
+ assert.throws(()=>buildRequest(),/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
+ node(key).value=before;refreshExactEnchantAvailability();
+}
+node("oil_main").checked=true;refreshExactEnchantAvailability();
+assert.throws(()=>buildRequest(),/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
+node("oil_main").checked=false;
+extra=[{item_id:123}];refreshExactEnchantAvailability();
+assert.throws(()=>buildRequest(),/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
+extra=[];refreshExactEnchantAvailability();
+ring.value="99999";
+assert.throws(()=>buildRequest(),/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
+ring.value="";
+renderSeasonOptionCatalog({...data,verified_exact_user_enchant_runtime:{
+ ...data.verified_exact_user_enchant_runtime,general_selectable:true}});
+assert.equal(state.exactUserEnchantIds.size,0);
+assert.equal(ring.disabled,true);
+""")
 
 if __name__=="__main__":unittest.main()

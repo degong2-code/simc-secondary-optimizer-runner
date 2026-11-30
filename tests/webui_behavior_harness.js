@@ -9,13 +9,20 @@ function element(tag="div") {
     tagName:tag.toUpperCase(), children:[], value:"", hidden:false,
     disabled:false, checked:false, style:{}, dataset:{}, textContent:"",
     options:[], listeners:{},
-    append(...items){this.children.push(...items);},
+    append(...items){
+      this.children.push(...items);
+      for(const item of items){
+        if(item?.tagName==="OPTION")this.options.push(item);
+        if(item?.tagName==="OPTGROUP")this.options.push(...item.options);
+      }
+    },
     appendChild(item){this.append(item);return item;},
-    replaceChildren(...items){this.children=[...items];this.options=[...items];},
+    replaceChildren(...items){this.children=[];this.options=[];this.append(...items);},
     querySelector(key){if(!selectors.has(key))selectors.set(key,element());return selectors.get(key);},
     querySelectorAll(){return [];},
     addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);},
     setAttribute(){},removeAttribute(){},focus(){this.focused=true;},
+    scrollIntoView(){this.scrolled=true;},
     checkValidity(){return true;},reportValidity(){return true;},
     classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);},
       contains(name){return classes.has(name);},add(name){classes.add(name);},
@@ -33,8 +40,10 @@ const localStorage = {
   setItem:(key,value)=>storage.set(key,String(value)),
   removeItem:key=>storage.delete(key)
 };
-const window = {confirm:()=>false,scrollTo(){}};
-const context = vm.createContext({document,window,localStorage,console,
+const window = {confirm:()=>false,scrollTo(){},setInterval:()=>1,clearInterval(){}};
+const navigator={clipboard:{writeText:async()=>{throw Error("UNEXPECTED_CLIPBOARD");}}};
+const context = vm.createContext({document,window,localStorage,navigator,console,
+  fetch:async()=>{throw Error("UNEXPECTED_NETWORK");},
   assert,node,storage,setTimeout,clearTimeout,setInterval,clearInterval});
 (async()=>{
   vm.runInContext(fs.readFileSync(process.argv[2],"utf8"),context,{filename:"app.js"});

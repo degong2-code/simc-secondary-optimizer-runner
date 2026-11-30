@@ -57,10 +57,20 @@ class SettingsUI(unittest.TestCase):
              '#view-results .panel{',
              '#optimizer-form>.profile-panel'):
             self.assertIn(token,css)
-        for handler in ('$("simc-install-local-btn").addEventListener("click",',
-                        '$("simc-check-btn").addEventListener("click",',
-                        '$("season-build-btn").addEventListener("click",'):
-            self.assertIn(handler,js)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const called=[];
+withBusy=async fn=>await fn();
+installLocalSimcUpdater=async()=>called.push("local");
+checkSimcUpdater=async()=>called.push("check");
+buildSeasonEnvironment=async variant=>called.push(variant?"variant":"season");
+registerHandlers();
+for(const id of ["simc-install-local-btn","simc-check-btn","season-build-btn"]){
+  assert.equal(node(id).listeners.click.length,1);
+  await node(id).listeners.click[0]();
+}
+assert.equal(called.join("|"),"local|check|season");
+""")
 
     def test_actual_local_install_js_reports_missing_7zip_next_to_action(self):
         node=shutil.which("node")
@@ -112,29 +122,68 @@ function fixture(apiResult,path='C:\\\\Downloads\\\\simc-1210.01.0d19401-win64.7
         self.assertEqual(p.returncode,0,p.stderr)
 
     def test_managed_source_revision_uses_full_40_sha_when_available(self):
-        """No short-GitHub-commit lookup for receipt-backed managed SimC."""
-        js=(ROOT/"runner/webui/app.js").read_text("utf8")
-        self.assertIn("function managedFullSimcSourceRevision(data) {",js)
-        self.assertIn("installed.source_revision_full,short=installed.revision_short",js)
-        self.assertIn("/^[a-f0-9]{40}$/.test(full)",js)
-        self.assertIn("full.startsWith(short)?full:null;",js)
-        self.assertIn("managedFullSimcSourceRevision(data)||",js)
-        self.assertIn("data.installed.revision_short;",js)
-        self.assertIn("field(\"binary\")===status.active_binary",js)
-        self.assertIn("field(\"revision\")===status.installed.revision_short",js)
-        self.assertIn("관리 자체 빌드의 전체 소스 Git SHA",js)
-        self.assertIn("저장하려면 ‘SimC 연결 확인·저장’",js)
-        self.assertLess(js.index("function managedFullSimcSourceRevision(data) {"),
-                        js.index("function applyManagedSimc(data) {"))
+        """Exercise valid and invalid SHA receipts, manual override, managed activation and rollback."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const short="abcdef0",full=short+"1".repeat(33);
+const data={active_binary:"C:/managed/simc.exe",windows_supported:true,
+ archive_extractor_available:true,installed:{filename:"simc.7z",revision_short:short,
+ source_revision_full:full,sha256:"a".repeat(64)}};
+assert.equal(managedFullSimcSourceRevision(data),full);
+for(const invalid of [null,"b".repeat(40),short+"g".repeat(33),short+"1".repeat(32)])
+ assert.equal(managedFullSimcSourceRevision({...data,installed:{...data.installed,
+   source_revision_full:invalid}}),null);
+assert.equal(applyManagedSimc(data),true);
+assert.equal(field("binary"),data.active_binary);
+assert.equal(field("revision"),full);
+applyManagedSimc({...data,installed:{...data.installed,source_revision_full:null}});
+assert.equal(field("revision"),short);
+let calls=[];
+let status=data;
+api=async (path,options)=>{calls.push([path,options?.method||"GET"]);return status;};
+await refreshSimcUpdater(false);
+assert.equal(field("revision"),full);
+assert.match(node("simc-connection-status").textContent,/저장/);
+node("binary").value="C:/manual/simc.exe";
+node("revision").value="1234567";
+await refreshSimcUpdater(false);
+assert.equal(field("binary"),"C:/manual/simc.exe");
+assert.equal(field("revision"),"1234567");
+await refreshSimcUpdater(true);
+assert.equal(field("binary"),data.active_binary);
+assert.equal(field("revision"),full);
+status={windows_supported:true,archive_extractor_available:true,
+ active_binary:null,installed:null,previous:{sha256:"a".repeat(64)}};
+await refreshSimcUpdater(true,{binary_sha256:"a".repeat(64)});
+assert.equal(field("binary"),"");
+assert.equal(field("revision"),"");
+assert.equal(calls.length,4);
+assert(calls.every(([path,method])=>path==="/api/v1/simc-updates/status"&&method==="GET"));
+assert.equal(storage.size,0);
+""")
+
     def test_real_compiler_missing_diagnostic_is_collapsed_and_explained(self):
-        js=(ROOT/"runner/webui/app.js").read_text("utf8")
-        html=(ROOT/"runner/webui/index.html").read_text("utf8")
-        self.assertIn('const sourceNames={',js)
-        self.assertIn('원본 컴파일에 필요한 파일 "+missing.length+"종 미확정',js)
-        self.assertIn('미완료 코드는 연쇄 진단이며',js)
-        self.assertIn('원본 단계 진단 보기 · 연쇄 미완료 항목',html)
-        self.assertIn('class="fold" hidden><summary>원본 단계 진단 보기',html)
-        self.assertIn('technicalPanel.hidden=false;',js)
-        self.assertIn('list.appendChild(item);',js)
+        from tests.webui_behavior import run_web_behavior
+        parser=IDs()
+        parser.feed((ROOT/"runner/webui/index.html").read_text("utf8"))
+        self.assertIn("season-build-technical-panel",parser.ids)
+        run_web_behavior(self, r"""
+const data={web_environment_scope:{game_build:"12.1.5.70961",
+ environment_ready:false,environment_installed:false},
+ source_compilation:{missing:["TIER_V168","GENERATED_GEM"]},
+ zero_history_build:{requires:["G_NATIVE_RATING_OBSERVATION_PENDING"]}};
+node("season-build-technical-panel").open=false;
+showSeasonEnvironmentBuild(data);
+assert.match(node("season-build-summary").textContent,/보류/);
+assert.match(node("season-build-summary").textContent,/연쇄/);
+assert.match(node("season-build-stage").textContent,/2종/);
+assert.match(node("season-build-stage").textContent,/대표 티어/);
+assert.equal(node("season-build-technical-panel").hidden,false);
+assert.equal(node("season-build-technical-panel").open,false);
+assert.equal(node("season-build-missing").children.length,3);
+assert(node("season-build-missing").children.some(row=>row.textContent.includes("GENERATED_GEM")));
+assert.match(node("optimizer-environment-state").textContent,/준비 필요/);
+assert.equal(node("season-build-remedy").hidden,false);
+""")
 
 if __name__=="__main__":unittest.main()
