@@ -506,6 +506,16 @@ def stage(args):
         before_first_server=before,
         continue_after_cold_browser=continued)
     record["packaged_setup_exit_code"]=code
+    if code and record["status"]=="STARTED":
+        # The continuation was never reached; retain the actual setup failure,
+        # rather than leaving a misleading STARTED verdict.
+        setup_path=out/startup.NAME
+        setup=json.loads(setup_path.read_text("utf8")) if setup_path.is_file() else {}
+        record["status"]="BLOCKED_FIRST_USER_SETUP"
+        record["first_blocker"]=setup.get("first_blocker") or "V573_SETUP_RECEIPT_MISSING_OR_INCOMPLETE"
+        record["failure_after_stage"]=record.get("last_completed_stage")
+        record["setup_status"]=setup.get("status")
+        record["cold_browser_observed"]=setup.get("cold_browser_observed")
     save()
     print("V690_FIRST_USER_VERDICT "+json.dumps({
         k:record.get(k) for k in (
