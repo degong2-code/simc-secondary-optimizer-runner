@@ -1,6 +1,16 @@
 // Shared offline input fixtures. Only unrelated rendering and service
 // boundaries are replaced; the request builders, admission and async guards
 // under test always execute the entire unmodified production app.js.
+// Simulate all direct element listeners in registration order. The browser
+// does not await asynchronous event listeners; invoke them first, then await
+// their results so a test can observe completion without guessing index 0.
+// This fake DOM helper does not model bubbling, layout or default actions.
+async function emitControlEvent(id,type){
+  const target=node(id),handlers=target.listeners[type]||[];
+  assert(handlers.length>0,"missing "+type+" handler for "+id);
+  const pending=handlers.map(fn=>fn({target,preventDefault(){}}));
+  await Promise.all(pending);
+}
 function setFields(values) {
   for(const [id,value] of Object.entries(values))node(id).value=value;
 }
