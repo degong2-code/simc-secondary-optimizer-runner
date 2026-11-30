@@ -790,6 +790,7 @@ console.log("V842_SELECTED_SPECIAL_CONTROL_PASS");
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 const f=setupOptimizerRequestFixture();
+registerHandlers();
 state.token="test";
 let clicks=0;
 node("start-btn").click=()=>{
@@ -1834,6 +1835,7 @@ const run=Function("api","$","field","state","seasonBuildInputScope",
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 const f=setupOptimizerRequestFixture();
+registerHandlers();
 const h=setupHistoryFixture();
 const baseline={class:"hunter",spec:"survival",race:"human",
  trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,
