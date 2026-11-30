@@ -952,6 +952,23 @@ assert.equal($("season-verified-budget-group").hidden,true);
 render({...data,verified_base_flask_installs:[row(A,[1,2,3,4])]});
 assert.equal(select.value,"","do not automatically choose a new SHA");
 assert.equal($("season-verified-budget-group").hidden,true);
+// Source-only names remain usable without any verified installed receipt.
+state.flaskPreparationBuildFromThisPage="12.1.5.99999";
+render({schema:"v113_verified_installed_oil_loadouts_v1",game_build:"12.1.5.99999",
+ target_ilevel:334,verified_flasks:data.verified_flasks,verified_base_flask_installs:[],
+ flask_preparation_source:{status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",items:[
+ {physical_item_id:501,source_name:"Source Flask",simc_input_token:"source_flask_3",
+  crafting_quality:3,user_selectable:false,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY"}]}});
+const flaskSelect=$("season-verified-flask");
+assert.deepStrictEqual(flaskSelect.options.map(o=>o.value),["","501"]);
+assert.equal(flaskSelect.options[1].textContent,"Source Flask");
+assert.equal(state.verifiedBaseFlaskInstalls.length,0);
+$("season-game-build").value="12.1.5.88888";
+render({schema:"v113_verified_installed_oil_loadouts_v1",game_build:"12.1.5.99999",
+ target_ilevel:334,flask_preparation_source:{status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",items:[
+ {physical_item_id:501,source_name:"Source Flask",simc_input_token:"source_flask_3",
+  crafting_quality:3,user_selectable:false,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY"}]}});
+assert.equal(flaskSelect.options.length,1,"stale source scope must not publish choices");
 console.log("V843_GROUPED_EXACT_INSTALL_DISPLAY_PASS");
 """
         result=subprocess.run([node,"-e",harness,
@@ -4369,7 +4386,7 @@ function cut(start,end) {
 const code=[
   cut("function validTargetIlevel() {","function setNotice("),
   cut("function explicitOilPreparationRequested()","async function prepareUserSelectedEnvironment()"),
-  cut("function optimizerNeedsSeasonPreparation() {","// v568:"),
+  cut("function selectedInstalledEnvironmentConflict() {","// v568:"),
   cut("function buttonState(active=false,ready=false) {","async function withBusy(")
 ].join("\n");
 const nodes={};

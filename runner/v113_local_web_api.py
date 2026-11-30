@@ -575,7 +575,7 @@ def _flask_preparation_from_sealed_sources(stage_root, game_build):
     """
     relation=environment_build.consumable_simc_relation
     root=pathlib.Path(stage_root)
-    rows={}; conflicts=set()
+    rows={}; conflicts=set(); use_scopes={}
     if not root.is_dir() or root.is_symlink():return rows,conflicts
     for stage_id,version,relative in (
             ("fresh-consumable-simc-spell-effect-source-other",
@@ -608,14 +608,18 @@ def _flask_preparation_from_sealed_sources(stage_root, game_build):
             conflicts.update(plan.get("ambiguous_flask_token_item_ids_source_only",[]))
             names={item["item_id"]:item.get("name_enUS") for item in source["items"]
                    if type(item) is dict and type(item.get("item_id")) is int}
+            scopes={r["physical_item_id"]:r.get("flask_use_source_scope")
+                    for r in plan["flask"]}
             for row in _flask_preparation_rows(
                     {"automatic_F_O_measurement_candidates_unadmitted":plan}):
                 i=row["physical_item_id"]
                 old=rows.get(i)
-                if old is not None and any(old[k]!=row[k] for k in
-                        ("simc_input_token","crafting_quality")):
+                if old is not None and (any(old[k]!=row[k] for k in
+                        ("simc_input_token","crafting_quality")) or
+                        use_scopes[i]!=scopes[i]):
                     conflicts.add(i)
                 else:
+                    use_scopes[i]=scopes[i]
                     name=names.get(i)
                     rows[i]={**row,**({"source_name":name}
                         if type(name) is str and name.strip() else {})}

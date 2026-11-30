@@ -258,7 +258,8 @@ function run(binaryOK,revisionOK,needsSeason) {
 const fs=require("fs"),assert=require("assert");
 const src=fs.readFileSync(process.argv[1],"utf8");
 const cut=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return src.slice(i,j);};
-const code=cut("async function prepareSeasonBeforeOptimizerStart(","function buildRequest()")+
+const code=cut("function selectedInstalledEnvironmentConflict() {","function optimizerNeedsSeasonPreparation()")+
+ cut("async function prepareSeasonBeforeOptimizerStart(","function buildRequest()")+
  cut('  $("start-btn").addEventListener("click"','  $("resume-btn").addEventListener("click"');
 const nodes={},$=id=>nodes[id]??={value:"",hidden:false,checkValidity:()=>true,reportValidity:()=>true,focus(){}};
 const field=id=>$(id).value;

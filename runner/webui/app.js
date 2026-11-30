@@ -1879,6 +1879,7 @@ function renderInstalledFlaskChoices(data) {
   const preparationScoped=scoped||(
     !field("season-game-build")&&
     data?.schema==="v113_verified_installed_oil_loadouts_v1"&&
+    /^\d+(?:\.\d+){3}$/.test(data.game_build||"")&&
     data.game_build===state.flaskPreparationBuildFromThisPage&&
     Number(data.target_ilevel)===Number(field("ilevel")));
   if(preparationScoped) {
@@ -3269,7 +3270,7 @@ async function prepareUserSelectedEnvironment() {
   return buildSeasonEnvironment(true);
 }
 function selectedInstalledEnvironmentConflict() {
-  if(!installedConsumableScopeMatches(state.oilCatalog))return false;
+  if(!state.oilCatalog||!installedConsumableScopeMatches(state.oilCatalog))return false;
   const active=state.oilCatalog.verified_gem_installs?.find(v=>
     v.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256);
   const flask=Number(field("season-selected-flask-id")||active?.flask_item_id);
@@ -4771,6 +4772,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
   // A new build attempt revokes a previous implicit current-build bind.
   // A failed/PENDING response must never reuse an earlier READY build.
   state.verifiedInstalledBuildFromThisPage=null;
+  state.flaskPreparationBuildFromThisPage=null;
   $("season-build-stage").textContent="시즌 환경 요청 처리 중 · 응답을 받으면 원본 단계 결과를 구분해서 표시합니다…";
   if(forUserVariant) $("user-variant-status").textContent=
     "선택한 개별 구성의 시즌 원본·J/F/O 예산 재검증 요청 중…";
@@ -6718,6 +6720,7 @@ function registerHandlers() {
   $("season-game-build").addEventListener("input",()=>{
     // A manual edit supersedes the earlier auto-discovered season binding.
     state.verifiedInstalledBuildFromThisPage=null;
+    state.flaskPreparationBuildFromThisPage=null;
     state.lastVerifiedSeasonTarget=null;
     // An in-flight installed option catalogue cannot re-approve the old build.
     state.seasonOptionRequestEpoch++;
