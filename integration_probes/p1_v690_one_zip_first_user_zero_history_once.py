@@ -48,7 +48,7 @@ def require(ok,code):
 def safe(exc):
     value=str(exc).split(":",1)[0].split("\n",1)[0]
     return value if re.fullmatch(
-        r"(?:V690|V344|V570)_[A-Z0-9_]{4,110}",value
+        r"(?:V690|V344|V570|V573)_[A-Z0-9_]{4,110}",value
     ) else type(exc).__name__
 
 
@@ -146,11 +146,17 @@ def stage(args):
             clickable(driver,driver.find_element(
                 By.ID,"source-credentials-save-btn"))
             WebDriverWait(driver,30).until(lambda d:d.execute_script(
-                "return document.getElementById('source-credentials-status')"
-                ".textContent.includes('저장됨')&&!state.busy"))
+                "return !state.busy && !document.getElementById("
+                "'source-credentials-clear-btn').disabled && "
+                "sourceCredentialFields.every(([id])=>!document.getElementById(id).value)"))
+            local_token[0]=driver.execute_script("return state.token")
+            from p1_v345_windows_extracted_zip_cmd_browser_restore import http_json
+            status,credentials=http_json("/api/v1/source-credentials/status",
+                                         token=local_token[0])
+            require(status==200 and credentials.get("supported") is True and
+                    credentials.get("configured") is True,
+                    "SOURCE_CREDENTIALS_NOT_CONFIGURED")
             record["source_credentials_saved_via_real_browser"]=True
-            local_token[0]=driver.execute_script(
-                "return state.token")
             record["last_completed_stage"]="SOURCE_CREDENTIALS_SAVED"
             for field in FIELDS:
                 require(driver.find_element(By.ID,field).get_attribute(
@@ -274,11 +280,10 @@ def stage(args):
             navigate(driver,"optimizer")
             record["last_completed_stage"]="OPTIMIZER_TAB_AFTER_OIL"
             save()
-            start=browser_snapshot(driver)
-            require(start["gear_sha"] is None and
-                    "시즌 환경 준비" in start["start_label"] and
-                    not start["start_disabled"],
-                    "COLD_SOURCE_BUTTON_NOT_AVAILABLE")
+            startup.check_cold_browser_state(driver,record,
+                observation_key="cold_browser_before_season_build")
+            require(browser_snapshot(driver)["gear_sha"] is None,
+                    "COLD_SOURCE_UNEXPECTED_INSTALLED_SHA")
             record["first_user_visible_initial_environment"]=True
             record["last_completed_stage"]="COLD_SEASON_BUTTON_READY"
             save()
@@ -426,9 +431,18 @@ def stage(args):
             record["actually_visible_trinkets"]=list(map(int,choices))
             # Use the product's ORIGINAL long-run start and actual worker.
             selected=browser_snapshot(driver)
-            require(selected["gear_sha"]==environment["sha"] and
-                    selected["start_label"]=="최적 스탯 찾기" and
-                    not selected["start_disabled"],
+            record["before_dps_start"]={
+                "installed_sha_matches":selected["gear_sha"]==environment["sha"],
+                "start_enabled":not selected["start_disabled"],
+                "start_visible":driver.find_element(By.ID,"start-btn").is_displayed(),
+                "environment_needed":driver.execute_script("return optimizerNeedsSeasonPreparation()"),
+                "session_present":bool(selected["sid"]),
+                "trinkets":selected["trinkets"]}
+            ready=record["before_dps_start"]
+            require(ready["installed_sha_matches"],"DPS_START_INSTALLED_SHA_DRIFT")
+            require(not ready["environment_needed"],"DPS_START_ENVIRONMENT_UNREADY")
+            require(not ready["session_present"],"DPS_START_UNEXPECTED_SESSION")
+            require(ready["start_enabled"] and ready["start_visible"],
                     "REAL_COLD_SECOND_USER_BUTTON_NOT_READY")
             request=driver.execute_script(
                 "const r=buildRequest();return {sha:r.installed_manifest_sha256,"
