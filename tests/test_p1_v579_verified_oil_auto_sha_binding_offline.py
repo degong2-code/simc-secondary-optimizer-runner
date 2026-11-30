@@ -196,7 +196,7 @@ const defaults=[
  {class:"warrior",spec:"fury",race:"human",trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,raid_buffs:true},
  {class:"warrior",spec:"arms",race:"human",trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,raid_buffs:true}
 ];
-const base={...state.seasonGear,weapon_forms:{"hunter/survival":"two_hand","warrior/fury":"dual_two_hand","warrior/arms":"two_hand"},
+const base={...state.seasonGear,reference_G_track:"general",weapon_forms:{"hunter/survival":"two_hand","warrior/fury":"dual_two_hand","warrior/arms":"two_hand"},
  choices:{trinket:[{item_id:270175,name:"A"},{item_id:270173,name:"B"}]}};
 const options={...state.options,food:["source_default","verified_food"],potion:["source_default","verified_potion"],
  augmentation:["source_default"],diamond_id:[0],omnium_talents:["source_default"]};
@@ -251,19 +251,25 @@ assert.equal(node("oil_off").checked,false);
 assert.equal(calls.filter(([p])=>p.startsWith("/api/v1/season-gear?")).length,1);
 await refreshInstalledOilLoadouts();
 assert.equal(calls.filter(([p])=>p.startsWith("/api/v1/season-gear?")).length,1);
+reply={...verified,items:[]};
 node("class-choice").value="warrior";
 await emitControlEvent("class-choice","change");await lastBusy;
 assert.equal(reads.at(-1)[0],"warrior/fury");
 assert.equal(node("oil_main").checked,false);assert.equal(node("oil_off").checked,false);
 assert.equal(selectedFullVerifiedOil(),null);
 assert.equal(optimizerNeedsSeasonPreparation(),true);
-reply={...verified,items:[]};
 node("spec").value="warrior/arms";
 await emitControlEvent("spec","change");await lastBusy;
 assert.equal(reads.at(-1)[0],"warrior/arms");
 assert.equal(reads.length,4);
 assert.equal(selectedFullVerifiedOil(),null);
-assert.equal(optimizerNeedsSeasonPreparation(),true);
+// A ready base catalogue is not final run authority. Missing oil must
+// block the actual request rather than forcing a needless base rebuild.
+assert.equal(optimizerNeedsSeasonPreparation(),false);
+assert.equal(field("optimizer-oil-main-id"),"");
+for(const id of ["food","potion","augmentation","omnium"])node(id).value="source_default";
+node("diamond").value="0";
+assert.throws(buildRequest,/무기 기름 사용이 선택되어 있지만/);
 assert(calls.every(([,method])=>method==="GET"));
 assert.equal(calls.filter(([p])=>p.startsWith("/api/v1/season-gear?")).length,1);
 """)
