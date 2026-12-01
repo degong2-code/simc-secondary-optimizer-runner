@@ -2054,16 +2054,17 @@ async function chooseInstalledFlask() {
     "&installed_manifest_sha256="+sha);
   // The user may edit sockets/oil while the exact gear GET is in flight.
   // Never publish the earlier O=0/four-gem SHA for a changed user choice.
-  if(field("season-verified-flask")!==flask ||
-     field("season-selected-flask-id")!==flask ||
-     field("season-verified-budget")!==selectedBudget ||
+  const stillMatches=()=>field("season-verified-flask")===flask &&
+     field("season-selected-flask-id")===flask &&
+     field("season-verified-budget")===selectedBudget &&
      (field("spec")==="warrior/fury"&&!$("manual-t-mode").checked?
-       "fury_dual_2h":"general")!==track ||
-     oilUseIntent || valueInt("season-target-socket-count")!==sockets ||
-     field("season-existing-special-gem-id") ||
-     Number(field("ilevel"))!==level ||
+       "fury_dual_2h":"general")===track &&
+     !oilUseIntent && valueInt("season-target-socket-count")===sockets &&
+     !field("season-existing-special-gem-id") &&
+     Number(field("ilevel"))===level &&
      (field("season-game-build")||
-       state.verifiedInstalledBuildFromThisPage)!==build) {
+       state.verifiedInstalledBuildFromThisPage)===build;
+  if(!stillMatches()) {
     $("season-verified-flask-status").textContent=
       "조회 중 영약·보석·기름 또는 시즌 조건이 변경되었습니다. 현재 구성을 다시 선택·검증하세요.";
     return;
@@ -2092,16 +2093,25 @@ async function chooseInstalledFlask() {
   // Keep incompatible historical choices visible; never silently omit a
   // user-selected effect after an environment rebind.
   fillGearRows("special-rows",priorSpecial);
-  state.seasonOptionRequestEpoch++;
-  renderSeasonOptionCatalog(null);
+  const boundCurrent=()=>stillMatches() &&
+    state.seasonGear===gear && state.seasonGearTargetIlevel===level;
   try {
     await restoreInstalledSeasonOptionCatalog({
       current_season_product:true,
       installed_season_game_build:build,
       installed_manifest_sha256:sha,
-      user:{target:{ilevel:level}}});
+      user:{target:{ilevel:level}}},boundCurrent);
   }catch{
-    renderSeasonOptionCatalog(null); // revoke approval, retain explicit intent
+    if(boundCurrent())renderSeasonOptionCatalog(null);
+  }
+  if(!boundCurrent()){
+    if(state.seasonGear===gear){
+      state.seasonGearTargetIlevel=null;
+      renderSeasonOptionCatalog(null);
+    }
+    $("season-verified-flask-status").textContent=
+      "조회 중 영약·보석·기름 또는 시즌 조건이 변경되었습니다. 현재 구성을 다시 확인하세요.";
+    return;
   }
   updateBudgetPreview();
   $("season-verified-flask-status").textContent=
@@ -2382,6 +2392,7 @@ async function bindUniqueInstalledOilVariant() {
 }
 // Share the exact-SHA gear/options binding with other installed F/J/O layouts.
 async function bindExactInstalledGearVariant({sha,build,level,stillMatches}) {
+  if(!stillMatches())return false;
   if(verifiedInstalledGearScopeMatchesRun(build,level)&&
      state.seasonGear.installed_manifest_sha256===sha){
     syncOilUseToggle();
@@ -2417,15 +2428,23 @@ async function bindExactInstalledGearVariant({sha,build,level,stillMatches}) {
   setTrinketSelection("trinket1",oldTrinkets[0],true);
   setTrinketSelection("trinket2",oldTrinkets[1],true);
   fillGearRows("special-rows",oldSpecial);
-  state.seasonOptionRequestEpoch++;
-  renderSeasonOptionCatalog(null);
+  const boundCurrent=()=>seasonBuildInputScope(true)===scope && stillMatches() &&
+    state.seasonGear===gear && state.seasonGearTargetIlevel===level;
   try{
     await restoreInstalledSeasonOptionCatalog({
       current_season_product:true,
       installed_season_game_build:build,
       installed_manifest_sha256:sha,
-      user:{target:{ilevel:level}}});
-  }catch(error){renderSeasonOptionCatalog(null);}
+      user:{target:{ilevel:level}}},boundCurrent);
+  }catch(error){if(boundCurrent())renderSeasonOptionCatalog(null);}
+  if(!boundCurrent()){
+    if(state.seasonGear===gear){
+      state.seasonGearTargetIlevel=null;
+      renderSeasonOptionCatalog(null);
+    }
+    setNotice("설치 선택 목록 조회 중 환경 조건이 변경되었습니다. 현재 조건으로 다시 확인하세요.");
+    return false;
+  }
   syncOilUseToggle();
   updateBudgetPreview();
   setNotice("현재 선택과 일치하는 검증 설치본으로 장비 목록을 연결했습니다. "+
@@ -4978,6 +4997,12 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       catch(error){$("season-terms-status").textContent=
         "공식 한국어 게임 용어 조회 오류 · 기존 표기 유지";}
     }
+    // Do not continue reading the old environment after a late input edit.
+    const buildStillCurrent=()=>seasonBuildInputScope(forUserVariant,optimizerEntry)===requestedInputScope;
+    if(!buildStillCurrent()){
+      rejectStaleBuildResponse();
+      return null;
+    }
     // The SAME sealed v212 SHA used for gear owns the DK rune roster.
     // A v213 source-only enchant candidate cannot be auto-approved.
     try{
@@ -4988,12 +5013,16 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
           installed_season_game_build:installedBuild,
           installed_manifest_sha256:installedSha,
           user:{target:{ilevel:installedLevel}}
-        });
+        },buildStillCurrent);
       else renderSeasonOptionCatalog(null);
     }catch(error){
       renderSeasonOptionCatalog(null);
       $("dk-runeforge-status").textContent=
         "설치된 SimC 룬 원본 확인 실패 · 선택 잠금";
+    }
+    if(!buildStillCurrent()){
+      rejectStaleBuildResponse();
+      return null;
     }
     try{await refreshInstalledOilLoadouts();}
     catch(error){$("optimizer-oil-loadout-status").textContent=
@@ -5471,8 +5500,8 @@ async function restoreInstalledSeasonGearChoices(inputs) {
 // Restore installed-season rune/enchant choices BEFORE the saved rune IDs.
 // Packaged v196 options are not proof that this saved v212 source admitted
 // the same choice. Source failure leaves read-only history and no new approval.
-async function restoreInstalledSeasonOptionCatalog(inputs) {
-  if(inputs?.current_season_product!==true)return;
+async function restoreInstalledSeasonOptionCatalog(inputs,stillMatches=()=>true) {
+  if(inputs?.current_season_product!==true||!stillMatches())return;
   // Only the latest source-bound request can publish option approvals.
   // A user edit or another restore invalidates all older async replies.
   const requestEpoch=++state.seasonOptionRequestEpoch;
@@ -5487,7 +5516,7 @@ async function restoreInstalledSeasonOptionCatalog(inputs) {
     const catalog=await api("/api/v1/season-option-catalog?game_build="+
       encodeURIComponent(build)+"&target_ilevel="+level+
       "&installed_manifest_sha256="+sha);
-    if(requestEpoch!==state.seasonOptionRequestEpoch)return;
+    if(requestEpoch!==state.seasonOptionRequestEpoch||!stillMatches())return;
     const freshUnapproved=
       catalog.status==="FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY" &&
       catalog.new_approval_granted===false &&
@@ -5503,7 +5532,7 @@ async function restoreInstalledSeasonOptionCatalog(inputs) {
       throw Error("RESTORED_SEASON_OPTION_SOURCE_NOT_VERIFIED");
     renderSeasonOptionCatalog(catalog);
   }catch(error){
-    if(requestEpoch===state.seasonOptionRequestEpoch)
+    if(requestEpoch===state.seasonOptionRequestEpoch&&stillMatches())
       renderSeasonOptionCatalog(null);
   }
 }
@@ -6840,8 +6869,11 @@ function registerHandlers() {
     // An explicit common-level override remains independent of the user run.
     state.seasonBuildTargetManualOverride=true;
   });
-  $("season-target-ilevel").addEventListener("change",()=>
-    withBusy(refreshInstalledOilLoadouts));
+  $("season-target-ilevel").addEventListener("change",()=>{
+    // Advanced common level is independent of the user's actual run level.
+    // Do not re-read that unchanged user's F/J/O list or rebind its gear.
+    state.seasonBuildTargetManualOverride=true;
+  });
   $("season-game-build").addEventListener("input",()=>{
     // A manual edit supersedes the earlier auto-discovered season binding.
     state.verifiedInstalledBuildFromThisPage=null;

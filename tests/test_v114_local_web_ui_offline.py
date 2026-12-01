@@ -1078,12 +1078,13 @@ assert(!Object.hasOwn(req,"F_rating"));
 assert(!Object.hasOwn(req,"verified_flasks"));
 node("season-target-ilevel").value="340";
 await emitControlEvent("season-target-ilevel","change");
-assert.equal(calls[1].path,"/api/v1/verified-oil-loadouts?ilevel=334&game_build="+f.build);
+assert.equal(calls.length,1,"ADVANCED_TARGET_EDIT_NO_USER_FJO_GET");
+assert.equal(state.seasonBuildTargetManualOverride,true);
 node("ilevel").value="330";
 await refreshInstalledOilLoadouts();
 assert.equal(state.verifiedBaseFlaskInstalls.length,0);
 assert(select.options.find(o=>o.value==="241324").disabled);
-assert.equal(calls[2].path,"/api/v1/verified-oil-loadouts?ilevel=330&game_build="+f.build);
+assert.equal(calls[1].path,"/api/v1/verified-oil-loadouts?ilevel=330&game_build="+f.build);
 assert(calls.every(x=>x.method==="GET"));
 """)
 
@@ -4830,73 +4831,104 @@ assert.equal(rendered.at(-1),null);
 """)
 
     def test_v463_sealed_rune_options_reloaded_before_saved_rune_ids(self):
-        """Execute actual JS; never reuse packaged DK rune IDs on restore."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node is not installed on this runner")
-        source=ROOT/"runner/webui/app.js"
-        code=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("async function restoreInstalledSeasonOptionCatalog(inputs) {");
-const b=raw.indexOf("async function restore(id) {",a);
-assert(a>=0&&b>a,"source-bound option restoration code missing");
-let reply=null;
-const events=[], calls=[];
-const api=async url=>{calls.push(url);return reply;};
-const renderSeasonOptionCatalog=data=>events.push(data);
-const state={seasonOptionRequestEpoch:0};
-const load=Function("state","api","renderSeasonOptionCatalog",
-  raw.slice(a,b)+"return restoreInstalledSeasonOptionCatalog;")(
-  state,api,renderSeasonOptionCatalog);
-const sha="a".repeat(64),build="12.1.5.70783";
-const input={current_season_product:true,
-  installed_season_game_build:build,
-  installed_manifest_sha256:sha,user:{target:{ilevel:334}}};
-(async()=>{
-  await load({current_season_product:false});
-  assert.strictEqual(events.length,0);
-  await load({...input,installed_manifest_sha256:null});
-  assert.strictEqual(calls.length,0,"missing SHA must not borrow packaged data");
-  assert.strictEqual(events.at(-1),null);
-  reply={status:"SOURCE_COMBINED_WITH_CLEAR_APPROVAL_BOUNDARY",
-    schema:"v196_current_season_ui_catalog_v1",
-    source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",
-    installed_manifest_sha256:sha,season_build:build};
-  await load(input);
-  assert.strictEqual(calls.at(-1),
-    "/api/v1/season-option-catalog?game_build="+build+
-    "&target_ilevel=334&installed_manifest_sha256="+sha);
-  assert.strictEqual(events.at(-1),reply);
-  reply={...reply,
-    status:"FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY",
-    environment_ready:false,new_approval_granted:false,
-    enchant_candidates:{selectable_count:0},
-    automatic_admission:{approved_count:0}};
-  await load(input);
-  assert.strictEqual(events.at(-1),reply,
-    "signed installed DK runes must survive unapproved v213 enchants");
-  reply={...reply,new_approval_granted:true};
-  await load(input);
-  assert.strictEqual(events.at(-1),null,
-    "candidate-level approval is not an installed user choice");
-  reply={...reply,new_approval_granted:false,
-    installed_manifest_sha256:"b".repeat(64)};
-  await load(input);
-  assert.strictEqual(events.at(-1),null);
-  const restore=raw.slice(raw.indexOf("async function restore(id) {"),
-    raw.indexOf("function renderSeasonOptionCatalog(",b));
-  assert(restore.indexOf("await restoreInstalledSeasonOptionCatalog(inputs);")<
-         restore.indexOf("fillSessionInputs(inputs);"),
-         "rune list must exist before restoring user's saved exact rune ID");
-  console.log("V463_SEALED_RUNE_OPTION_RESTORE_PASS");
-})().catch(err=>{console.error(err);process.exitCode=1;});
-"""
-        result=subprocess.run([node,"-e",code,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V463_SEALED_RUNE_OPTION_RESTORE_PASS",result.stdout)
+        """Full production loader and history restore, including the order of input restoration."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture(),sha=f.sha,build=f.build;
+const input={current_season_product:true,installed_season_game_build:build,
+ installed_manifest_sha256:sha,user:{target:{ilevel:334}}};
+const events=[],calls=[];let reply=null;
+renderSeasonOptionCatalog=data=>events.push(data);
+api=async url=>{calls.push(url);return reply;};
+const load=restoreInstalledSeasonOptionCatalog;
+await load({current_season_product:false});assert.equal(events.length,0);
+await load({...input,installed_manifest_sha256:null});
+assert.equal(calls.length,0);assert.equal(events.at(-1),null);
+reply={status:"SOURCE_COMBINED_WITH_CLEAR_APPROVAL_BOUNDARY",
+ schema:"v196_current_season_ui_catalog_v1",source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",
+ installed_manifest_sha256:sha,season_build:build};
+await load(input);
+assert.equal(calls.at(-1),"/api/v1/season-option-catalog?game_build="+build+
+ "&target_ilevel=334&installed_manifest_sha256="+sha);
+assert.equal(events.at(-1),reply);
+reply={...reply,status:"FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY",
+ environment_ready:false,new_approval_granted:false,enchant_candidates:{selectable_count:0},
+ automatic_admission:{approved_count:0}};
+await load(input);assert.equal(events.at(-1),reply);
+const valid=reply;
+reply={...valid,new_approval_granted:true};await load(input);assert.equal(events.at(-1),null);
+reply={...valid,installed_manifest_sha256:"c".repeat(64)};await load(input);assert.equal(events.at(-1),null);
+const id="0123456789abcdef0123";
+readSession=async()=>({progress:{},result:null});
+restoreInstalledSeasonGearChoices=async()=>{};
+fillSessionInputs=arg=>{assert.equal(arg,input);assert.equal(events.at(-1),valid);events.push("fill");};
+markSession=()=>{};refreshInstalledOilLoadouts=async()=>{};renderProgress=()=>{};
+updateBudgetPreview=()=>{};setNotice=()=>{};
+api=async url=>url.endsWith("/inputs")?input:valid;
+await restore(id);assert.equal(events.at(-1),"fill");
+""")
+
+    def test_v956_late_build_edits_discard_old_options_and_skip_remaining_reads(self):
+        """Run the actual Build and option loader; edit after gear approval."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();f.report=f.ready;
+let oilReads=0;
+refreshInstalledOilLoadouts=async()=>{oilReads++;};
+state.userTargetIlevelManualOverride=true;
+for(const stage of ["terms","catalog"]){
+ node("ilevel").value="334";node("season-target-socket-count").value="4";
+ f.calls.length=0;f.optionRenders.length=0;
+ refreshOfficialGameTerms=async()=>{if(stage==="terms")node("ilevel").value="335";};
+ f.onCatalog=()=>{if(stage==="catalog")node("season-target-socket-count").value="5";};
+ assert.equal(await buildSeasonEnvironment(false,true),null);
+ assert.equal(state.seasonGearTargetIlevel,null);
+ assert.equal(state.verifiedInstalledBuildFromThisPage,null);
+ assert.equal(state.seasonGear,null);
+ assert(f.optionRenders.every(x=>x===null),"STALE_OPTION_MUST_NEVER_RENDER");
+ assert.equal(f.calls.filter(c=>c.path.startsWith("/api/v1/season-option-catalog?")).length,
+  stage==="terms"?0:1);
+ assert.equal(oilReads,0,"STALE_BUILD_NO_FJO_READ");
+}
+f.onCatalog=null;refreshOfficialGameTerms=async()=>{};
+node("ilevel").value="334";node("season-target-socket-count").value="4";
+assert.equal(await buildSeasonEnvironment(false,true),f.ready);
+assert.equal(state.seasonGearTargetIlevel,334);
+assert.equal(f.optionRenders.at(-1),f.catalog);assert.equal(oilReads,1);
+""")
+
+    def test_v956_exact_fjo_bind_rejects_edits_during_option_read(self):
+        """Both original ordinary-F and shared F/J/O paths obey the same late guard."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+const bind=()=>bindExactInstalledGearVariant({sha:f.sha,build:f.build,level:334,
+ stillMatches:()=>field("season-target-socket-count")==="4"});
+state.seasonGearTargetIlevel=null;
+f.onCatalog=()=>{node("season-target-socket-count").value="5";};
+assert.equal(await bind(),false);
+assert.equal(state.seasonGearTargetIlevel,null);
+assert(f.optionRenders.every(x=>x===null));
+assert.equal(f.calls.length,2);
+node("season-target-socket-count").value="4";f.onCatalog=null;
+assert.equal(await bind(),true);assert.equal(f.calls.length,4);
+assert.equal(state.seasonGearTargetIlevel,334);
+assert.equal(f.optionRenders.at(-1),f.catalog);
+assert.equal(await bind(),true);assert.equal(f.calls.length,4,"ALREADY_BOUND_NO_READS");
+state.seasonGearTargetIlevel=null;
+state.oilCatalog={schema:"v113_verified_installed_oil_loadouts_v1",
+ game_build:f.build,target_ilevel:334};
+state.verifiedBaseFlaskInstalls=[{flask_item_id:241324,socket_total:4,
+ reference_G_track:"general",installed_manifest_sha256:f.sha}];
+setFields({"season-verified-flask":"241324","season-selected-flask-id":""});
+f.optionRenders.length=0;f.onCatalog=()=>{node("season-target-socket-count").value="6";};
+await chooseInstalledFlask();
+assert.equal(state.seasonGearTargetIlevel,null);
+assert(f.optionRenders.every(x=>x===null));
+assert.equal(field("season-selected-flask-id"),"241324");
+assert.equal(field("season-target-socket-count"),"6");
+assert.equal(f.calls.length,6);
+""")
 
     def test_v462_session_inputs_expose_only_verified_install_sha(self):
         """Existing signed session metadata is projected read-only, zero Native."""
