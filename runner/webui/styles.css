@@ -1952,3 +1952,29 @@ html{scroll-padding-top:85px;scroll-padding-bottom:160px}
  .shell{padding-bottom:220px}
  html{scroll-padding-top:120px;scroll-padding-bottom:220px}
 }
+
+/* v964: reserve the existing centered 1250px content column.
+   Dock at the side only when the right gutter can hold a readable guide.
+   Keep the bottom version at ordinary/narrow viewport widths. */
+@media(min-width:1840px) and (min-height:480px){
+  .guide-dock{
+    inset:85px 16px auto calc(50% + 625px + 16px);
+    width:auto;max-width:320px;max-height:calc(100dvh - 105px);
+    overflow:auto;padding:0 16px;
+    border:0;border-left:2px solid rgba(225,174,84,.62);
+    border-radius:6px;background:#19191d;
+    box-shadow:0 6px 20px rgba(0,0,0,.18);
+  }
+  .guide-dock .user-guide{
+    width:100%;flex-direction:column;align-items:stretch;
+    gap:14px;padding:16px 0;
+  }
+  .guide-dock .user-guide-copy{gap:8px}
+  .guide-dock .user-guide-copy span{font-size:13px;line-height:1.6}
+  .guide-dock .user-guide .btn{
+    width:100%;max-width:100%;white-space:normal;min-height:40px;
+    line-height:1.45;overflow-wrap:anywhere;
+  }
+  .shell{padding-bottom:52px}
+  html{scroll-padding-bottom:24px}
+}

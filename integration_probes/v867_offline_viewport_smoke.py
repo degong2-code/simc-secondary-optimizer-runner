@@ -4,7 +4,7 @@ Requires test dependencies and Playwright (not a product runtime dependency).
 """
 import argparse,json,pathlib,sys,tempfile,uuid
 
-WIDTHS=(1440,1280,1024,970,768,540,390)
+WIDTHS=(1920,1840,1839,1440,1280,1024,970,768,540,390)
 
 
 def run(root,chromium):
@@ -61,13 +61,27 @@ def run(root,chromium):
                       const proxies=[...document.querySelectorAll('#optimizer-form select.choice-native-select')]
                         .filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return [r.width,r.height]});
                       const names=[...document.querySelectorAll('#equipment-special-grid .inline-item-label')];
+                      const guide=document.querySelector('.guide-dock').getBoundingClientRect();
+                      const shell=document.querySelector('.shell').getBoundingClientRect();
+                      const guideButton=box('user-guide-action');
+                      const side=guide.left>=shell.right;
+                      const dockFits=guide.left>=0&&guide.right<=innerWidth+1&&guide.top>=0&&guide.bottom<=innerHeight+1;
+                      const buttonFits=!guideButton.width||(guideButton.left>=guide.left&&guideButton.right<=guide.right+1&&guideButton.bottom<=guide.bottom+1);
                       return {viewport:innerWidth,document:document.documentElement.scrollWidth,
+                        guideSide:side,guideFits:dockFits,guideButtonFits:buttonFits,
+                        bottomDock:Math.abs(guide.bottom-innerHeight)<2,
+                        shellBottomPadding:parseFloat(getComputedStyle(document.querySelector('.shell')).paddingBottom),
+                        guideHeight:guide.height,
                         parallel:Math.abs(a.y-b.y)<2,gearBelow:c.y>Math.max(a.y,b.y),
                         proxyCount:proxies.length,proxyMax:Math.max(0,...proxies.flat()),
                         namesFit:names.length===2&&names.every(n=>n.scrollWidth<=n.clientWidth+1),
                         selected:document.querySelector('#equipment-special-grid [aria-pressed=true] .inline-item-mark').textContent};}''')
                     rows.append(facts)
                     assert facts['document']==width, facts
+                    assert facts['guideSide']==(width>=1840),facts
+                    assert facts['guideFits'] and facts['guideButtonFits'],facts
+                    if width<1840:
+                        assert facts['bottomDock'] and facts['shellBottomPadding']>=facts['guideHeight'],facts
                     assert facts['parallel']==(width>970) and facts['gearBelow'],facts
                     assert facts['proxyCount']>0 and facts['proxyMax']<=2,facts
                     assert facts['namesFit'] and facts['selected']=='✓',facts
