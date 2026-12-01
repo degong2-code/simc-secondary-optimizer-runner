@@ -1,4 +1,6 @@
 name: P1 v690 ONE fresh extracted ZIP user browser source SimC adaptive result
+# v956 delivery candidate: reuse successful v181 current-source package run
+# 46562471230, artifact 15447175372; verify every payload byte before launch.
 on:
   push:
     branches: [probe/chat-cache-v035-20261024]
