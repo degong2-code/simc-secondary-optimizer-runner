@@ -85,6 +85,30 @@ assert.equal(node("season-build-running").hidden,true);
 now=20000;tick();assert.equal(calls.length,2);
 """)
 
+    def test_v970_workspace_user_confirmation_and_restart_notice(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+state.running=false;
+state.environmentWorkspace={name:"SIMC_Secondary_Optimizer",can_restore:false,restart_required:false};
+let requests=[];
+window.confirm=()=>false;
+api=async(path,args)=>{requests.push({path,args});return {restart_required:true};};
+setNotice=(msg)=>{node("notice").textContent=msg;};
+await requestEnvironmentWorkspaceChange("reset");
+assert.equal(requests.length,0);
+window.confirm=()=>true;
+await requestEnvironmentWorkspaceChange("reset");
+assert.equal(requests.length,1);
+assert.equal(requests[0].path,"/api/v1/environment/workspace-change");
+assert.equal(requests[0].args.payload.action,"reset");
+assert.equal(requests[0].args.payload.confirm,true);
+assert.equal(state.environmentWorkspace.restart_required,true);
+assert.match(node("environment-workspace-status").textContent,/다시 실행/);
+await requestEnvironmentWorkspaceChange("reset");
+assert.equal(requests.length,1);
+""")
+
     def test_v969_compact_home_keeps_four_routes_and_version_status(self):
         from html.parser import HTMLParser
         class Home(HTMLParser):

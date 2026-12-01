@@ -3832,6 +3832,13 @@ function clearUserBlocker(){
 function buttonState(active=false,ready=false) {
   state.running=active;
   const busy=state.busy;
+  const reset=$("environment-reset-btn"),restoreWorkspace=$("environment-restore-btn");
+  const workspace=state.environmentWorkspace;
+  if(reset)reset.disabled=busy||active||!state.token||!workspace||workspace.restart_required;
+  if(restoreWorkspace){
+    restoreWorkspace.hidden=!workspace?.can_restore;
+    restoreWorkspace.disabled=busy||active||!state.token||!workspace?.can_restore||workspace.restart_required;
+  }
   // Ignore overlapping flask changes while the exact install is rebinding.
   $("season-verified-flask").disabled=busy;
   $("optimizer-oil-use-mode").disabled=busy||active;
@@ -7015,7 +7022,53 @@ async function requestSessionCancel() {
   setNotice("중단 요청됨 · 현재 후보 완료 후 중단");
   await pollOnce();
 }
+function renderEnvironmentWorkspace(workspace){
+  state.environmentWorkspace=workspace||null;
+  const panel=$("environment-workspace-panel");
+  if(!panel)return;
+  panel.hidden=!workspace;
+  if(!workspace)return;
+  $("environment-workspace-status").textContent=workspace.restart_required?
+    "변경이 준비됐습니다. 서버 CMD 창을 종료하고 다시 실행하세요.":
+    (workspace.can_restore?"이전 환경을 복원할 수 있습니다.":"");
+}
+function clearWorkspaceBrowserState(){
+  try{
+    localStorage.removeItem("simc_secondary_session_id");
+    localStorage.removeItem("simc_secondary_manual_simc_before_update");
+  }catch{}
+}
+async function requestEnvironmentWorkspaceChange(action){
+  if(!["reset","restore"].includes(action)||!state.environmentWorkspace||
+     state.environmentWorkspace.restart_required||state.running)return;
+  if(action==="restore"&&!state.environmentWorkspace.can_restore)return;
+  const prompt=action==="reset"?
+    "새 환경으로 초기화할까요? 기존 시즌 자료·SimC·계산 기록은 보존되며 새 환경에서는 보이지 않습니다. API 인증정보와 Python은 유지됩니다. 프로그램을 재시작해야 합니다.":
+    "이전 환경으로 복원할까요? 현재 자료도 보존됩니다. 프로그램을 재시작해야 합니다.";
+  if(!window.confirm(prompt))return;
+  try{
+    const result=await api("/api/v1/environment/workspace-change",
+      {method:"POST",payload:{action,confirm:true}});
+    if(result?.restart_required!==true)throw Error("WORKSPACE_CHANGE_RESPONSE_INVALID");
+    clearWorkspaceBrowserState();
+    renderEnvironmentWorkspace({...state.environmentWorkspace,restart_required:true,can_restore:false});
+    state.pollEpoch=(state.pollEpoch||0)+1;
+    if(state.pollTimer!==null){clearInterval(state.pollTimer);state.pollTimer=null;}
+    setNotice("환경 전환 준비 완료 · 서버 CMD 창을 닫고 START_HERE_AUTO_SETUP_AND_RUN.bat를 다시 실행하세요.");
+  }catch(err){
+    const reasons={
+      WORKSPACE_ACTIVE_CALCULATION:"실행 중인 계산을 먼저 중단하거나 완료하세요.",
+      WORKSPACE_CHANGE_BUSY:"다른 작업이 진행 중입니다. 완료 후 다시 시도하세요.",
+      WORKSPACE_RESTART_REQUIRED:"서버 CMD 창을 종료하고 프로그램을 다시 실행하세요.",
+      WORKSPACE_PREVIOUS_NOT_AVAILABLE:"복원할 이전 환경이 없습니다.",
+      WORKSPACE_CHANGE_IO_FAILED:"환경 전환 파일을 저장하지 못했습니다. 기존 자료는 유지됩니다."
+    };
+    setNotice(reasons[err.message]||"환경 전환 실패 · "+err.message,true);
+  }
+}
 function registerHandlers() {
+  $("environment-reset-btn").addEventListener("click",()=>withBusy(()=>requestEnvironmentWorkspaceChange("reset")));
+  $("environment-restore-btn").addEventListener("click",()=>withBusy(()=>requestEnvironmentWorkspaceChange("restore")));
   $("result-context-load").addEventListener("click",loadResultContext);
   // The existing result continues to belong to its sealed session.
   // Ignore search text and unapplied profile drafts; track actual user choices.
@@ -7417,6 +7470,17 @@ async function initialize() {
   try {
     const boot=await api("/api/v1/bootstrap",{publicRoute:true});
     state.token=boot.session_token;
+    const workspace=boot.environment_workspace;
+    renderEnvironmentWorkspace(workspace);
+    if(workspace){
+      try{
+        const prior=localStorage.getItem("simc_secondary_workspace");
+        if((prior!==null&&prior!==workspace.name)||
+           (prior===null&&workspace.name!=="SIMC_Secondary_Optimizer")||
+           workspace.restart_required)clearWorkspaceBrowserState();
+        localStorage.setItem("simc_secondary_workspace",workspace.name);
+      }catch{}
+    }
     const [d,opt,gear]=await Promise.all([api("/api/v1/defaults"),api("/api/v1/options"),
       api("/api/v1/season-gear").catch(()=>null)]);
     state.defaults=d.archetypes;
@@ -7491,7 +7555,10 @@ async function initialize() {
         }
       }
     }else setNotice("");
-    switchView("home");
+    if(workspace?.restart_required){
+      setNotice("환경 전환 준비 완료 · 서버 CMD 창을 닫고 프로그램을 다시 실행하세요.");
+      switchView("settings");
+    }else switchView("home");
   }catch(e){
     setNotice("로컬 서버/사용자 입력 정보 연결 실패: "+e.message,true);
     buttonState();

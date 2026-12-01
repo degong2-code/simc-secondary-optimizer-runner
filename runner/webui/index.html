@@ -338,6 +338,12 @@
             </details>
             
  </section>
+ <section class="panel" id="environment-workspace-panel" aria-labelledby="environment-workspace-title" hidden>
+   <div class="section-head"><h2 id="environment-workspace-title">환경 초기화</h2></div>
+   <p class="hint">시즌 자료·SimC·계산 기록을 새 환경으로 분리합니다. 기존 자료는 보존됩니다.</p>
+   <div class="actions"><button type="button" class="btn secondary" id="environment-reset-btn" disabled>환경 초기화</button><button type="button" class="btn secondary" id="environment-restore-btn" hidden disabled>이전 환경 복원</button></div>
+   <p id="environment-workspace-status" class="hint" role="status" aria-live="polite"></p>
+ </section>
 </section>
     <section id="view-history" data-view-panel="history" hidden>
       <div class="view-intro"><div><h1>계산 기록</h1></div><button type="button" class="btn secondary" data-view="optimizer">최적 스탯 찾기</button></div>

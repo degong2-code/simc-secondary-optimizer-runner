@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 import v106_user_session_controller as sessions
+import v970_local_workspace as local_workspace
 import v958_simc_default_talents as default_talents
 import v098_target_user_scenario_bootstrap as bootstrap
 import v108_native_consumable_inputs as consumables
@@ -4136,7 +4137,8 @@ class LocalJobs:
             raise blocked(exc) from None
 
 def create_app(*,root=None, token=None, batch_root=None, update_root=None,
-               update_platform=None, source_credential_store=None):
+               update_platform=None, source_credential_store=None,
+               workspace_manager=None):
     jobs=LocalJobs(root or sessions.DEFAULT_ROOT,
                    source_credential_store=source_credential_store)
     updater=simc_updates.SimCManager(
@@ -4149,6 +4151,39 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     app.state.jobs=jobs
     app.state.simc_updates=updater
     simc_prefs=simc_connection.LocalSimCConnectionPrefs(jobs.root.parent)
+    # Only the real local launcher enables switching its own data workspace.
+    # Tests/embedded callers have no implicit authority over the home directory.
+    workspace_lock=threading.Lock()
+    workspace_mutations=0
+    workspace_reserved=False
+    workspace_pending=False
+    workspace_route="/api/v1/environment/workspace-change"
+
+    @app.post(workspace_route)
+    def change_workspace(request: dict):
+        nonlocal workspace_pending
+        if workspace_manager is None:
+            raise HTTPException(404,detail={"code":"WORKSPACE_CHANGE_UNAVAILABLE"})
+        if (set(request)!={"action","confirm"} or request["confirm"] is not True or
+                request["action"] not in ("reset","restore")):
+            raise HTTPException(422,detail={"code":"WORKSPACE_CONFIRMATION_REQUIRED"})
+        try:
+            # Existing worker locks cover orphan workers from earlier servers.
+            # The middleware reservation prevents a concurrent local launch/build.
+            folders={jobs.root/sid for sid in tuple(jobs.children)}
+            if jobs.root.is_dir():
+                folders.update(path for path in jobs.root.iterdir()
+                    if KEY.fullmatch(path.name) and not path.is_symlink() and path.is_dir())
+            if any(jobs.is_active(folder) for folder in folders):
+                raise local_workspace.WorkspaceBlocked("WORKSPACE_ACTIVE_CALCULATION")
+            result=workspace_manager.change(jobs.root.parent,request["action"])
+            with workspace_lock:
+                workspace_pending=True
+            return result
+        except local_workspace.WorkspaceBlocked as exc:
+            raise HTTPException(409,detail={"code":str(exc)}) from None
+        except OSError:
+            raise HTTPException(409,detail={"code":"WORKSPACE_CHANGE_IO_FAILED"}) from None
 
     @app.exception_handler(RequestValidationError)
     async def redact_source_credential_validation(request: Request, exc):
@@ -4166,6 +4201,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
 
     @app.middleware("http")
     async def localhost_firewall(request: Request, call_next):
+        nonlocal workspace_mutations,workspace_reserved
         raw_host=request.headers.get("host","")
         try:
             parsed=urlsplit("http://" + raw_host)
@@ -4202,7 +4238,27 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     return JSONResponse({"detail":{"code":"CONTENT_LENGTH_INVALID"}},400)
                 if large:
                     return JSONResponse({"detail":{"code":"PAYLOAD_TOO_LARGE"}},413)
-        response = await call_next(request)
+        mutation=workspace_manager is not None and request.method in ("POST","PUT","PATCH","DELETE")
+        is_workspace=mutation and request.url.path==workspace_route
+        if mutation:
+            with workspace_lock:
+                if workspace_pending:
+                    return JSONResponse({"detail":{"code":"WORKSPACE_RESTART_REQUIRED"}},409)
+                if workspace_reserved or (is_workspace and workspace_mutations):
+                    return JSONResponse({"detail":{"code":"WORKSPACE_CHANGE_BUSY"}},409)
+                if is_workspace:
+                    workspace_reserved=True
+                else:
+                    workspace_mutations+=1
+        try:
+            response = await call_next(request)
+        finally:
+            if mutation:
+                with workspace_lock:
+                    if is_workspace:
+                        workspace_reserved=False
+                    else:
+                        workspace_mutations-=1
         # No inline scripts, remote resources, or browser-side file/network APIs.
         # Token and local user output should not be cached by browser/proxy.
         response.headers["Cache-Control"] = "no-store"
@@ -5187,7 +5243,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         return {"schema":SCHEMA,"session_token":key,
                 "supported":[{"class":cl,"spec":spec}
                              for cl,spec in sessions.SUPPORTED],
-                "local_only":True}
+                "local_only":True,
+                **({"environment_workspace":workspace_manager.status(jobs.root.parent)}
+                   if workspace_manager is not None else {})}
 
     @app.get("/api/v1/defaults")
     def defaults():
@@ -5467,7 +5525,15 @@ def main(argv=None):
     import uvicorn
     url=f"http://{LOCAL_HOST}:{args.port}/"
     print("SIMC_LOCAL_WEB "+url,flush=True)
-    app=create_app(batch_root=args.batch_root)
+    manager=local_workspace.WorkspaceManager(sessions.DEFAULT_ROOT.parent.parent)
+    try:
+        selected=manager.current()
+    except local_workspace.WorkspaceBlocked as exc:
+        p.error(str(exc))
+    # An isolated workspace never discovers old developer batches automatically.
+    batch_root=(args.batch_root if selected.name==local_workspace.DEFAULT_NAME
+                else selected/"v147_batch")
+    app=create_app(root=selected/"runs",batch_root=batch_root,workspace_manager=manager)
     if not args.open_browser:
         # Preserve original CLI behavior, sockets and Native/session inputs.
         uvicorn.run(app,host=LOCAL_HOST,port=args.port,

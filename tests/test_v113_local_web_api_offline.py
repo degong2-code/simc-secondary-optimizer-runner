@@ -47,6 +47,85 @@ class LocalWebAPIOffline(unittest.TestCase):
 
 
 
+    def test_v970_workspace_reset_restore_preserves_old_data_and_blocks_requests(self):
+        import v970_local_workspace as workspace
+        manager=workspace.WorkspaceManager(self.root/"home")
+        manager.home.mkdir()
+        old=manager.current()
+        (old/"runs").mkdir(parents=True)
+        (old/"runs"/"old-data").write_bytes(b"original")
+        (old/"simc-managed").mkdir()
+        (old/"simc-managed"/"old-simc").write_bytes(b"old")
+        app=web.create_app(root=old/"runs",token="offline-only-token",
+                           workspace_manager=manager,batch_root=old/"v147_batch")
+        client=TestClient(app,base_url="http://127.0.0.1:8765")
+        endpoint="/api/v1/environment/workspace-change"
+        payload={"action":"reset","confirm":True}
+        self.assertEqual(client.post(endpoint,json=payload).status_code,403)
+        self.assertEqual(client.post(endpoint,json={"action":"reset","confirm":False},
+                                     headers=self.postheaders).status_code,422)
+        self.assertEqual(manager.current(),old)
+        sid="a"*20
+        (old/"runs"/sid).mkdir()
+        with mock.patch.object(app.state.jobs,"is_active",return_value=True):
+            response=client.post(endpoint,json=payload,headers=self.postheaders)
+        self.assertEqual(response.status_code,409)
+        self.assertEqual(response.json()["detail"]["code"],"WORKSPACE_ACTIVE_CALCULATION")
+        self.assertEqual(manager.current(),old)
+        response=client.post(endpoint,json=payload,headers=self.postheaders)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertTrue(response.json()["restart_required"])
+        fresh=manager.current()
+        self.assertNotEqual(fresh,old)
+        self.assertEqual(list(fresh.iterdir()),[])
+        self.assertEqual((old/"runs"/"old-data").read_bytes(),b"original")
+        self.assertEqual((old/"simc-managed"/"old-simc").read_bytes(),b"old")
+        self.assertEqual(client.post(endpoint,json=payload,headers=self.postheaders).status_code,409)
+        self.assertEqual(client.post("/api/v1/environment/season-build",json={},
+                         headers=self.postheaders).json()["detail"]["code"],"WORKSPACE_RESTART_REQUIRED")
+        self.assertTrue(client.get("/api/v1/bootstrap").json()["environment_workspace"]["restart_required"])
+        restarted=web.create_app(root=fresh/"runs",token="offline-only-token",
+                                 workspace_manager=manager,batch_root=fresh/"v147_batch")
+        new=TestClient(restarted,base_url="http://127.0.0.1:8765")
+        self.assertTrue(new.get("/api/v1/bootstrap").json()["environment_workspace"]["can_restore"])
+        self.assertEqual(new.get("/api/v1/sessions",headers=self.headers).json()["sessions"],[])
+        (fresh/"runs").mkdir()
+        (fresh/"runs"/"new-data").write_bytes(b"new")
+        restored=new.post(endpoint,json={"action":"restore","confirm":True},headers=self.postheaders)
+        self.assertEqual(restored.status_code,200,restored.text)
+        self.assertEqual(manager.current(),old)
+        self.assertEqual((fresh/"runs"/"new-data").read_bytes(),b"new")
+        self.assertEqual((old/"runs"/"old-data").read_bytes(),b"original")
+
+    def test_v970_workspace_change_refuses_concurrent_season_request(self):
+        import v970_local_workspace as workspace
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        manager=workspace.WorkspaceManager(self.root)
+        old=manager.current()
+        app=web.create_app(root=old/"runs",token="offline-only-token",workspace_manager=manager)
+        client=TestClient(app,base_url="http://127.0.0.1:8765")
+        entered=threading.Event()
+        release=threading.Event()
+        def build(*args,**kwargs):
+            entered.set()
+            if not release.wait(10):raise AssertionError("RELEASE_TIMEOUT")
+            return {"status":"SOURCE_ONLY_PENDING","environment_ready":False}
+        with mock.patch.object(app.state.jobs,"build_season_environment",side_effect=build):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future=pool.submit(client.post,"/api/v1/environment/season-build",
+                    json={"game_build":"12.2.0.99999","target_ilevel":334},headers=self.postheaders)
+                try:
+                    self.assertTrue(entered.wait(10))
+                    response=client.post("/api/v1/environment/workspace-change",
+                        json={"action":"reset","confirm":True},headers=self.postheaders)
+                    self.assertEqual(response.status_code,409)
+                    self.assertEqual(response.json()["detail"]["code"],"WORKSPACE_CHANGE_BUSY")
+                    self.assertEqual(manager.current(),old)
+                finally:
+                    release.set()
+                future.result(timeout=10)
+
     def test_v967_season_progress_observes_actual_request_and_cleans_up(self):
         from concurrent.futures import ThreadPoolExecutor
         import threading
