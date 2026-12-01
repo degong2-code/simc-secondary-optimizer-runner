@@ -1980,14 +1980,17 @@ html{scroll-padding-top:85px;scroll-padding-bottom:160px}
 }
 
 /* v966: a task entry hub and compact, state-derived checklist. */
-.home-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:22px 0}
-.home-action{display:grid;text-align:left;align-content:start;gap:9px;padding:22px;
-  color:#F1EDE7;background:#2C2B30;border:1px solid transparent;border-radius:7px;
-  min-height:140px;white-space:normal;font:inherit;cursor:pointer}
-.home-action:hover,.home-action:focus-visible{border-color:#D5A653;background:#302E2E;outline:0}
-.home-action-num{font-size:12px;color:#D5A653;font-weight:700}
-.home-action strong{font-size:19px;color:#F0D29A}
-.home-action>span:last-child{font-size:14px;line-height:1.55;color:#D0CAC2}
+#view-home{max-width:820px;margin:0 auto}
+#view-home .view-intro{margin:12px 0 8px}
+#view-home .view-intro h1{font-size:clamp(23px,2.5vw,30px);color:#F5F3EF;margin:0}
+.home-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0}
+.home-action{display:grid;text-align:left;align-content:center;gap:10px;padding:14px 16px;
+  color:#F5F3EF;background:#2C2B30;border:1px solid transparent;border-radius:7px;
+  min-height:82px;white-space:normal;font:inherit;cursor:pointer}
+.home-action:hover{background:#333237;border-color:#756344}
+.home-action:focus-visible{outline:2px solid #D5A653;outline-offset:2px}
+.home-action-icon{width:20px;height:20px;color:#D5A653;display:block}
+.home-action strong{font-size:15px;line-height:1.35;font-weight:650;color:#F5F3EF}
 .guide-steps{display:grid;gap:8px;list-style:none;padding:0;margin:6px 0 0}
 .guide-steps:empty{display:none}
 .guide-step{display:flex;align-items:flex-start;gap:8px;min-width:0;font-size:12px}
@@ -2008,8 +2011,8 @@ html{scroll-padding-top:85px;scroll-padding-bottom:160px}
  html{scroll-padding-bottom:200px}
 }
 @media(max-width:680px){
- .home-actions{grid-template-columns:1fr;gap:10px}
- .home-action{min-height:100px;padding:16px}
+ .home-actions{gap:8px}
+ .home-action{min-height:80px;padding:12px}
  .guide-dock .user-guide-copy{max-height:105px}
  .shell{padding-bottom:230px}
  html{scroll-padding-bottom:230px}
@@ -2030,7 +2033,14 @@ html{scroll-padding-top:85px;scroll-padding-bottom:160px}
 #optimizer-form .conditions-panel .env-input-grid #oil-choice-off-field[hidden],
 #optimizer-form .conditions-panel #augmentation-choice-field[hidden]{display:none!important}
 #optimizer-form .conditions-panel .env-bottom-row .check-row{display:flex;flex-wrap:wrap;gap:12px}
-.home-environment-info{display:flex;flex-wrap:wrap;gap:8px 24px;overflow-wrap:anywhere}
+.home-environment-info{display:grid;gap:3px;overflow-wrap:anywhere;color:#BFBAB8;font-size:13px;margin:0}
+.notice:empty,#race-default-note:empty{display:none}
+.guide-dock:has(.user-guide[data-quiet="true"]){display:none}
+html:has(.user-guide[data-quiet="true"]){scroll-padding-bottom:24px}
+html:has(.user-guide[data-quiet="true"]) .shell{padding-bottom:32px}
+.season-diagnostic-details{margin-top:8px}
+#view-home .home-action[hidden]{display:none!important}
+@media(max-width:360px){.home-actions{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:740px){
   #optimizer-form .conditions-panel .env-input-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
 }

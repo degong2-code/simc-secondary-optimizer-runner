@@ -85,6 +85,31 @@ assert.equal(node("season-build-running").hidden,true);
 now=20000;tick();assert.equal(calls.length,2);
 """)
 
+    def test_v969_compact_home_keeps_four_routes_and_version_status(self):
+        from html.parser import HTMLParser
+        class Home(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.actions=[]
+                self.status=[]
+            def handle_starttag(self,tag,attrs):
+                row=dict(attrs)
+                if tag=="button" and row.get("class")=="home-action":
+                    self.actions.append(row.get("data-view") or row.get("id"))
+                if row.get("id") in ("home-simc-info","home-game-info"):
+                    self.status.append(row["id"])
+        page=self.client.get("/").text
+        home=page.split('id="view-home"',1)[1].split("</section>",1)[0]
+        parser=Home()
+        parser.feed(home)
+        self.assertEqual(parser.actions,["optimizer","history","home-season","home-simc"])
+        self.assertEqual(parser.status,["home-simc-info","home-game-info"])
+        self.assertEqual(home.count('<svg class="home-action-icon"'),4)
+        self.assertNotIn("home-action-num",home)
+        self.assertNotIn("intro-desc",home)
+        self.assertIn('id="season-build-remedy"',page)
+        self.assertIn('id="season-diagnostic-copy-btn"',page)
+
     def test_v961_live_guide_uses_real_states_and_prepares_in_settings(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
@@ -104,6 +129,12 @@ assert(rows().some(r=>r.name==="목표 아이템레벨 확인"&&r.value===field(
 assert(rows().some(r=>r.name==="장비·소모품 선택"&&r.value==="환경 준비 후"));
 switchView("home");assert.equal(node("user-guide-title").textContent,"작업 선택");
 assert.equal(node("user-guide-action").hidden,true);
+assert.equal(node("user-guide").dataset.quiet,"true");
+state.busy=true;updateUserGuide();assert.equal(node("user-guide").dataset.quiet,"false");
+state.busy=false;state.running=true;updateUserGuide();assert.equal(node("user-guide").dataset.quiet,"false");
+state.running=false;node("notice").classList.add("error");updateUserGuide();
+assert.equal(node("user-guide").dataset.quiet,"false");
+node("notice").classList.remove("error");updateUserGuide();
 switchView("history");assert.equal(node("user-guide-action").dataset.next,"history");
 guideSettingsIntent="simc";switchView("settings");
 assert.equal(node("user-guide-action").dataset.next,"simc");

@@ -1457,11 +1457,9 @@ function showCharacterDefaultHint() {
   const item=state.defaults.find(d=>d.class+"/"+d.spec===field("spec"));
   const allowed=Array.isArray(state.allowedRacesBySpec[item?.class+"/"+item?.spec]);
   $("race-default-note").textContent=!item?"전문화 선택 후 종족을 지정할 수 있습니다.":
-    "대표 종족 "+displayRace(item.race)+" 선택됨 · "+
-    (allowed?"해당 전문화의 확인된 종족만 목록에 표시합니다.":
-     "다른 종족은 실행 시 실제 SimC 적용 여부를 확인합니다.");
+    allowed?"":"선택한 종족은 계산 시작 시 확인합니다.";
   $("talents-default-note").textContent=
-    "특성 미입력 시 연결한 SimC revision의 공식 대표 특성을 처음 한 번 확보해 재사용합니다.";
+    "비우면 SimC 기본 특성을 사용합니다.";
 }
 function setRaceSuggestions(item) {
   const roster=$("race-list");
@@ -3902,8 +3900,8 @@ function buttonState(active=false,ready=false) {
     submitNote.textContent=(!busy&&!active&&state.lastUserBlocker?
       state.lastUserBlocker.message:null)||reason||(
       specialSelected?
-       "선택한 특수효과 장비·장식은 최종 프로필과 정확한 정적 스탯 검증이 추가로 필요합니다. 검증 실패 시 해당 항목을 안내합니다.":
-       "실행 조건이 준비됐습니다. 최적 스탯 찾기를 누르면 이 PC에서 SimC 계산이 시작됩니다.");
+       "선택한 특수효과 장비·장식은 계산 시작 시 추가 확인합니다.":
+       "계산 준비 완료");
   }
   $("start-btn").title=(!busy&&!active&&state.lastUserBlocker?
     state.lastUserBlocker.message:null)||reason||"선택한 조건으로 SimC 최적화 시작";
@@ -4048,6 +4046,12 @@ function updateUserGuide(needsEnvironment){
   if(detail.textContent!==message)detail.textContent=message;
   detail.hidden=!message;
   panel.dataset.tone=tone;
+  // Self-explanatory idle views need no duplicate fixed checklist.
+  // Error, preparation and active calculation guidance remains visible.
+  panel.dataset.quiet=String(Boolean(state.token&&!state.running&&!state.busy&&
+    !hasError&&tone!=="error"&&
+    (currentView==="home"||currentView==="history"||
+      (currentView==="results"&&!$("filled-result").hidden))));
   action.dataset.next=next;
   action.hidden=!next;
   if(action.textContent!==label)action.textContent=label;
@@ -7486,7 +7490,7 @@ async function initialize() {
           setNotice("이전 세션 조회 오류: "+err.message,true);
         }
       }
-    }else setNotice("로컬 서버 연결됨 · 새 최적화는 실행 버튼을 눌러야만 시작됩니다.");
+    }else setNotice("");
     switchView("home");
   }catch(e){
     setNotice("로컬 서버/사용자 입력 정보 연결 실패: "+e.message,true);

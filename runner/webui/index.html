@@ -37,19 +37,18 @@
    <main>
     <div id="notice" class="notice" role="status" aria-live="polite">로컬 서버에 연결 중…</div>
     <section id="view-home" data-view-panel="home" hidden>
-      <div class="view-intro"><div><h1>무엇을 <em>할까요?</em></h1><p class="intro-desc">원하는 작업을 선택하세요. 필요한 준비만 안내합니다.</p></div></div>
+      <div class="view-intro"><div><h1>무엇을 할까요?</h1></div></div>
       <p class="hint home-environment-info" role="status"><span id="home-simc-info">SimC 버전 확인 중</span><span id="home-game-info">게임 빌드 확인 전</span></p>
       <div class="home-actions">
-        <button class="home-action" type="button" data-view="optimizer"><span class="home-action-num">01</span><strong>최적 스탯 찾기</strong><span>캐릭터와 목표 아이템레벨을 설정하고 최적 스탯을 찾습니다.</span></button>
-        <button class="home-action" type="button" data-view="history"><span class="home-action-num">02</span><strong>계산 기록</strong><span>저장된 계산 조건과 결과를 열거나 중단된 계산을 재개합니다.</span></button>
-        <button class="home-action" type="button" id="home-season"><span class="home-action-num">03</span><strong>시즌 환경 확인·준비</strong><span>이번 시즌 장비·보석·소모품 데이터를 확인하고 필요한 부분만 준비합니다.</span></button>
-        <button class="home-action" type="button" id="home-simc"><span class="home-action-num">04</span><strong>SimulationCraft 설치·업데이트</strong><span>현재 연결된 SimC를 확인하고 필요한 경우 새 버전을 설치합니다.</span></button>
+        <button class="home-action" type="button" data-view="optimizer"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg><strong>최적 스탯 찾기</strong></button>
+        <button class="home-action" type="button" data-view="history"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 1 3 6.7M3 4v8h8M12 7v5l3 2"/></svg><strong>계산 기록</strong></button>
+        <button class="home-action" type="button" id="home-season"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></svg><strong>시즌 환경 준비</strong></button>
+        <button class="home-action" type="button" id="home-simc"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m10 3-.7 2.2-2 .9-2.2-.6-2 3.4 1.5 1.6v2.9L3.1 15l2 3.4 2.2-.6 2 .9.7 2.3h4l.7-2.3 2-.9 2.2.6 2-3.4-1.5-1.6v-2.9l1.5-1.6-2-3.4-2.2.6-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></svg><strong>SimC 관리</strong></button>
       </div>
-      <p class="hint">작업을 선택하는 것만으로 다운로드나 DPS 계산이 시작되지는 않습니다.</p>
     </section>
     <section id="view-optimizer" data-view-panel="optimizer">
       <div class="view-intro">
- <div><h1>목표 2차 스탯 <em>찾기</em></h1><p class="intro-desc">목표 아이템레벨에서 가장 높은 DPS를 기대할 수 있는 치명·가속·특화·유연 수치를 찾습니다.</p></div>
+ <div><h1>최적 스탯 찾기</h1></div>
  <button type="button" class="btn secondary" data-view="history">계산 기록</button>
 </div>
       <div class="optimizer-environment-strip"><span id="optimizer-environment-state">계산 준비 상태 확인 중</span><button type="button" class="btn secondary" data-view="settings">설정 및 문제 해결</button></div>
@@ -60,7 +59,7 @@
               <div class="field"><label for="simc-import-text">SimC 프로필 텍스트 붙여넣기</label><textarea id="simc-import-text" rows="4" spellcheck="false" maxlength="250000" placeholder="druid=character&#10;spec=feral&#10;race=night_elf&#10;talents=..."></textarea></div>
               <div class="field"><label for="simc-import-file">또는 로컬 SimC 프로필 파일 선택</label><input id="simc-import-file" type="file" accept=".simc,.txt,text/plain"></div>
               <button type="button" id="simc-import-btn" class="btn secondary">직업·전문화·종족·특성만 적용</button>
-              <p class="hint">원본 파일은 브라우저 내부에서만 열며 서버에 전송하거나 저장하지 않습니다. 장비·장신구·보석·현재 CHMV 데이터는 가져와 적용하지 않습니다. 전문화가 변경되면 해당 전문화 기본 입력으로 전환됩니다.</p>
+              <p class="hint">파일은 브라우저에서만 처리합니다. 직업·전문화·종족·특성만 가져옵니다.</p>
             </details>
             
     <div class="two class-spec-fields">
@@ -73,8 +72,8 @@
   <p id="gear-scope-note" class="hint" role="note" hidden></p>
             
     <div class="two">
-              <div class="field"><label for="race">종족 <small>대표 종족 자동 선택 · 변경 가능</small></label><input id="race" list="race-list" placeholder="예: 드워프" spellcheck="false"><datalist id="race-list"><option value="인간" label="human"></option><option value="드워프" label="dwarf"></option><option value="나이트 엘프" label="night_elf"></option><option value="노움" label="gnome"></option><option value="드레나이" label="draenei"></option><option value="늑대인간" label="worgen"></option><option value="판다렌" label="pandaren"></option><option value="오크" label="orc"></option><option value="언데드" label="undead"></option><option value="타우렌" label="tauren"></option><option value="트롤" label="troll"></option><option value="블러드 엘프" label="blood_elf"></option><option value="고블린" label="goblin"></option><option value="드랙티르" label="dracthyr"></option><option value="공허 엘프" label="void_elf"></option><option value="빛벼림 드레나이" label="lightforged_draenei"></option><option value="검은무쇠 드워프" label="dark_iron_dwarf"></option><option value="쿨 티란" label="kul_tiran"></option><option value="기계노움" label="mechagnome"></option><option value="토석인" label="earthen"></option><option value="나이트본" label="nightborne"></option><option value="높은산 타우렌" label="highmountain_tauren"></option><option value="마그하르 오크" label="maghar_orc"></option><option value="잔달라 트롤" label="zandalari_troll"></option><option value="불페라" label="vulpera"></option></datalist><p class="hint" id="race-default-note">종족 미입력 시 dwarf를 사용합니다.</p></div>
-              <div class="field"><label for="ilevel">목표 아이템레벨 <small>시즌 기본값 · 직접 변경 가능</small></label><input id="ilevel" type="number" min="1" max="1000" step="1" value="334" required><p class="hint">새 시즌의 기본값은 확인된 최고 신화 장비 레벨로 갱신합니다. 직접 입력한 값이 우선합니다.</p></div>
+              <div class="field"><label for="race">종족</label><input id="race" list="race-list" placeholder="예: 드워프" spellcheck="false"><datalist id="race-list"><option value="인간" label="human"></option><option value="드워프" label="dwarf"></option><option value="나이트 엘프" label="night_elf"></option><option value="노움" label="gnome"></option><option value="드레나이" label="draenei"></option><option value="늑대인간" label="worgen"></option><option value="판다렌" label="pandaren"></option><option value="오크" label="orc"></option><option value="언데드" label="undead"></option><option value="타우렌" label="tauren"></option><option value="트롤" label="troll"></option><option value="블러드 엘프" label="blood_elf"></option><option value="고블린" label="goblin"></option><option value="드랙티르" label="dracthyr"></option><option value="공허 엘프" label="void_elf"></option><option value="빛벼림 드레나이" label="lightforged_draenei"></option><option value="검은무쇠 드워프" label="dark_iron_dwarf"></option><option value="쿨 티란" label="kul_tiran"></option><option value="기계노움" label="mechagnome"></option><option value="토석인" label="earthen"></option><option value="나이트본" label="nightborne"></option><option value="높은산 타우렌" label="highmountain_tauren"></option><option value="마그하르 오크" label="maghar_orc"></option><option value="잔달라 트롤" label="zandalari_troll"></option><option value="불페라" label="vulpera"></option></datalist><p class="hint" id="race-default-note">종족 미입력 시 dwarf를 사용합니다.</p></div>
+              <div class="field"><label for="ilevel">목표 아이템레벨</label><input id="ilevel" type="number" min="1" max="1000" step="1" value="334" required></div>
             </div>
             
     <div class="budget-mode">
@@ -91,12 +90,12 @@
     </div>
             <details class="compact-guidance"><summary>스탯 총합 계산 기준</summary><p class="hint">목표 아이템레벨과 선택한 소모품에 맞게 스탯 총합을 계산합니다. 직접 입력한 총합이 우선합니다.</p></details>
         
-    <div class="field"><label for="talents">특성 코드 <small>선택 · 비우면 기본 대표 특성</small></label><textarea id="talents" rows="2" placeholder="직접 입력하지 않으면 기본 대표 특성 사용" spellcheck="false"></textarea><p class="hint" id="talents-default-note">특성 미입력 시 연결한 SimC revision의 공식 대표 특성을 처음 한 번 확보해 재사용합니다.</p></div>
+    <div class="field"><label for="talents">특성 코드 <small>선택</small></label><textarea id="talents" rows="2" placeholder="비우면 기본 특성 사용" spellcheck="false"></textarea><p class="hint" id="talents-default-note">특성 미입력 시 연결한 SimC revision의 공식 대표 특성을 처음 한 번 확보해 재사용합니다.</p></div>
             
   
   <div class="gear-section gear-embellishments profile-embellishments">
   <div class="gear-section-heading"><h3>장식</h3><span>최대 2개</span></div>
-  <p id="craft-compatibility-note" class="hint" role="note">장식별 장착 가능한 부위만 표시됩니다. 장신구·무기 장식은 검증된 선택지가 아직 없습니다.</p><div id="crafted-rows"></div>
+  <p id="craft-compatibility-note" class="hint" role="note">선택 가능한 부위만 표시됩니다.</p><div id="crafted-rows"></div>
 </div>
 </section>
   <section class="panel conditions-panel" aria-labelledby="conditions-title">
@@ -130,7 +129,7 @@
 </div>
 <div class="env-grid-cell env-omnium"><div class="field"><label for="omnium" title="Omnium Folio · 4열 스탯">Omnium Folio <small>4열 변경 미승인</small></label><select id="omnium"></select></div></div>
 <details class="fold env-enchant-panel" id="env-enchant-panel" open>
-  <summary>마법부여 <small>각 부위 하나씩 · 검증된 부위 동시 적용</small></summary>
+  <summary>마법부여</summary>
   <div class="env-enchant-grid">
     <div class="field env-enchant-cell"><label for="env-enchant-weapon">무기(주무기)</label><select id="env-enchant-weapon" disabled aria-label="주무기 마법부여 · 미검증"><option>선택 준비 중</option></select></div>
     <div class="field env-enchant-cell"><label for="env-enchant-offhand">보조무기</label><select id="env-enchant-offhand" disabled aria-label="보조무기 마법부여 · 적용 손 검증 필요"><option>선택 준비 중</option></select></div>
@@ -149,7 +148,7 @@
     <div class="field env-enchant-cell" hidden><label for="season_enchant_other">기존 단일 장비 선택 호환 필드</label><select id="season_enchant_other" disabled aria-label="일반 장비 마법부여 · 검증된 E0만 선택"><option value="">마법부여 없음 (검증 대기)</option></select></div>
   </div>
 </details>
-<details class="fold" id="dk-runeforge-panel" hidden><summary>죽음의 기사 룬벼리기 · 영구 무기 강화</summary><p class="hint">기름 O와 별개인 영구 강화입니다. 기본 룬을 추정하지 않습니다. 현재 설치된 SimC 원본에서 확인된 죽음의 기사 룬만 선택할 수 있습니다. 별도의 Wago 아이템·시즌 귀속 인증을 요구하지 않습니다. 선택한 룬은 해당 무기의 enchant_id에 반영하고, 효과와 DPS는 SimC가 처리합니다. <span id="dk-runeforge-status">검증된 시즌 룬 목록 확인 중</span></p><div class="two"><div class="field"><label for="dk_rune_main">주무기 룬</label><select id="dk_rune_main"><option value="">설치된 SimC 룬 목록 확인 중</option></select></div><div class="field"><label for="dk_rune_off">보조무기 룬 (냉기)</label><select id="dk_rune_off"><option value="">설치된 SimC 룬 목록 확인 중</option></select></div></div></details>
+<details class="fold" id="dk-runeforge-panel" hidden><summary>죽음의 기사 룬벼리기 · 영구 무기 강화</summary><p class="hint"><span id="dk-runeforge-status">룬벼리기 목록 확인 중</span></p><div class="two"><div class="field"><label for="dk_rune_main">주무기 룬</label><select id="dk_rune_main"><option value="">설치된 SimC 룬 목록 확인 중</option></select></div><div class="field"><label for="dk_rune_off">보조무기 룬 (냉기)</label><select id="dk_rune_off"><option value="">설치된 SimC 룬 목록 확인 중</option></select></div></div></details>
  <div hidden aria-hidden="true"><div class="env-variant-action" aria-label="선택 환경 검증"><div class="actions"><button type="button" id="user-variant-prepare-btn" class="btn secondary" disabled>선택 환경 검증·준비</button></div><p id="user-variant-status" class="hint" role="status" aria-live="polite">환경 선택을 변경하면 다시 검증해 주세요.</p><details id="user-variant-diagnostic" class="fold" hidden><summary>첫 차단 기술 코드 보기</summary><p id="user-variant-diagnostic-text" class="hint">검증 실패 시 단계·오류 코드를 표시합니다. 개인 파일 경로와 비밀키는 표시하지 않습니다.</p></details></div></div>
  <details hidden class="fold env-advanced-controls"><summary>기타 직접 입력 · 고급 옵션</summary>
 
@@ -195,9 +194,9 @@
 
 </section>
 <section class="panel fixed-gear-panel" aria-labelledby="equipment-title">
-    <div class="section-head"><div><p class="eyebrow">03</p><h2 id="equipment-title">장비 선택</h2></div><span class="micro">장신구 2개 필수 · 특수효과는 선택</span></div>
+    <div class="section-head"><div><p class="eyebrow">03</p><h2 id="equipment-title">장비 선택</h2></div></div>
     <div class="equipment-preparation"><p id="equipment-prepare-status" class="hint" role="status" aria-live="polite">장비 선택 준비 상태 확인 중</p><div class="actions"><button type="button" id="equipment-prepare-btn" class="btn primary" disabled>시즌 환경 준비</button><button type="button" id="equipment-refresh-btn" class="btn secondary" disabled>장비 목록 업데이트</button></div></div>
-    <p class="hint">목록에 없는 장비는 업데이트로 확인하세요. 기존 계산과 목표 스탯 총합은 유지됩니다.</p>
+    
     <p id="equipment-refresh-status" class="hint" role="status" aria-live="polite"></p>
     <details class="compact-guidance"><summary>장비 목록에 문제가 있나요?</summary>
       <button type="button" id="equipment-diagnostic-copy" class="btn secondary">장비 목록 정보 복사</button>
@@ -253,11 +252,11 @@
 </form>
     </section>
     <section id="view-settings" data-view-panel="settings" hidden>
- <div class="view-intro"><div><p class="eyebrow">ENVIRONMENT & SIMULATIONCRAFT</p><h1>환경 <em>설정</em></h1><p class="intro-desc">시즌 데이터와 SimulationCraft를 준비하고 필요한 경우 문제를 해결합니다.</p></div><button type="button" class="btn secondary" data-view="optimizer">최적화 화면으로</button></div>
+ <div class="view-intro"><div><h1>환경 설정</h1></div><button type="button" class="btn secondary" data-view="optimizer">최적화 화면으로</button></div>
        <section class="panel environment-setup" aria-labelledby="season-build-title">
         <div class="section-head"><div><p class="eyebrow">준비 단계</p><h2 id="season-build-title">시즌 환경</h2></div><span class="micro">시즌 최초 1회 구축 · 이후 재사용</span></div>
         <details class="fold" id="season-credentials-panel">
-          <summary>내 Blizzard·Warcraft Logs API 인증정보 설정 (Windows · 선택)</summary>
+          <summary>Blizzard · Warcraft Logs 인증정보 (선택)</summary>
           <p class="hint">본인에게 발급된 Client ID와 Client Secret을 Windows 자격 증명 관리자에만 보관합니다. 한 번 저장하면 이후 시즌 업데이트에서 재사용합니다. 기존 시즌·캐시 이용에는 인증이 필요하지 않습니다. 현재 시즌·레이드가 검증되지 않으면 키를 저장해도 READY로 처리하지 않습니다.</p>
           <div class="two">
             <div class="field"><label for="source-blizzard-id">Blizzard Client ID</label><input id="source-blizzard-id" type="password" autocomplete="new-password" spellcheck="false"></div>
@@ -270,7 +269,7 @@
           <p class="hint">저장은 Windows 보안 저장소에 보관된 상태만 확인합니다. 실제 Blizzard·Warcraft Logs 계정 인증 및 해당 시즌 데이터 접근 권한은 환경 구축 때 별도로 확인됩니다.</p>
           <p class="hint">비밀키는 브라우저에 다시 표시하지 않습니다. 암호화 파일을 ZIP에 넣지 않고 Windows 계정별 보안 저장소를 사용합니다. 동일 Windows 계정의 다른 프로그램은 접근할 수 있으므로 신뢰하는 PC에서만 사용하세요.</p>
         </details>
-        <details class="fold season-setup-details" id="season-setup-details"><summary>시즌 변경·원본 검증 상세 설정 (고급)</summary>
+        <details class="fold season-setup-details" id="season-setup-details"><summary>시즌 고급 설정</summary>
         <p class="hint">이 단계는 시즌 공통 원본·아이템·품질·적용 조건을 확인합니다. 사용자별 소켓·특수보석·영약·기름은 아래 최적화 조건에서 설정합니다. 이미 검증·설치한 동일 시즌 환경이 있으면 먼저 재사용합니다. 동일 시즌 검증 정적 원본은 SimC revision 변경만으로 폐기하지 않습니다. 게임 빌드가 달라지면 시즌·출처 일치 여부를 다시 확인합니다. 새 시즌이나 실제 콘텐츠 변경 시 아래 갱신을 선택하세요. 설치한 환경이 없으면 기존 v216 엔진으로 처음부터 구축합니다.</p>
         <div class="two season-build-fields">
           <div class="field"><label for="season-game-build">대상 게임 빌드 <small>비우면 현재 Retail(KR) 자동 조회 · 입력하면 해당 검증 설치본만 새 세션에 사용</small></label><input id="season-game-build" placeholder="현재 시즌 자동 조회 (선택적 빌드 직접 입력)" pattern="[0-9]+(\.[0-9]+){3}" spellcheck="false" autocomplete="off"></div>
@@ -285,16 +284,18 @@
         </details>
         <div class="actions"><button type="button" id="season-build-btn" class="btn secondary" disabled>시즌 환경 확인·설치</button><button type="button" id="season-diagnostic-copy-btn" class="btn secondary" disabled title="마지막 시즌 환경 응답의 검증 상태·누락 원인을 복사합니다. 원본 경로와 비밀키는 포함하지 않습니다.">진단 영수증 복사</button></div>
         <div id="season-build-running" class="season-running" role="status" aria-live="polite" hidden>
-          <div class="season-running-head"><strong>시즌 환경 원본 수집·검증 실행 중</strong><span id="season-build-elapsed">0초 경과</span></div>
+          <div class="season-running-head"><strong>시즌 환경 준비 중</strong><span id="season-build-elapsed">0초 경과</span></div>
           <div class="season-activity-track" aria-hidden="true"><span></span></div>
-          <p class="hint">외부 API 인증과 Wago DB2 원본 수집은 시간이 걸릴 수 있습니다. 여기에는 임의의 진행률(%)을 표시하지 않습니다. 정확한 단계별 결과는 서버 응답이 도착하면 아래에 표시됩니다. 페이지를 닫지 마세요.</p>
+          <p class="hint">환경 준비가 끝날 때까지 프로그램을 유지하세요.</p>
         </div>
         <div id="season-environment-status-facts" class="settings-status-facts" role="group" aria-label="시즌 환경 확인 결과" hidden></div>
-        <p id="season-build-stage" class="hint" role="status" aria-live="polite">기본: 검증된 기존 설치를 재사용하며, 설치가 없거나 갱신이 필요하면 원본 수집·검증을 수행합니다. 최적화 세션은 시작하지 않습니다.</p>
+        <details class="fold season-diagnostic-details"><summary>환경 구축 세부 기록</summary>
+        <p id="season-build-stage" class="hint" role="status" aria-live="polite">기존 시즌 자료를 우선 사용합니다.</p>
         <details class="fold" id="season-build-technical-panel" hidden><summary>원본 수집·검증 세부 기록 (고급)</summary><p id="season-build-technical" class="hint"></p></details>
         <p id="season-locale-status" class="hint settings-live-status" role="status" aria-live="polite">공식 한국어 아이템명은 시즌 환경 구축에서 검증합니다.</p>
         <p id="season-terms-status" class="hint settings-live-status" role="status" aria-live="polite">직업·전문화·종족의 공식 한국어 명칭도 환경 구축에서 확인합니다.</p>
         <p id="season-build-summary" class="hint" role="status" aria-live="polite">시즌 환경 확인·설치를 누르면 검증된 결과와 미완료 이유를 여기서 요약합니다.</p>
+        </details>
         <div class="season-remedy" id="season-build-remedy" role="status" aria-live="polite" hidden>
           <strong id="season-build-remedy-title">우선 해결할 문제</strong>
           <p id="season-build-remedy-detail" class="hint"></p>
@@ -307,7 +308,7 @@
 <section class="panel simc-settings-panel" aria-labelledby="simc-settings-title">
  <div class="section-head"><div><p class="eyebrow">시뮬레이터</p><h2 id="simc-settings-title">SimulationCraft 설정</h2></div></div>
  <div class="actions"><button type="button" class="btn primary" id="simc-auto-prepare-btn">SimC 자동 확보·설치</button></div>
- <p class="hint settings-live-status" id="simc-auto-prepare-status" role="status" aria-live="polite">처음 사용하거나 게임 버전이 바뀌면 호환되는 SimC를 자동으로 확인하고 설치할 수 있습니다. 이미 설치한 SimC는 아래 수동 연결에서 사용할 수 있습니다. 다운로드·설치는 사용자 승인 후에만 진행합니다.</p>
+ <p class="hint settings-live-status" id="simc-auto-prepare-status" role="status" aria-live="polite">현재 게임 버전에 맞는 SimC를 설치합니다.</p>
  <details class="fold simc-technical-panel" id="simc-technical-panel"><summary>기존 SimC 직접 연결 및 고급 관리</summary><div class="field"><label for="binary">simc.exe 경로 <small>실행 파일은 서버로 업로드하지 않습니다</small></label><input id="binary" placeholder="C:\SimC\simc.exe" required spellcheck="false"></div>
             <div class="two"><div class="field"><label for="revision">SimC Git revision</label><input id="revision" required pattern="[a-fA-F0-9]{7,12}|[a-fA-F0-9]{40}" placeholder="예: 9933ffb" spellcheck="false"></div><div class="field"><label for="static_cache">정적 캐시 JSON 경로 <small>고급 · 선택</small></label><input id="static_cache" spellcheck="false" placeholder="기본 로컬 정적 캐시가 있으면 자동 사용"></div></div>
             <div class="actions simc-connection-actions"><button type="button" id="simc-connection-confirm-btn" class="btn primary">SimC 연결 확인·저장</button></div>
@@ -339,7 +340,7 @@
  </section>
 </section>
     <section id="view-history" data-view-panel="history" hidden>
-      <div class="view-intro"><div><h1>이전 계산 <em>기록</em></h1><p class="intro-desc">저장된 계산 조건과 결과를 다시 열 수 있습니다.</p></div><button type="button" class="btn secondary" data-view="optimizer">새 계산</button></div>
+      <div class="view-intro"><div><h1>계산 기록</h1></div><button type="button" class="btn secondary" data-view="optimizer">최적 스탯 찾기</button></div>
       <section class="panel history-panel" aria-labelledby="history-title"><h2 id="history-title">저장된 계산</h2>
               <div class="field recent-session-controls"><label for="recent-session-id">계산 기록 선택</label><select id="recent-session-id" size="6"><option value="">저장된 세션 조회 중…</option></select></div>
               <div class="restore-controls"><button id="recent-open-btn" type="button" class="btn secondary" disabled>선택한 계산 열기</button><button id="recent-refresh-btn" type="button" class="btn secondary">목록 새로고침</button></div>
@@ -350,7 +351,7 @@
       </section>
     </section>
     <section id="view-results" data-view-panel="results" hidden>
- <div class="view-intro"><div><p class="eyebrow">SIMC RUN & 95% RESULT</p><h1>실행 및 <em>결과</em></h1><p class="intro-desc">관측된 DPS·SEM과 근접 대안을 확인하세요. 관측 1순위가 전역 최적해를 증명하지는 않습니다.</p></div><button type="button" class="btn secondary" data-view="optimizer">조건 수정</button></div>
+ <div class="view-intro"><div><h1>계산 결과</h1></div><button type="button" class="btn secondary" data-view="optimizer">조건 수정</button></div>
  <div class="result-workspace"><section class="panel run-card" aria-labelledby="run-title">
             <div class="section-head"><div><p class="eyebrow">2 · 실행</p><h2 id="run-title">실행 현황</h2></div><span id="run-label" class="pill">대기</span></div>
             <div class="session-meta" hidden><span>세션 ID</span><code id="session-id">없음</code></div>
@@ -369,7 +370,7 @@
                 <p class="hint">같은 SimC·프로필·시즌 소스·후보 순서가 검증될 때만 새 경로에 저장합니다. 원본 ZIP을 변경하지 않으며, 가져온 호출 수는 전체 세션 누적 예산에 포함됩니다.</p>
               </details>
             </details>
-            <button type="button" class="btn secondary" data-view="history">이전 계산 기록 보기</button>
+            <button type="button" class="btn secondary" data-view="history">계산 기록</button>
           </section>
           
 <section class="panel results" id="result-panel" aria-labelledby="result-title">
@@ -392,7 +393,7 @@
           </section>
           </div>
 </section>
-    <div class="footnote">SIMC SECONDARY OPTIMIZER · 개인용 로컬 웹앱 베타 · 검증되지 않은 입력은 실행 전에 차단합니다.</div>
+    <div class="footnote">SIMC SECONDARY OPTIMIZER · Windows Beta</div>
    </main>
   </div>
   <dialog id="equipment-dialog" class="equipment-dialog" aria-labelledby="equipment-dialog-title">
@@ -400,7 +401,7 @@
   <label class="field" for="equipment-search"><span>이름 또는 ItemID로 검색</span><input id="equipment-search" type="search" autocomplete="off" placeholder="검증된 목록에서 검색"></label>
   <p class="hint" id="equipment-dialog-status" role="status">현재 시즌 카탈로그를 확인하세요.</p>
   <div id="equipment-gallery" class="equipment-gallery"></div>
-  <p class="hint">아이콘 원본은 UI·실행 검증 후 연결합니다. 현재는 이름과 정확한 ID만 표시합니다.</p>
+  
 </dialog>
 </body>
 </html>
