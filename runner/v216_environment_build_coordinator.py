@@ -12822,10 +12822,13 @@ def _fresh_source_owner_exact_no_oil(*, preflight, selected_budget_items,
 
 
 def _fresh_v788_profile_default_observation(*, collected, compilation,
-                                            binary, target_ilevel):
+                                            binary, target_ilevel,
+                                            allow_new=True):
     """One optional profile-generation stage within normal environment Build.
-    Cache hits do not parse weapons or launch SimC. A failed optional attempt
-    does not prevent the base environment from installing.
+    Selected layouts may reuse the exact common observation, but must not
+    launch a new all-spec profile generation on an observation cache miss.
+    Cache hits do not parse weapons or launch SimC. Optional failures never
+    prevent the base environment from installing.
     """
     import v193_simc_local_updater as updater
     import v143_specialization_contracts as contracts
@@ -12839,6 +12842,15 @@ def _fresh_v788_profile_default_observation(*, collected, compilation,
     seed=collected.get("fresh_lazy_full_pinned_simc_item_source") or {}
     try:
         root=pathlib.Path(compilation["stage_root"]).resolve()
+        # A cold selected-layout build needs no binary hash or code scan
+        # just to establish that no common observation has been saved.
+        if not allow_new:
+            receipts=root/".stage_receipts"
+            if (receipts.is_symlink() or not receipts.is_dir() or
+                    not any(p.is_file() and not p.is_symlink()
+                            for p in receipts.glob(
+                                "fresh-v788-simc-defaults-*.json"))):
+                return None
         build=collected["expected_game_build"]
         revision=compilation["simc_revision"]
         path=pathlib.Path(gear["candidate_path"])
@@ -12904,8 +12916,7 @@ def _fresh_v788_profile_default_observation(*, collected, compilation,
                             "profile_generation_processes",0)}
             dest.parent.mkdir(parents=True,exist_ok=True)
             dest.write_text(canonical(result)+"\n",encoding="utf8")
-        def validate(files):
-            found=json.loads(files["defaults"].read_text("utf8"))
+        def valid_result(found):
             if found.get("status")=="OPTIONAL_DEFAULTS_PENDING":
                 return type(found.get("reason")) is str
             doc=found.get("observation")
@@ -12913,11 +12924,24 @@ def _fresh_v788_profile_default_observation(*, collected, compilation,
                     optional_source_join.verify_default_observation(
                         doc,game_build=build,simc_revision=revision) and
                     doc["binary_sha256"]==inputs["binary_sha256"])
-        stage=stage_engine.execute_stage(root=root,
-            stage_id="fresh-v788-simc-defaults-"+key,
+        stage_args=dict(root=root,stage_id="fresh-v788-simc-defaults-"+key,
             stage_version="v788-profile-defaults-v1",inputs=inputs,
-            outputs=outputs,execute=execute,validate=validate)
+            outputs=outputs)
+        if allow_new:
+            stage=stage_engine.execute_stage(**stage_args,execute=execute,
+                validate=lambda files:valid_result(
+                    json.loads(files["defaults"].read_text("utf8"))))
+        else:
+            # Only the original COMPLETE receipt and exact input fingerprint
+            # can authorize a hit. No RUNNING recovery, cache writes, or
+            # execution is permitted on this optional read-only path.
+            receipt=root/".stage_receipts"/(stage_args["stage_id"]+".json")
+            if not receipt.is_file() or receipt.is_symlink():
+                return None
+            stage=stage_engine.verify_stage(**stage_args)
         result=json.loads(dest.read_text("utf8"))
+        if not allow_new and not valid_result(result):
+            return None
         return {**result,"stage_status":stage["status"],
                 "stage_receipt_sha256":stage["receipt_sha256"],
                 "new_profile_generation_processes":(
@@ -13396,13 +13420,15 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                 collected,compiler=fresh_stage.compile_fresh_candidate)
             compiler_phase="DEFAULT_CONSUMABLES"
             default_observation=None
-            if (default_auto_core and binary is not None and
-                    source_compilation.get("status")==
+            if ((default_auto_core or source_selected_gem_roles is not None
+                    or selected_budget_items is not None)
+                    and binary is not None and source_compilation.get("status")==
                         "FRESH_V191_V211_V213_COMPILED_UNADMITTED"):
                 optional_defaults=_fresh_v788_profile_default_observation(
                     collected=collected,compilation=source_compilation,
                     binary=binary,target_ilevel=fresh_collection_inputs[
-                        "representative_request"]["target_ilevel"])
+                        "representative_request"]["target_ilevel"],
+                    allow_new=default_auto_core)
                 if optional_defaults is not None:
                     progress["optional_profile_defaults"]=optional_defaults
                     default_observation=optional_defaults.get("observation")

@@ -868,6 +868,68 @@ class NativeDefaultObservationProjection(unittest.TestCase):
                 "observed_defaults":{"mage/fire":{"food":"new_food",
                                       "potion":"unadmitted_potion"}}}
 
+    def test_v974_common_default_observation_reused_without_selected_build_execution(self):
+        """Real sealed stage: identical selected inputs reuse, misses never run."""
+        import v193_simc_local_updater as updater
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            gear=root/"gear.json"; gear.write_text("{}",encoding="utf8")
+            binary=root/"simc.exe";binary.write_bytes(b"fixture executable")
+            collected={"expected_game_build":BUILD,
+                "fresh_ordinary_gear":{"candidate_path":str(gear)},
+                "fresh_lazy_full_pinned_simc_item_source":{
+                    "receipt_sha256":SHA,"source_dir":str(root)}}
+            comp={"stage_root":str(root),"simc_revision":REV}
+            kwargs=dict(collected=collected,compilation=comp,
+                        binary=binary,target_ilevel=334)
+            def observe(**params):
+                params["receipt"]["character_level"]=90
+                return {"mage/fire":{"food":"new_food","potion":"new_potion"}}
+            with (mock.patch.object(fresh_build.optional_source_join,
+                        "current_source_profile_default_weapons",
+                        return_value={"specializations":{"mage/fire":{}},
+                                      "source_receipt_sha256":SHA,
+                                      "missing_specializations":[]}) as weapons,
+                  mock.patch.object(updater,"probe_cli") as probe,
+                  mock.patch.object(fresh_build.optional_source_join,
+                        "extract_simc_profile_defaults",side_effect=observe) as extract,
+                  mock.patch.object(fresh_build.stage_engine,
+                        "module_dependency_fingerprint",
+                        return_value={"sha256":"d"*64}) as fingerprint):
+                self.assertIsNone(fresh_build._fresh_v788_profile_default_observation(
+                    **kwargs,allow_new=False))
+                fingerprint.assert_not_called()
+                extract.assert_not_called()
+                self.assertFalse((root/".stage_receipts").exists())
+                first=fresh_build._fresh_v788_profile_default_observation(**kwargs)
+                self.assertEqual(first["status"],"OBSERVED")
+                self.assertEqual(first["new_profile_generation_processes"],1)
+                files={p:p.read_bytes() for p in root.rglob("*") if p.is_file()}
+                hit=fresh_build._fresh_v788_profile_default_observation(
+                    **kwargs,allow_new=False)
+                self.assertEqual(hit["observation"],first["observation"])
+                self.assertEqual(hit["stage_status"],"REUSED_VERIFIED")
+                self.assertEqual(hit["new_profile_generation_processes"],0)
+                for changed in ({"target_ilevel":335},
+                                {"compilation":{**comp,"simc_revision":"f"*40}}):
+                    self.assertIsNone(fresh_build._fresh_v788_profile_default_observation(
+                        **{**kwargs,**changed},allow_new=False))
+                binary.write_bytes(b"different executable")
+                self.assertIsNone(fresh_build._fresh_v788_profile_default_observation(
+                    **kwargs,allow_new=False))
+                binary.write_bytes(files[binary])
+                self.assertEqual({p:p.read_bytes() for p in root.rglob("*") if p.is_file()},files)
+                # Corrupted cache cannot authorize defaults or execute a retry.
+                output=next((root/"source").glob("v788_simc_defaults_*.json"))
+                output.write_bytes(b"{}")
+                damaged=fresh_build._fresh_v788_profile_default_observation(
+                    **kwargs,allow_new=False)
+                self.assertIsNone((damaged or {}).get("observation"))
+                self.assertEqual(output.read_bytes(),b"{}")
+                weapons.assert_called_once()
+                probe.assert_called_once()
+                extract.assert_called_once()
+
     def test_current_defaults_flow_only_through_admitted_menu(self):
         source={"game_build":BUILD,"simc_revision":REV,
                 "source_receipt_sha256":SHA,
