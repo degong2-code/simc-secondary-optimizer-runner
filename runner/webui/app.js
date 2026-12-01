@@ -2173,7 +2173,9 @@ function renderOilPreparationChoices(data) {
     node.replaceChildren(option("","기름 선택"));
     if(hand==="main")node.appendChild(option("off",
       field("class-choice")==="shaman"?
-        "직업 무기 강화 (특성·기본 APL)":"미사용"));
+        (field("spec")==="shaman/enhancement"?
+          "직업 무기 강화 · 질풍/불꽃의 무기 (특성·APL)":
+          "직업 무기 강화 · 불꽃의 무기 (특성·APL)"):"미사용"));
     const counts=new Map();
     for(const row of choices.values())counts.set(row.name,(counts.get(row.name)||0)+1);
     for(const [itemId,row] of [...choices].sort((a,b)=>a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){

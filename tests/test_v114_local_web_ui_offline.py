@@ -354,40 +354,21 @@ assert(raw.includes('"REQUEST_FAILED_NO_SOURCE_REPORT"'));
         self.assertEqual(result.returncode,0,result.stderr)
 
     def test_v363_oil_default_on_verified_full_hand_real_js_functions(self):
-        """Execute the actual source-bound JS functions with a minimal DOM."""
-        import shutil,subprocess
-        binary=shutil.which("node")
-        if binary is None:
-            self.skipTest("node is not installed on this runner")
-        harness=r"""
-const fs=require('fs'),assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-const start=raw.indexOf('let oilUseIntent=true;');
-const end=raw.indexOf('\nfunction runeCompatibility()',start);
-assert(start>=0 && end>start,'oil function block not found');
-const context=String.raw`
-const state={seasonGear:{weapon_forms:{
-  "warrior/fury":"dual_two_hand","paladin/retribution":"single_one_hand"
-}},oilLoadouts:[],oilCatalog:null};
-const nodes=Object.create(null);
-function $(id){
-  return nodes[id]||(nodes[id]={
-    value:"",checked:false,disabled:false,textContent:"",open:false,options:[],
-    replaceChildren(...xs){this.options=[...xs];this.value=xs[0]?.value||"";},
-    appendChild(o){this.options.push(o);}
-  });
-}
-function field(id){return String($(id).value).trim()}
-function valueInt(id){return Number(field(id))}
-function option(value,label){return {value:String(value),textContent:String(label)}}
-function updateBudgetPreview(){}
-function setNotice(){}
-const document={querySelector(){return {open:false}}};
-$("spec").value="warrior/fury";
-$("ilevel").value="334";
-$("season-target-socket-count").value="4";
-`;
-const test=String.raw`
+        """Execute full production JS with existing scope/selection checks."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+state.seasonGear={weapon_forms:{"warrior/fury":"dual_two_hand","paladin/retribution":"single_one_hand"}};
+state.oilLoadouts=[];state.oilCatalog=null;state.oilSelectionTouched=false;
+state.verifiedInstalledBuildFromThisPage=null;
+state.optionalAuto={food:false,potion:false};
+setFields({"season-game-build":"",spec:"warrior/fury",ilevel:334,
+ "season-target-socket-count":4,"season-existing-special-gem-id":""});
+oilUseIntent=true;
+updateBudgetPreview=()=>{};
+renderVerifiedGemChoices=()=>{};
+setNotice=()=>{};
+
 const source=items=>({schema:"v113_verified_installed_oil_loadouts_v1",
  status:"VERIFIED_INSTALLED_OIL_LOADOUTS",target_ilevel:334,
  game_build:"12.2.0.0",items});
@@ -412,8 +393,8 @@ renderInstalledOilLoadouts(source([item("a",{main_hand:1001,off_hand:1002})]));
 assert.strictEqual($("optimizer-oil-enabled").checked,true);
 assert.strictEqual($("oil_main").checked,true);
 assert.strictEqual($("oil_off").checked,true);
-assert.strictEqual($("optimizer-oil-main-id").value,1001);
-assert.strictEqual($("optimizer-oil-off-id").value,1002);
+assert.strictEqual($("optimizer-oil-main-id").value,"1001");
+assert.strictEqual($("optimizer-oil-off-id").value,"1002");
 assert(selectedFullVerifiedOil());
 // Deliberately clearing named selections must survive catalogue refresh.
 state.oilSelectionTouched=true;
@@ -476,20 +457,14 @@ renderInstalledOilLoadouts(oldBuild);
 renderInstalledFlaskChoices(oldBuild);
 assert.strictEqual(state.oilLoadouts.length,1);
 assert.strictEqual($("oil_main").checked,true);
-assert.strictEqual($("optimizer-oil-main-id").value,5001);
+assert.strictEqual($("optimizer-oil-main-id").value,"5001");
 assert.strictEqual($("season-verified-flask").options.length,2);
 assert(selectedFullVerifiedOil(),"matching sealed build admits O");
 $("season-game-build").value="12.3.0.0";
 assert.strictEqual(selectedFullVerifiedOil(),null,
   "editing a build must invalidate old O before async refresh");
 
-`;
-eval(context+raw.slice(start,end)+"\n"+test);
-"""
-        result=subprocess.run([binary,"-e",harness,
-              str(ROOT/"runner/webui/app.js")],
-              capture_output=True,text=True,timeout=15,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
+""")
 
     def test_m3_oil_disabled_reuses_exact_existing_zero_o_flask_or_blocks(self):
         """Only an unambiguous already-installed O=0 SHA may replace a positive O."""
@@ -604,17 +579,13 @@ const apply=Function("state","$","field","valueInt",
                       "raid_buffs","season-verified-flask","potion",
                       "optimizer-oil-loadout","oil_main","oil_off"):
             self.assertIn('id="'+ident+'"',env)
-        self.assertLess(env.index('id="targets"'),env.index('id="duration"'))
-        self.assertLess(env.index('id="duration"'),env.index('id="season-target-socket-count"'))
-        self.assertLess(env.index('id="season-target-socket-count"'),env.index('id="optimizer-oil-enabled"'))
-        self.assertLess(env.index('id="optimizer-oil-enabled"'),env.index('id="food"'))
-        # v652 approved row two: food / flask / potion / augmentation.
-        # Season-specific Omnium is a separate full-width optional row.
-        self.assertLess(env.index('id="food"'),env.index('id="season-verified-flask"'))
-        self.assertLess(env.index('id="season-verified-flask"'),env.index('id="potion"'))
-        self.assertLess(env.index('id="potion"'),env.index('id="augmentation"'))
-        self.assertLess(env.index('id="augmentation"'),env.index('id="omnium"'))
-        self.assertLess(env.index('id="omnium"'),env.index('id="raid_buffs"'))
+        order=("targets","duration","season-verified-special-gem","oil-preparation-main",
+               "season-target-socket-count","food","season-verified-flask","potion",
+               "raid_buffs","augmentation-toggle","omnium")
+        positions=[env.index('id="'+ident+'"') for ident in order]
+        self.assertEqual(positions,sorted(positions))
+        self.assertIn('id="augmentation-toggle" type="checkbox"',env)
+        self.assertIn('id="augmentation-choice-field" hidden',env)
         self.assertIn('id="env-enchant-panel" open',env)
         self.assertIn('id="season_enchant_finger1" disabled',env)
         self.assertIn('id="season_enchant_finger2" disabled',env)
@@ -680,9 +651,11 @@ const apply=Function("state","$","field","valueInt",
         self.assertIn('<label for="potion">물약</label><select id="potion" aria-describedby="potion-application-status"></select>',env)
         self.assertIn('id="food-application-status"',env)
         self.assertIn('id="potion-application-status"',env)
-        self.assertLess(env.index('id="targets"'),env.index('id="duration"'))
-        self.assertLess(env.index('id="duration"'),env.index('id="season-target-socket-count"'))
-        self.assertLess(env.index('id="season-target-socket-count"'),env.index('id="optimizer-oil-enabled"'))
+        order=("targets","duration","season-verified-special-gem","oil-preparation-main",
+               "season-target-socket-count","food","season-verified-flask","potion",
+               "raid_buffs","augmentation-toggle","omnium")
+        positions=[env.index('id="'+ident+'"') for ident in order]
+        self.assertEqual(positions,sorted(positions))
         self.assertIn('let oilUseIntent=true;',js)
         self.assertIn('oilUseIntent=true;',js)
         self.assertIn('oilUseIntent=u.oil_hands.length>0;',js)

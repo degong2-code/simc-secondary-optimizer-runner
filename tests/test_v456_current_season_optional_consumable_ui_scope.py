@@ -230,74 +230,42 @@ console.log("V456_SEASON_OPTION_UI_READONLY_RESTORE_PASS");
         self.assertIn('old.dataset.historic="true";node.appendChild(old);',js)
 
     def test_actual_food_potion_simc_disabled_status_without_fake_admission(self):
-        """Actual JS shows the excluded DPS effect and keeps old sessions read-only."""
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node is not available")
-        js=r"""
-const fs=require('fs'), assert=require('assert');
-const src=fs.readFileSync(process.argv[1],'utf8');
-const a=src.indexOf('function currentSeasonOptionalUseStatus(name) {');
-const b=src.indexOf('function installedConsumableScopeMatches(data)',a);
-assert(a>=0&&b>a);
-const nodes={
- 'food':{value:'source_default',selectedOptions:[{dataset:{}}]},
- 'potion':{value:'source_default',selectedOptions:[{dataset:{},textContent:'미사용'}]},
- 'season-selected-flask-id':{value:''},
- 'season-verified-flask':{options:[]},
- 'env-flask-summary':{textContent:''},
- 'env-potion-summary':{textContent:''},
- 'food-application-status':{textContent:''},
- 'potion-application-status':{textContent:''},
-};
-const $=id=>nodes[id];
-const field=id=>String(nodes[id]?.value||'');
-const state={options:{
- current_season_product_choices:{
-  schema:'v113_current_season_optional_consumables_v1',
-  status:'NONDEFAULT_UNADMITTED_UNTIL_VERIFIED_SEASON_BINDING',
-  source_default_simc_token:'disabled',
-  food:['source_default'],potion:['source_default']
- }}};
-const f=Function('state','$','field',src.slice(a,b)+
- 'return {status:currentSeasonOptionalUseStatus,refresh:refreshDefaultConsumableSummaries};'
-)(state,$,field);
-f.refresh();
-assert(nodes['food-application-status'].textContent.includes('음식 효과 없이 계산합니다.'));
-assert(nodes['potion-application-status'].textContent.includes('물약 효과 없이 계산합니다.'));
-assert(nodes['food-application-status'].textContent.includes('이번 시즌 음식 선택을 준비하지 못했습니다.'));
-nodes.potion.value='potion_of_recklessness_2';
-nodes.potion.selectedOptions=[{dataset:{historic:'true'}}];
-f.refresh();
-assert(nodes['potion-application-status'].textContent.includes('현재 설치본에서 검증되지 않은 기존 물약 선택'));
-assert(nodes['potion-application-status'].textContent.includes('환경을 재확인하거나 다른 선택(미사용 포함)을 지정해 주세요.'));
-assert(!nodes['potion-application-status'].textContent.includes('효과 없이 계산합니다.'));
-delete state.options.current_season_product_choices;
-assert(f.status('food').includes('정보를 아직 가져오지 못했습니다.'));
+        """Full production JS: source-default means disabled, not fake admission."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+state.optionalAuto={food:false,potion:false};
 state.options.current_season_product_choices={
- schema:'v113_current_season_optional_consumables_v1',
- source_default_simc_token:'disabled',
- food:['source_default','harandar_celebration'],potion:['source_default']
-};
-nodes.food.value='harandar_celebration';
-nodes.food.selectedOptions=[{dataset:{}}];
-assert(f.status('food').includes('선택한 음식으로 계산합니다.'));
-const html=fs.readFileSync(process.argv[2],'utf8');
-for(const id of ['food','potion'])
-  assert(html.includes('id="'+id+'-application-status"'));
-assert(src.includes('const disabledOptional='));
-assert(src.includes('이 효과를 제외한 DPS 조건으로 계산합니다.'));
-assert(src.includes('state.optionalAuto[name]=false;'));
-console.log('V679_NO_FALSE_FOOD_POTION_SIMC_APPLICATION_PASS');
-"""
-        p=subprocess.run(
-            [node,"-e",js,
-             str(ROOT/"runner/webui/app.js"),
-             str(ROOT/"runner/webui/index.html")],
-            capture_output=True,text=True,timeout=20)
-        self.assertEqual(p.returncode,0,p.stderr)
-        self.assertIn("V679_NO_FALSE_FOOD_POTION_SIMC_APPLICATION_PASS",
-                      p.stdout)
+  schema:"v113_current_season_optional_consumables_v1",
+  source_default_simc_token:"disabled",
+  food:["source_default"],potion:["source_default"],augmentation:["source_default"]};
+setFields({food:"source_default",potion:"source_default",augmentation:"source_default"});
+node("food").selectedOptions=[{dataset:{}}];
+node("potion").selectedOptions=[{dataset:{},textContent:"미사용"}];
+renderVerifiedGemChoices=()=>{};
+refreshDefaultConsumableSummaries();
+assert(node("food-application-status").textContent.includes("음식 효과 없이 계산합니다."));
+assert(node("potion-application-status").textContent.includes("물약 효과 없이 계산합니다."));
+assert(node("food-application-status").textContent.includes("이번 시즌 음식 선택을 준비하지 못했습니다."));
+node("potion").value="potion_of_recklessness_2";
+node("potion").selectedOptions=[{dataset:{historic:"true"}}];
+refreshDefaultConsumableSummaries();
+assert(node("potion-application-status").textContent.includes("현재 설치본에서 검증되지 않은 기존 물약 선택"));
+assert(node("potion-application-status").textContent.includes("환경을 재확인하거나 다른 선택(미사용 포함)을 지정해 주세요."));
+assert(!node("potion-application-status").textContent.includes("효과 없이 계산합니다."));
+delete state.options.current_season_product_choices;
+assert(currentSeasonOptionalUseStatus("food").includes("정보를 아직 가져오지 못했습니다."));
+state.options.current_season_product_choices={
+ schema:"v113_current_season_optional_consumables_v1",
+ source_default_simc_token:"disabled",
+ food:["source_default","harandar_celebration"],potion:["source_default"]};
+node("food").value="harandar_celebration";
+node("food").selectedOptions=[{dataset:{}}];
+assert(currentSeasonOptionalUseStatus("food").includes("선택한 음식으로 계산합니다."));
+""")
+        html=(ROOT/"runner/webui/index.html").read_text(encoding="utf8")
+        for ident in ("food","potion"):
+            self.assertIn('id="'+ident+'-application-status"',html)
 
     def test_source_validations_and_legacy_catalogue_remain_unchanged(self):
         code=(ROOT/"runner"/"v098_target_user_scenario_bootstrap.py").read_text("utf8")

@@ -626,64 +626,55 @@ const entries=()=>selector.options.map(o=>o.value);
         self.assertIn("V924_NAMED_GEM_USER_INTENT_PASS",result.stdout)
 
     def test_v926_named_oil_union_preserves_physical_intent(self):
-        import shutil,subprocess
-        from pathlib import Path
-        node=shutil.which("node")
-        if node is None:self.skipTest("Node required")
-        raw=Path(__file__).resolve().parents[1]/"runner/webui/app.js"
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const src=fs.readFileSync(process.argv[1],"utf8");
-const a=src.indexOf("function renderOilPreparationChoices(data)"),b=src.indexOf("function renderInstalledOilLoadouts(data)",a);
-assert(a>=0&&b>a);
-const nodes={},$=id=>nodes[id]??={value:"",checked:false,options:[],
- replaceChildren(...xs){this.options=xs;this.value=xs[0]?.value||"";},
- appendChild(x){this.options.push(x);}};
-const field=id=>String($(id).value??"").trim(),option=(value,textContent)=>({value:String(value),textContent});
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
 const A="a".repeat(64),B="b".repeat(64),build="12.1.5.70961";
 const raw=(id,name)=>({physical_item_id:id,name_enUS:name,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false,source_quality_rank:2});
-const data={status:"VERIFIED_INSTALLED_OIL_LOADOUTS",game_build:build,
+const data={schema:"v113_verified_installed_oil_loadouts_v1",target_ilevel:334,
+ status:"VERIFIED_INSTALLED_OIL_LOADOUTS",game_build:build,
  oil_preparation_source:{status:"OIL_PREPARATION_SOURCE_IDENTIFIED",items:[raw(11,"Oil A"),raw(22,"Oil B")]},
  items:[{installed_manifest_sha256:A,selected_oil_item_ids_by_hand:{main_hand:11},oil_item_names_by_id:{"11":"기름 A"}},
  {installed_manifest_sha256:B,selected_oil_item_ids_by_hand:{main_hand:33,off_hand:11},oil_item_names_by_id:{"33":"기름 C","11":"기름 A"}}],
  verified_gem_installs:[{installed_manifest_sha256:A,flask_item_id:241324}]};
-const state={oilCatalog:data,seasonGear:{installed_manifest_sha256:A},seasonGearTargetIlevel:334,verifiedExistingBudget:{}};
-let scoped=true,dual=false,updates=0;
-const run=Function("$","field","option","document","state","installedConsumableScopeMatches",
- "oilNeedsOffhand","syncOilUseToggle","updateBudgetPreview","buttonState","setNotice",
- "let oilUseIntent=true;"+src.slice(a,b)+"return {renderOilPreparationChoices,chooseOilPreparationCandidate,setUse:v=>oilUseIntent=v};")
- ($,field,option,{getElementById:$},state,()=>scoped,()=>dual,()=>{},()=>updates++,()=>{},()=>{});
-const values=hand=>$("oil-preparation-"+hand).options.map(o=>o.value).sort();
-run.renderOilPreparationChoices(data);
-assert.deepStrictEqual(values("main"),["","11","22","33"]);
-assert.equal($("oil-choice-off-field").hidden,true);
-assert.equal($("oil-preparation-off").disabled,true);
-$("oil-preparation-main").value="11";run.chooseOilPreparationCandidate("main");
+state.oilCatalog=data;
+state.seasonGear={installed_manifest_sha256:A,weapon_forms:{"mage/fire":"single_one_hand","warrior/fury":"dual_two_hand"}};
+state.seasonGearTargetIlevel=334;state.verifiedExistingBudget={};
+setFields({spec:"mage/fire","class-choice":"mage","season-game-build":build,ilevel:334});
+oilUseIntent=true;
+let updates=0;
+updateBudgetPreview=()=>updates++;
+buttonState=()=>{};
+setNotice=()=>{};
+const values=hand=>node("oil-preparation-"+hand).options.map(o=>o.value).sort();
+renderOilPreparationChoices(data);
+assert.deepEqual(values("main"),["","11","22","33","off"]);
+assert.equal(node("oil-choice-off-field").hidden,true);
+assert.equal(node("oil-preparation-off").disabled,true);
+node("oil-preparation-main").value="11";chooseOilPreparationCandidate("main");
 assert.equal(field("optimizer-oil-main-id"),"11");assert.equal(field("season-oil-main-id"),"11");
 assert.equal(field("season-selected-flask-id"),"241324");
-assert.equal(state.seasonGearTargetIlevel,null);
-assert.equal(state.verifiedExistingBudget,null);
-run.renderOilPreparationChoices(data);
-assert.equal($("oil-preparation-main").value,"11");
-run.chooseOilPreparationCandidate("main");assert.equal(updates,1);
-$("oil-preparation-main").value="22";run.chooseOilPreparationCandidate("main");
+assert.equal(state.seasonGearTargetIlevel,null);assert.equal(state.verifiedExistingBudget,null);
+renderOilPreparationChoices(data);
+assert.equal(node("oil-preparation-main").value,"11");
+chooseOilPreparationCandidate("main");assert.equal(updates,1);
+node("oil-preparation-main").value="22";chooseOilPreparationCandidate("main");
 assert.equal(field("optimizer-oil-main-id"),"22");assert.equal(updates,2);
-dual=true;run.renderOilPreparationChoices(data);
-assert.equal($("oil-choice-off-field").hidden,false);
-$("oil-preparation-off").value="11";run.chooseOilPreparationCandidate("off");
+node("spec").value="warrior/fury";renderOilPreparationChoices(data);
+assert.equal(node("oil-choice-off-field").hidden,false);
+node("oil-preparation-off").value="11";chooseOilPreparationCandidate("off");
 assert.equal(field("optimizer-oil-off-id"),"11");assert.equal(updates,3);
-$("oil-preparation-main").value="999";run.chooseOilPreparationCandidate("main");assert.equal(updates,3);
-scoped=false;$("oil-preparation-main").value="33";run.chooseOilPreparationCandidate("main");assert.equal(updates,3);
-run.renderOilPreparationChoices(data);assert.equal($("oil-preparation-main").options.filter(x=>!x.disabled).length,1);
+node("oil-preparation-main").value="999";chooseOilPreparationCandidate("main");assert.equal(updates,3);
+node("season-game-build").value="12.1.5.70960";
+node("oil-preparation-main").value="33";chooseOilPreparationCandidate("main");assert.equal(updates,3);
+renderOilPreparationChoices(data);
+assert.deepEqual(node("oil-preparation-main").options.filter(x=>!x.disabled).map(x=>x.value),["","off"]);
 assert.equal(field("optimizer-oil-main-id"),"22");
-run.setUse(false);run.renderOilPreparationChoices(data);
-assert.equal($("oil-preparation-main").disabled,true);
-console.log("V926_NAMED_OIL_UNION_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
-                              text=True,encoding="utf8",timeout=20)
-        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
-        self.assertIn("V926_NAMED_OIL_UNION_PASS",result.stdout)
+oilUseIntent=false;renderOilPreparationChoices(data);
+assert.equal(node("oil-preparation-main").disabled,false);
+assert.equal(node("oil-preparation-main").value,"off");
+assert.equal(node("oil-choice-off-field").hidden,true);
+""")
 
     def test_v936_incomplete_oil_intent_never_starts_preparation(self):
         import shutil, subprocess

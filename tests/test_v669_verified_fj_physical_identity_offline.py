@@ -473,11 +473,11 @@ class ConsumableDropdownLayoutRegression(unittest.TestCase):
         self.assertLess(segment.index('for="season-verified-flask"'),
                         segment.index('for="potion"'))
         self.assertLess(segment.index('for="potion"'),
-                        segment.index('for="augmentation"'))
-        self.assertLess(segment.index('for="augmentation"'),
                         segment.index('id="season-verified-budget-group"'))
-        self.assertLess(segment.index('id="season-verified-budget-group"'),
-                        segment.index('env-grid-cell env-omnium'))
+        self.assertNotIn('id="augmentation-toggle"',segment)
+        after=html.split('<div class="env-bottom-row">',1)[1]
+        self.assertIn('id="augmentation-toggle" type="checkbox"',after)
+        self.assertLess(after.index('id="augmentation-toggle"'),after.index('env-grid-cell env-omnium'))
         self.assertEqual(segment.count('id="season-verified-budget-group"'),1)
 
     def test_v674_consumables_are_readable_and_options_never_wrap(self):
