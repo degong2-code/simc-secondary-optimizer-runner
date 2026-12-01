@@ -242,7 +242,7 @@ def stage(args):
             # settle before changing the user's visible oil-use selector.
             # Otherwise a concurrent refresh may restore the prior default.
             wait_idle(driver,60)
-            oil_mode=driver.find_element(By.ID,"optimizer-oil-use-mode")
+            oil_mode=driver.find_element(By.ID,"oil-preparation-main")
             WebDriverWait(driver,30,poll_frequency=.25).until(
                 lambda d:oil_mode.is_displayed() and oil_mode.is_enabled()
                 and not d.execute_script("return state.busy"))
@@ -257,7 +257,7 @@ def stage(args):
             try:
                 WebDriverWait(driver,40,poll_frequency=.25).until(
                     lambda d:d.execute_script("""return (
-                      document.getElementById('optimizer-oil-use-mode')
+                      document.getElementById('oil-preparation-main')
                         .value==='off' &&
                       !document.getElementById('optimizer-oil-enabled')
                         .checked &&
@@ -265,7 +265,7 @@ def stage(args):
             except TimeoutException:
                 record["visible_oil_after_attempt"]=driver.execute_script(
                     """return {mode:document.getElementById(
-                      'optimizer-oil-use-mode').value,
+                      'oil-preparation-main').value,
                       mirror_checked:document.getElementById(
                       'optimizer-oil-enabled').checked,
                       busy:state.busy, running:state.running,

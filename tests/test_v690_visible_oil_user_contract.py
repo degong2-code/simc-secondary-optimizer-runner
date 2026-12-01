@@ -16,10 +16,10 @@ class FirstUserOilVisibleContractTests(unittest.TestCase):
     def test_oil_is_user_visible_select_not_hidden_checkbox(self):
         markup=(ROOT/"runner/webui/index.html").read_text("utf8")
         select=re.search(
-            r'<select\s+id="optimizer-oil-use-mode"[^>]*>'
+            r'<select\s+id="oil-preparation-main"[^>]*>'
             r'([\s\S]*?)</select>',markup)
         self.assertIsNotNone(select)
-        self.assertRegex(select.group(1),r'<option\s+value="off">미사용</option>')
+        self.assertNotIn("hidden",select.group(0).split(">")[0])
         self.assertRegex(markup,
                          r'<input\s+id="optimizer-oil-enabled"[^>]*\shidden\b')
 
@@ -45,8 +45,8 @@ setFields({"optimizer-oil-loadout":f.sha,"optimizer-oil-main-id":241123,
  "optimizer-oil-off-id":241124,"season-oil-main-id":241123,"season-oil-off-id":241124,
  "oil-preparation-main":241123,"oil-preparation-off":241124});
 async function change(v){
- completed=null;node("optimizer-oil-use-mode").value=v;
- await emitControlEvent("optimizer-oil-use-mode","change");
+ completed=null;node("oil-preparation-main").value=v;
+ await emitControlEvent("oil-preparation-main","change");
  if(completed)await completed;
 }
 await change("off");
@@ -54,21 +54,26 @@ assert.equal(oilUseIntent,false);assert.equal(node("optimizer-oil-enabled").chec
 assert.equal(node("optimizer-oil-use-mode").value,"off");
 assert.equal(node("oil_main").checked,false);assert.equal(node("oil_off").checked,false);
 for(const id of ["optimizer-oil-loadout","optimizer-oil-main-id","optimizer-oil-off-id",
- "season-oil-main-id","season-oil-off-id","oil-preparation-main","oil-preparation-off"])
+ "season-oil-main-id","season-oil-off-id","oil-preparation-off"])
  assert.equal(field(id),"");
+assert.equal(field("oil-preparation-main"),"off");
 assert.equal(state.seasonGearTargetIlevel,null);
 assert.equal(node("optimizer-oil-toggle-status").textContent,"미사용");
 assert(rerenders.includes("oil")&&rerenders.includes("gem"));
-state.oilLoadouts=[];await change("use");
-assert.equal(oilUseIntent,true);assert.equal(node("optimizer-oil-enabled").checked,true);
-assert.equal(node("env-oil-options").open,true);
-assert.match(node("optimizer-oil-toggle-status").textContent,/검증·선택 필요/);
-assert.equal(field("optimizer-oil-main-id"),"");
+// Re-enable only by selecting a physical candidate in the verified build scope.
+state.oilLoadouts=[];
+state.oilCatalog={schema:"v1",status:"OIL_PREPARATION_SOURCE_IDENTIFIED",
+ game_build:f.build,target_ilevel:334,
+ oil_preparation_source:{status:"OIL_PREPARATION_SOURCE_IDENTIFIED",items:[
+ {status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false,
+ physical_item_id:241123,name_enUS:"Oil A"}]}};
 for(const key of ["busy","running"]){
- state[key]=true;await change("off");state[key]=false;
- assert.equal(node("optimizer-oil-use-mode").value,"use");assert.equal(oilUseIntent,true);
+ state[key]=true;await change("241123");state[key]=false;
+ assert.equal(oilUseIntent,false);
+ assert.equal(field("optimizer-oil-main-id"),"");
 }
-await change("invalid");assert.equal(node("optimizer-oil-use-mode").value,"use");
+await change("off");
+assert.equal(oilUseIntent,false);
 assert.equal(requests.length,0);
 """)
 
