@@ -96,6 +96,99 @@ class SimCUpdateUnit(unittest.TestCase):
         self.assertEqual((self.path/"managed"/"installed.json").read_bytes(),before)
         self.assertEqual(self.mock_probe.call_count,1)
 
+    def test_compatible_official_install_checks_cli_and_reuses_verified_same_build(self):
+        from v660_simc_one_click_provision import prepare_one_click
+        build="12.1.5.70961"
+        live=lambda region: {"status":"LIVE_RETAIL_BUILD_SOURCE_OBSERVED",
+                             "region":region,"game_build":build}
+        source=lambda revision: {"source_revision":revision,
+                                 "source_build":build,"source_headers_checked":3}
+        def offer():
+            with mock.patch.object(mod,"fetch_index",return_value=INDEX):
+                checked=self.m.check_for_retail_compatibility(
+                    live_loader=live,source_loader=source)
+            self.assertEqual(checked["retail_compatibility"]["status"],
+                             "SOURCE_BUILD_MATCHED_BINARY_UNVERIFIED")
+        def download(_url,path):
+            path.write_bytes(mod.MAGIC+b"good"*32000)
+            return {"sha256":mod.sha256(path),"bytes":path.stat().st_size}
+        def extract(_archive,folder,_tool):
+            exe=folder/"simc.exe"
+            exe.write_bytes(b"MZ"+b"real_probe_mock_fixture"*11000)
+            return exe
+        # A prior raw-index official install cannot yet be reused as proof.
+        self.m.check(INDEX)
+        first=self.m.install(NAME,downloader=download,extractor=extract,sevenzip="fake")
+        self.assertNotIn("source_game_build",first["installed"])
+        pointer=self.path/"managed"/"installed.json"
+        before=pointer.read_bytes()
+        offer()
+        with mock.patch.object(mod,"probe_cli",
+                   side_effect=mod.UpdateBlocked("SIMC_CLI_EMBEDDED_BUILD_NOT_MATCHED")):
+            with self.assertRaisesRegex(mod.UpdateBlocked,"EMBEDDED_BUILD_NOT_MATCHED"):
+                self.m.install(NAME,downloader=mock.Mock(side_effect=AssertionError("download")))
+        self.assertEqual(pointer.read_bytes(),before)
+        offer()
+        no_download=mock.Mock(side_effect=AssertionError("download"))
+        verified=self.m.install(NAME,downloader=no_download)
+        no_download.assert_not_called()
+        self.mock_probe.assert_called_with(pathlib.Path(first["active_binary"]),
+                                            expected_build=build)
+        self.assertEqual(verified["non_dps_cli_smoke_calls"],1)
+        self.assertEqual(verified["installed"]["source_game_build"],build)
+        self.assertEqual(verified["installed"]["activated_at_utc"],
+                         first["installed"]["activated_at_utc"])
+        # Reopen the actual persisted installation, not a fake status object.
+        reopened=mod.SimCManager(self.path/"managed",platform="win32")
+        recorded=pointer.read_bytes()
+        probe=mock.Mock(return_value=True)
+        no_check=mock.Mock(side_effect=AssertionError("release discovery"))
+        reused=prepare_one_click(reopened,live_loader=live,
+            official_checker=no_check,release_loader=no_check,cli_probe=probe)
+        self.assertEqual(reused["status"],"ALREADY_COMPATIBLE_MANAGED")
+        probe.assert_called_once_with(first["active_binary"],expected_build=build)
+        no_check.assert_not_called()
+        self.assertEqual(pointer.read_bytes(),recorded)
+        next_live=lambda region: {**live(region),"game_build":"12.1.5.70962"}
+        discover=mock.Mock(return_value={"candidate":None,"retail_compatibility":{}})
+        prepare_one_click(reopened,live_loader=next_live,
+                          official_checker=discover,release_loader=lambda url:[])
+        discover.assert_called_once()
+        self.assertEqual(pointer.read_bytes(),recorded)
+
+    def test_new_compatible_official_install_refuses_wrong_embedded_build(self):
+        build="12.1.5.70961"
+        live=lambda region: {"status":"LIVE_RETAIL_BUILD_SOURCE_OBSERVED",
+                             "region":region,"game_build":build}
+        source=lambda revision: {"source_revision":revision,
+                                 "source_build":build,"source_headers_checked":3}
+        def offer():
+            with mock.patch.object(mod,"fetch_index",return_value=INDEX):
+                self.m.check_for_retail_compatibility(live_loader=live,source_loader=source)
+        def download(_url,path):
+            path.write_bytes(mod.MAGIC+b"good"*32000)
+            return {"sha256":mod.sha256(path),"bytes":path.stat().st_size}
+        def extract(_archive,folder,_tool):
+            exe=folder/"simc.exe"
+            exe.write_bytes(b"MZ"+b"fixture"*22000)
+            return exe
+        offer()
+        # Exercise actual display_build parsing at the subprocess boundary.
+        completed=mock.Mock(returncode=0,stdout=b"SimulationCraft 12.1.5.70783",stderr=b"")
+        with mock.patch.object(mod,"probe_cli",side_effect=ORIGINAL_PROBE_CLI), \
+             mock.patch.object(mod.subprocess,"run",return_value=completed):
+            with self.assertRaisesRegex(mod.UpdateBlocked,"EMBEDDED_BUILD_NOT_MATCHED"):
+                self.m.install(NAME,downloader=download,extractor=extract,sevenzip="fake")
+        self.assertIsNone(self.m.status()["active_binary"])
+        self.assertFalse((self.path/"managed"/"installed.json").exists())
+        offer()
+        completed.stdout=b"SimulationCraft 12.1.5.70961"
+        with mock.patch.object(mod,"probe_cli",side_effect=ORIGINAL_PROBE_CLI), \
+             mock.patch.object(mod.subprocess,"run",return_value=completed):
+            result=self.m.install(NAME,downloader=download,extractor=extract,sevenzip="fake")
+        self.assertEqual(result["installed"]["source_game_build"],build)
+        self.assertEqual(result["non_dps_cli_smoke_calls"],1)
+
     def test_smoke_failure_does_not_replace_active_managed_version(self):
         first="simc-1215-01-win64-710c240.7z"
         next_name="simc-1215-02-win64-710c241.7z"

@@ -6721,7 +6721,7 @@ async function refreshSimcUpdater(preferManaged=false,savedConnection=null) {
 async function autoPrepareSimc() {
   const status=$("simc-auto-prepare-status");
   const button=$("simc-auto-prepare-btn");
-  if(!window.confirm("현재 한국 Live 빌드에 맞는 SimC를 공식 배포, 기존 관리 설치본, 검증된 공개 자체 빌드 순으로 확인하고 앱 전용 폴더에 설치할까요? 공식 배포가 없는 경우 자동 원격 빌드는 아직 지원하지 않습니다."))return;
+  if(!window.confirm("현재 한국 Live 빌드에 맞는 기존 관리 SimC를 우선 사용하고, 없으면 공식 배포 또는 검증된 공개 자체 빌드를 앱 전용 폴더에 설치할까요? 최신 배포본 검색은 공식 업데이트 확인에서 할 수 있습니다. 자동 원격 빌드는 아직 지원하지 않습니다."))return;
   button.disabled=true;
   rememberPreManagedBinary();
   status.textContent="현재 게임 빌드 및 호환 SimC 확보 경로 확인 중…";

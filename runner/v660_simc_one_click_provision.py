@@ -165,12 +165,16 @@ def prepare_one_click(manager,*,live_loader=None,
     current_build=_match_live(live)
     current=manager.status()
     installed=current.get("installed") or {}
-    # Existing managed self-built source was checked at its first installation.
+    # Reuse a previously verified compatible managed installation for
+    # preparation, not for the separate explicit newest-release check.
+    # Official source_game_build is stored only after a compatible offer
+    # and its CLI check; legacy raw-index/local archives still lack proof.
     # Never trust a saved label alone; re-run actual CLI display_build.
+    proven_source=(re.fullmatch(r"[a-f0-9]{40}",
+                    str(installed.get("source_revision_full",""))) or
+                   installed.get("archive_source")=="OFFICIAL_HTTPS_NIGHTLY")
     if (current.get("active_binary") and
-        installed.get("source_game_build")==current_build and
-        re.fullmatch(r"[a-f0-9]{40}",
-                     str(installed.get("source_revision_full","")))):
+        installed.get("source_game_build")==current_build and proven_source):
         (cli_probe or updater.probe_cli)(current["active_binary"],
                                          expected_build=current_build)
         return {"schema":SCHEMA,"status":"ALREADY_COMPATIBLE_MANAGED",

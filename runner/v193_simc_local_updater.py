@@ -701,7 +701,8 @@ class SimCManager:
                 result["direct_install_available"]=False
             elif matched:
                 self.offer={**nightly_identity(matched["filename"]),
-                            "url":matched["url"]}
+                            "url":matched["url"],
+                            "verified_game_build":live["game_build"]}
                 self.offered_at=time.monotonic()
             else:
                 self.offer=None
@@ -729,6 +730,17 @@ class SimCManager:
             need(offered and filename==offered["filename"]
                  and time.monotonic()-self.offered_at<900,
                  "EXPLICIT_RECENT_OFFICIAL_OFFER_REQUIRED")
+            # A compatible offer carries the exact build verified from the
+            # original source headers. The older raw-index and local archive
+            # paths do not establish that proof.
+            expected_build=(offered.get("verified_game_build")
+                            if archive_source=="OFFICIAL_HTTPS_NIGHTLY" else None)
+            def check_cli(exe):
+                if probe is not None:
+                    return probe(exe)
+                if expected_build is not None:
+                    return probe_cli(exe,expected_build=expected_build)
+                return probe_cli(exe)
             # Filename identifies a published Git revision, not a local unverified
             # archive. Only skip a previously verified official managed install.
             state=self._read()
@@ -736,11 +748,22 @@ class SimCManager:
             if (archive_source=="OFFICIAL_HTTPS_NIGHTLY" and active and
                 active["filename"]==filename and
                 active.get("archive_source")=="OFFICIAL_HTTPS_NIGHTLY"):
-                self._binary(active)  # refuse a modified/missing executable
+                executable=self._binary(active)  # refuse a modified/missing executable
+                smoke_calls=0
+                if expected_build is not None:
+                    # Upgrade an older raw-index install's compatibility
+                    # evidence without a second download or extraction.
+                    check_cli(pathlib.Path(executable))
+                    smoke_calls=1
+                    if active.get("source_game_build")!=expected_build:
+                        self._write_state({**state,"active":{
+                            **active,"source_game_build":expected_build}})
                 self.offer=None
                 result=self.status()
                 result["status"]="MANAGED_SIMC_ALREADY_CURRENT"
-                result["non_dps_cli_smoke_calls"]=0
+                result["native_calls_now"]=smoke_calls
+                result["non_dps_cli_smoke_calls"]=smoke_calls
+                result["dps_native_calls_now"]=0
                 return result
             tool=sevenzip or find_extractor()
             need(tool,"SEVEN_ZIP_REQUIRED")
@@ -775,7 +798,7 @@ class SimCManager:
                     need(sha256(dest/"simc.exe")==bin_sha,"MANAGED_BINARY_SHA_DRIFT")
                     # Do not activate an executable that cannot start in its final
                     # managed directory. Never use a DPS simulation as installer QA.
-                    (probe or probe_cli)(dest/"simc.exe")
+                    check_cli(dest/"simc.exe")
                 except Exception:
                     # Failed updates must not accumulate newly created orphan
                     # executables; never delete a pre-existing managed version.
@@ -788,6 +811,9 @@ class SimCManager:
                        "archive_source":archive_source,
                        "activated_at_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),
                        "upstream_signature_verified":False}
+                if expected_build is not None:
+                    # Only after the same-build source offer AND CLI check.
+                    entry["source_game_build"]=expected_build
                 if receipt_record is not None:
                     need(type(receipt_record) is dict and set(receipt_record)=={
                          "source_revision_full","source_game_build",
