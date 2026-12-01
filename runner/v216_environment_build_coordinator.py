@@ -12821,6 +12821,34 @@ def _fresh_source_owner_exact_no_oil(*, preflight, selected_budget_items,
 
 
 
+def _v788_profile_default_code_sha256():
+    """Fingerprint the common observation owner, not the whole coordinator.
+
+    Like the existing physical G stage, include the local producer and its
+    helpers plus the actual imported source/serialization/CLI dependencies.
+    The session controller contributes only the consumed roster/race values,
+    which are separately bound to the input identity.
+    """
+    import inspect
+    import v193_simc_local_updater as updater
+    import v143_specialization_contracts as contracts
+    import v055_simc_item_selection as item_serializer
+    owners=[EnvironmentBuildBlocked,need,canonical,digest,
+            zero_history_G_native.sha_file,
+            _v788_profile_default_code_sha256,
+            _fresh_v788_profile_default_observation]
+    modules=[optional_source_join,simc_item_metadata,simc_representative,
+             simc_representative.chooser,contracts,item_serializer,updater,
+             stage_engine]
+    imported=stage_engine.module_dependency_fingerprint(
+        [pathlib.Path(module.__file__) for module in modules])
+    return digest(canonical({
+        "schema":"v788_profile_default_code_identity_v2",
+        "owner_functions":{fn.__name__:digest(inspect.getsource(fn).encode("utf8"))
+                           for fn in owners},
+        "imported_modules_sha256":imported["sha256"]}).encode("utf8"))
+
+
 def _fresh_v788_profile_default_observation(*, collected, compilation,
                                             binary, target_ilevel,
                                             allow_new=True):
@@ -12831,8 +12859,6 @@ def _fresh_v788_profile_default_observation(*, collected, compilation,
     prevent the base environment from installing.
     """
     import v193_simc_local_updater as updater
-    import v143_specialization_contracts as contracts
-    import v055_simc_item_selection as item_serializer
     import v106_user_session_controller as sessions
     import subprocess
 
@@ -12861,22 +12887,21 @@ def _fresh_v788_profile_default_observation(*, collected, compilation,
              re.fullmatch(r"[a-f0-9]{64}",seed["receipt_sha256"]) is not None,
              "V788_CURRENT_WEAPON_OR_BINARY_SOURCE_PENDING")
         gear_raw=path.read_bytes()
+        # The v484 default observer consumes only the supported roster and
+        # race from session controls. Capture those values once, use the
+        # exact same snapshot for generation, and exclude unrelated session
+        # controls, cache/optimizer code and starter talents from identity.
+        supported_specs=tuple(sessions.SUPPORTED)
+        race_by_spec={"/".join(k):sessions.standard_controls(k)["race"]
+                      for k in supported_specs}
         inputs={"game_build":build,"simc_revision":revision,
                 "binary_sha256":zero_history_G_native.sha_file(exe),
                 "gear_sha256":digest(gear_raw),
                 "item_source_receipt_sha256":seed["receipt_sha256"],
                 "target_ilevel":target_ilevel,
                 "character_level_policy":"SIMC_COMPILED_DEFAULT_MAX_LEVEL",
-                "code_sha256":stage_engine.module_dependency_fingerprint([
-                    pathlib.Path(optional_source_join.__file__),
-                    pathlib.Path(simc_item_metadata.__file__),
-                    pathlib.Path(simc_representative.__file__),
-                    pathlib.Path(simc_representative.chooser.__file__),
-                    pathlib.Path(contracts.__file__),
-                    pathlib.Path(item_serializer.__file__),
-                    pathlib.Path(sessions.__file__),
-                    pathlib.Path(updater.__file__),
-                    pathlib.Path(__file__)])["sha256"]}
+                "race_by_spec":race_by_spec,
+                "code_sha256":_v788_profile_default_code_sha256()}
         key=digest(canonical(inputs).encode("utf8"))[:24]
         outputs={"defaults":"source/v788_simc_defaults_"+key+".json"}
         dest=root/outputs["defaults"]
@@ -12892,8 +12917,9 @@ def _fresh_v788_profile_default_observation(*, collected, compilation,
                         "specializations":weapons["specializations"]}
                 observed=optional_source_join.extract_simc_profile_defaults(
                     binary=exe,season=season,receipt=receipt,
-                    supported_specs=sessions.SUPPORTED,
-                    standard_controls=sessions.standard_controls,allow_partial=True)
+                    supported_specs=supported_specs,
+                    standard_controls=lambda key:{"race":race_by_spec["/".join(key)]},
+                    allow_partial=True)
                 doc={"schema":"v788_simc_default_observation_v1",
                      "game_build":build,"simc_revision":revision,
                      "binary_sha256":inputs["binary_sha256"],

@@ -868,6 +868,30 @@ class NativeDefaultObservationProjection(unittest.TestCase):
                 "observed_defaults":{"mage/fire":{"food":"new_food",
                                       "potion":"unadmitted_potion"}}}
 
+    def test_v975_default_observation_real_code_dependency_scope(self):
+        # Exercise the actual transitive scanner, not a source-string test.
+        scanner=fresh_build.stage_engine.module_dependency_fingerprint
+        seen=[]
+        def inspect_closure(paths):
+            result=scanner(paths)
+            seen.append(result["files"])
+            return result
+        with mock.patch.object(fresh_build.stage_engine,
+                "module_dependency_fingerprint",side_effect=inspect_closure):
+            first=fresh_build._v788_profile_default_code_sha256()
+            second=fresh_build._v788_profile_default_code_sha256()
+        self.assertEqual(first,second)
+        self.assertEqual(seen[0],seen[1])
+        self.assertNotIn("v216_environment_build_coordinator.py",seen[0])
+        self.assertNotIn("v106_user_session_controller.py",seen[0])
+        for owner in ("v484_exact_optional_consumable_source_join.py",
+                      "v230_simc_item_metadata.py",
+                      "v143_specialization_contracts.py",
+                      "v055_simc_item_selection.py",
+                      "v193_simc_local_updater.py",
+                      "v217_stage_execution_engine.py"):
+            self.assertIn(owner,seen[0])
+
     def test_v974_common_default_observation_reused_without_selected_build_execution(self):
         """Real sealed stage: identical selected inputs reuse, misses never run."""
         import v193_simc_local_updater as updater
@@ -884,6 +908,8 @@ class NativeDefaultObservationProjection(unittest.TestCase):
                         binary=binary,target_ilevel=334)
             def observe(**params):
                 params["receipt"]["character_level"]=90
+                self.assertEqual(params["standard_controls"](("mage","fire")),
+                                 {"race":sessions.standard_controls(("mage","fire"))["race"]})
                 return {"mage/fire":{"food":"new_food","potion":"new_potion"}}
             with (mock.patch.object(fresh_build.optional_source_join,
                         "current_source_profile_default_weapons",
@@ -910,6 +936,22 @@ class NativeDefaultObservationProjection(unittest.TestCase):
                 self.assertEqual(hit["observation"],first["observation"])
                 self.assertEqual(hit["stage_status"],"REUSED_VERIFIED")
                 self.assertEqual(hit["new_profile_generation_processes"],0)
+                # Unused runtime controls must not affect the cache, while
+                # changing the actual supplied race must select a different key.
+                original_controls=sessions.standard_controls
+                with mock.patch.object(sessions,"standard_controls",
+                        side_effect=lambda key:{**original_controls(key),
+                                                "duration_seconds":999}):
+                    unrelated=fresh_build._fresh_v788_profile_default_observation(
+                        **kwargs,allow_new=False)
+                self.assertEqual(unrelated["observation"],first["observation"])
+                with mock.patch.object(sessions,"standard_controls",
+                        side_effect=lambda key:{**original_controls(key),
+                            **({"race":"blood_elf"} if key==("mage","fire") and
+                               original_controls(key)["race"]!="blood_elf" else
+                               {"race":"human"} if key==("mage","fire") else {})}):
+                    self.assertIsNone(fresh_build._fresh_v788_profile_default_observation(
+                        **kwargs,allow_new=False))
                 for changed in ({"target_ilevel":335},
                                 {"compilation":{**comp,"simc_revision":"f"*40}}):
                     self.assertIsNone(fresh_build._fresh_v788_profile_default_observation(
