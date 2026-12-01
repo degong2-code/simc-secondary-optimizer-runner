@@ -18,6 +18,8 @@ on:
       - tests/test_p3_v660_py7zr_fallback_offline.py
       - tests/test_p3_v659_simc_self_built_artifact_offline.py
       - runner/v113_local_web_api.py
+      - runner/v970_local_workspace.py
+      - tests/test_v152_windows_local_web_launcher_offline.py
       - runner/v665_official_item_icons.py
       - tests/test_v665_official_item_icons.py
       - tests/test_v665_user_option_editorial_offline.py
