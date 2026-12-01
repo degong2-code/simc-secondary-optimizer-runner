@@ -477,6 +477,41 @@ def stage(args):
             record["actual_browser_conf95"]=screen["conf95"]
             record["actual_first_user_result_screen"]=True
             record["last_completed_stage"]="REAL_USER_DPS_RESULT_VISIBLE"
+            # Future deliveries retain the exact effective user conditions and
+            # winning saved candidate from the ORIGINAL on-demand UI. Older
+            # accepted ZIPs without the panel remain historically unchanged.
+            details=driver.find_elements(By.ID,"result-context")
+            if details:
+                driver.execute_script("""window.__v959_context=null;
+                  const original=renderResultContext;
+                  renderResultContext=function(doc){
+                    window.__v959_context=doc;
+                    return original(doc);
+                  };""")
+                if not details[0].get_attribute("open"):
+                    clickable(driver,details[0].find_element(By.TAG_NAME,"summary"))
+                clickable(driver,driver.find_element(By.ID,"result-context-load"))
+                context=WebDriverWait(driver,30,poll_frequency=.25).until(
+                    lambda d:d.execute_script("return window.__v959_context"))
+                require(context["schema"]=="v959_saved_result_context_v1" and
+                        context["session_id"]==sid and
+                        context["native_calls_now"]==context["network_calls_now"]==0 and
+                        context["user_result"]["final_T"]==environment["T"] and
+                        context["user_result"]["confidence_level"]==.95 and
+                        context["user_result"]["global_optimum_proven"] is False,
+                        "SAVED_RESULT_CONTEXT_DRIFT")
+                rendered=driver.execute_script("""return {
+                    dps:number(window.__v959_context.user_result.observed_first_choice.observed_dps_mean,1),
+                    sem:number(window.__v959_context.user_result.observed_first_choice.simc_sem,2),
+                    populated:document.getElementById("result-context-rows").children.length>0};""")
+                require(rendered["populated"] and rendered["dps"]==screen["dps"] and
+                        rendered["sem"]==screen["sem"],"SAVED_RESULT_CONTEXT_RENDER_DRIFT")
+                # The endpoint is deliberately a bounded allowlisted projection
+                # of the actual Native input, not a full profile or JSON2 dump.
+                context.pop("session_id",None)
+                record["actual_saved_result_context"]=context
+                record["new_dps_native_calls"]=context["native_calls_cumulative"]
+                record["last_completed_stage"]="REAL_USER_RESULT_CONTEXT_VISIBLE"
             record["status"]="PASS_REAL_FIRST_USER_SOURCE_AND_DPS"
             save()
             return record
