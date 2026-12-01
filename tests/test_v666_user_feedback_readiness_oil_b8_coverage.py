@@ -7,68 +7,45 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 
 class UserFeedbackV666(unittest.TestCase):
     def test_optimizer_readiness_real_js_no_speculative_oil_and_button_reasons(self):
-        node=shutil.which("node")
-        if node is None:self.skipTest("node not available")
-        harness=r"""
-const fs=require('fs'),assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-function cut(a,b){
- const i=raw.indexOf(a),j=raw.indexOf(b,i);
- assert(i>=0&&j>i,'real source missing: '+a);
- return raw.slice(i,j)+'\n';
-}
-const code=cut('function validTargetIlevel() {','function setNotice(')+
- cut('function explicitOilPreparationRequested()','async function prepareUserSelectedEnvironment()')+
- cut('function selectedInstalledEnvironmentConflict() {','// v568:')+
- cut('function buttonState(active=false,ready=false) {','async function withBusy(');
-const nodes={};
-const $=id=>nodes[id]??={value:'',textContent:'',disabled:false,title:'',
-  setAttribute(){}};
-const field=id=>String($(id).value).trim();
-let oilUseIntent=true,oilOk=false;
-const state={token:'local',verifiedInstalledBuildFromThisPage:'12.1.5.70961',
- busy:false,session:'',longrunEnabled:false,longrunResultReady:false,
- longrunCompleted:false};
-for(const [k,v] of Object.entries({
- 'season-game-build':'12.1.5.70961','spec':'mage/fire','race':'dwarf',
- 'ilevel':'334','trinket1':'270175','trinket2':'270173'
-}))$(k).value=v;
-const api=Function('state','$','field','verifiedInstalledGearScopeMatchesRun',
- 'valueInt','oilUseIntent','selectedFullVerifiedOil',code+
- '\nreturn {buttonState};');
-function refresh(){
- api(state,$,field,(build,l)=>build==='12.1.5.70961'&&l===334,
- ()=>{throw Error('STATUS_NOT_ALLOWED_TO_START_NATIVE')},
- oilUseIntent,()=>oilOk).buttonState();
-}
+        """Full production JS; existing verified oil result is a service fixture."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const fixture=setupOptimizerRequestFixture();
+state.token="local";
+state.verifiedInstalledBuildFromThisPage=fixture.build;
+state.busy=false;state.session="";
+node("season-build-remedy").hidden=true;
+node("season-build-running").hidden=true;
+node("filled-result").hidden=true;
+// Same as the original test: exercise button admission, not the separately
+// tested exact oil loadout matcher. No status refresh may start Native/API.
+let oilOk=false;
+selectedFullVerifiedOil=()=>oilOk;
+api=async()=>{throw Error("STATUS_NOT_ALLOWED_TO_START_NATIVE");};
+oilUseIntent=true;
+function refresh(){buttonState();}
 refresh();
-assert.strictEqual($('start-btn').disabled,true);
-assert($('optimizer-submit-note').textContent.includes('무기 기름'));
+assert.equal(node("start-btn").disabled,true);
+assert(node("optimizer-submit-note").textContent.includes("무기 기름"));
 oilUseIntent=false;refresh();
-assert.strictEqual($('start-btn').disabled,false);
-assert($('optimizer-submit-note').textContent.includes('실행 조건이 준비'));
-$('trinket2').value='';refresh();
-assert.strictEqual($('start-btn').disabled,true);
-assert($('optimizer-submit-note').textContent.includes('장신구 2개'));
-$('trinket2').value='270173';oilUseIntent=true;oilOk=true;refresh();
-assert.strictEqual($('start-btn').disabled,false);
-$('ilevel').value='335';refresh();
-assert.strictEqual($('start-btn').disabled,false,
- 'season preparation must remain an actionable button before gear selection');
-assert($('optimizer-submit-note').textContent.includes('시즌 환경'));
+assert.equal(node("start-btn").disabled,false);
+assert(node("optimizer-submit-note").textContent.includes("실행 조건이 준비"));
+node("trinket2").value="";refresh();
+assert.equal(node("start-btn").disabled,true);
+assert(node("optimizer-submit-note").textContent.includes("장신구 2개"));
+node("trinket2").value="270173";oilUseIntent=true;oilOk=true;refresh();
+assert.equal(node("start-btn").disabled,false);
+node("ilevel").value="335";refresh();
+assert.equal(node("start-btn").disabled,false,
+ "season preparation must remain an actionable button before gear selection");
+assert(node("optimizer-submit-note").textContent.includes("시즌 환경"));
 state.busy=true;refresh();
-assert.strictEqual($('start-btn').disabled,true,
- 'busy must disable even in season-preparation mode');
-state.busy=false;$('ilevel').value='';refresh();
-assert.strictEqual($('start-btn').disabled,true);
-assert($('optimizer-submit-note').textContent.includes('아이템레벨'));
-console.log('V666_READINESS_OIL_DISABLED_REASONS_PASS');
-"""
-        result=subprocess.run([node,"-e",harness,
-            str(ROOT/"runner/webui/app.js")],capture_output=True,text=True,
-            timeout=25)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V666_READINESS_OIL_DISABLED_REASONS_PASS",result.stdout)
+assert.equal(node("start-btn").disabled,true,
+ "busy must disable even in season-preparation mode");
+state.busy=false;node("ilevel").value="";refresh();
+assert.equal(node("start-btn").disabled,true);
+assert(node("optimizer-submit-note").textContent.includes("아이템레벨"));
+""")
 
     def test_b8_specific_missing_evidence_error_and_no_oil_conflation(self):
         api=(ROOT/"runner/v113_local_web_api.py").read_text("utf8")
