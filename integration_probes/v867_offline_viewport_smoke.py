@@ -47,6 +47,9 @@ def run(root,chromium):
                 page.add_script_tag(content=js)
                 page.evaluate('initialize()')
                 assert '로컬 서버 연결됨' in page.locator('#notice').inner_text()
+                assert page.locator('#view-home').is_visible()
+                page.locator('#view-home [data-view=optimizer]').click()
+                assert page.locator('#view-optimizer').is_visible()
                 # Synthetic long names exercise actual visual card creation only;
                 # they never enter the season catalogue, selection or API.
                 page.evaluate('''()=>{const grid=document.getElementById('equipment-special-grid');

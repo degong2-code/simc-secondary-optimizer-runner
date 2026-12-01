@@ -13,6 +13,7 @@
   <div class="topbar-inner">
     <div class="brand"><div class="brand-mark" aria-hidden="true">S<span>✦</span></div><div><strong>SIMC SECONDARY</strong><small>SECONDARY STAT OPTIMIZER</small></div></div>
     <nav class="top-nav" aria-label="화면 구획 이동">
+      <button type="button" class="nav-item" data-view="home">시작</button>
       <button type="button" class="nav-item is-active" data-view="optimizer" aria-current="page">새 계산</button>
       <button type="button" class="nav-item" data-view="history">이전 계산 기록</button>
       <button type="button" class="nav-item" data-view="results" id="results-nav-btn" hidden>계산 결과</button>
@@ -27,6 +28,7 @@
     <div class="user-guide-copy" role="status" aria-live="polite">
       <strong id="user-guide-title">프로그램 연결 확인 중</strong>
       <span id="user-guide-detail">계산 환경을 확인하고 있습니다.</span>
+      <ol id="user-guide-steps" class="guide-steps" aria-label="진행 체크리스트"></ol>
     </div>
     <button type="button" id="user-guide-action" class="btn secondary" hidden></button>
   </div>
@@ -34,6 +36,16 @@
   <div class="shell">
    <main>
     <div id="notice" class="notice" role="status" aria-live="polite">로컬 서버에 연결 중…</div>
+    <section id="view-home" data-view-panel="home" hidden>
+      <div class="view-intro"><div><h1>무엇을 <em>할까요?</em></h1><p class="intro-desc">원하는 작업을 선택하세요. 필요한 준비만 안내합니다.</p></div></div>
+      <div class="home-actions">
+        <button class="home-action" type="button" data-view="optimizer"><span class="home-action-num">01</span><strong>새 최적화 시작</strong><span>캐릭터와 목표 아이템레벨을 설정하고 최적 스탯을 찾습니다.</span></button>
+        <button class="home-action" type="button" data-view="history"><span class="home-action-num">02</span><strong>이전 계산 결과 보기</strong><span>저장된 계산 조건과 결과를 열거나 중단된 계산을 재개합니다.</span></button>
+        <button class="home-action" type="button" id="home-season"><span class="home-action-num">03</span><strong>시즌 환경 확인·준비</strong><span>이번 시즌 장비·보석·소모품 데이터를 확인하고 필요한 부분만 준비합니다.</span></button>
+        <button class="home-action" type="button" id="home-simc"><span class="home-action-num">04</span><strong>SimulationCraft 설치·업데이트</strong><span>현재 연결된 SimC를 확인하고 필요한 경우 새 버전을 설치합니다.</span></button>
+      </div>
+      <p class="hint">작업을 선택하는 것만으로 다운로드나 DPS 계산이 시작되지는 않습니다.</p>
+    </section>
     <section id="view-optimizer" data-view-panel="optimizer">
       <div class="view-intro">
  <div><h1>목표 2차 스탯 <em>찾기</em></h1><p class="intro-desc">목표 아이템레벨에서 가장 높은 DPS를 기대할 수 있는 치명·가속·특화·유연 수치를 찾습니다.</p></div>

@@ -1978,3 +1978,40 @@ html{scroll-padding-top:85px;scroll-padding-bottom:160px}
   .shell{padding-bottom:52px}
   html{scroll-padding-bottom:24px}
 }
+
+/* v966: a task entry hub and compact, state-derived checklist. */
+.home-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:22px 0}
+.home-action{display:grid;text-align:left;align-content:start;gap:9px;padding:22px;
+  color:#F1EDE7;background:#2C2B30;border:1px solid transparent;border-radius:7px;
+  min-height:140px;white-space:normal;font:inherit;cursor:pointer}
+.home-action:hover,.home-action:focus-visible{border-color:#D5A653;background:#302E2E;outline:0}
+.home-action-num{font-size:12px;color:#D5A653;font-weight:700}
+.home-action strong{font-size:19px;color:#F0D29A}
+.home-action>span:last-child{font-size:14px;line-height:1.55;color:#D0CAC2}
+.guide-steps{display:grid;gap:8px;list-style:none;padding:0;margin:6px 0 0}
+.guide-steps:empty{display:none}
+.guide-step{display:flex;align-items:flex-start;gap:8px;min-width:0;font-size:12px}
+.guide-step .guide-mark{display:block;flex:0 0 15px;color:#D5A653;font-size:14px;line-height:1.4}
+.guide-step[data-status=done] .guide-mark{color:#94C89D}
+.guide-step[data-status=optional] .guide-mark{color:#939097}
+.guide-step-body{display:grid!important;gap:2px;min-width:0}
+.guide-step-body strong{color:#F0EDE7!important;font-size:12px!important;font-weight:600}
+.guide-step-body small{font-size:11px;color:#BBB8B1;line-height:1.4;overflow-wrap:anywhere}
+.guide-step[data-status=optional] .guide-step-body strong{color:#A8A5A0!important}
+@media(max-width:1839px), (max-height:479px){
+ .guide-steps{display:flex;flex-wrap:wrap;gap:5px 16px;margin:3px 0}
+ .guide-step[data-compact=false]{display:none}
+ .guide-step[data-compact=true] .guide-step-body{display:flex!important;align-items:baseline;flex-wrap:wrap;gap:4px}
+ .guide-step[data-compact=true]:nth-child(n+1){max-width:100%}
+ .guide-dock .user-guide-copy{max-height:105px;overflow:auto}
+ .shell{padding-bottom:200px}
+ html{scroll-padding-bottom:200px}
+}
+@media(max-width:680px){
+ .home-actions{grid-template-columns:1fr;gap:10px}
+ .home-action{min-height:100px;padding:16px}
+ .guide-dock .user-guide-copy{max-height:105px}
+ .shell{padding-bottom:230px}
+ html{scroll-padding-bottom:230px}
+ .top-nav .nav-item{padding:7px 5px;min-width:0;font-size:10px}
+}
