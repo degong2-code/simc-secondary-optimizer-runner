@@ -1,6 +1,7 @@
 """P1 Windows one-click local web launcher; no subprocess/Native server."""
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -9,6 +10,15 @@ sys.path.insert(0,str(ROOT/"runner"))
 import v113_local_web_api as web
 
 class WindowsLocalWebLauncherOffline(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home=pathlib.Path(temp.name).resolve()
+        root=self.home/"SIMC_Secondary_Optimizer"/"runs"
+        patch=mock.patch.object(web.sessions,"DEFAULT_ROOT",root)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_batch_has_readonly_adjacent_and_home_discovery_and_dependency_help(self):
         text=(ROOT/"START_SIMC_OPTIMIZER_WEB_WINDOWS.cmd").read_text(
             encoding="utf8")
@@ -34,7 +44,10 @@ class WindowsLocalWebLauncherOffline(unittest.TestCase):
              mock.patch("uvicorn.Server") as server, \
              mock.patch.object(web.threading,"Thread") as thread:
             web.main(["--port","8766"])
-            make.assert_called_once_with(batch_root=None)
+            make.assert_called_once()
+            self.assertEqual(make.call_args.kwargs["root"],web.sessions.DEFAULT_ROOT)
+            self.assertIsNone(make.call_args.kwargs["batch_root"])
+            self.assertEqual(make.call_args.kwargs["workspace_manager"].current(),web.sessions.DEFAULT_ROOT.parent)
             run.assert_called_once_with("local_app",
                 host="127.0.0.1",port=8766,
                 proxy_headers=False,access_log=False)
@@ -71,6 +84,23 @@ class WindowsLocalWebLauncherOffline(unittest.TestCase):
             srv.should_exit=False
             cb()
             browse.assert_called_once_with("http://127.0.0.1:8767/",new=2)
+
+    def test_v970_restart_reads_selected_workspace_and_excludes_old_batch(self):
+        manager=web.local_workspace.WorkspaceManager(self.home)
+        original=manager.current()
+        original.mkdir()
+        batch=original/"v147_batch"
+        batch.mkdir()
+        manager.change(original,"reset")
+        fresh=manager.current()
+        with mock.patch.object(web,"create_app",return_value="local_app") as make, \
+             mock.patch("uvicorn.run") as run:
+            web.main(["--port","8766","--batch-root",str(batch)])
+            self.assertEqual(make.call_args.kwargs["root"],fresh/"runs")
+            self.assertEqual(make.call_args.kwargs["batch_root"],fresh/"v147_batch")
+            run.assert_called_once()
+        manager.change(fresh,"restore")
+        self.assertEqual(manager.current(),original)
 
     def test_non_loopback_host_and_low_ports_remain_blocked(self):
         with self.assertRaises(SystemExit):
