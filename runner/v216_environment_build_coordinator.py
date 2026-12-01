@@ -6627,7 +6627,8 @@ def _collect_first_party_simc_seed_stage(*,stage_root,build,
             os.rename(directory,saved_output)
         # Old intent is durably preserved before clearing the active pointer.
         # Never touch Wago, installed environments, or other stage receipts.
-        receipt_path.unlink()
+        if not keep_output:
+            receipt_path.unlink()
 
     def retry_or_recover_unfinished(paths,receipt_path,original):
         need(original.get("outputs") is None,

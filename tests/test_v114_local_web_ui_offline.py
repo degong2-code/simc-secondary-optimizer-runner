@@ -40,7 +40,10 @@ node("filled-result").hidden=true;
 switchView("optimizer");
 updateUserGuide();
 assert.equal(node("user-guide-action").dataset.next,"prepare");
-assert.equal(node("user-guide-title").textContent,"시즌 환경 준비");
+assert(node("user-guide-title").textContent.includes("캐릭터 및 목표 확인"));
+assert(node("user-guide-detail").textContent.includes("ilvl "+field("ilevel")));
+assert(node("user-guide-detail").textContent.includes("장비와 소모품은 환경 준비 후 선택"));
+assert.equal(node("user-guide-action").textContent,"선택 확인 · 시즌 환경 준비");
 const spec=field("spec"),level=field("ilevel");
 let calls=0;
 buildSeasonEnvironment=async (variant,entry)=>{

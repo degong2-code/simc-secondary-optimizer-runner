@@ -3924,7 +3924,7 @@ function updateUserGuide(needsEnvironment){
     const needs=needsEnvironment??optimizerNeedsSeasonPreparation();
     if(needs&&remediation&&!remediation.hidden&&$("season-build-remedy-title").textContent){
       heading=$("season-build-remedy-title").textContent;
-      message="기존 환경을 유지하고 아래 해결 방법을 확인하세요.";
+      message="설정 화면에서 해결 방법을 확인하세요. 기존 자료는 유지하세요.";
       label="문제 해결 보기";next="remedy";tone="error";
     }else if(notice?.classList?.contains?.("error")){
       heading="현재 요청을 완료하지 못했습니다";
@@ -3936,15 +3936,21 @@ function updateUserGuide(needsEnvironment){
       heading="캐릭터 및 목표 선택";message="직업·전문화·종족과 목표 아이템레벨을 지정하세요.";
       label="캐릭터 선택";next="character";
     }else if(needs){
-      heading="시즌 환경 준비";message="현재 시즌 장비·보석·소모품 및 스탯 예산을 함께 준비합니다.";
-      label="시즌 환경 준비";next="prepare";
+      const specLabel=$("spec").selectedOptions?.[0]?.textContent||field("spec");
+      const raceLabel=$("race").selectedOptions?.[0]?.textContent||field("race");
+      heading="1. 캐릭터 및 목표 확인 → 2. 시즌 환경 준비";
+      message="직업·전문화, 종족, 목표 아이템레벨을 원하는 값으로 바꾸세요. 현재: "+
+        specLabel+" · "+raceLabel+" · ilvl "+field("ilevel")+
+        ". 맞으면 버튼을 누르세요. 장비와 소모품은 환경 준비 후 선택합니다.";
+      label="선택 확인 · 시즌 환경 준비";next="prepare";
     }else if(!field("trinket1")||!field("trinket2")||field("trinket1")===field("trinket2")){
-      heading="장신구 2개 선택";message="시즌 환경이 준비됐습니다. 서로 다른 장신구 두 개를 선택하세요.";
+      heading="3. 장신구 2개 선택";message="시즌 환경 준비가 끝났습니다. 장비 선택에서 서로 다른 장신구 두 개를 선택하세요. 다른 특수장비와 장식은 선택 사항입니다.";
       label="장비 선택";next="equipment";
     }else{
-      heading=$("start-btn").disabled?"계산 조건 확인":"최적 스탯 찾기";
-      message=$("optimizer-submit-note").textContent||"소모품과 전투 조건을 확인한 뒤 계산을 시작하세요.";
-      label="계산 조건 보기";next="start";
+      heading=$("start-btn").disabled?"4. 계산 조건 확인":"4. 소모품·전투조건 확인 후 계산";
+      message=$("start-btn").disabled?$("optimizer-submit-note").textContent:
+        "대상 수·전투 시간·보석·영약·기름 등 원하는 조건을 확인하세요. 변경한 조건의 검증이 필요하면 화면의 안내에 따라 준비한 뒤 최적 스탯 찾기를 누르세요.";
+      label="계산 조건 보기";next="conditions";
     }
   }
   if(title.textContent!==heading)title.textContent=heading;
@@ -3961,7 +3967,8 @@ function followUserGuide(){
   const routes={
     simc:["settings","simc-auto-prepare-btn"],settings:["settings","season-build-running"],
     remedy:["settings","season-build-remedy"],character:["optimizer","input-title"],
-    equipment:["optimizer","equipment-title"],start:["optimizer","start-btn"]
+    equipment:["optimizer","equipment-title"],start:["optimizer","start-btn"],
+    conditions:["optimizer","conditions-title"]
   };
   if(next==="notice"){$("notice").scrollIntoView({block:"center"});return;}
   if(!routes[next])return;
@@ -4177,7 +4184,7 @@ function seasonBuildRecoveryPlan(data,errorCode=null) {
     "V229_ITEM_DATA_BUILT_FOR_DIFFERENT_GAME_BUILD"
   ]);
   if(codes.some(x=>x==="STAGE_INPUT_FINGERPRINT_MISMATCH"||
-      x.startsWith("V960_ORIGINAL_SIMC_SOURCE_")))return {
+      x.startsWith("V960_ORIGINAL_SIMC_SOURCE_")||x.startsWith("V962_INTERRUPTED_SOURCE_")))return {
     kind:"source-cache",title:"저장된 시즌 원본과 현재 요청의 정합성을 확인하지 못했습니다.",
     detail:"이 오류만으로 SimC 버전이 잘못됐다고 판단할 수 없습니다. 기존 자료를 삭제하거나 재설치하지 말고 진단 영수증을 복사해 주세요. "+
       (safe(first)?"기술 진단: "+safe(first):""),
