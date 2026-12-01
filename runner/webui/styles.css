@@ -1880,3 +1880,52 @@ body{background:#24252B;color:var(--ink)}
 #result-context-rows dt{color:var(--muted)}
 #result-context-rows dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
 #result-context-rows h3{font-size:13px;margin:15px 0 9px}
+
+/* v961: consistent quiet input surfaces and a compact live next-action strip.
+   Keep native choice proxies clipped and preserve keyboard focus. */
+.topbar .user-guide{width:100%;max-width:1390px;margin:auto;
+ display:flex;align-items:center;justify-content:space-between;gap:14px;
+ padding:8px 0 10px;border-top:1px solid rgba(225,174,84,.18)}
+.user-guide-copy{display:grid;gap:3px;min-width:0}
+.user-guide-copy strong{font-size:13px;color:#EACD98;line-height:1.35}
+.user-guide-copy span{font-size:12px;color:#D1CCC4;line-height:1.4;
+ overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.user-guide[data-tone="error"] .user-guide-copy strong{color:#F0A299}
+.user-guide .btn{flex:none;min-height:32px;font-size:12px;white-space:nowrap}
+.user-guide .btn[hidden]{display:none!important}
+html{scroll-padding-top:145px}
+#optimizer-form .profile-embellishments #crafted-rows>.gear-group>#combined-embellishment-note{
+ grid-column:1/-1;margin:0 0 3px;font-size:12px}
+#optimizer-form .profile-embellishments #crafted-rows>.gear-group>.gear-row{
+ padding:8px 0;margin:0;min-width:0}
+#optimizer-form .profile-embellishments #crafted-rows .gear-fields>.gear-choice-field{
+ min-width:0;display:grid;gap:4px;align-content:start}
+#optimizer-form .profile-embellishments #crafted-rows .gear-fields>.gear-choice-field:has(label[hidden]){
+ display:none!important}
+#optimizer-form .profile-embellishments #crafted-rows .gear-fields>.gear-choice-field .choice-picker{margin:0;min-width:0}
+#optimizer-form .profile-embellishments #crafted-rows .gear-fields>.gear-choice-field:has([data-field="item_id"]){grid-column:1/-1}
+#optimizer-form input:not([type=checkbox]):not([type=radio]),
+#optimizer-form select:not(.choice-native-select),#optimizer-form textarea,
+#optimizer-form .choice-picker input[type=search],
+#optimizer-form .conditions-panel .env-input-grid input:not([type=checkbox]),
+#optimizer-form .conditions-panel .env-input-grid select:not(.choice-native-select),
+#optimizer-form .env-enchant-grid select:not(.choice-native-select),
+#optimizer-form .conditions-panel .env-input-grid > #season-verified-budget-group > select:not(.choice-native-select),
+#view-settings input:not([type=checkbox]):not([type=radio]),#view-settings select,#view-settings textarea{
+ background:#2C2B30!important;border:1px solid transparent!important;
+ border-radius:5px!important;box-shadow:none!important;color:#F5F3EF!important;
+ font-size:13px!important;min-height:36px!important;box-sizing:border-box;
+}
+#optimizer-form :is(input,select,textarea):focus-visible,
+#view-settings :is(input,select,textarea):focus-visible{
+ outline:2px solid #E8B34B;outline-offset:2px;
+}
+#optimizer-form input[aria-invalid=true],#optimizer-form select[aria-invalid=true]{
+ border-color:var(--danger)!important}
+@media(max-width:680px){
+ html{scroll-padding-top:200px}
+ .topbar .user-guide{gap:8px;padding:6px 0 8px}
+ .user-guide-copy strong{font-size:12px}
+ .user-guide-copy span{font-size:11px}
+ .user-guide .btn{max-width:42%;white-space:normal;line-height:1.3}
+}

@@ -28,6 +28,53 @@ class RealHTTPPageOffline(unittest.TestCase):
         cls.head={"x-simc-local-token":"ui-offline-token",
                   "origin":"http://127.0.0.1:8765"}
 
+    def test_v961_live_guide_uses_real_states_and_prepares_in_settings(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+state.token="test";state.session="";state.busy=false;state.running=false;
+state.seasonGear=null;
+node("season-build-running").hidden=true;
+node("season-build-remedy").hidden=true;
+node("filled-result").hidden=true;
+switchView("optimizer");
+updateUserGuide();
+assert.equal(node("user-guide-action").dataset.next,"prepare");
+assert.equal(node("user-guide-title").textContent,"시즌 환경 준비");
+const spec=field("spec"),level=field("ilevel");
+let calls=0;
+buildSeasonEnvironment=async (variant,entry)=>{
+  calls++;assert.equal(variant,false);assert.equal(entry,true);
+  assert.equal(currentView,"settings");
+  assert.equal(field("spec"),spec);assert.equal(field("ilevel"),level);
+  displaySeasonBuildRecovery(seasonBuildRecoveryPlan({
+    fresh_pinned_first_party_simc_source:{
+      status:"SIMC_FIRST_PARTY_SOURCE_COLLECTION_PENDING",
+      reason:"STAGE_INPUT_FINGERPRINT_MISMATCH"}}));
+  return {web_environment_scope:{environment_ready:false,environment_installed:false}};
+};
+await assert.rejects(prepareSeasonBeforeOptimizerStart(false),/SEASON_INITIAL_USER_BUILD_READY_REQUIRED/);
+assert.equal(calls,1);
+assert.equal(currentView,"settings");
+updateUserGuide();
+assert.equal(node("user-guide").dataset.tone,"error");
+assert.equal(node("user-guide-action").dataset.next,"remedy");
+assert(node("user-guide-title").textContent.includes("정합성"));
+assert.equal(seasonBuildRemedyAction,"diagnostic");
+followUserGuide();assert.equal(node("season-build-remedy").scrolled,true);
+assert.equal(calls,1);
+state.busy=true;node("season-build-running").hidden=false;
+node("season-build-elapsed").textContent="5초 경과";
+updateUserGuide();assert.equal(node("user-guide-title").textContent,"시즌 환경 준비 중");
+assert.equal(node("user-guide-detail").textContent,"5초 경과");
+state.busy=false;state.running=true;
+node("progress-label").textContent="평가 3회";
+node("progress-pct").textContent="5%";
+updateUserGuide();assert.equal(node("user-guide-action").dataset.next,"results");
+assert(node("user-guide-detail").textContent.includes("3회"));
+assert.equal(calls,1);
+""")
+
     def test_v353_task_first_view_and_dark_tactical_accessibility(self):
         page=self.client.get("/").text
         css=self.client.get("/assets/styles.css").text

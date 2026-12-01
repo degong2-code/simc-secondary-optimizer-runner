@@ -20,6 +20,13 @@
     </nav>
     <div class="local-indicator"><span class="dot"></span> 로컬 SimC</div>
   </div>
+  <div class="user-guide" id="user-guide">
+    <div class="user-guide-copy" role="status" aria-live="polite">
+      <strong id="user-guide-title">프로그램 연결 확인 중</strong>
+      <span id="user-guide-detail">계산 환경을 확인하고 있습니다.</span>
+    </div>
+    <button type="button" id="user-guide-action" class="btn secondary" hidden></button>
+  </div>
 </header>
   <div class="shell">
    <main>
@@ -190,7 +197,7 @@
 </section>
 <section class="panel fixed-gear-panel" aria-labelledby="equipment-title">
     <div class="section-head"><div><p class="eyebrow">03</p><h2 id="equipment-title">장비 선택</h2></div><span class="micro">장신구 2개 필수 · 특수효과는 선택</span></div>
-    <div class="equipment-preparation"><p id="equipment-prepare-status" class="hint" role="status" aria-live="polite">장비 선택 준비 상태 확인 중</p><div class="actions"><button type="button" id="equipment-prepare-btn" class="btn primary" disabled>장비 목록 준비</button><button type="button" id="equipment-refresh-btn" class="btn secondary" disabled>장비 목록 업데이트</button></div></div>
+    <div class="equipment-preparation"><p id="equipment-prepare-status" class="hint" role="status" aria-live="polite">장비 선택 준비 상태 확인 중</p><div class="actions"><button type="button" id="equipment-prepare-btn" class="btn primary" disabled>시즌 환경 준비</button><button type="button" id="equipment-refresh-btn" class="btn secondary" disabled>장비 목록 업데이트</button></div></div>
     <p class="hint">목록에 없는 장비는 업데이트로 확인하세요. 기존 계산과 목표 스탯 총합은 유지됩니다.</p>
     <p id="equipment-refresh-status" class="hint" role="status" aria-live="polite"></p>
     <details class="compact-guidance"><summary>장비 목록에 문제가 있나요?</summary>

@@ -188,6 +188,7 @@ function switchView(view) {
   }
   if(view==="results")$("results-nav-btn").hidden=false;
   window.scrollTo({top:0,behavior:"auto"});
+  if(typeof updateUserGuide==="function")updateUserGuide();
 }
 function refreshResultNavigation() {
   // Read-only local index can unlock the restore page, NOT a new SimC run.
@@ -705,6 +706,7 @@ function setNotice(message, error=false) {
   const node=$("notice");
   node.textContent=message;
   node.classList.toggle("error",Boolean(error));
+  if(typeof updateUserGuide==="function")updateUserGuide();
 }
 function option(value,label) {
   const el=document.createElement("option");
@@ -3381,6 +3383,7 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
       seasonChoice("trinket",Number(id)))&&!optimizerNeedsSeasonPreparation();
   // Exact selected sources must not invoke Native Build from optimizer entry.
   const selectedVariant=explicitSelectedEnvironmentRequested();
+  switchView("settings");
   const report=selectedVariant?
     await prepareUserSelectedEnvironment():await buildSeasonEnvironment(false,true);
   if(report===null)return true; // cancellation or stale response
@@ -3823,7 +3826,7 @@ function buttonState(active=false,ready=false) {
     if(preparationStatus)preparationStatus.textContent=busy?"준비 작업 중입니다.":
       !state.token?"프로그램 연결을 확인하고 있습니다.":
       !validTargetIlevel()?"목표 아이템레벨을 먼저 입력하세요.":
-      needsEnvironment?"장비를 선택하기 전에 이번 시즌 장비 목록을 준비하세요.":
+      needsEnvironment?"장비·보석·소모품을 포함한 이번 시즌 환경을 준비하세요.":
       "장비를 선택할 수 있습니다. 찾는 장비가 없으면 목록을 업데이트하세요.";
   }
   $("start-btn").textContent="최적 스탯 찾기";
@@ -3889,6 +3892,82 @@ function buttonState(active=false,ready=false) {
   $("resume-btn").disabled=busy||active||!state.session||state.longrunCompleted;
   $("cache-btn").disabled=busy||active||!state.session||!ready||state.longrunEnabled;
   $("restore-btn").disabled=busy;
+  if(typeof updateUserGuide==="function")updateUserGuide(needsEnvironment);
+}
+// Presentation only: reuse existing admission, recovery and session state.
+// No request, polling timer, extra READY flag or execution policy.
+function updateUserGuide(needsEnvironment){
+  const panel=$("user-guide"),title=$("user-guide-title"),
+        detail=$("user-guide-detail"),action=$("user-guide-action");
+  if(!panel||!title||!detail||!action)return;
+  let heading="",message="",label="",next="",tone="normal";
+  const remediation=$("season-build-remedy");
+  const notice=$("notice");
+  const building=$("season-build-running");
+  if(state.running){
+    heading="최적 스탯 계산 중";
+    message=$("progress-label").textContent+" · "+$("progress-pct").textContent;
+    label="진행 상황 보기";next="results";
+  }else if(state.busy){
+    heading=building&&!building.hidden&&$("season-build-elapsed").textContent?
+      "시즌 환경 준비 중":"요청 처리 중";
+    message=heading==="시즌 환경 준비 중"?$("season-build-elapsed").textContent:
+      "현재 요청을 처리하고 있습니다. 완료 전에는 같은 작업을 다시 실행하지 마세요.";
+    if(heading==="시즌 환경 준비 중"){label="진행 상황 보기";next="settings";}
+  }else if(currentView==="results"&&state.session&&!$("filled-result").hidden&&
+            $("dps").textContent&&$("dps").textContent!=="–"){
+    heading="관측 결과 확인";message="DPS·표준오차·스탯 수치와 95% 비교를 확인하세요.";
+    label="결과 보기";next="results";
+  }else if(!state.token){
+    heading="프로그램 연결 확인";message=notice?.textContent||"로컬 서버에 연결하고 있습니다.";
+  }else{
+    const needs=needsEnvironment??optimizerNeedsSeasonPreparation();
+    if(needs&&remediation&&!remediation.hidden&&$("season-build-remedy-title").textContent){
+      heading=$("season-build-remedy-title").textContent;
+      message="기존 환경을 유지하고 아래 해결 방법을 확인하세요.";
+      label="문제 해결 보기";next="remedy";tone="error";
+    }else if(notice?.classList?.contains?.("error")){
+      heading="현재 요청을 완료하지 못했습니다";
+      message=notice.textContent;label="오류 보기";next="notice";tone="error";
+    }else if(!field("binary")||!field("revision")){
+      heading="SimulationCraft 준비";message="설정에서 SimC 자동 확보·설치를 실행하세요.";
+      label="SimC 설정 열기";next="simc";
+    }else if(!field("spec")||!field("race")||!validTargetIlevel()){
+      heading="캐릭터 및 목표 선택";message="직업·전문화·종족과 목표 아이템레벨을 지정하세요.";
+      label="캐릭터 선택";next="character";
+    }else if(needs){
+      heading="시즌 환경 준비";message="현재 시즌 장비·보석·소모품 및 스탯 예산을 함께 준비합니다.";
+      label="시즌 환경 준비";next="prepare";
+    }else if(!field("trinket1")||!field("trinket2")||field("trinket1")===field("trinket2")){
+      heading="장신구 2개 선택";message="시즌 환경이 준비됐습니다. 서로 다른 장신구 두 개를 선택하세요.";
+      label="장비 선택";next="equipment";
+    }else{
+      heading=$("start-btn").disabled?"계산 조건 확인":"최적 스탯 찾기";
+      message=$("optimizer-submit-note").textContent||"소모품과 전투 조건을 확인한 뒤 계산을 시작하세요.";
+      label="계산 조건 보기";next="start";
+    }
+  }
+  if(title.textContent!==heading)title.textContent=heading;
+  if(detail.textContent!==message)detail.textContent=message;
+  panel.dataset.tone=tone;
+  action.dataset.next=next;
+  action.hidden=!next;
+  if(action.textContent!==label)action.textContent=label;
+}
+function followUserGuide(){
+  const next=$("user-guide-action").dataset.next;
+  if(next==="prepare"){prepareEquipmentFromStep();return;}
+  if(next==="results"){switchView("results");return;}
+  const routes={
+    simc:["settings","simc-auto-prepare-btn"],settings:["settings","season-build-running"],
+    remedy:["settings","season-build-remedy"],character:["optimizer","input-title"],
+    equipment:["optimizer","equipment-title"],start:["optimizer","start-btn"]
+  };
+  if(next==="notice"){$("notice").scrollIntoView({block:"center"});return;}
+  if(!routes[next])return;
+  const [view,id]=routes[next];switchView(view);
+  $(id).scrollIntoView({block:"center"});
+  $(id).focus?.({preventScroll:true});
 }
 async function withBusy(fn) {
   if(state.busy) return;
@@ -4097,6 +4176,13 @@ function seasonBuildRecoveryPlan(data,errorCode=null) {
     "V229_GENERATED_SIMC_COMPILED_BUILD_MISMATCH",
     "V229_ITEM_DATA_BUILT_FOR_DIFFERENT_GAME_BUILD"
   ]);
+  if(codes.some(x=>x==="STAGE_INPUT_FINGERPRINT_MISMATCH"||
+      x.startsWith("V960_ORIGINAL_SIMC_SOURCE_")))return {
+    kind:"source-cache",title:"저장된 시즌 원본과 현재 요청의 정합성을 확인하지 못했습니다.",
+    detail:"이 오류만으로 SimC 버전이 잘못됐다고 판단할 수 없습니다. 기존 자료를 삭제하거나 재설치하지 말고 진단 영수증을 복사해 주세요. "+
+      (safe(first)?"기술 진단: "+safe(first):""),
+    action:"diagnostic",button:"진단 영수증 복사"
+  };
   if(codes.some(x=>mismatches.has(x)))return {
     kind:"simc",title:"SimC 원본 데이터와 요청 게임 빌드 불일치",
     detail:"대상 "+(expected||"현재 KR Retail")+" 빌드에 맞지 않는 SimC 생성 원본이 발견됐습니다. "+
@@ -4570,10 +4656,13 @@ function beginSeasonBuildActivity() {
   const started=Date.now();
   section.hidden=false;
   const redraw=()=>{elapsed.textContent=Math.floor((Date.now()-started)/1000)+
-    "초 경과 · 단계별 실제 진행률은 서버 결과에서 확인";};
+    "초 경과 · 단계별 실제 진행률은 서버 결과에서 확인";
+    if(typeof updateUserGuide==="function")updateUserGuide();
+  };
   redraw();
   const clock=window.setInterval(redraw,1000);
-  return ()=>{window.clearInterval(clock);section.hidden=true;};
+  return ()=>{window.clearInterval(clock);section.hidden=true;
+    if(typeof updateUserGuide==="function")updateUserGuide();};
 }
 // Bind only a freshly verified, installed current-Retail response to the
 // next user run. A local oil catalogue or last season's folder is not a
@@ -5448,6 +5537,7 @@ function renderResult(payload) {
   }
   $("empty-result").hidden=true;$("filled-result").hidden=false;
   renderResultContextState(payload);
+  if(typeof updateUserGuide==="function")updateUserGuide();
 }
 async function readSession(id) {
   // GET only: no SimC Native, no session file writes.
@@ -6807,6 +6897,7 @@ function registerHandlers() {
   $("equipment-refresh-btn").addEventListener("click",()=>withBusy(updateVisibleEquipmentChoices));
   $("equipment-diagnostic-copy").addEventListener("click",copyEquipmentDiagnostic);
   $("equipment-prepare-btn").addEventListener("click",()=>prepareEquipmentFromStep());
+  $("user-guide-action").addEventListener("click",followUserGuide);
   $("equipment-trinket-search").addEventListener("input",drawInlineEquipment);
   $("equipment-special-search").addEventListener("input",drawInlineEquipment);
   for(const launch of document.querySelectorAll("[data-equip-select]"))
