@@ -1170,7 +1170,7 @@ def _recovered_enchant_location(root,document,extension_key=None):
     paths,receipt=stages._safe_paths(root,sid,outputs)
     return sid,outputs,paths,receipt
 
-def _recovered_enchant_scope(root,document,registry):
+def _recovered_enchant_scope(root,document,registry,*,verified_catalog=None):
     import v217_stage_execution_engine as stages
     import v241_fresh_source_stage_adapter as adapter
     need(registry.get("schema")==RECOVERED_ENCHANT_VERSION and
@@ -1183,8 +1183,13 @@ def _recovered_enchant_scope(root,document,registry):
     stage_id,rel=generation["v213"]
     paths,receipt_path=stages._safe_paths(root,stage_id,{"candidate":rel})
     stamp=stages._read_receipt(receipt_path)
-    full,raw_sha=read_json(paths["candidate"][1])
-    source_bridge.verify_catalog(full)
+    if verified_catalog is None:
+        full,raw_sha=read_json(paths["candidate"][1])
+        source_bridge.verify_catalog(full)
+    else:
+        # A base registration authenticated these exact source bytes in
+        # this lookup. Never persist or reuse this snapshot across requests.
+        full,raw_sha=verified_catalog
     need(stamp.get("status")=="COMPLETE" and stamp.get("stage_id")==stage_id and
          stamp.get("receipt_sha256")==registry["source_stage_receipt_sha256"] and
          stamp.get("outputs",{}).get("candidate",{}).get("sha256")==raw_sha==
@@ -1252,7 +1257,6 @@ def read_recovered_enchant_registration(root,document,*,retry_incomplete=False,
         stages._input_sha(sid,RECOVERED_ENCHANT_VERSION,{
             "installed_manifest_sha256":document["manifest_sha256"],
             "registry_sha256":raw_sha}),paths)
-    full=_recovered_enchant_scope(root,document,registry)
     if extension_key is not None:
         need(base_registration is not None and
              registry.get("base_registration_sha256")==base_registration["registry_sha256"] and
@@ -1265,6 +1269,10 @@ def read_recovered_enchant_registration(root,document,*,retry_incomplete=False,
     else:
         need("base_registration_sha256" not in registry,
              "RECOVERED_ENCHANT_BASE_REGISTRATION_SHAPE_DRIFT")
+    full=_recovered_enchant_scope(root,document,registry,**(
+        {"verified_catalog":(base_registration["catalog"],
+            base_registration["registry"]["source_catalog_artifact_sha256"])}
+        if extension_key is not None else {}))
     return {"registry":registry,"registry_sha256":raw_sha,"catalog":full,
             "rows":[{**row,"ui_selectable":True} for row in
                 registry["prepared"]["verified_option_inputs_unpublished"]]}
@@ -1377,24 +1385,43 @@ def attach_recovered_enchant_registration(root,document,base,full,*,prepared,
     return read_recovered_enchant_registration(root,document,
         extension_key=extension_key,base_registration=base_registration)
 
-def recovered_enchant_for_selection(installed_path,document,enchant_id):
-    """Only selected recovered IDs consume the attachment; legacy path unchanged."""
-    if installed_path is None or any(r["enchant_id"]==enchant_id
-                                    for r in document["published_verified_options"]):
-        return None
+def recovered_enchants_for_selection(installed_path,document,enchant_ids):
+    """Resolve requested IDs from one verified, request-local registration view.
+
+    Original installed choices never require a recovery read. Resolve the
+    base first; scan extensions once only when requested IDs remain.
+    Keep each item's original registry identity for historical replay.
+    """
+    remaining=set(enchant_ids)-{r["enchant_id"]
+                               for r in document["published_verified_options"]}
+    if installed_path is None or not remaining:
+        return {}
     path=Path(installed_path)
     if path.name!="v212_installed_"+document["manifest_sha256"][:20]+".json":
-        # Legacy direct-document previews cannot discover an attachment.
-        # Preserve the existing exact-registration rejection for unknown IDs.
-        return None
+        return {}
     registration=read_recovered_enchant_registration(path.parent.parent,document)
-    if registration is None:return None
-    if any(r["enchant_id"]==enchant_id for r in registration["rows"]):
-        return registration
-    for extension in read_recovered_enchant_extensions(path.parent.parent,document,registration):
-        if any(r["enchant_id"]==enchant_id for r in extension["rows"]):
-            return extension
-    return None
+    if registration is None:return {}
+    resolved={}
+    for row in registration["rows"]:
+        eid=row["enchant_id"]
+        if eid in remaining:
+            resolved[eid]=registration
+            remaining.remove(eid)
+    if remaining:
+        for extension in read_recovered_enchant_extensions(path.parent.parent,document,registration):
+            for row in extension["rows"]:
+                eid=row["enchant_id"]
+                if eid in remaining:
+                    resolved[eid]=extension
+                    remaining.remove(eid)
+            if not remaining:break
+    return resolved
+
+
+def recovered_enchant_for_selection(installed_path,document,enchant_id):
+    """Only selected recovered IDs consume the attachment; legacy path unchanged."""
+    return recovered_enchants_for_selection(
+        installed_path,document,(enchant_id,)).get(enchant_id)
 
 
 def preview_installed_selected_enchant_budget(*, document, slot,
@@ -1521,14 +1548,9 @@ def preview_installed_selected_enchants_budget(*, document, selected,
     base=season_budget.retarget_verified_install(
         document=document,manual_final_T=manual_final_T)
     verified=[]
-    recovered_by_id={}
-    original_ids={r["enchant_id"] for r in document["published_verified_options"]}
+    recovered_by_id=recovered_enchants_for_selection(
+        installed_path,document,(row["enchant_id"] for row in ordered))
     for row in ordered:
-        eid=row["enchant_id"]
-        if installed_path is not None and eid not in original_ids and eid not in recovered_by_id:
-            recovered=recovered_enchant_for_selection(installed_path,document,eid)
-            if recovered is not None:
-                recovered_by_id.update({r["enchant_id"]:recovered for r in recovered["rows"]})
         verified.append(_preview_verified_selected_enchant_budget(
             document=document,base=base,slot=row["slot"],item_id=row["item_id"],
             enchant_id=row["enchant_id"],manual_final_T=manual_final_T,

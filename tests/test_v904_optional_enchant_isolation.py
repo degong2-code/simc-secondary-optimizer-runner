@@ -187,6 +187,132 @@ class OptionalEIsolation(unittest.TestCase):
                     installed_path,installed,1)["registry_sha256"],original_sha)
                 self.assertIsNone(manifest.recovered_enchant_for_selection(installed_path,installed,2))
 
+    def test_real_additive_publication_mixed_budget_and_profile(self):
+        import v212_environment_manifest as manifest
+        import v096_unified_product_entry as product
+        import v241_fresh_source_stage_adapter as adapter
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            source_dir=root/"source"
+            source_dir.mkdir()
+            ids=(1001,1002,1003)
+            def row(eid):
+                return {"enchant_id":eid,"token":identity(eid)["simc_token"],
+                    "slot_group":"finger1/finger2","slot_resolution_status":"SOURCE_MASK_RESOLVED",
+                    "item_class":4,"inventory_type_mask":1<<11,"quality_rank":2}
+            core={k:{} for k in ("gear","tier","consumables","embellishments",
+                                   "temporary_enchants","gem_properties")}
+            provenance={"v191":{"sha256_by_input":{},"simc_generated_sources":{}}}
+            full={"game_build":BUILD,"simc_revision":REV,"manifest_sha256":MANIFEST,
+                  "catalog":{**core,"enchants":{"items":[row(i) for i in ids],"count":len(ids)}},
+                  "source_provenance":provenance}
+            base={**full,"manifest_sha256":"d"*64,
+                  "optional_permanent_enchants_status":"PENDING"}
+            base_sha="e"*64
+            doc={"manifest_sha256":"f"*64,"game_build":BUILD,"simc_revision":REV,
+                 "target_ilevel":LEVEL,"published_verified_options":[],
+                 "source_catalog_manifest_sha256":base["manifest_sha256"],
+                 "source_catalog_artifact_sha256":base_sha,
+                 "status":"FRESH_SEASON_VERIFIED_ENVIRONMENT_INSTALLED_READY",
+                 "environment_ready":True,"environment_installed":True,
+                 "official_G":2800,"official_effective_G":2800,"official_J":140,
+                 "official_F":170,"official_B":3110,"official_T":3110,"official_O":dict(ZERO)}
+            doc["v222_reconciled_budget"]={
+                "reference_G":2800,"effective_G":2800,"J":140,"F":170,
+                "reference_B":3110,"base_B":3110,"final_T":3110,
+                "fixed_L":dict(ZERO),"fixed_E":dict(ZERO),"fixed_O":dict(ZERO),
+                "G_reference_excludes_selected_E":True,"game_build":BUILD,
+                "target_ilevel":LEVEL,"source_catalog_manifest_sha256":base["manifest_sha256"],
+                "source_catalog_artifact_sha256":base_sha}
+            path=root/"fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json")
+            path.parent.mkdir(exist_ok=True)
+            original_bytes=manifest.canonical(doc).encode("utf8")
+            path.write_bytes(original_bytes)
+            sid,rel=adapter.generation_paths(False)["v213"]
+            def stage(sid,rel,data):
+                p=root/rel
+                p.parent.mkdir(parents=True,exist_ok=True)
+                return v216.stage_engine.execute_stage(root=root,stage_id=sid,
+                    stage_version="fixture",inputs={},outputs={"candidate":rel},
+                    execute=lambda:p.write_bytes(manifest.canonical(data).encode("utf8")))
+            full_stage=stage(sid,rel,full)
+            physical_sid="fresh-v583-enchant-join-"+"a"*20
+            physical_rel="source/v583_permanent_join_"+"a"*20+".json"
+            physical={"source_stage":stage(physical_sid,physical_rel,{"fixture":True})}
+            def prepared(selected,pending):
+                rows=[]
+                for eid in selected:
+                    rows.append({"enchant_id":eid,"simc_token":identity(eid)["simc_token"],
+                        "slot":"finger1/finger2","highest_verified_quality_rank":2,
+                        "policy_A_source_relation_sha256":"1"*64,"quality_source_sha256":"2"*64,
+                        "exact_v220_identity":identity(eid),
+                        "verified_fixed_E":{**ZERO,"haste_rating":eid-980},
+                        "chmv_budget_receipt_sha256":"3"*64})
+                data={"source_catalog_manifest_sha256":MANIFEST,
+                      "verified_option_inputs_unpublished":rows,
+                      "quality_use_scope_pending_item_ids":[],
+                      "other_proofs_pending_by_item_id":{
+                          str(eid):["EVIDENCE_MISSING:chmv_budget"] for eid in pending},
+                      "v220_exact_proof_eligible_count":len(rows),
+                      "status":"EXACT_OPTIONS_PREPARED_FOR_VERSIONED_INSTALL",
+                      "native_calls":0,"network_calls":0}
+                return {**data,"prepared_options_sha256":manifest.sha(
+                    manifest.canonical(data).encode("utf8"))}
+            def publish(selected,pending,extension=False):
+                return manifest.attach_recovered_enchant_registration(root,doc,base,full,
+                    prepared=prepared(selected,pending),source_stage=full_stage,
+                    physical_source=physical,scroll_item_ids={i:i+10000 for i in selected},
+                    extension=extension)
+            # Synthetic catalog/installed authority only; all registry scope,
+            # prepared row checks, stage publication, budget and v096 profile
+            # checks below run their production implementations.
+            with patch.object(manifest.source_bridge,"verify_catalog",return_value=True), \
+                 patch.object(manifest,"verify_fresh_installed_environment",return_value=True):
+                first=publish([1001],[1002,1003])
+                first_path=root/"source"/("permanent-enchant-install-"+doc["manifest_sha256"]+".json")
+                first_bytes=first_path.read_bytes()
+                old=manifest.preview_installed_selected_enchant_budget(
+                    document=doc,slot="finger1",item_id=123,enchant_id=1001,installed_path=path)
+                second=publish([1002],[1003],extension=True)
+                third=publish([1003],[],extension=True)
+                # Multiple independently sealed extensions: one catalog read
+                # and one discovery per budget request, not per selected slot.
+                with patch.object(manifest,"read_json",wraps=manifest.read_json) as reads, \
+                     patch.object(manifest,"read_recovered_enchant_extensions",
+                         wraps=manifest.read_recovered_enchant_extensions) as discover:
+                    selected=[{"slot":"finger1","item_id":123,"enchant_id":1002},
+                              {"slot":"finger2","item_id":456,"enchant_id":1003}]
+                    mixed=manifest.preview_installed_selected_enchants_budget(
+                        document=doc,selected=selected,installed_path=path)
+                    self.assertEqual(discover.call_count,1)
+                    self.assertEqual(sum(Path(call.args[0])==root/rel for call in reads.call_args_list),1)
+                self.assertEqual(mixed["fixed_E"],{**ZERO,"haste_rating":45})
+                self.assertEqual((mixed["base_B"],mixed["final_T"]),(3155,3155))
+                manual=manifest.preview_installed_selected_enchants_budget(
+                    document=doc,selected=selected,installed_path=path,manual_final_T=3500)
+                self.assertEqual((manual["base_B"],manual["final_T"]),(3500,3500))
+                selected[0]["enchant_id"]=1001
+                mixed=manifest.preview_installed_selected_enchants_budget(
+                    document=doc,selected=selected,installed_path=path)
+                self.assertEqual(mixed["fixed_E"],{**ZERO,"haste_rating":44})
+                self.assertEqual((mixed["base_B"],mixed["final_T"]),(3154,3154))
+                self.assertEqual(mixed["selected"][0]["selected_identity_sha256"],
+                                 old["selected_identity_sha256"])
+                profile="finger1=id=123,enchant_id=1001\nfinger2=id=456,enchant_id=1003\n"
+                for item,owner in zip(mixed["selected"],(first,third)):
+                    consumed=product._signed_installed_user_E0_profile(doc=doc,
+                        selected={k:item[k] for k in ("slot","item_id","enchant_id")}|
+                            {"identity_sha256":item["selected_identity_sha256"]},
+                        profile=profile,user_final_T=None,installed_path=path)
+                    self.assertEqual(consumed["selected_identity"]["recovered_enchant_registration_sha256"],
+                                     owner["registry_sha256"])
+                self.assertEqual(path.read_bytes(),original_bytes)
+                self.assertEqual(first_path.read_bytes(),first_bytes)
+                self.assertEqual(publish([1002],[1003],extension=True)["registry_sha256"],
+                                 second["registry_sha256"])
+                self.assertEqual(publish([1003],[],extension=True)["registry_sha256"],
+                                 third["registry_sha256"])
+
     def test_large_optional_worklist_does_not_abort_or_measure(self):
         ids=list(range(1000,1129));original={**{i:proofs(i) for i in ids},42:proofs(42,complete=True)}
         before=copy.deepcopy(original)
