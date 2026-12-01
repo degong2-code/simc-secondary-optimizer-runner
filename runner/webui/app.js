@@ -3363,7 +3363,7 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
   // Exact selected sources must not invoke Native Build from optimizer entry.
   const selectedVariant=explicitSelectedEnvironmentRequested();
   const report=selectedVariant?
-    await prepareUserSelectedEnvironment():await buildSeasonEnvironment(false);
+    await prepareUserSelectedEnvironment():await buildSeasonEnvironment(false,true);
   if(report===null)return true; // cancellation or stale response
   // The exact installed read-only path returns true, not a Build receipt.
   if(selectedVariant&&report===true&&!optimizerNeedsSeasonPreparation()){
@@ -4574,8 +4574,8 @@ function rememberVerifiedSeasonBuildForRun(report) {
 }
 // A verified season Build is a completed response for its STARTING controls,
 // not authorization for any subsequent user edits made while HTTP is in flight.
-function seasonBuildInputScope(forUserVariant=false) {
-  const names=forUserVariant?
+function seasonBuildInputScope(forUserVariant=false,optimizerEntry=false) {
+  const names=(forUserVariant||optimizerEntry)?
     ["season-game-build","ilevel","season-target-socket-count",
      "season-existing-special-gem-id","season-selected-flask-id",
      "season-verified-budget","season-oil-main-id","season-oil-off-id",
@@ -4589,7 +4589,10 @@ function seasonBuildInputScope(forUserVariant=false) {
       const node=$(id);
       return [id,node.type==="checkbox"?node.checked:field(id)];
     }),
-    ...(forUserVariant?[["oilUseIntent",oilUseIntent]]:[]),
+    ...((forUserVariant||optimizerEntry)?[["oilUseIntent",oilUseIntent]]:[]),
+    ...(optimizerEntry?[["userTargetManual",state.userTargetIlevelManualOverride],
+      ["autoTarget",state.autoSeasonTargetEnabled],["binary",field("binary")],
+      ["revision",field("revision")]]:[]),
     // Season G track follows the actual selected spec, not an ilvl guess.
     ["referenceGSpec",field("spec")],["referenceGManualT",field("final_T")]
   ]);
@@ -4597,14 +4600,14 @@ function seasonBuildInputScope(forUserVariant=false) {
 // A live-build receipt is separate from an installed F/J budget receipt.
 // Recover a read-only selection list from the original failed request,
 // never set environment READY or substitute an arbitrary installed SHA.
-async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant) {
+async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant,optimizerEntry=false) {
   const explicit=field("season-game-build");
   const build=explicit||err.verifiedRetailSelectionBuild;
   if(err.message!=="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA" ||
      !/^\d+(?:\.\d+){3}$/.test(build||"") ||
      (!explicit && err.verifiedRetailSelectionLevel!==targetLevel) ||
      Number(field("ilevel"))!==targetLevel ||
-     seasonBuildInputScope(forUserVariant)!==scope)return false;
+     seasonBuildInputScope(forUserVariant,optimizerEntry)!==scope)return false;
   // Do not turn a missing/different internal proof into a flask choice.
   // Only the server's confirmed distinct physical options (or old API
   // responses with no reason code) use the existing named-flask route.
@@ -4616,7 +4619,7 @@ async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant) 
   state.seasonGearTargetIlevel=null;
   try{await refreshInstalledOilLoadouts();}
   catch(error){return false;}
-  if(seasonBuildInputScope(forUserVariant)!==scope ||
+  if(seasonBuildInputScope(forUserVariant,optimizerEntry)!==scope ||
      Number(field("ilevel"))!==targetLevel ||
      (field("season-game-build")||state.verifiedInstalledBuildFromThisPage)!==build ||
      state.verifiedBaseFlaskInstalls.length<2)return false;
@@ -4635,7 +4638,9 @@ async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant) 
   setNotice("환경 데이터가 여러 개입니다. 사용할 영약을 선택하세요. 같은 조건의 데이터가 충돌하면 내부 정합성 확인이 필요합니다. 새 측정은 시작하지 않았습니다.");
   return true;
 }
-async function buildSeasonEnvironment(forUserVariant=false) {
+async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false) {
+  // A normal optimizer click owns the target and automatic preparation.
+  // Advanced settings apply only to their explicitly requested Build.
   if(forUserVariant){
     const oilIssue=selectedOilInputIssue();
     if(oilIssue)throw Error(oilIssue);
@@ -4646,7 +4651,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
   const game_build=supplied_build||null;
   let autoMythTargetSourceBuild=null;
   let autoMythTargetSourceSha256=null;
-  const refresh_reason=forUserVariant?null:
+  const refresh_reason=(forUserVariant||optimizerEntry)?null:
     (field("season-refresh-reason")||null);
   if(refresh_reason!==null&&!["season_change","expansion_change",
       "item_content_change"].includes(refresh_reason))
@@ -4657,8 +4662,8 @@ async function buildSeasonEnvironment(forUserVariant=false) {
   // Manual target ilvl (or advanced common ilvl) always wins.
   const autoTarget=state.autoSeasonTargetEnabled===true &&
     !forUserVariant && !state.userTargetIlevelManualOverride &&
-    !state.seasonBuildTargetManualOverride;
-  let target_ilevel=forUserVariant?valueInt("ilevel"):
+    (optimizerEntry||!state.seasonBuildTargetManualOverride);
+  let target_ilevel=(forUserVariant||optimizerEntry)?valueInt("ilevel"):
     valueInt("season-target-ilevel");
   if(target_ilevel<1||target_ilevel>1000)
     throw Error("목표 ilvl은 1~1000 범위여야 합니다.");
@@ -4668,8 +4673,8 @@ async function buildSeasonEnvironment(forUserVariant=false) {
   let reference_G_track=(
     field("spec")==="warrior/fury"&&!field("final_T"))
     ?"fury_dual_2h":"general";
-  const nativeRequested=$("season-native-g").checked||forUserVariant;
-  const auto_native_F_requested=$("season-native-f").checked||forUserVariant;
+  const nativeRequested=forUserVariant||(!optimizerEntry&&$("season-native-g").checked);
+  const auto_native_F_requested=forUserVariant||(!optimizerEntry&&$("season-native-f").checked);
   // The base season Build flags do not govern a selected user's variant.
   // Otherwise an earlier default-F/no-oil selection blocks a valid oil.
   const selectedFlask=forUserVariant?field("season-selected-flask-id"):"";
@@ -4703,10 +4708,10 @@ async function buildSeasonEnvironment(forUserVariant=false) {
   }
   const oilHands=Object.keys(selected_oil_item_ids_by_hand);
   const auto_native_O_requested=forUserVariant?oilHands.length>0:
-    $("season-native-o").checked;
+    !optimizerEntry&&$("season-native-o").checked;
   const auto_select_observed_F_no_oil=forUserVariant?
     selected_flask_item_id===null&&!oilHands.length:
-    $("season-auto-f-no-oil").checked;
+    !optimizerEntry&&$("season-auto-f-no-oil").checked;
   if(selected_flask_item_id!==null&&auto_select_observed_F_no_oil)
     throw Error("정확한 영약 ItemID 선택과 영약 자동 선택은 함께 사용할 수 없습니다.");
   if(oilHands.length&&selected_flask_item_id===null)
@@ -4746,7 +4751,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
   const explicitAdvanced=Boolean(nativeRequested||auto_native_F_requested||
       auto_native_O_requested||auto_select_observed_F_no_oil||
       selected_flask_item_id!==null||oilHands.length);
-  const auto_initial_core_build=$("season-auto-core").checked&&!explicitAdvanced;
+  const auto_initial_core_build=(optimizerEntry||$("season-auto-core").checked)&&!explicitAdvanced;
   // Original v113 reuses a sealed same-build v212+v113 profile before
   // checking the SimC executable. An empty path must reach that cache-hit
   // route, while a cache miss still fails closed BEFORE any G/F Native.
@@ -4774,15 +4779,15 @@ async function buildSeasonEnvironment(forUserVariant=false) {
   // Only after the user's consent may the optional Wago CurrencyTypes
   // source request execute. This source-only preflight performs no Native.
   if(autoTarget) {
-    const before=seasonBuildInputScope(false);
+    const before=seasonBuildInputScope(false,optimizerEntry);
     $("season-build-stage").textContent=
       "현재 시즌 일반 Myth 트랙의 최고 ilvl 원본 확인 중 · 기존 시즌 값을 복사하지 않습니다…";
     const evidence=await api("/api/v1/environment/myth-target",{
       method:"POST",payload:{game_build}
     });
-    if(seasonBuildInputScope(false)!==before ||
+    if(seasonBuildInputScope(false,optimizerEntry)!==before ||
        state.userTargetIlevelManualOverride ||
-       state.seasonBuildTargetManualOverride)
+       (!optimizerEntry&&state.seasonBuildTargetManualOverride))
       throw Error("시즌 목표 ilvl 확인 중 설정이 변경되었습니다. 현재 입력을 다시 확인하세요.");
     const detected=evidence?.target_ilevel;
     if(evidence?.status!=="MYTH_TARGET_CANDIDATE_FROM_MATCHED_WAGO_V163_SOURCE" ||
@@ -4805,7 +4810,8 @@ async function buildSeasonEnvironment(forUserVariant=false) {
     };
     const wasLevel=Number(field("ilevel"));
     $("ilevel").value=String(detected);
-    $("season-target-ilevel").value=String(detected);
+    if(!optimizerEntry||!state.seasonBuildTargetManualOverride)
+      $("season-target-ilevel").value=String(detected);
     target_ilevel=detected;
     if(wasLevel!==detected) {
       state.seasonOptionRequestEpoch++;
@@ -4830,7 +4836,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
   $("season-build-summary").textContent="검증 진행 중 · 결과 미확정 (READY 아님)";
   displaySeasonEnvironmentAttempt("pending","시즌 환경 확인 중",
     game_build,target_ilevel);
-  const requestedInputScope=seasonBuildInputScope(forUserVariant);
+  const requestedInputScope=seasonBuildInputScope(forUserVariant,optimizerEntry);
   const stopSeasonActivity=beginSeasonBuildActivity();
   try {
     const report=await api("/api/v1/environment/season-build",
@@ -4874,7 +4880,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
       if(forUserVariant)$("user-variant-status").textContent=
         "요청 도중 선택 구성이 변경되어 기존 T·설치 SHA를 적용하지 않았습니다.";
     };
-    if(seasonBuildInputScope(forUserVariant)!==requestedInputScope) {
+    if(seasonBuildInputScope(forUserVariant,optimizerEntry)!==requestedInputScope) {
       rejectStaleBuildResponse();
       return null;
     }
@@ -4908,7 +4914,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
         const gear=await api("/api/v1/season-gear?game_build="+
           encodeURIComponent(build)+"&target_ilevel="+level+
           "&installed_manifest_sha256="+sha);
-        if(seasonBuildInputScope(forUserVariant)!==requestedInputScope) {
+        if(seasonBuildInputScope(forUserVariant,optimizerEntry)!==requestedInputScope) {
           rejectStaleBuildResponse();
           return null;
         }
@@ -5051,7 +5057,7 @@ async function buildSeasonEnvironment(forUserVariant=false) {
     });
     if(actualFlaskChoice &&
        await recoverVerifiedFjSelection(
-         err,target_ilevel,requestedInputScope,forUserVariant)){
+         err,target_ilevel,requestedInputScope,forUserVariant,optimizerEntry)){
       displaySeasonEnvironmentAttempt("pending","시즌 환경 확인 필요",
         field("season-game-build")||state.verifiedInstalledBuildFromThisPage,
         target_ilevel,"영약 조건 또는 내부 원본 정합성을 확인해야 합니다.");

@@ -1362,7 +1362,7 @@ const fs=require("fs"),assert=require("assert");
 const raw=fs.readFileSync(process.argv[1],"utf8");
 const start=raw.indexOf("async function bindUniqueInstalledOilVariant() {");
 const end=raw.indexOf("function runeCompatibility() {",start);
-const a=raw.indexOf("function seasonBuildInputScope(forUserVariant=false) {");
+const a=raw.indexOf("function seasonBuildInputScope(forUserVariant=false,optimizerEntry=false) {");
 const b=raw.indexOf("async function buildSeasonEnvironment(",a);
 assert(start>0&&end>start&&a>0&&b>a);
 const nodes={};
@@ -1813,82 +1813,116 @@ assert.equal(options.find(o=>o.value==="food_b").textContent,"Food B");
 """)
 
     def test_m1_myth_currency_source_ui_auto_manual_pending_and_consent(self):
-        """Run actual source branch in JS: never guess the new level or skip consent."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const begin=raw.indexOf("async function buildSeasonEnvironment(forUserVariant=false)");
-const consent=raw.indexOf("if(!window.confirm(",begin);
-const auto=raw.indexOf("  if(autoTarget) {",begin);
-const end=raw.indexOf("  // A new build attempt revokes",auto);
-assert(begin>0&&consent>begin&&auto>consent&&end>auto,
-       "SOURCE_HTTP_MUST_FOLLOW_USER_CONFIRMATION");
-const source=raw.slice(auto,end);
-const nodes={"ilevel":{value:"334"},"season-target-ilevel":{value:"334"},
-             "season-build-stage":{textContent:""}};
-const $=id=>nodes[id];
-const field=id=>String(nodes[id]?.value||"").trim();
-const state={userTargetIlevelManualOverride:false,
-             seasonBuildTargetManualOverride:false,
-             seasonOptionRequestEpoch:0,lastVerifiedSeasonTarget:null};
-let calls=0, reply={status:"MYTH_TARGET_CANDIDATE_FROM_MATCHED_WAGO_V163_SOURCE",
-  target_ilevel:365,game_build:"13.0.0.99999",currency_csv_sha256:"a".repeat(64)},
-  onFetch=()=>{};
-const api=async (...args)=>{calls++;onFetch();return reply};
-const seasonBuildInputScope=()=>JSON.stringify([nodes.ilevel.value,
-  nodes["season-target-ilevel"].value,state.userTargetIlevelManualOverride,
-  state.seasonBuildTargetManualOverride]);
-const renderSeasonOptionCatalog=()=>{},updateBudgetPreview=()=>{};
-const run=Function("api","$","field","state","seasonBuildInputScope",
-  "renderSeasonOptionCatalog","updateBudgetPreview",
-  "return async (autoTarget)=>{let autoMythTargetSourceBuild=null;"+
-  "let autoMythTargetSourceSha256=null;"+
-  "let target_ilevel=Number(field('season-target-ilevel'));"+
-  "const game_build=null;"+source+
-  "return {target_ilevel,autoMythTargetSourceBuild,autoMythTargetSourceSha256};};")(
-    api,$,field,state,seasonBuildInputScope,
-    renderSeasonOptionCatalog,updateBudgetPreview);
-(async()=>{
-  const got=await run(true);
-  assert.strictEqual(got.target_ilevel,365);
-  assert.strictEqual(got.autoMythTargetSourceBuild,"13.0.0.99999");
-  assert.strictEqual(got.autoMythTargetSourceSha256,"a".repeat(64));
-  assert.strictEqual(nodes.ilevel.value,"365");
-  assert.strictEqual(nodes["season-target-ilevel"].value,"365");
-  assert.strictEqual(calls,1);
-  state.userTargetIlevelManualOverride=true;
-  nodes.ilevel.value="355";nodes["season-target-ilevel"].value="355";
-  const manual=await run(false);
-  assert.strictEqual(manual.target_ilevel,355);
-  assert.strictEqual(manual.autoMythTargetSourceBuild,null);
-  assert.strictEqual(manual.autoMythTargetSourceSha256,null);
-  assert.strictEqual(calls,1,"MANUAL_MUST_NOT_FETCH");
-  state.userTargetIlevelManualOverride=false;
-  reply={status:"MYTH_TARGET_SOURCE_PENDING",target_ilevel:null};
-  await assert.rejects(run(true),/MYTH_TARGET_SOURCE_PENDING_ENTER_MANUAL_ILEVEL/);
-  assert.strictEqual(nodes.ilevel.value,"355","PENDING_MUST_NOT_REPLACE_USER_TARGET");
-  reply={status:"MYTH_TARGET_CANDIDATE_FROM_MATCHED_WAGO_V163_SOURCE",
-    target_ilevel:365,game_build:"13.0.0.99999",
-    currency_csv_sha256:"not-a-sha"};
-  await assert.rejects(run(true),/MYTH_TARGET_SOURCE_SHA_INVALID/);
-  assert.strictEqual(nodes.ilevel.value,"355","INVALID_SHA_MUST_NOT_UPDATE_TARGET");
-  reply={status:"MYTH_TARGET_CANDIDATE_FROM_MATCHED_WAGO_V163_SOURCE",
-    target_ilevel:366,game_build:"13.0.0.99999",currency_csv_sha256:"b".repeat(64)};
-  onFetch=()=>{state.userTargetIlevelManualOverride=true;nodes.ilevel.value="357"};
-  await assert.rejects(run(true),/시즌 목표 ilvl 확인 중 설정이 변경되었습니다/);
-  assert.strictEqual(nodes.ilevel.value,"357","MIDFLIGHT_MANUAL_EDIT_WINS");
-  console.log("M1_MYTH_DEFAULT_UI_SOURCE_MANUAL_PENDING_AND_CONSENT_PASS");
-})().catch(e=>{console.error(e);process.exitCode=1});
-"""
-        outcome=subprocess.run([node,"-e",script,
-            str(ROOT/"runner/webui/app.js")],capture_output=True,
-            text=True,timeout=15,check=False)
-        self.assertEqual(outcome.returncode,0,outcome.stderr)
-        self.assertIn("M1_MYTH_DEFAULT_UI_SOURCE_MANUAL_PENDING_AND_CONSENT_PASS",
-                      outcome.stdout)
+        """Run full production Build, including consent, auto target and edit races."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+const realApi=api;
+const myth={status:"MYTH_TARGET_CANDIDATE_FROM_MATCHED_WAGO_V163_SOURCE",
+  target_ilevel:365,game_build:f.build,currency_csv_sha256:"a".repeat(64)};
+let reply=myth,edit=null,consent=true,calls=[];
+window.confirm=()=>consent;
+api=async (url,opts)=>{
+  calls.push({url,payload:opts?.payload});
+  if(url==="/api/v1/environment/myth-target"){
+    if(edit)edit();
+    return reply;
+  }
+  return realApi(url,opts);
+};
+state.autoSeasonTargetEnabled=true;
+state.userTargetIlevelManualOverride=false;
+state.seasonBuildTargetManualOverride=false;
+consent=false;
+assert.equal(await buildSeasonEnvironment(false),null);
+assert.equal(calls.length,0,"NO_HTTP_WITHOUT_CONSENT");
+consent=true;
+await buildSeasonEnvironment(false);
+assert.equal(calls[0].url,"/api/v1/environment/myth-target");
+assert.equal(calls[1].payload.target_ilevel,365);
+assert.equal(calls[1].payload.auto_myth_target_source_build,f.build);
+assert.equal(calls[1].payload.auto_myth_target_source_sha256,"a".repeat(64));
+assert.equal(field("ilevel"),"365");
+assert.equal(field("season-target-ilevel"),"365");
+calls=[];state.userTargetIlevelManualOverride=true;
+setFields({ilevel:"355","season-target-ilevel":"355"});
+await buildSeasonEnvironment(false);
+assert.equal(calls.length,1,"MANUAL_NO_MYTH_HTTP");
+assert.equal(calls[0].payload.target_ilevel,355);
+assert(!("auto_myth_target_source_sha256" in calls[0].payload));
+state.userTargetIlevelManualOverride=false;
+reply={status:"MYTH_TARGET_SOURCE_PENDING",target_ilevel:null};
+await assert.rejects(buildSeasonEnvironment(false),/MYTH_TARGET_SOURCE_PENDING_ENTER_MANUAL_ILEVEL/);
+assert.equal(field("ilevel"),"355");
+reply={...myth,currency_csv_sha256:"not-a-sha"};
+await assert.rejects(buildSeasonEnvironment(false),/MYTH_TARGET_SOURCE_SHA_INVALID/);
+assert.equal(field("ilevel"),"355");
+reply={...myth,target_ilevel:366,currency_csv_sha256:"b".repeat(64)};
+edit=()=>{state.userTargetIlevelManualOverride=true;node("ilevel").value="357";};
+await assert.rejects(buildSeasonEnvironment(false),/시즌 목표 ilvl 확인 중 설정이 변경되었습니다/);
+assert.equal(field("ilevel"),"357");
+""")
+
+    def test_v955_optimizer_build_uses_user_target_not_advanced_settings(self):
+        """Normal preparation uses actual user intent; explicit settings Build stays separate."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+state.userTargetIlevelManualOverride=true;
+state.seasonBuildTargetManualOverride=true;
+setFields({ilevel:"342","season-target-ilevel":"334","season-refresh-reason":"item_content_change"});
+node("season-auto-core").checked=false;
+node("season-native-g").checked=true;
+node("season-native-f").checked=true;
+node("season-native-o").checked=true;
+state.seasonGearTargetIlevel=null;
+assert(optimizerNeedsSeasonPreparation());
+await assert.rejects(prepareSeasonBeforeOptimizerStart(),/SEASON_INITIAL_USER_BUILD_READY_REQUIRED/);
+let post=f.calls.filter(c=>c.path==="/api/v1/environment/season-build").at(-1).payload;
+assert.equal(post.target_ilevel,342,"USER_TARGET_WINS");
+assert.equal(post.refresh_reason,null,"NO_UNREQUESTED_REFRESH");
+assert.equal(post.auto_initial_core_build,true,"NORMAL_AUTOMATIC_MODE");
+assert.equal(post.auto_initial_core_simc_binary,"C:/local/simc.exe");
+assert.equal(post.native_G_binary,null);
+assert.equal(post.consumable_native_binary,null);
+assert.equal(post.auto_native_F_requested,false);
+assert.equal(post.auto_native_O_requested,false);
+assert.equal(field("season-target-ilevel"),"334","ADVANCED_SETTING_PRESERVED");
+assert.equal(field("ilevel"),"342");
+await buildSeasonEnvironment(false);
+post=f.calls.filter(c=>c.path==="/api/v1/environment/season-build").at(-1).payload;
+assert.equal(post.target_ilevel,334,"EXPLICIT_SETTINGS_TARGET");
+assert.equal(post.refresh_reason,"item_content_change");
+assert.equal(post.auto_initial_core_build,false);
+assert.equal(post.native_G_binary,"C:/local/simc.exe");
+assert.equal(post.consumable_native_binary,"C:/local/simc.exe");
+assert.equal(post.auto_native_F_requested,true);
+assert.equal(post.auto_native_O_requested,true);
+// A normal preparation may use exact automatic Myth source despite a
+// separately edited advanced setting, but must not overwrite that setting.
+state.userTargetIlevelManualOverride=false;
+state.autoSeasonTargetEnabled=true;
+const originalApi=api;
+api=async (url,opts)=>url==="/api/v1/environment/myth-target"?
+  {status:"MYTH_TARGET_CANDIDATE_FROM_MATCHED_WAGO_V163_SOURCE",
+   target_ilevel:350,game_build:f.build,currency_csv_sha256:"a".repeat(64)}:
+  originalApi(url,opts);
+await buildSeasonEnvironment(false,true);
+post=f.calls.filter(c=>c.path==="/api/v1/environment/season-build").at(-1).payload;
+assert.equal(post.target_ilevel,350);
+assert.equal(field("ilevel"),"350");
+assert.equal(field("season-target-ilevel"),"334");
+// A late READY response for an older optimizer target must not bind.
+state.userTargetIlevelManualOverride=true;
+state.autoSeasonTargetEnabled=false;
+f.report=f.ready;
+f.onPost=()=>{node("ilevel").value="351";};
+const before=f.gearInstalls.length;
+assert.equal(await buildSeasonEnvironment(false,true),null);
+assert.equal(state.seasonGearTargetIlevel,null);
+assert.equal(state.verifiedInstalledBuildFromThisPage,null);
+assert(f.gearInstalls.slice(before).every(x=>x.gear===null));
+""")
 
     def test_m1_m2_default_season_build_level_tracks_user_target_without_overriding_advanced(self):
         """Actual input, default and restore paths keep the intended build level."""
@@ -1944,7 +1978,7 @@ for(const invalid of ["","0","334.5","1001"]){
         code=r"""
 const fs=require("fs"),assert=require("assert");
 const src=fs.readFileSync(process.argv[1],"utf8");
-const start=src.indexOf("async function buildSeasonEnvironment(forUserVariant=false) {");
+const start=src.indexOf("async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false) {");
 const end=src.indexOf("function showEnvironmentBuild(",start);
 assert(start>0&&end>start);
 const nodes={};
