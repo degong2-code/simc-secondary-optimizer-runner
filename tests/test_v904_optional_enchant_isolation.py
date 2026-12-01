@@ -232,9 +232,12 @@ class OptionalEIsolation(unittest.TestCase):
             def stage(sid,rel,data):
                 p=root/rel
                 p.parent.mkdir(parents=True,exist_ok=True)
-                return v216.stage_engine.execute_stage(root=root,stage_id=sid,
+                v216.stage_engine.execute_stage(root=root,stage_id=sid,
                     stage_version="fixture",inputs={},outputs={"candidate":rel},
                     execute=lambda:p.write_bytes(manifest.canonical(data).encode("utf8")))
+                # Coordinator passes the persisted stage receipt (including
+                # outputs), not execute_stage's compact return summary.
+                return v216.stage_engine._read_receipt(root/".stage_receipts"/(sid+".json"))
             full_stage=stage(sid,rel,full)
             physical_sid="fresh-v583-enchant-join-"+"a"*20
             physical_rel="source/v583_permanent_join_"+"a"*20+".json"
