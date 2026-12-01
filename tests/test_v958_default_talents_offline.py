@@ -83,6 +83,17 @@ class DefaultTalentsOffline(unittest.TestCase):
             self.assertEqual(c.resolve(A,("warlock","destruction")),NEW)
             self.assertEqual(len(f.calls),8)
 
+    def test_full_cache_does_not_guess_unresolved_short_hint(self):
+        f=Fixture()
+        with tempfile.TemporaryDirectory() as td:
+            c=talents.DefaultTalentCache(td,transport=f)
+            self.assertEqual(c.resolve(A,("warlock","destruction")),NEW)
+            self.assertEqual(len(f.calls),3)
+            self.assertEqual(c.resolve(A[:8],("warlock","destruction")),NEW)
+            self.assertEqual(len(f.calls),4)
+            self.assertEqual(c.resolve(A[:8],("warlock","destruction")),NEW)
+            self.assertEqual(len(f.calls),4)
+
     def test_missing_or_mismatched_source_never_uses_old_code(self):
         f=Fixture()
         with tempfile.TemporaryDirectory() as td:

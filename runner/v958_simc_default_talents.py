@@ -120,8 +120,7 @@ class DefaultTalentCache:
             if not p.endswith("_Raid.simc") or "/" in p:continue
             family=p[:-len("_Raid.simc")]
             match=FAMILY.fullmatch(family)
-            if match and any(q.startswith(family+"/"+family+"_") and
-                             q.endswith(".simc") for q in paths):
+            if match:
                 groups.append((match[1],int(match[2]),family))
         need(groups and len({g[0] for g in groups})==1)
         family=max(groups,key=lambda g:g[1])[2]
@@ -133,7 +132,7 @@ class DefaultTalentCache:
             if REV.fullmatch(str(row.get("sha",""))) and type(row.get("size")) is int and 0<row["size"]<=350000:
                 index[p]={"sha":row["sha"],"size":row["size"]}
         return {"schema":SCHEMA,"revision":revision,"family":family,
-                "index":index,"entries":{}}
+                "index":index,"entries":{},"resolved_hints":[]}
 
     def _read(self,revision):
         p=self.root/(revision+".json")
@@ -146,7 +145,11 @@ class DefaultTalentCache:
                 doc.get("revision")!=revision or
                 not FAMILY.fullmatch(doc.get("family","")) or
                 type(doc.get("index")) is not dict or
-                type(doc.get("entries")) is not dict):return None
+                type(doc.get("entries")) is not dict or
+                type(doc.get("resolved_hints")) is not list or
+                any(type(x) is not str or not HINT.fullmatch(x) or
+                    len(x)==40 or not revision.startswith(x)
+                    for x in doc["resolved_hints"])):return None
             return doc
         except (OSError,ValueError,KeyError,TypeError,AttributeError):
             return None
@@ -184,15 +187,31 @@ class DefaultTalentCache:
         try:
             with self.lock:
                 revision=revision_hint
-                if not REV.fullmatch(revision):
-                    matches=[p.stem for p in self.root.glob(revision+"*.json")
-                             if REV.fullmatch(p.stem) and self._read(p.stem) is not None]
-                    revision=(matches[0] if len(matches)==1 else
-                              source.resolve_exact_commit(revision,transport=self.transport))
-                doc=self._read(revision)
+                doc=None
+                short=not REV.fullmatch(revision)
+                if short:
+                    # A cached full revision that merely starts with a hint
+                    # is not evidence that GitHub resolved that short hint.
+                    matches=[]
+                    for p in self.root.glob(revision+"*.json"):
+                        if not REV.fullmatch(p.stem):continue
+                        row=self._read(p.stem)
+                        if row is not None and revision_hint in row["resolved_hints"]:
+                            matches.append(row)
+                    if len(matches)==1:
+                        doc=matches[0]
+                        revision=doc["revision"]
+                    else:
+                        revision=source.resolve_exact_commit(revision,transport=self.transport)
+                if doc is None:doc=self._read(revision)
+                changed=False
                 if doc is None:
                     doc=self._index(revision)
-                    self._write(doc)
+                    changed=True
+                if short and revision_hint not in doc["resolved_hints"]:
+                    doc["resolved_hints"].append(revision_hint)
+                    changed=True
+                if changed:self._write(doc)
                 name="/".join(key)
                 generated,generator=names(doc["family"],key)
                 path=generated if generated in doc["index"] else generator

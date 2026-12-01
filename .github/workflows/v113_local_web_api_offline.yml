@@ -112,6 +112,46 @@ jobs:
         shell: bash
         run: |
           python -m unittest -q tests.test_v958_default_talents_offline tests.test_p1_v579_verified_oil_auto_sha_binding_offline tests.test_p1_v577_manual_t_positive_oil_installed_offline tests.test_p1_v576_manual_t_ui_intent_offline tests.test_p1_v571_saved_session_navigation_offline tests.test_p1_v570_source_credentials_adapter_offline tests.test_p1_v568_first_user_environment_bridge_offline tests.test_v437_selected_web_session_bridge tests.test_p3_hah_local_longrun_product_offline tests.test_p3_ham_fresh_v212_web_profile_bridge_offline tests.test_v217_stage_execution_engine tests.test_v113_local_web_api_offline tests.test_v677_existing_budget_readonly_p1 tests.test_v680_one_build_optional_consumables tests.test_v669_verified_fj_physical_identity_offline tests.test_v348_user_source_credentials_offline tests.test_v114_local_web_ui_offline tests.test_v456_current_season_optional_consumable_ui_scope tests.test_v332_blizzard_ko_item_labels tests.test_v335_environment_official_ko_localization tests.test_v336_environment_ko_playable_terms tests.test_v216_environment_build_coordinator tests.test_v220_catalog_auto_admission tests.test_v106_user_session_controller tests.test_v109_windows_readiness_offline tests.test_v110_windows_exact_simc_input_bytes tests.test_v131_rogue_outlaw_source_candidate tests.test_v147_all_dps_targeted_native_batch_offline tests.test_v148_local_batch_results_offline tests.test_v149_target334_independent_product_offline tests.test_v153_non334_independent_product_offline tests.test_v150_local_saved_session_index_offline tests.test_v151_season_catalog_impact_offline tests.test_v152_windows_local_web_launcher_offline tests.test_v212_environment_manifest tests.test_v213_source_to_catalog
+      - name: One exact upstream talent source check (opt-in; no Native)
+        if: runner.os == 'Linux' && contains(github.event.head_commit.message, '[v958-default-talent-source-once]')
+        env:
+          SIMC_SOURCE_GITHUB_API_TOKEN: ${{ github.token }}
+          PYTHONPATH: runner
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, pathlib, tempfile
+          from v958_simc_default_talents import DefaultTalentCache, names
+          from v106_user_session_controller import SUPPORTED
+          from urllib.request import urlopen
+          revision="6924096820c0b5c9d7bfa9848ea48fe0cd15c7d7"
+          calls=[]
+          def transport(request,timeout):
+              calls.append(request.full_url)
+              return urlopen(request,timeout=timeout)
+          with tempfile.TemporaryDirectory() as td:
+              cache=DefaultTalentCache(td,transport=transport)
+              for key in (("warlock","destruction"),("druid","balance"),("evoker","devastation")):
+                  code=cache.resolve(revision,key)
+                  assert code
+              doc=json.loads((pathlib.Path(td)/(revision+".json")).read_text("utf8"))
+              paths={key:names(doc["family"],key) for key in SUPPORTED}
+              generated=[key for key,(p,g) in paths.items() if p in doc["index"]]
+              missing=[key for key,(p,g) in paths.items() if p not in doc["index"]]
+              assert len(generated)==24 and set(missing)=={("druid","balance"),("evoker","devastation")}
+              assert all(g in doc["index"] for key,(p,g) in paths.items() if key in missing)
+              assert doc["entries"]["warlock/destruction"]["source_kind"]=="GENERATED_PROFILE"
+              assert all(doc["entries"]["/".join(k)]["source_kind"]=="COMMENTED_GENERATOR_EXAMPLE" for k in missing)
+              assert len(calls)==5, calls
+              cache=DefaultTalentCache(td,transport=transport)
+              for key in (("warlock","destruction"),*missing):
+                  assert cache.resolve(revision,key)==doc["entries"]["/".join(key)]["talents"]
+              assert len(calls)==5
+              print("V958_REAL_SOURCE_RECEIPT",json.dumps({"revision":revision,"family":doc["family"],
+                  "generated_paths":len(generated),"generator_paths":len(missing),
+                  "parsed_source_examples":doc["entries"],"source_http":len(calls),
+                  "repeat_http":0,"native_calls":0},sort_keys=True))
+          PY
       - name: Real HTTP/Stage reuse time and Path.read_bytes observation (offline)
         shell: bash
         run: |
