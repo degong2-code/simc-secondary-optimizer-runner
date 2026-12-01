@@ -1821,6 +1821,18 @@ class LocalWebAPIOffline(unittest.TestCase):
             seal("fresh-v113-profile-"+sha[:20],"v113-fresh-v212-profile-snapshot-1",
                  {"installed_manifest_sha256":sha,"source_catalog_artifact_sha256":raw_sha,
                   "snapshot_sha256":web.stage_engine.digest(raw)}, {"snapshot":profile_rel},payload)
+            # A second sealed installation has an explicit different J
+            # layout. The synthetic semantic validators below are stubbed;
+            # the real lookup and stage byte verification are exercised.
+            other_sha="9"*64
+            other={**doc,"manifest_sha256":other_sha,
+                   "official_J_physical_socket_source":{
+                       "socket_total":5,"special_gem_id":None}}
+            seal("fresh-v212-installed-"+other_sha[:20],
+                 "v212-fresh-installed-environment-1",
+                 {"manifest_sha256":other_sha,"source_stage_sha256":stage_sha,
+                  "trusted_budget_evidence_sha256":"f"*64,"policy_A_prepared_sha256":"1"*64},
+                 {"environment":"fresh_source/v212_installed_"+other_sha[:20]+".json"},other)
             args=dict(target_ilevel=334,explicit_build=build,selected_oil_hands=[],
                 selected_flask_item_id=241326,expected_installed_manifest_sha256=sha,
                 required_gem_layout={"socket_total":4,"special_gem_id":None})
@@ -1837,6 +1849,25 @@ class LocalWebAPIOffline(unittest.TestCase):
                 self.assertEqual(verify.call_count,3)
                 self.assertEqual(first["verified_target_ilevel"],334)
                 self.assertEqual(first["source_compilation"]["verified_environment_install"]["manifest_sha256"],sha)
+                # Ordinary season preparation uses the same authenticated
+                # result exactly once; the unrelated five-socket install
+                # must not trigger full stage validation or a source build.
+                finder.reset_mock(); verify.reset_mock()
+                with (mock.patch.object(web.environment_build,
+                        "refresh_existing_embellishments",return_value={}),
+                      mock.patch.object(jobs,"_with_verified_ko_localization",
+                        side_effect=lambda _b,_l,result,**kw:result),
+                      mock.patch.object(web.environment_build,"build_environment",
+                        side_effect=AssertionError("NO_REBUILD")) as builder):
+                    report=jobs.build_season_environment(build,334,
+                        auto_initial_core_build=True)
+                    self.assertTrue(report["web_environment_scope"]["environment_ready"])
+                    self.assertEqual(report["installed_manifest_sha256"],sha)
+                    self.assertEqual(finder.call_count,1)
+                    self.assertEqual(verify.call_count,3)
+                    self.assertEqual(report["network_calls"],0)
+                    self.assertEqual(report["native_calls"],0)
+                    builder.assert_not_called()
                 finder.reset_mock(); verify.reset_mock()
                 self.assertEqual(jobs.load_fresh_profile_for_user(**args),first)
                 self.assertEqual(finder.call_count,1)
@@ -2543,6 +2574,8 @@ class LocalWebAPIOffline(unittest.TestCase):
             "environment_ready"])
         restore.assert_called_once_with(
             target_ilevel=334,game_build="12.2.0.99999",
+            expected_installed_manifest_sha256="a"*64,
+            _verified_install=installed,
             required_gem_layout={"special_gem_id":None,"socket_total":4})
         original_build.assert_called_once()
 
@@ -2584,9 +2617,11 @@ class LocalWebAPIOffline(unittest.TestCase):
             found.assert_called_once_with(
                 jobs.root,334,expected_game_build=build,
                 require_unique_unqualified=True,
-            required_reference_G_track="general")
+            required_reference_G_track="general",
+            required_ordinary_socket_total=4)
             restored.assert_called_once_with(
                 target_ilevel=334,game_build=build,
+                expected_installed_manifest_sha256=sha,_verified_install=prior,
                 required_gem_layout={"special_gem_id":None,"socket_total":4})
             builder.assert_not_called()
         with (mock.patch.object(web.environment_build,
@@ -2722,7 +2757,8 @@ class LocalWebAPIOffline(unittest.TestCase):
         finder.assert_called_once_with(
             jobs.root,334,expected_game_build="12.1.5.70783",
             require_unique_unqualified=True,
-            required_reference_G_track="general")
+            required_reference_G_track="general",
+            required_ordinary_socket_total=4)
         builder.assert_not_called()
 
     def test_v932_initial_build_resolves_equivalent_and_different_layouts_only(self):
@@ -3145,7 +3181,8 @@ class LocalWebAPIOffline(unittest.TestCase):
         reuse.assert_called_once_with(
             self.app.state.jobs.root,334,expected_game_build="12.1.5.70529",
             require_unique_unqualified=True,
-            required_reference_G_track="general")
+            required_reference_G_track="general",
+            required_ordinary_socket_total=4)
         # Normal user with no build gets the exact live build identity first.
         live={"game_build":"12.1.5.70529","source_sha256":"a"*64}
         with mock.patch.object(web.retail_build_source,"discover",
@@ -3161,7 +3198,8 @@ class LocalWebAPIOffline(unittest.TestCase):
         reuse.assert_called_once_with(
             self.app.state.jobs.root,334,expected_game_build="12.1.5.70529",
             require_unique_unqualified=True,
-            required_reference_G_track="general")
+            required_reference_G_track="general",
+            required_ordinary_socket_total=4)
         current_scope=current.json()["web_environment_scope"]
         self.assertTrue(current_scope["active_season_reverified_in_this_lookup"])
         self.assertEqual(current_scope["retail_version_network_calls"],1)
@@ -3259,7 +3297,8 @@ class LocalWebAPIOffline(unittest.TestCase):
         reuse.assert_called_once_with(self.app.state.jobs.root,334,
             expected_game_build="12.1.5.70783",
             require_unique_unqualified=True,
-            required_reference_G_track="general")
+            required_reference_G_track="general",
+            required_ordinary_socket_total=4)
         self.assertEqual(build.call_args.kwargs["fresh_collection_inputs"][
             "expected_game_build"],"12.1.5.70783")
         self.assertFalse(response.json()["environment_ready"])
@@ -3280,7 +3319,8 @@ class LocalWebAPIOffline(unittest.TestCase):
         reuse.assert_called_once_with(self.app.state.jobs.root,334,
             expected_game_build="12.1.5.70783",
             require_unique_unqualified=True,
-            required_reference_G_track="general")
+            required_reference_G_track="general",
+            required_ordinary_socket_total=4)
         self.assertFalse(pinned.json()["environment_ready"])
 
     def test_p3_fr_zero_base_build_auto_retail_version_from_public_source(self):

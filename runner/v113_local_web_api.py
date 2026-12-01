@@ -2042,7 +2042,10 @@ class LocalJobs:
                     prior=environment_build.find_verified_installed_season_environment(
                         self.root,target_ilevel,expected_game_build=game_build,
                         require_unique_unqualified=True,
-                        required_reference_G_track=reference_G_track)
+                        required_reference_G_track=reference_G_track,
+                        required_ordinary_socket_total=(
+                            source_target_socket_count
+                            if source_target_socket_count is not None else 4))
             except environment_build.EnvironmentBuildBlocked as exc:
                 if str(exc)!="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA":
                     raise
@@ -2075,15 +2078,15 @@ class LocalJobs:
                         raise InstalledFjSelectionRequired(
                             game_build,live_sha,target_ilevel,resolution) from exc
             if prior is not None:
-                # A true original v212 receipt carries its installed SHA.
-                # Previous API mocks/legacy reuse results retain old behavior.
+                # Carry this request's exact verified v216 result through
+                # profile restoration for both single and resolved installs.
+                # Never scan again and accidentally restore a different SHA.
                 snapshot=(self.restore_verified_fresh_profile(
                     target_ilevel=target_ilevel,game_build=game_build,
                     **({"required_reference_G_track":reference_G_track}
                        if reference_G_track=="fury_dual_2h" else {}),
-                    **({"expected_installed_manifest_sha256":prior["installed_manifest_sha256"],
-                        "_verified_install":prior}
-                       if resolution is not None else {}),
+                    expected_installed_manifest_sha256=prior["installed_manifest_sha256"],
+                    _verified_install=prior,
                     required_gem_layout={
                         "special_gem_id":None,
                         "socket_total":(

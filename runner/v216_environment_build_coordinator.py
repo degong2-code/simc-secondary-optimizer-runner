@@ -287,7 +287,8 @@ def find_verified_installed_season_environment(
         expected_installed_manifest_sha256=None,
         require_unique_unqualified=False,
         required_reference_G_track=None,
-        exact_catalog_documents=False):
+        exact_catalog_documents=False,
+        required_ordinary_socket_total=None):
     """Read-only, exact-build v217/v212 reuse across all 26 DPS profiles.
 
     Internal catalogue projection can request the already verified
@@ -306,6 +307,10 @@ def find_verified_installed_season_environment(
     Ordinary unqualified Environment Build can opt into strict uniqueness:
     when several authentic same-build/level/O=0 installs exist, never
     silently pick the newest F/J quality or physical source.
+    A requested ordinary socket total can exclude a manifest whose validated
+    exact J layout differs, before reading its large linked catalog/stages.
+    Legacy installs without exact J proof still require profile resolution.
+    This exclusion is not evidence of a matching profile or admission.
     Hand-only user input is resolved only if EXACTLY ONE physical oil item
     map is verified for that hand set, not by whichever file is newest.
     """
@@ -342,6 +347,11 @@ def find_verified_installed_season_environment(
           (selected_oil_hands is None and
            expected_installed_manifest_sha256 is None)),
          "V216_UNQUALIFIED_UNIQUE_REUSE_SELECTION_INVALID")
+    need(required_ordinary_socket_total is None or
+         (type(required_ordinary_socket_total) is int and
+          4<=required_ordinary_socket_total<=64 and
+          require_unique_unqualified and not requested_oils),
+         "V216_REUSE_ORDINARY_SOCKET_SCOPE_INVALID")
     need(selected_oil_hands is None or
          (selected_oil_item_ids_by_hand is None and
           type(selected_oil_hands) is list and
@@ -416,6 +426,16 @@ def find_verified_installed_season_environment(
             if (requested_hands is not None and
                     (type(installed_oils) is not dict or
                      set(installed_oils)!=requested_hands)):
+                continue
+            # Only a validated manifest's explicit J layout may exclude
+            # an unrelated candidate; no inferred J amount or missing field
+            # can prove a different layout. Remaining candidates still pass
+            # all original stage and profile verification.
+            physical_J=doc.get("official_J_physical_socket_source")
+            if (required_ordinary_socket_total is not None and
+                    type(physical_J) is dict and
+                    (physical_J["socket_total"]!=required_ordinary_socket_total or
+                     physical_J["special_gem_id"] is not None)):
                 continue
             exact=_read_exact_installed_source_catalog(root,doc)
             if exact is None:continue
