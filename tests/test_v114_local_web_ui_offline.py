@@ -28,6 +28,37 @@ class RealHTTPPageOffline(unittest.TestCase):
         cls.head={"x-simc-local-token":"ui-offline-token",
                   "origin":"http://127.0.0.1:8765"}
 
+    def test_v967_activity_reads_only_scoped_server_phase_and_stops(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupSeasonBuildFixture();
+let now=1000,tick,clears=0,calls=[],resolve;
+Date.now=()=>now;
+window.crypto={getRandomValues:array=>{array.fill(171);return array;}};
+window.setInterval=fn=>{tick=fn;return 7;};
+window.clearInterval=id=>{assert.equal(id,7);clears++;};
+api=(path)=>{calls.push(path);return new Promise(r=>{resolve=r;});};
+const flush=()=>new Promise(r=>setTimeout(r,0));
+const stop=beginSeasonBuildActivity();
+assert.equal(stop.progressId,"ab".repeat(16));
+assert.equal(calls.length,0);
+now=4000;tick();
+assert.equal(calls.length,1);
+assert.equal(calls[0],"/api/v1/environment/season-build-progress?request_id="+stop.progressId);
+now=9000;tick();assert.equal(calls.length,1);
+resolve({phase:"BUILD_ENVIRONMENT"});await flush();
+assert.match(node("season-build-elapsed").textContent,/시즌 원본 수집·컴파일·예산 검증/);
+assert(!node("season-build-elapsed").textContent.includes("%"));
+tick();assert.equal(calls.length,2);
+stop();stop();
+assert.equal(clears,1);
+const previous=node("season-build-elapsed").textContent;
+resolve({phase:"FINALIZE_ENVIRONMENT"});await flush();
+assert.equal(node("season-build-elapsed").textContent,previous);
+assert.equal(node("season-build-running").hidden,true);
+now=20000;tick();assert.equal(calls.length,2);
+""")
+
     def test_v961_live_guide_uses_real_states_and_prepares_in_settings(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

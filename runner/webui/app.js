@@ -3621,9 +3621,10 @@ function buildRequest() {
     request.selected_oil_item_ids_by_hand=exactOils;
   return request;
 }
-async function api(path,{method="GET",payload=null,publicRoute=false}={}) {
+async function api(path,{method="GET",payload=null,publicRoute=false,progressId=null}={}) {
   const headers={"Accept":"application/json"};
   if(!publicRoute) headers["x-simc-local-token"]=state.token;
+  if(progressId)headers["x-simc-season-progress"]=progressId;
   if(payload!==null) headers["Content-Type"]="application/json";
   const response=await fetch(path,{method,headers,cache:"no-store",
        credentials:"same-origin",body:payload===null?undefined:JSON.stringify(payload)});
@@ -4751,15 +4752,47 @@ function beginSeasonBuildActivity() {
   const section=$("season-build-running");
   const elapsed=$("season-build-elapsed");
   const started=Date.now();
+  // Older browsers/clients retain the ordinary elapsed-only display.
+  const progressId=window.crypto?.getRandomValues?
+    Array.from(window.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join(""):null;
+  const labels={
+    CHECK_REQUEST:"요청 조건 확인",
+    CHECK_BUILD:"현재 게임 빌드 확인",
+    CHECK_EXISTING:"기존 시즌 환경 확인",
+    WAIT_SOURCE_LOCK:"다른 시즌 데이터 작업 종료 대기",
+    UPDATE_EXISTING_OPTIONS:"기존 환경의 선택 장비·마부 확인",
+    BUILD_ENVIRONMENT:"시즌 원본 수집·컴파일·예산 검증",
+    FINALIZE_ENVIRONMENT:"환경 결과 및 사용자 목록 정리"
+  };
+  let phase=null,stopped=false,inFlight=false,nextPoll=started+3000;
   section.hidden=false;
-  const redraw=()=>{elapsed.textContent=Math.floor((Date.now()-started)/1000)+
-    "초 경과 · 단계별 실제 진행률은 서버 결과에서 확인";
+  const render=()=>{
+    elapsed.textContent=Math.floor((Date.now()-started)/1000)+"초 경과 · "+
+      (phase?labels[phase]:"서버 작업 확인 중");
     if(typeof updateUserGuide==="function")updateUserGuide();
+  };
+  const redraw=()=>{
+    render();
+    if(!progressId||stopped||inFlight||Date.now()<nextPoll)return;
+    nextPoll=Date.now()+5000;inFlight=true;
+    api("/api/v1/environment/season-build-progress?request_id="+progressId)
+      .then(data=>{
+        if(stopped)return;
+        phase=Object.hasOwn(labels,data?.phase)?data.phase:null;
+        render();
+      }).catch(()=>{
+        if(!stopped){phase=null;render();}
+      }).finally(()=>{inFlight=false;});
   };
   redraw();
   const clock=window.setInterval(redraw,1000);
-  return ()=>{window.clearInterval(clock);section.hidden=true;
-    if(typeof updateUserGuide==="function")updateUserGuide();};
+  const stop=()=>{
+    if(stopped)return;
+    stopped=true;window.clearInterval(clock);section.hidden=true;
+    if(typeof updateUserGuide==="function")updateUserGuide();
+  };
+  stop.progressId=progressId;
+  return stop;
 }
 // Bind only a freshly verified, installed current-Retail response to the
 // next user run. A local oil catalogue or last season's folder is not a
@@ -5050,7 +5083,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   const stopSeasonActivity=beginSeasonBuildActivity();
   try {
     const report=await api("/api/v1/environment/season-build",
-      {method:"POST",payload:{game_build,target_ilevel,reference_G_track,
+      {method:"POST",progressId:stopSeasonActivity.progressId,payload:{game_build,target_ilevel,reference_G_track,
                               native_G_binary,
                               consumable_native_binary,
                               auto_initial_core_build,auto_initial_core_simc_binary,

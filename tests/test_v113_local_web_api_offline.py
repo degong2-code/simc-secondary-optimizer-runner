@@ -47,6 +47,51 @@ class LocalWebAPIOffline(unittest.TestCase):
 
 
 
+    def test_v967_season_progress_observes_actual_request_and_cleans_up(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        active=threading.Event()
+        release=threading.Event()
+        request_id="ab"*16
+        endpoint="/api/v1/environment/season-build-progress"
+        def read(identifier=request_id, headers=None):
+            response=self.client.get(endpoint,params={"request_id":identifier},
+                                     headers=self.headers if headers is None else headers)
+            self.assertEqual(response.status_code,200,response.text)
+            return response.json()
+        def build(*args,**kwargs):
+            active.set()
+            if not release.wait(10):
+                raise AssertionError("PROGRESS_TEST_RELEASE_TIMEOUT")
+            return {"status":"SOURCE_ONLY_PENDING","environment_ready":False,
+                    "environment_installed":False,"native_calls":0}
+        self.assertEqual(read(),{"phase":None})
+        self.assertEqual(self.client.get(endpoint,params={"request_id":request_id}).status_code,403)
+        with mock.patch.object(web.environment_build,"build_environment",side_effect=build) as stage:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future=pool.submit(self.client.post,"/api/v1/environment/season-build",
+                    json={"game_build":"12.2.0.99999","target_ilevel":334},
+                    headers=self.postheaders|{"x-simc-season-progress":request_id})
+                try:
+                    self.assertTrue(active.wait(10),"ACTUAL_BUILD_NOT_ENTERED")
+                    self.assertEqual(read(),{"phase":"BUILD_ENVIRONMENT"})
+                    self.assertEqual(read("cd"*16),{"phase":None})
+                finally:
+                    release.set()
+                response=future.result(timeout=10)
+            self.assertEqual(response.status_code,200,response.text)
+            stage.assert_called_once()
+            self.assertNotIn("progress",stage.call_args.kwargs["fresh_collection_inputs"])
+        self.assertEqual(read(),{"phase":None})
+        with mock.patch.object(web.environment_build,"build_environment",
+                               side_effect=ValueError("TEST_SOURCE_FAILURE")):
+            response=self.client.post("/api/v1/environment/season-build",
+                json={"game_build":"12.2.0.99999","target_ilevel":334},
+                headers=self.postheaders|{"x-simc-season-progress":request_id})
+        self.assertIn(response.status_code,(400,409,422))
+        self.assertEqual(read(),{"phase":None})
+        self.assertFalse((self.root/"runs").exists())
+
     def test_v965_compiler_diagnostic_keeps_safe_cause_and_phase(self):
         def fail(*args,**kwargs):
             try:

@@ -1895,12 +1895,14 @@ class LocalJobs:
                                  refresh_reason=None,
                                  auto_myth_target_source_build=None,
                                  auto_myth_target_source_sha256=None,
-                                 reference_G_track="general"):
+                                 reference_G_track="general", progress=None):
         """Run original v216 with season inputs, never a user DPS scenario.
 
         One deterministic one-spec reference G probe is NOT season-level
         validation, Fury-TG proof or a user character/profile input.
         """
+        # Presentation-only observer; never participates in input/cache identity.
+        notify=progress if progress is not None else lambda phase: None
         if reference_G_track not in ("general","fury_dual_2h"):
             raise environment_manifest.EnvironmentBlocked(
                 "SEASON_G_REFERENCE_TRACK_INVALID")
@@ -1986,6 +1988,7 @@ class LocalJobs:
         # Without an explicit build, recheck Blizzard's inexpensive version
         # endpoint once. Never silently treat the newest installed *past*
         # build as the currently active Retail season after a patch.
+        notify("CHECK_BUILD")
         requested_game_build=game_build
         discovered_build=None
         if game_build is None:
@@ -2022,6 +2025,7 @@ class LocalJobs:
             if source_doc["sha256"]!=auto_myth_target_source_sha256:
                 raise environment_manifest.EnvironmentBlocked(
                     "MYTH_TARGET_SOURCE_IDENTITY_CHANGED_REDISCOVER")
+        notify("CHECK_EXISTING")
         if (refresh_reason is None and native_G_binary is None and
             consumable_native_binary is None and
             not auto_native_F_requested and not auto_native_O_requested and
@@ -2093,7 +2097,9 @@ class LocalJobs:
                     optional_emb={}
                     optional_enchants={}
                     if type(digest) is str:
+                        notify("WAIT_SOURCE_LOCK")
                         with self.season_source_lock:
+                            notify("UPDATE_EXISTING_OPTIONS")
                             optional_emb=environment_build.refresh_existing_embellishments(
                                 stage_root=self.root/"_fresh_season_sources"/("wago_"+game_build),
                                 installed_manifest_sha256=digest)
@@ -2109,6 +2115,7 @@ class LocalJobs:
                     optional_native=optional_enchants.get("native_calls",0)
                     total_network=(version_network_calls+optional_emb.get("network_calls",0)
                                    +optional_enchants.get("network_calls",0))
+                    notify("FINALIZE_ENVIRONMENT")
                     return self._with_verified_ko_localization(
                         game_build,target_ilevel,{**prior,
                     **({"automatic_installed_layout_resolution":resolution}
@@ -2179,7 +2186,9 @@ class LocalJobs:
             consumable_native_binary=binary
             auto_native_F_requested=True
             auto_select_observed_F_no_oil=True
+        notify("WAIT_SOURCE_LOCK")
         with self.season_source_lock:
+            notify("BUILD_ENVIRONMENT")
             # Only on a season cache miss, read the Windows user's
             # Credential Manager. No environment-variable mutation, process
             # spawning, receipt writing or API response contains these keys.
@@ -2239,6 +2248,7 @@ class LocalJobs:
                         else source_target_socket_count),
                     **({"source_ordinary_nominal_by_stat":nominal_source}
                        if nominal_source is not None else {})})
+        notify("FINALIZE_ENVIRONMENT")
         if observed.get("environment_ready") is True:
             self.remember_verified_fresh_environment(
                 observed,required_reference_G_track=reference_G_track)
@@ -5260,9 +5270,32 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         # This never invokes the adaptive optimizer or a SimC binary.
         return jobs.discover_season_myth_target(request.game_build)
 
+    # Active request observations only: no files, network calls, cache keys,
+    # persistent jobs, or admission changes. The ordinary POST owns execution.
+    season_progress={}
+    season_progress_lock=threading.Lock()
+
+    @app.get("/api/v1/environment/season-build-progress")
+    async def season_build_progress(request_id: str):
+        with season_progress_lock:
+            phase=season_progress.get(request_id)
+        return {"phase":phase}
+
     @app.post("/api/v1/environment/season-build")
-    def season_environment_build(request: SeasonEnvironmentBuildRequest):
+    def season_environment_build(request: SeasonEnvironmentBuildRequest, http_request: Request):
         """Web-app Environment Build only: no DPS inputs or optimizer."""
+        tracked_id=http_request.headers.get("x-simc-season-progress","")
+        with season_progress_lock:
+            if (re.fullmatch(r"[a-f0-9]{32}",tracked_id) and
+                    tracked_id not in season_progress):
+                season_progress[tracked_id]="CHECK_REQUEST"
+            else:
+                tracked_id=None
+
+        def observe(phase):
+            with season_progress_lock:
+                season_progress[tracked_id]=phase
+
         try:
             result=jobs.build_season_environment(
                 request.game_build,request.target_ilevel,
@@ -5290,7 +5323,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                    if request.auto_myth_target_source_build is not None else {}),
                 **({"auto_myth_target_source_sha256":
                         request.auto_myth_target_source_sha256}
-                   if request.auto_myth_target_source_sha256 is not None else {}))
+                   if request.auto_myth_target_source_sha256 is not None else {}),
+                **({"progress":observe} if tracked_id is not None else {}))
             # An audit field only: the M1 currency cap is NOT evidence for
             # G/J/F/O, B/T or v212. Leave source owner admission unchanged.
             if request.auto_myth_target_source_sha256 is not None:
@@ -5303,6 +5337,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             return result
         except Exception as exc:
             raise blocked(exc,stage="SEASON_ENVIRONMENT_BUILD") from None
+        finally:
+            if tracked_id is not None:
+                with season_progress_lock:
+                    season_progress.pop(tracked_id,None)
 
     @app.post("/api/v1/environment/build")
     def build_environment(request: UserRequest):
