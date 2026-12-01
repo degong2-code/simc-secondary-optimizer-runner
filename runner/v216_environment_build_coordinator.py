@@ -12913,6 +12913,31 @@ _fresh_v680_source_owned_food_potion_uncached = optional_source_join._fresh_v680
 _fresh_v680_source_owned_food_potion = optional_source_join._fresh_v680_source_owned_food_potion
 
 
+def _attach_compiled_optional_consumable_source(collected, compilation):
+    """A sealed physical candidate is not a completed compiler identity.
+    Keep original missing compiler inputs observable instead of accessing
+    fields absent from a legitimate PENDING result (including old installs).
+    """
+    if compilation.get("status")!="FRESH_V191_V211_V213_COMPILED_UNADMITTED":
+        return
+    revision=compilation.get("simc_revision")
+    build=collected.get("expected_game_build")
+    if (type(revision) is not str or not simc_source.REV.fullmatch(revision)
+            or type(build) is not str):
+        return
+    observed=collected.get("fresh_food_potion_item_sources")
+    if (type(observed) is dict and observed.get("status")==
+            "FRESH_FOOD_POTION_FLASK_ENHANCEMENT_DB2_CANDIDATES_NOT_USER_ADMITTED"):
+        stage=observed.get("source_stage") or {}
+        sha=stage.get("receipt_sha256")
+        if (stage.get("status") in (
+                "EXECUTED_AND_SEALED","REUSED_VERIFIED","RECOVERED_VERIFIED") and
+                type(sha) is str and re.fullmatch(r"[a-f0-9]{64}",sha)):
+            compilation.setdefault("source_owned_optional_consumables",{
+                "game_build":build,"simc_revision":revision,
+                "source_receipt_sha256":sha,"rows":[]})
+
+
 def _install_verified_fresh_environment_only(*, compilation, staged,
                                              trusted_budget_evidence,
                                              target_ilevel, manual_final_T=None,
@@ -13401,23 +13426,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
             # strings: no guessed name-to-token conversion and no
             # independent item-effect Gate. Later exact joined rows must be
             # produced by this same v216 source owner, not by v113 UI.
-            observed=collected.get("fresh_food_potion_item_sources")
-            if (type(observed) is dict and
-                    observed.get("status")==
-                        "FRESH_FOOD_POTION_FLASK_ENHANCEMENT_DB2_CANDIDATES_NOT_USER_ADMITTED"):
-                stage=observed.get("source_stage") or {}
-                sha=stage.get("receipt_sha256")
-                if (stage.get("status") in (
-                        "EXECUTED_AND_SEALED","REUSED_VERIFIED",
-                        "RECOVERED_VERIFIED") and
-                        type(sha) is str and
-                        re.fullmatch(r"[a-f0-9]{64}",sha) is not None):
-                    source_compilation.setdefault(
-                        "source_owned_optional_consumables",{
-                        "game_build":collected["expected_game_build"],
-                        "simc_revision":source_compilation["simc_revision"],
-                        "source_receipt_sha256":sha,
-                        "rows":[]})
+            _attach_compiled_optional_consumable_source(collected,source_compilation)
             compiler_phase="SOCKET_SOURCE"
             _fresh_attach_existing_v280_socket_preview(
                 collected=collected,compilation=source_compilation,

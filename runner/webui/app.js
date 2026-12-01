@@ -825,12 +825,11 @@ function enhanceSelect(select){
 }
 function initializeSearchChoices(){
   for(const id of ["class-choice","spec","trinket1","trinket2","food","potion",
-    "augmentation","diamond","omnium","optimizer-oil-loadout",
-    "dk_rune_main","dk_rune_off","season_enchant_finger1",
-    "season_enchant_finger2","season_enchant_other"])
+    "diamond","omnium","optimizer-oil-loadout",
+    "dk_rune_main","dk_rune_off"])
     enhanceSelect($(id));
   for(const row of document.querySelectorAll(".gear-row")){
-    const fields=row.dataset.group==="special-rows"?["item_id"]:["embellishment","slot"];
+    const fields=row.dataset.group==="special-rows"?["item_id"]:[];
     for(const key of fields)enhanceSelect(
       row.querySelector('select[data-field="'+key+'"]'));
   }
@@ -1755,8 +1754,24 @@ function applyOptionalAutoDefaults(){
         token:"source_default";
   }
 }
+function syncAugmentationToggle(){
+  const toggle=document.getElementById("augmentation-toggle");
+  if(!toggle)return;
+  const node=$("augmentation");
+  const choices=Array.from(node.options).filter(o=>o.value&&o.value!=="source_default"&&!o.disabled&&o.dataset?.historic!=="true");
+  const chosen=field("augmentation");
+  toggle.checked=Boolean(chosen&&chosen!=="source_default");
+  toggle.disabled=!choices.length&&!toggle.checked;
+  const holder=$("augmentation-choice-field");
+  // Do not choose arbitrarily between distinct verified rune effects.
+  holder.hidden=choices.length<=1;
+  $("augmentation-toggle-status").textContent=toggle.checked?
+    (node.selectedOptions?.[0]?.textContent||"증강 룬 선택 유지"):
+    choices.length?"":"시즌 증강 룬 확인 전";
+}
 function refreshDefaultConsumableSummaries(){
   applyOptionalAutoDefaults();
+  syncAugmentationToggle();
   const fid=field("season-selected-flask-id");
   const fOption=[...$("season-verified-flask").options].find(o=>o.value===fid);
   $("env-flask-summary").textContent=fid?
@@ -2154,8 +2169,11 @@ function renderOilPreparationChoices(data) {
     }
     const applicable=hand==="main"||oilNeedsOffhand();
     const holder=document.getElementById("oil-choice-"+hand+"-field");
-    if(holder)holder.hidden=!applicable;
+    if(holder)holder.hidden=!applicable||(hand==="off"&&!oilUseIntent);
     node.replaceChildren(option("","기름 선택"));
+    if(hand==="main")node.appendChild(option("off",
+      field("class-choice")==="shaman"?
+        "직업 무기 강화 (특성·기본 APL)":"미사용"));
     const counts=new Map();
     for(const row of choices.values())counts.set(row.name,(counts.get(row.name)||0)+1);
     for(const [itemId,row] of [...choices].sort((a,b)=>a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
@@ -2168,13 +2186,16 @@ function renderOilPreparationChoices(data) {
       const pending=option(prior,"현재 선택 (목록 확인 필요)");
       pending.disabled=true;node.appendChild(pending);
     }
-    node.value=prior;
-    node.disabled=!oilUseIntent||!applicable||(!choices.size&&!prior);
+    node.value=hand==="main"&&!oilUseIntent?"off":prior;
+    // The main selector also owns the explicit no-oil choice, even before
+    // any physical oil IDs become available.
+    node.disabled=hand==="off"&&(!oilUseIntent||!applicable||(!choices.size&&!prior));
     if(applicable)visibleCount+=choices.size;
   }
-  status.textContent=!oilUseIntent?"기름 미사용":
-    visibleCount?"사용할 기름을 선택하세요. 필요한 확인은 계산 시작 시 진행합니다.":
-    "현재 시즌 기름 목록을 준비하지 못했습니다.";
+  status.textContent=!oilUseIntent?
+    (field("class-choice")==="shaman"?"기름 미사용 · 직업 강화는 특성과 기본 APL에 따릅니다.":"기름 미사용"):
+    visibleCount?"필요한 확인은 계산 시작 시 진행합니다.":
+    "시즌 환경 준비 후 선택";
 }
 function chooseOilPreparationCandidate(hand) {
   const data=state.oilCatalog,source=data?.oil_preparation_source;
@@ -3933,7 +3954,7 @@ function updateUserGuide(needsEnvironment){
   }else if(currentView==="home"){
     heading="작업 선택";
     message="시작 화면에서 원하는 작업을 선택하세요.";
-    row("새 계산 또는 이전 결과 보기","","todo",true);
+    row("최적 스탯 찾기 또는 계산 기록","","todo",true);
     row("환경·SimC 관리가 필요할 때만 설정 선택","","optional");
   }else if(currentView==="history"){
     heading="저장된 계산 열기";
@@ -6487,6 +6508,12 @@ function displaySimcConnectionFacts(result,restored=false){
 // a season provenance receipt or proof of the user's declared Git revision.
 function displaySimcConnectionReceipt(result,restored=false) {
   const saved=result?.saved;
+  const home=document.getElementById("home-simc-info");
+  const gameInfo=document.getElementById("home-game-info");
+  if(home)home.textContent=saved?.revision?
+    "SimC revision "+saved.revision.slice(0,12)+" · 업데이트 날짜 미기록":"SimC 연결 정보 없음";
+  if(gameInfo)gameInfo.textContent=saved?.observed_game_build?
+    "저장된 SimC 게임 빌드 "+saved.observed_game_build:"게임 빌드 확인 전";
   const line=$("simc-connection-status");
   if(!saved){
     displaySimcConnectionFacts(result,restored);
@@ -6594,11 +6621,22 @@ function managedFullSimcSourceRevision(data) {
     typeof short==="string"&&/^[a-f0-9]{7,12}$/.test(short)&&
     full.startsWith(short)?full:null;
 }
+function renderHomeManagedSimc(data){
+  const installed=data?.installed;
+  const home=document.getElementById("home-simc-info");
+  if(!home||!installed||data.active_binary!==field("binary"))return;
+  const date=typeof installed.activated_at_utc==="string"&&/^\d{4}-\d{2}-\d{2}T/.test(installed.activated_at_utc)?
+    installed.activated_at_utc.slice(0,10)+" (UTC 설치/업데이트)":"업데이트 날짜 미기록";
+  home.textContent="SimC "+installed.filename+" · "+date;
+  const game=document.getElementById("home-game-info");
+  if(game&&installed.source_game_build)game.textContent="SimC 원본 게임 빌드 "+installed.source_game_build;
+}
 function applyManagedSimc(data) {
   if(!data?.active_binary||!data?.installed)return false;
   $("binary").value=data.active_binary;
   $("revision").value=managedFullSimcSourceRevision(data)||
     data.installed.revision_short;
+  renderHomeManagedSimc(data);
   $("simc-connection-status").textContent=data.connection_preference_saved===false?
     "관리 SimC 적용 완료 · 선택 저장 실패. 다음 실행 전에 기존 연결을 확인하세요.":
     "관리 SimC 적용 완료 · 별도 연결 확인·저장은 필요하지 않습니다.";
@@ -6614,6 +6652,7 @@ function displaySimcUpdater(data) {
   $("simc-check-btn").disabled=!supported;
   $("simc-rollback-btn").disabled=!supported||!data.installed;
   const current=data.installed;
+  renderHomeManagedSimc(data);
   $("simc-update-status").textContent=!supported?
     "SimC 업데이트 관리는 Windows x64에서 지원합니다. 직접 지정한 경로는 유지됩니다.":
     current?"관리 중: "+current.filename+" · "+current.revision_short+
@@ -7136,6 +7175,18 @@ function registerHandlers() {
     $("season-verified-flask").value=String(exact.flask_item_id);
     await chooseInstalledFlask();
   }));
+  $("augmentation-toggle").addEventListener("change",()=>{
+    const node=$("augmentation");
+    if(!$("augmentation-toggle").checked)node.value="source_default";
+    else {
+      const options=Array.from(node.options).filter(o=>o.value&&o.value!=="source_default"&&!o.disabled&&o.dataset?.historic!=="true");
+      if(options.length===1)node.value=options[0].value;
+      else if(options.length>1){$("augmentation-choice-field").hidden=false;node.focus();}
+    }
+    node.dispatchEvent(new Event("change",{bubbles:true}));
+    syncAugmentationToggle();
+  });
+  $("augmentation").addEventListener("change",syncAugmentationToggle);
   for(const name of ["food","potion"])
     $(name).addEventListener("change",()=>{
       state.optionalAuto[name]=false;
@@ -7151,6 +7202,15 @@ function registerHandlers() {
   for(const hand of ["main","off"])
     $("oil-preparation-"+hand)?.addEventListener("change",()=>{
       if(!state.busy&&!state.running){
+        if(hand==="main"&&field("oil-preparation-main")==="off"){
+          $("optimizer-oil-enabled").checked=false;
+          withBusy(async()=>{
+            try{await applyOilUseToggle();}finally{
+              renderOilPreparationChoices(state.oilCatalog);renderVerifiedGemChoices();
+            }
+          });
+          return;
+        }
         chooseOilPreparationCandidate(hand);renderOilPreparationChoices(state.oilCatalog);
         renderVerifiedGemChoices();
       }

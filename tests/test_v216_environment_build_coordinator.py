@@ -1659,6 +1659,27 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
                 source_catalog_path=source_path,
                 expected_game_build="12.1.5.70575")
 
+    def test_v968_optional_candidate_does_not_mask_pending_compiler_inputs(self):
+        collected={"expected_game_build":"12.1.5.70961",
+            "fresh_food_potion_item_sources":{
+                "status":"FRESH_FOOD_POTION_FLASK_ENHANCEMENT_DB2_CANDIDATES_NOT_USER_ADMITTED",
+                "source_stage":{"status":"REUSED_VERIFIED","receipt_sha256":"a"*64}}}
+        pending={"status":"COLLECTED_COMPILER_INPUTS_PENDING",
+                 "missing":["v191"],"environment_ready":False}
+        before=copy.deepcopy(pending)
+        v216._attach_compiled_optional_consumable_source(collected,pending)
+        self.assertEqual(pending,before)
+        compiled={"status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+                  "simc_revision":"b"*40}
+        v216._attach_compiled_optional_consumable_source(collected,compiled)
+        self.assertEqual(compiled["source_owned_optional_consumables"],{
+            "game_build":"12.1.5.70961","simc_revision":"b"*40,
+            "source_receipt_sha256":"a"*64,"rows":[]})
+        compiled["source_owned_optional_consumables"]["rows"]=[{"existing":True}]
+        v216._attach_compiled_optional_consumable_source(collected,compiled)
+        self.assertEqual(compiled["source_owned_optional_consumables"]["rows"],
+                         [{"existing":True}])
+
     def test_normal_fresh_build_reaches_gem_source_preflight_before_session(self):
         stage_root = self.root / "fresh_catalog_stage"
         stage_root.mkdir()

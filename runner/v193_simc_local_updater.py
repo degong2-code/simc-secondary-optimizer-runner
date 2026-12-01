@@ -786,6 +786,7 @@ class SimCManager:
                        "sha256":bin_sha,"archive_sha256":proof["sha256"],
                        "archive_bytes":proof["bytes"],
                        "archive_source":archive_source,
+                       "activated_at_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),
                        "upstream_signature_verified":False}
                 if receipt_record is not None:
                     need(type(receipt_record) is dict and set(receipt_record)=={

@@ -14,9 +14,9 @@
     <div class="brand"><div class="brand-mark" aria-hidden="true">S<span>✦</span></div><div><strong>SIMC SECONDARY</strong><small>SECONDARY STAT OPTIMIZER</small></div></div>
     <nav class="top-nav" aria-label="화면 구획 이동">
       <button type="button" class="nav-item" data-view="home">시작</button>
-      <button type="button" class="nav-item is-active" data-view="optimizer" aria-current="page">새 계산</button>
-      <button type="button" class="nav-item" data-view="history">이전 계산 기록</button>
+      <button type="button" class="nav-item is-active" data-view="optimizer" aria-current="page">최적 스탯 찾기</button>
       <button type="button" class="nav-item" data-view="results" id="results-nav-btn" hidden>계산 결과</button>
+      <button type="button" class="nav-item" data-view="history">계산 기록</button>
       <button type="button" class="nav-item" data-view="settings">설정</button>
     </nav>
     <div class="local-indicator"><span class="dot"></span> 로컬 SimC</div>
@@ -38,9 +38,10 @@
     <div id="notice" class="notice" role="status" aria-live="polite">로컬 서버에 연결 중…</div>
     <section id="view-home" data-view-panel="home" hidden>
       <div class="view-intro"><div><h1>무엇을 <em>할까요?</em></h1><p class="intro-desc">원하는 작업을 선택하세요. 필요한 준비만 안내합니다.</p></div></div>
+      <p class="hint home-environment-info" role="status"><span id="home-simc-info">SimC 버전 확인 중</span><span id="home-game-info">게임 빌드 확인 전</span></p>
       <div class="home-actions">
-        <button class="home-action" type="button" data-view="optimizer"><span class="home-action-num">01</span><strong>새 최적화 시작</strong><span>캐릭터와 목표 아이템레벨을 설정하고 최적 스탯을 찾습니다.</span></button>
-        <button class="home-action" type="button" data-view="history"><span class="home-action-num">02</span><strong>이전 계산 결과 보기</strong><span>저장된 계산 조건과 결과를 열거나 중단된 계산을 재개합니다.</span></button>
+        <button class="home-action" type="button" data-view="optimizer"><span class="home-action-num">01</span><strong>최적 스탯 찾기</strong><span>캐릭터와 목표 아이템레벨을 설정하고 최적 스탯을 찾습니다.</span></button>
+        <button class="home-action" type="button" data-view="history"><span class="home-action-num">02</span><strong>계산 기록</strong><span>저장된 계산 조건과 결과를 열거나 중단된 계산을 재개합니다.</span></button>
         <button class="home-action" type="button" id="home-season"><span class="home-action-num">03</span><strong>시즌 환경 확인·준비</strong><span>이번 시즌 장비·보석·소모품 데이터를 확인하고 필요한 부분만 준비합니다.</span></button>
         <button class="home-action" type="button" id="home-simc"><span class="home-action-num">04</span><strong>SimulationCraft 설치·업데이트</strong><span>현재 연결된 SimC를 확인하고 필요한 경우 새 버전을 설치합니다.</span></button>
       </div>
@@ -49,7 +50,7 @@
     <section id="view-optimizer" data-view-panel="optimizer">
       <div class="view-intro">
  <div><h1>목표 2차 스탯 <em>찾기</em></h1><p class="intro-desc">목표 아이템레벨에서 가장 높은 DPS를 기대할 수 있는 치명·가속·특화·유연 수치를 찾습니다.</p></div>
- <button type="button" class="btn secondary" data-view="history">이전 계산 기록</button>
+ <button type="button" class="btn secondary" data-view="history">계산 기록</button>
 </div>
       <div class="optimizer-environment-strip"><span id="optimizer-environment-state">계산 준비 상태 확인 중</span><button type="button" class="btn secondary" data-view="settings">설정 및 문제 해결</button></div>
       <form id="optimizer-form" autocomplete="off">
@@ -104,17 +105,8 @@
 <div class="env-input-grid" aria-label="전투 및 소모품 입력">
    <div class="env-grid-cell"><div class="field"><label for="targets">대상 수</label><input id="targets" type="number" min="1" max="40" value="1" required></div></div>
    <div class="env-grid-cell"><div class="field"><label for="duration">전투 시간 (초)</label><input id="duration" type="number" min="1" max="3600" value="300" required></div></div>
-<div class="env-grid-cell"><details class="fold" id="season-gem-layout" open>
-          <summary>보석 소켓</summary>
-          
-          <div class="field"><label for="season-target-socket-count">보석 소켓 수</label><input id="season-target-socket-count" type="number" min="4" max="64" step="1" value="4" inputmode="numeric"></div>
-          <p id="season-socket-breakdown" class="hint" role="status" aria-live="polite" hidden></p>
-          <div class="field"><label for="season-verified-special-gem">특수보석</label><select id="season-verified-special-gem" disabled><option value="">검증된 특수보석 조회 중</option></select></div>
-
-          
-          <details class="compact-guidance"><summary>소켓 및 보석 예산 규칙</summary><p class="hint">이 수치는 <strong>특수보석을 포함한 전체 소켓 수</strong>입니다. 기본 4개는 치명·가속·특화·유연 일반보석 각 1개이며, 선택 특수보석 1개를 포함하려면 총 5개 이상이어야 합니다. 변경할 때마다 새 J 예산·보석 배치가 검증되어야 하며, 이미 저장된 과거 최적화 세션에는 소급 적용하지 않습니다.</p><p class="hint">일반보석은 4종을 기본으로 배치하고 소켓이 더 많으면 4종을 순환합니다. 확정 J는 해당 시즌의 실제 보석·품질·소켓 근거로만 등록합니다. 모든 효과 계산은 SimC가 담당합니다.</p></details>
-        </details></div>
-<div class="env-grid-cell"><div class="field">
+<div class="env-grid-cell"><div class="field"><label for="season-verified-special-gem">특수보석</label><select id="season-verified-special-gem" disabled><option value="">검증된 특수보석 조회 중</option></select></div></div>
+<div class="env-grid-cell" id="env-oil-options"><div id="oil-preparation-panel"><div class="field" id="oil-choice-main-field"><label for="oil-preparation-main">무기 기름</label><select id="oil-preparation-main"><option value="">기름 선택</option></select></div><div class="field" id="oil-choice-off-field" hidden><label for="oil-preparation-off">두 번째 무기</label><select id="oil-preparation-off"><option value="">기름 선택</option></select></div><p id="oil-preparation-status" class="hint" role="status">기름 목록 확인 중</p></div><div hidden aria-hidden="true"><div class="field"><label for="optimizer-oil-loadout">기름 조합</label><select id="optimizer-oil-loadout"><option value="">기름 사용 안 함 (O=0)</option></select><button id="optimizer-oil-apply-btn" type="button" class="btn secondary" hidden disabled>검증된 기름 설치본 연결</button><p id="optimizer-oil-loadout-status" class="hint" role="status" aria-live="polite">검증된 기름 조합 확인 중…</p></div></div><div hidden aria-hidden="true"><div class="field">
   <label for="optimizer-oil-use-mode">무기 기름</label>
   <select id="optimizer-oil-use-mode" aria-describedby="optimizer-oil-toggle-status">
     <option value="use">사용</option><option value="off">미사용</option>
@@ -122,28 +114,20 @@
   <input id="optimizer-oil-enabled" type="checkbox" checked hidden aria-hidden="true" tabindex="-1">
   <span id="optimizer-oil-toggle-status" class="env-compact-status" role="status">기름 검증·선택 필요</span>
 </div></div>
+</div>
+<div class="env-grid-cell"><details class="fold" id="season-gem-layout" open><summary>보석 소켓</summary><div class="field"><label for="season-target-socket-count">보석 소켓 수</label><input id="season-target-socket-count" type="number" min="4" max="64" step="1" value="4" inputmode="numeric"></div><p id="season-socket-breakdown" class="hint" role="status" aria-live="polite" hidden></p><details class="compact-guidance"><summary>소켓 및 보석 예산 규칙</summary><p class="hint">이 수치는 <strong>특수보석을 포함한 전체 소켓 수</strong>입니다. 기본 4개는 치명·가속·특화·유연 일반보석 각 1개이며, 선택 특수보석 1개를 포함하려면 총 5개 이상이어야 합니다. 변경할 때마다 새 J 예산·보석 배치가 검증되어야 하며, 이미 저장된 과거 최적화 세션에는 소급 적용하지 않습니다.</p><p class="hint">일반보석은 4종을 기본으로 배치하고 소켓이 더 많으면 4종을 순환합니다. 확정 J는 해당 시즌의 실제 보석·품질·소켓 근거로만 등록합니다. 모든 효과 계산은 SimC가 담당합니다.</p></details></details></div>
 <div class="env-grid-cell"><div class="field"><label for="food">음식</label><select id="food" aria-describedby="food-application-status"></select><span id="food-application-status" class="env-compact-status" role="status" aria-live="polite">현재 시즌 적용 상태 확인 중</span></div></div>
 <div class="env-grid-cell">
   <div class="field"><label for="season-verified-flask">영약</label><select id="season-verified-flask"><option value="">영약 목록 확인 중…</option></select><span id="env-flask-summary" hidden>시즌 기본값</span><p class="hint" id="season-verified-flask-status" hidden role="status">영약을 선택하세요. 필요한 준비는 계산을 시작할 때 진행합니다.</p></div>
 </div>
 <div class="env-grid-cell"><div class="field"><label for="potion">물약</label><select id="potion" aria-describedby="potion-application-status"></select><span id="env-potion-summary" hidden></span><span id="potion-application-status" class="env-compact-status" role="status" aria-live="polite">현재 시즌 적용 상태 확인 중</span></div></div>
-<div class="env-grid-cell"><div class="field"><label for="augmentation">증강 룬</label><select id="augmentation"></select></div></div>
+ 
 <div hidden aria-hidden="true"><div id="season-verified-budget-group" class="season-budget-choice" hidden><label for="season-verified-budget">기존 계산 환경 선택</label><select id="season-verified-budget"><option value="">기존 계산 환경 선택</option></select><p class="hint" id="season-verified-budget-status" role="status">동일 시즌·목표 레벨의 기존 검증 예산만 표시합니다.</p><details id="season-verified-budget-diagnostic-detail" class="season-budget-diagnostic" hidden><summary>원본 차이 자세히</summary><p id="season-verified-budget-diagnostic-detail-text" class="hint">동일 시즌의 설치 원본을 검증한 후 표시합니다.</p></details><button type="button" id="season-verified-fj-diagnostic-copy" class="btn secondary" hidden disabled>중복 원본 진단 복사</button></div></div>
 <div class="env-grid-cell env-omnium"><div class="field"><label for="omnium" title="Omnium Folio · 4열 스탯">Omnium Folio <small>4열 변경 미승인</small></label><select id="omnium"></select></div></div>
 </div>
-<details class="fold" id="env-oil-options">
-  <summary>무기 기름 선택</summary>
-  <div hidden aria-hidden="true"><div class="field"><label for="optimizer-oil-loadout">기름 조합</label><select id="optimizer-oil-loadout"><option value="">기름 사용 안 함 (O=0)</option></select><button id="optimizer-oil-apply-btn" type="button" class="btn secondary" hidden disabled>검증된 기름 설치본 연결</button><p id="optimizer-oil-loadout-status" class="hint" role="status" aria-live="polite">검증된 기름 조합 확인 중…</p></div></div>
-  <div id="oil-preparation-panel">
-          <p id="oil-preparation-status" class="hint" role="status">기름 목록 확인 중</p>
-          <div class="two season-build-fields">
-            <div class="field" id="oil-choice-main-field"><label for="oil-preparation-main">주무기 기름</label><select id="oil-preparation-main"><option value="">원본 확인 필요</option></select></div>
-            <div class="field" id="oil-choice-off-field" hidden><label for="oil-preparation-off">보조무기 기름</label><select id="oil-preparation-off"><option value="">원본 확인 필요</option></select></div>
-          </div>
-  </div>
-</details>
 <div class="env-bottom-row">
-  <div class="check-row"><label><input id="raid_buffs" type="checkbox" checked> 공대 버프</label></div>
+  <div class="check-row"><label><input id="raid_buffs" type="checkbox" checked> 공대 버프</label><label><input id="augmentation-toggle" type="checkbox" disabled> 증강 룬</label></div>
+  <div class="field" id="augmentation-choice-field" hidden><label for="augmentation">증강 룬 종류</label><select id="augmentation"></select></div><span id="augmentation-toggle-status" class="hint" role="status"></span>
 </div>
 <details class="fold env-enchant-panel" id="env-enchant-panel" open>
   <summary>마법부여 <small>각 부위 하나씩 · 검증된 부위 동시 적용</small></summary>

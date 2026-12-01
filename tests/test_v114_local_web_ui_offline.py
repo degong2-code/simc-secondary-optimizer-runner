@@ -28,6 +28,32 @@ class RealHTTPPageOffline(unittest.TestCase):
         cls.head={"x-simc-local-token":"ui-offline-token",
                   "origin":"http://127.0.0.1:8765"}
 
+    def test_v968_compact_consumable_controls_preserve_actual_tokens(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupSeasonBuildFixture();
+node("class-choice").value="shaman";
+oilUseIntent=false;
+renderOilPreparationChoices(null);
+assert.equal(node("oil-preparation-main").value,"off");
+assert.equal(node("oil-preparation-main").disabled,false);
+assert(node("oil-preparation-main").options.some(o=>o.value==="off"&&o.textContent.includes("직업 무기 강화")));
+node("class-choice").value="mage";
+renderOilPreparationChoices(null);
+assert(node("oil-preparation-main").options.some(o=>o.value==="off"&&o.textContent==="미사용"));
+populateSelect("augmentation",["source_default","approved_rune"],x=>x);
+node("augmentation").value="approved_rune";
+syncAugmentationToggle();
+assert.equal(node("augmentation-toggle").checked,true);
+assert.equal(node("augmentation-toggle").disabled,false);
+assert.equal(node("augmentation-choice-field").hidden,true);
+node("augmentation").value="source_default";syncAugmentationToggle();
+assert.equal(node("augmentation-toggle").checked,false);
+populateSelect("augmentation",["source_default"],x=>x);
+syncAugmentationToggle();
+assert.equal(node("augmentation-toggle").disabled,true);
+""")
+
     def test_v967_activity_reads_only_scoped_server_phase_and_stops(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
@@ -867,7 +893,7 @@ assert.equal(host.hidden,true);assert.equal(host.children.length,0);
         self.assertIn('id="recent-open-btn"',history)
         self.assertIn('id="restore-id"',history)
         self.assertEqual(page.count('id="recent-session-id"'),1)
-        self.assertIn('data-view="history">이전 계산 기록',page)
+        self.assertIn('data-view="history">계산 기록',page)
         self.assertLess(page.index('id="equipment-prepare-btn"'),page.index('id="trinket1"'))
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
