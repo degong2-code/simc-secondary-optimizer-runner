@@ -57,6 +57,77 @@ class LocalLongRunHTTP(unittest.TestCase):
         return self.client.post(path,json=data,
                                 headers=self.auth|{"content-type":"application/json"})
 
+    def test_v959_actual_result_context_reads_only_best_saved_native_case(self):
+        # Real production reader, HTTP auth and exact input/receipt checks.
+        # Synthetic accepted cases only; no Native or external source.
+        root=self.folder.parent
+        user=web.sessions.user_scenario(self.valid_controls)
+        identity={"schema":web.sessions.SCHEMA,"user":user,
+                  "simc_revision":"abc1234","binary_sha256":"a"*64}
+        key=web.sessions.sha(web.sessions.canonical(identity).encode("utf8"))[:20]
+        folder=root/key
+        generated=folder/"generated";generated.mkdir(parents=True)
+        for p,d in ((folder/"user.json",user),
+                    (folder/"V106_SESSION_IDENTITY.json",identity),
+                    (generated/"manifest.json",{"scenario_json":"scenario.json"})):
+            p.write_text(json.dumps(d),encoding="utf8")
+        service.config_path(folder).write_text(json.dumps({
+            "schema":service.SCHEMA,"native_budget":12,
+            "manifest_sha256":service.source_identity(folder)}),encoding="utf8")
+        slots=["head","shoulders","chest","legs"]
+        tier=[{"slot":slot,"item_id":100+i} for i,slot in enumerate(slots)]
+        (generated/"scenario.json").write_text(json.dumps({"equipment":{"tier":tier}}),encoding="utf8")
+        output=service.stage_path(folder,12)/"simc_results"
+        vec={k:750 for k in service.durable.scenario.STATS}
+        rows=[]
+        for i,n in enumerate((35,320)):
+            raw=("talents="+user["character"]["talents"]+"\niterations="+str(n)+
+                 "\nfood=disabled\nflask=example_flask\ntemporary_enchant=disabled\n"+
+                 "\n".join(t["slot"]+"=example,id="+str(t["item_id"]) for t in tier)+
+                 "\njson2=C:/private/path/result.json\n").encode()
+            digest=hashlib.sha256(raw).hexdigest()
+            row={"index":i,"phase":"scout" if i==0 else "precision",
+                 "iterations":n,"final_T":vec,"case_key":str(i),
+                 "dps_mean":101 if i==0 else 100,"dps_sem":1,
+                 "samples":n,"input_sha256":digest,"native_sha256":"b"*64}
+            rows.append(row)
+            if i==0:continue # Reader must not open the superseded case.
+            case=service.durable.case_folder(output,i);case.mkdir(parents=True)
+            (case/"input.simc").write_bytes(raw)
+            (case/"native_receipt.json").write_text(json.dumps({
+                "status":"PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT",
+                "case_key":row["case_key"],"target":vec,"iterations":n,
+                "input_sha256":digest,"native_json_sha256":"b"*64,
+                "dps_mean":100,"dps_sem":1,"dps_samples":n,
+                "simc_binary_sha256":"a"*64,"native_revision":"abc1234"}),encoding="utf8")
+        (output/"V291_JOURNAL.jsonl").write_bytes(b"".join(
+            service.durable._journal_line(r) for r in rows))
+        report={"status":"BUDGET_EXHAUSTED","completed_cases":2,
+            "native_attempts_cumulative":2,"confidence_for_display":.95,
+            "no_global_optimum_proof":True,"summary":{"final_T":3000,
+            "underlying_B":3000,"fixed_O":dict.fromkeys(vec,0),
+            "observed_best_T":vec,"observed_best_dps":100,"observed_best_sem":1,
+            "observed_unique_targets":1,"material_alternatives":[]}}
+        (output/"V291_RESULT.json").write_text(json.dumps(report),encoding="utf8")
+        endpoint="/api/v1/sessions/"+key+"/longrun/result-context"
+        before={p:p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        self.assertEqual(self.client.get(endpoint).status_code,403)
+        result=self.client.get(endpoint,headers=self.auth)
+        self.assertEqual(result.status_code,200,result.text)
+        d=result.json()
+        self.assertEqual(d["candidate"]["iterations"],320)
+        self.assertEqual(d["profile_settings"]["food"],"disabled")
+        self.assertIsNone(d["profile_settings"]["potion"])
+        self.assertEqual(d["configured_tier_pieces"],tier)
+        self.assertEqual(d["native_calls_cumulative"],2)
+        self.assertNotIn("private/path",result.text)
+        self.assertEqual(before,{p:p.read_bytes() for p in folder.rglob("*") if p.is_file()})
+        web.subprocess.Popen.assert_not_called()
+        (case/"input.simc").write_bytes(raw+b"\n")
+        rejected=self.client.get(endpoint,headers=self.auth)
+        self.assertEqual(rejected.status_code,409,rejected.text)
+        self.assertEqual(rejected.json()["detail"]["code"],"V959_RESULT_CONTEXT_CHANGED")
+
     def test_primary64_cannot_use_packaged_source_without_fresh_v212(self):
         """No old v213 source-only plan may launch the default product worker."""
         data={"controls":self.valid_controls,"binary":"c:/simc.exe",

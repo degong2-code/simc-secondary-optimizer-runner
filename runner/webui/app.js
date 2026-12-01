@@ -3660,6 +3660,7 @@ function markSession(id) {
   const changed=id!==state.session;
   state.session=id;
   if(changed) {
+    clearResultContext();
     // A different session must not inherit the previous idle poll cooldown.
     state.nextPassivePollAt=0;
     // A new plan is not the result of the previously selected session.
@@ -5198,6 +5199,7 @@ function renderProgress(data) {
   const previousResultOnly=data?.enabled===true &&
     !longrunSavedResultDisplayable(data);
   if(data?.active || !data?.result_ready || previousResultOnly) {
+    if(typeof clearResultContext==="function")clearResultContext();
     $("filled-result").hidden=true;
     $("empty-result").hidden=false;
   }
@@ -5270,6 +5272,92 @@ function renderProgress(data) {
     state.longrunEnabled&&data.result_ready?"관측 결과 저장 · 재개 가능":
     data.result_ready&&worker.startsWith("PASS")?"완료":"대기";
   buttonState(Boolean(data.active),Boolean(data.result_ready));
+}
+function resultContextKey(payload) {
+  const best=payload?.user_result?.observed_first_choice;
+  if(!best||typeof payload.scout_iterations_per_CHMV!=="number"||
+     payload.session_id!==state.session)return null;
+  return JSON.stringify([payload.session_id,payload.native_calls_cumulative,
+    best.absolute_rating_T,best.observed_dps_mean,best.simc_sem]);
+}
+function clearResultContext(){
+  state.resultContextKey=null;
+  $("result-context").hidden=true;$("result-context").open=false;
+  $("result-context-rows").replaceChildren();
+  $("result-context-status").textContent="";
+  $("result-context-load").disabled=false;
+}
+function renderResultContextState(payload){
+  const key=resultContextKey(payload);
+  if(state.resultContextKey!==key){
+    clearResultContext();state.resultContextKey=key;
+  }
+  $("result-context").hidden=!key;
+}
+function renderResultContext(doc){
+  const root=$("result-context-rows");root.replaceChildren();
+  const show=v=>v===null||v===undefined?"기록 없음":v===""?"빈 입력":String(v);
+  const section=(title,rows)=>{
+    const heading=document.createElement("h3");heading.textContent=title;
+    const list=document.createElement("dl");
+    for(const [label,value] of rows){
+      const dt=document.createElement("dt"),dd=document.createElement("dd");
+      dt.textContent=label;dd.textContent=show(value);list.append(dt,dd);
+    }
+    root.append(heading,list);
+  };
+  const u=doc.user,ch=u.character,p=doc.profile_settings;
+  section("캐릭터·목표",[
+    ["전문화",classLabel(ch.class)+" · "+specLabel(ch.class+"/"+ch.spec)],
+    ["종족",displayRace(p.race??ch.race)],["실제 특성 코드",p.talents],
+    ["목표 ilvl",u.target.ilevel],["최종 CHMV 입력",u.target.final_T??"자동"],
+    ["단일 스탯 최대 비중",u.max_single_stat_percent==null?null:u.max_single_stat_percent+"%"],
+    ["SimC revision",doc.revision],["Native 보고 revision",doc.simc_reported_revision]
+  ]);
+  section("실제 SimC 전투·소모품 입력",[
+    ["전투 유형",p.fight_style],["대상 수",p.desired_targets],
+    ["전투 시간(초)",p.max_time],["시간 변동",p.vary_combat_length],
+    ["시간 고정",p.fixed_time],["공격대 버프",p.optimal_raid],
+    ["기본 APL",p.default_actions],["음식",p.food],["영약",p.flask],
+    ["전투 물약",p.potion],["증강 룬",p.augmentation],["무기 기름",p.temporary_enchant],
+    ["옴니움 장서",p.omnium_talents]
+  ]);
+  section("실제 장비 입력 (보석·마부·장식 옵션 포함)",
+    [["티어 구성",doc.configured_tier_pieces?.map(t=>(slotNames[t.slot]||t.slot)+
+       " #"+t.item_id).join(" · ")??null],
+     ...Object.entries(doc.equipment).map(([k,v])=>[
+       k==="trinket1"?"장신구 1":k==="trinket2"?"장신구 2":slotNames[k]||k,v])]);
+  const r=doc.user_result,best=r.observed_first_choice;
+  section("관측 1순위 실행 기록",[
+    ["최종 CHMV",number(r.final_T)],["기본 B",number(r.base_B)],
+    ...statOrder.map(([k,label])=>[label,number(best.absolute_rating_T[k])+
+      " ("+number(best.percent_of_final_T[k],2)+"%)"]),
+    ["iterations",doc.candidate.iterations],["실제 DPS 샘플",doc.candidate.samples],
+    ["누적 DPS Native 호출",doc.native_calls_cumulative],
+    ["DPS",number(best.observed_dps_mean,1)],["SEM",number(best.simc_sem,2)]
+  ]);
+}
+async function loadResultContext(){
+  const key=state.resultContextKey,id=state.session;
+  if(!key||$("filled-result").hidden)return;
+  const epoch=state.pollEpoch;
+  const button=$("result-context-load"),status=$("result-context-status");
+  const current=()=>state.session===id&&state.resultContextKey===key&&
+    state.pollEpoch===epoch&&!$("filled-result").hidden;
+  button.disabled=true;status.textContent="저장된 관측 기록 확인 중…";
+  try{
+    const doc=await api("/api/v1/sessions/"+id+"/longrun/result-context");
+    if(!current())return;
+    if(doc.schema!=="v959_saved_result_context_v1"||
+       resultContextKey({...doc,scout_iterations_per_CHMV:0})!==key)
+      throw Error("V959_RESULT_CONTEXT_CHANGED");
+    renderResultContext(doc);
+    status.textContent="기존 Native 영수증·실제 입력 기준 · 새 계산 0회";
+  }catch(error){
+    if(!current())return;
+    $("result-context-rows").replaceChildren();
+    status.textContent="현재 표시된 결과의 실제 입력 기록을 확인하지 못했습니다. 과거 기록을 추정하지 않습니다.";
+  }finally{if(current())button.disabled=false;}
 }
 function renderResult(payload) {
   const r=payload.user_result;
@@ -5346,6 +5434,9 @@ function renderResult(payload) {
     list.appendChild(row);
   }
   $("empty-result").hidden=true;$("filled-result").hidden=false;
+  // Historical source-slice tests are migrated separately; the whole
+  // production UI always has this on-demand result context projection.
+  if(typeof renderResultContextState==="function")renderResultContextState(payload);
 }
 async function readSession(id) {
   // GET only: no SimC Native, no session file writes.
@@ -6645,6 +6736,7 @@ async function requestSessionCancel() {
   await pollOnce();
 }
 function registerHandlers() {
+  $("result-context-load").addEventListener("click",loadResultContext);
   // The existing result continues to belong to its sealed session.
   // Ignore search text and unapplied profile drafts; track actual user choices.
   const resultBoundInputIds=new Set([

@@ -4037,6 +4037,42 @@ for(const status of ["RUNNING","QUEUED"]){
 
 """)
 
+    def test_v959_saved_result_context_is_on_demand_and_stale_safe(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();state.session="a".repeat(20);
+const vec=Object.fromEntries(statOrder.map(([k])=>[k,750]));
+const result={confidence_level:.95,global_optimum_proven:false,final_T:3000,
+ base_B:3000,observed_first_choice:{absolute_rating_T:vec,
+ percent_of_final_T:Object.fromEntries(statOrder.map(([k])=>[k,25])),
+ observed_dps_mean:100,simc_sem:1},observed_unique_candidates:1,
+ material_near_alternatives:[]};
+const payload={session_id:state.session,native_calls_cumulative:2,
+ scout_iterations_per_CHMV:56,user_result:result};
+const doc={schema:"v959_saved_result_context_v1",session_id:state.session,
+ native_calls_cumulative:2,user_result:result,user:{character:{class:"warlock",
+ spec:"destruction",race:"dwarf"},target:{ilevel:334,final_T:null}},
+ profile_settings:{race:"dwarf",talents:"SAVED_TALENTS",food:"disabled"},
+ revision:"abc1234",candidate:{iterations:320,samples:320},
+ equipment:{trinket1:"example,id=111"},configured_tier_pieces:null};
+const pending=[];
+api=url=>new Promise(resolve=>pending.push({url,resolve}));
+renderResult(payload);
+assert.equal(pending.length,0);assert.equal(node("result-context").hidden,false);
+const first=loadResultContext();
+assert.equal(pending.length,1);
+pending[0].resolve(doc);await first;
+assert.match(node("result-context-status").textContent,/새 계산 0회/);
+assert(node("result-context-rows").children.length>0);
+const second=loadResultContext();
+renderResult({...payload,native_calls_cumulative:3});
+pending[1].resolve(doc);await second;
+assert.equal(node("result-context-rows").children.length,0);
+assert.equal(node("result-context-status").textContent,"");
+renderResult({...payload,scout_iterations_per_CHMV:undefined});
+assert.equal(node("result-context").hidden,true);
+""")
+
     def test_v623_completed_result_stops_repeated_readonly_poll_and_dom_work(self):
         """Production polling cadence and completed-result read suppression."""
         from tests.webui_behavior import run_web_behavior

@@ -4078,6 +4078,20 @@ class LocalJobs:
         except Exception as exc:
             raise blocked(exc) from None
 
+    def longrun_result_context(self, folder):
+        # This optional view must not delay the normal result polling path.
+        # Share the existing launch/resume lock; no new worker or disk write.
+        with self.lock:
+            if self.is_active(folder):
+                raise HTTPException(409,detail={"code":"V959_RESULT_CONTEXT_CHANGED"})
+            try:
+                return longrun_sessions.result_context(folder)
+            except Exception as exc:
+                code=str(exc)
+                if code not in ("V959_RESULT_CONTEXT_CHANGED","V959_RESULT_CONTEXT_NOT_RECORDED"):
+                    code="V959_RESULT_CONTEXT_NOT_RECORDED"
+                raise HTTPException(409,detail={"code":code}) from None
+
     def cancel(self, folder):
         with self.lock:
             if not self.is_active(folder):
@@ -5350,6 +5364,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     @app.get("/api/v1/sessions/{session_id}/longrun/result")
     def longrun_result(session_id: str):
         return jobs.longrun_result(jobs.folder(session_id))
+
+    @app.get("/api/v1/sessions/{session_id}/longrun/result-context")
+    def longrun_result_context(session_id: str):
+        return jobs.longrun_result_context(jobs.folder(session_id))
 
     @app.post("/api/v1/sessions/plan")
     def plan(request: UserRequest):

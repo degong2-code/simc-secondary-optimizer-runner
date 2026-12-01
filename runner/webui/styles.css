@@ -1871,3 +1871,12 @@ body{background:#24252B;color:var(--ink)}
 #optimizer-form .equipment-preparation .actions{flex:0 0 auto;flex-direction:row;max-width:100%}
 #optimizer-form .equipment-preparation .actions .btn{flex:0 0 auto;white-space:nowrap;min-height:36px;height:auto;max-width:100%}
 #optimizer-form .equipment-preparation .hint{min-width:0;flex:1 1 180px;overflow-wrap:anywhere}
+
+/* v959 on-demand saved calculation conditions, never an editable run form. */
+#result-context-load{margin:0 12px 6px}
+#result-context-rows{padding:0 12px 12px;min-width:0}
+#result-context-rows:empty{padding:0}
+#result-context-rows dl{margin:0;display:grid;grid-template-columns:minmax(88px,1fr) minmax(0,3fr);gap:7px 12px;font-size:12px}
+#result-context-rows dt{color:var(--muted)}
+#result-context-rows dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+#result-context-rows h3{font-size:13px;margin:15px 0 9px}

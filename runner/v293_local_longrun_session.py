@@ -383,6 +383,101 @@ def read_result(folder):
             "global_optimum_proven":False}
 
 
+# Display-only projection of ONE already accepted Native candidate.
+# No worker, environment build, profile regeneration or JSON2 revalidation.
+def result_context(folder):
+    folder=pathlib.Path(folder).resolve()
+    saved=config(folder)
+    need(saved is not None,"V959_RESULT_CONTEXT_NOT_RECORDED")
+    output=stage_path(folder,saved["native_budget"])/"simc_results"
+    report=durable.read_json(output/"V291_RESULT.json")
+    result=user_result(report)
+    best=result["observed_first_choice"]
+    # Reuse original journal parser and same higher-iterations/tie-key
+    # precedence as v094._candidate_summary, not another search policy.
+    rows=durable._load_journal(output/"V291_JOURNAL.jsonl")
+    need(len(rows)==report["completed_cases"],"V959_RESULT_CONTEXT_CHANGED")
+    matching=[r for r in rows if r["final_T"]==best["absolute_rating_T"]]
+    need(bool(matching),"V959_RESULT_CONTEXT_NOT_RECORDED")
+    row=max(matching,key=lambda r:(r["iterations"],r["case_key"]))
+    need(row["dps_mean"]==best["observed_dps_mean"] and
+         row["dps_sem"]==best["simc_sem"],"V959_RESULT_CONTEXT_CHANGED")
+    case=durable.case_folder(output,row["index"])
+    need(case.resolve()==case and case.is_relative_to(folder),
+         "V959_RESULT_CONTEXT_NOT_RECORDED")
+    native=durable.read_json(case/"native_receipt.json")
+    need(native.get("status") in ("PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT",
+                                   "PASS_NATIVE_DPS_AND_RATING") and
+         all(native.get(k)==v for k,v in {
+             "case_key":row["case_key"],"target":row["final_T"],
+             "iterations":row["iterations"],"input_sha256":row["input_sha256"],
+             "native_json_sha256":row["native_sha256"],
+             "dps_mean":row["dps_mean"],"dps_sem":row["dps_sem"],
+             "dps_samples":row["samples"]}.items()),"V959_RESULT_CONTEXT_CHANGED")
+    path=case/"input.simc"
+    need(path.is_file() and not path.is_symlink() and
+         0<path.stat().st_size<=2_000_000,"V959_RESULT_CONTEXT_NOT_RECORDED")
+    raw=path.read_bytes()
+    need(hashlib.sha256(raw).hexdigest()==row["input_sha256"],
+         "V959_RESULT_CONTEXT_CHANGED")
+    # Stored session identity, not the form currently open in the browser.
+    identity=durable.read_json(folder/"V106_SESSION_IDENTITY.json")
+    user=durable.read_json(folder/"user.json")
+    need(identity.get("schema")==sessions.SCHEMA and identity.get("user")==user and
+         sessions.sha(sessions.canonical(identity).encode("utf8"))[:20]==folder.name and
+         native.get("simc_binary_sha256")==identity.get("binary_sha256"),
+         "V959_RESULT_CONTEXT_CHANGED")
+    profile_fields=("race","spec","talents","level","role","fight_style",
+        "desired_targets","max_time","vary_combat_length","fixed_time",
+        "optimal_raid","default_actions","food","flask","potion","augmentation",
+        "temporary_enchant","iterations","omnium_talents")
+    slots=sessions.bootstrap.item_mod.SLOTS
+    allowed=set(profile_fields)|set(slots)|{"gear_"+s for s in durable.scenario.STATS}
+    assignments={}
+    for line in raw.decode("utf8").splitlines():
+        if line.startswith("#") or "=" not in line:continue
+        key,value=line.split("=",1)
+        if key not in allowed:continue
+        need(key not in assignments and len(value)<=4096,
+             "V959_RESULT_CONTEXT_CHANGED")
+        assignments[key]=value
+    need(assignments.get("talents")==user["character"]["talents"] and
+         assignments.get("iterations")==str(row["iterations"]),
+         "V959_RESULT_CONTEXT_CHANGED")
+    # Tier rows are configured physical pieces, not independent effect or
+    # proc certification. Cross-check against the actual input's slot IDs.
+    tiers=None
+    manifest=durable.read_json(source_manifest(folder))
+    scenario_value=manifest.get("scenario_json")
+    if isinstance(scenario_value,str):
+        p=pathlib.Path(scenario_value)
+        p=(p if p.is_absolute() else folder/"generated"/p).resolve()
+        if p.is_relative_to(folder/"generated") and p.is_file():
+            try:
+                candidate=durable.read_json(p)["equipment"]["tier"]
+                if (isinstance(candidate,list) and len(candidate)==4 and
+                    len({t["slot"] for t in candidate})==4 and
+                    all(t["slot"] in slots and ("id="+str(t["item_id"])) in
+                        assignments.get(t["slot"],"").split(",") for t in candidate)):
+                    tiers=[{"slot":t["slot"],"item_id":t["item_id"]}
+                           for t in candidate]
+            except (OSError,ValueError,KeyError,TypeError):
+                pass
+    return {"schema":"v959_saved_result_context_v1",
+        "session_id":folder.name,"native_calls_cumulative":report["native_attempts_cumulative"],
+        "user_result":result,"user":user,
+        "revision":identity["simc_revision"],
+        "simc_reported_revision":native.get("native_revision"),
+        "candidate":{"iterations":row["iterations"],"samples":row["samples"],
+                     "phase":row["phase"]},
+        "profile_settings":{k:assignments.get(k) for k in profile_fields},
+        "equipment":{k:assignments[k] for k in sorted(slots) if k in assignments},
+        "configured_tier_pieces":tiers,
+        "raw_gear_override":{k:assignments.get("gear_"+k) for k in durable.scenario.STATS},
+        "native_calls_now":0,"network_calls_now":0,
+        "saved_receipt_only":True,"independent_effect_verification":False}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="P1-3 existing v291 long-run local worker")
     p.add_argument("--session",required=True)
