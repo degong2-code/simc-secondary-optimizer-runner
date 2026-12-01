@@ -685,6 +685,8 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
             mock.patch.object(web.environment_build,
                 "find_verified_installed_season_environment",
                 return_value={"installed_manifest_sha256":self.digest,
+                              "installed_source_game_build":self.build,
+                              "selected_oil_item_ids_by_hand":{},
                               "target_ilevel":334,"environment_ready":True,
                               "environment_installed":True,
                               "G":2850,"J":92,"F":165,"B":3107,"T":3107}),
