@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 import v106_user_session_controller as sessions
+import v958_simc_default_talents as default_talents
 import v098_target_user_scenario_bootstrap as bootstrap
 import v108_native_consumable_inputs as consumables
 import v188_user_choice_metadata as choice_labels
@@ -1205,6 +1206,7 @@ class LocalJobs:
         self.static_lock = threading.Lock()
         self.profile_stage_lock = threading.Lock()
         self.season_source_lock = threading.Lock()
+        self.default_talents=default_talents.DefaultTalentCache(self.root.parent/"simc-default-talents")
         self.locale_cache_lock = threading.Lock()
         self.equipment_icon_lock = threading.Lock()
         self.equipment_icon_cache = {}
@@ -3105,10 +3107,31 @@ class LocalJobs:
             raise HTTPException(404, detail={"code":"SESSION_NOT_FOUND"})
         return folder
 
+    def _effective_user(self,params):
+        user=sessions.user_scenario(params.controls,
+            allow_inherent_variable=params.current_season_product)
+        # Only normal installed-season new calculations. The historical
+        # source-backed API/CLI paths and explicit/saved talents keep their
+        # original contract. No source IO for an explicit code.
+        if (params.current_season_product and params.installed_manifest_sha256
+                and not (params.controls.get("talents") or "").strip()):
+            sessions.need(pathlib.Path(params.binary).expanduser().is_file(),
+                          "SIMC_BINARY_NOT_FOUND")
+            ch=user["character"]
+            try:
+                code=self.default_talents.resolve(params.revision.lower(),
+                                                  (ch["class"],ch["spec"]))
+            except default_talents.TalentSourceUnavailable as exc:
+                raise sessions.SessionBlocked("V958_DEFAULT_TALENTS_SOURCE_UNAVAILABLE") from exc
+            ch["talents"]=code
+            # Carry the resolved effective input into the existing plan;
+            # special L hydration and plan must see exactly the same code.
+            params=params.model_copy(update={"controls":{**params.controls,"talents":code}})
+        return user,params
+
     def plan(self, params):
         try:
-            user = sessions.user_scenario(params.controls,
-                allow_inherent_variable=params.current_season_product)
+            user,params = self._effective_user(params)
             # Reuse the same current-season approval as /options BEFORE
             # creating sessions or resolving any exact-static-L Native.
             # A historical v108 SimC token is not a registered item.
@@ -3487,8 +3510,7 @@ class LocalJobs:
         """
         season_controls=None
         try:
-            user=sessions.user_scenario(params.controls,
-                allow_inherent_variable=params.current_season_product)
+            user,params=self._effective_user(params)
             needs_hydration=bool(params.current_season_product and (
                 user["special_items"] or
                 (user["embellishments"] and

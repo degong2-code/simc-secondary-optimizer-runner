@@ -1459,7 +1459,7 @@ function showCharacterDefaultHint() {
     (allowed?"해당 전문화의 확인된 종족만 목록에 표시합니다.":
      "다른 종족은 실행 시 실제 SimC 적용 여부를 확인합니다.");
   $("talents-default-note").textContent=
-    "특성 미입력 시 선택한 전문화의 검증된 기본 대표 특성을 사용합니다.";
+    "특성 미입력 시 연결한 SimC revision의 공식 대표 특성을 처음 한 번 확보해 재사용합니다.";
 }
 function setRaceSuggestions(item) {
   const roster=$("race-list");
@@ -3754,6 +3754,10 @@ function describeUserBlocker(err,context) {
     step="무기 기름 적용";
     problem="검증된 기름 ItemID·무기 손·고정 O의 연결이 일치하지 않습니다.";
     next="해당 기름 구성을 검증하거나 사용자가 선택한 미사용 구성으로 진행하세요.";
+  }else if(code==="V958_DEFAULT_TALENTS_SOURCE_UNAVAILABLE"){
+    step="SimC 기본 특성";
+    problem="연결한 SimC revision의 해당 전문화 대표 특성 원본을 확인하지 못했습니다.";
+    next="다시 시도하거나 현재 게임의 특성 코드를 직접 입력하세요. 과거 기본 특성을 대신 적용하지 않습니다.";
   }else if(code==="LOCAL_SESSION_PRECHECK_BLOCKED"){
     step="최적화 사전검사";
     problem="서버 사전검사가 중단됐지만 실제 내부 원인은 이 응답으로 확정할 수 없습니다.";
