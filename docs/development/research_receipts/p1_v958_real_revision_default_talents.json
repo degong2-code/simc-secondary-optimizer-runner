@@ -1,0 +1,29 @@
+{
+  "family": "MID2",
+  "generated_paths": 24,
+  "generator_paths": 2,
+  "native_calls": 0,
+  "parsed_source_examples": {
+    "druid/balance": {
+      "source_git_blob": "99fec56a6c139f0e5cdeedc14a3e677ead965add",
+      "source_kind": "COMMENTED_GENERATOR_EXAMPLE",
+      "source_path": "profiles/generators/MID2/MID2_Generate_Druid.simc",
+      "talents": "CYGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWoMbNjxMDwsYmZmZhBjZZmlZYmZswyMLzMGzshhBYstMzgxsNCMBAAAYxMzMzgNDjxAAwMDMA"
+    },
+    "evoker/devastation": {
+      "source_git_blob": "70dac232a9b7d65a5ca17438471c9ffbcee8645f",
+      "source_kind": "COMMENTED_GENERATOR_EXAMPLE",
+      "source_path": "profiles/generators/MID2/MID2_Generate_Evoker.simc",
+      "talents": "CsbBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAzMDMDzgBmZGjZaYmpZMWmxMzMz8AzMzAmxMGzMLzMDMwYwCsMGN2GQmBBbYGMzghB"
+    },
+    "warlock/destruction": {
+      "source_git_blob": "541a593f18b7f1200516282f300dad0691d3814d",
+      "source_kind": "GENERATED_PROFILE",
+      "source_path": "profiles/MID2/MID2_Warlock_Destruction.simc",
+      "talents": "CsQAAAAAAAAAAAAAAAAAAAAAAwMmZGNLMzmZmZWmFzMzsYMWMDAAmZGzMziNYgZxoxMAmtYjBAAGDM2AAmZwYGzYDAAwMzMAAMGG"
+    }
+  },
+  "repeat_http": 0,
+  "revision": "6924096820c0b5c9d7bfa9848ea48fe0cd15c7d7",
+  "source_http": 5
+}
