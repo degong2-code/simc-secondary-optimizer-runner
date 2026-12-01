@@ -435,7 +435,7 @@ def find_verified_installed_season_environment(
             if (required_ordinary_socket_total is not None and
                     type(physical_J) is dict and
                     (physical_J["socket_total"]!=required_ordinary_socket_total or
-                     physical_J["special_gem_id"] is not None)):
+                     physical_J.get("special_gem_id") is not None)):
                 continue
             exact=_read_exact_installed_source_catalog(root,doc)
             if exact is None:continue

@@ -1783,6 +1783,8 @@ class LocalWebAPIOffline(unittest.TestCase):
                 "official_G":2850,"official_J":92,"official_F":165,"official_O":0,
                 "official_B":3107,"official_T":3107,"published_verified_options":[],
                 "published_verified_option_count":0,"official_O_physical_source":None,
+                # Historical ordinary layouts may omit the optional special ID.
+                "official_J_physical_socket_source":{"socket_total":4},
                 "official_F_physical_source":{"physical_item_id":241326}}
             def seal(stage_id,version,inputs,outputs,payload):
                 name=next(iter(outputs.values()))
