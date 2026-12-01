@@ -746,8 +746,10 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
                 environment_manifest.EnvironmentBlocked,
                 environment_build.EnvironmentBuildBlocked):
             return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
-    if authenticated_count<2 or not matching:
+    if authenticated_count<2:
         return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+    if not matching:
+        return unresolved("NO_REQUESTED_LAYOUT")
     if len({r[3] for r in matching})!=1:
         return unresolved("DISTINCT_FLASK_CHOICES")
     if len(matching)>1:
@@ -2027,6 +2029,7 @@ class LocalJobs:
                 raise environment_manifest.EnvironmentBlocked(
                     "MYTH_TARGET_SOURCE_IDENTITY_CHANGED_REDISCOVER")
         notify("CHECK_EXISTING")
+        automatic_layout_rebuild=None
         if (refresh_reason is None and native_G_binary is None and
             consumable_native_binary is None and
             not auto_native_F_requested and not auto_native_O_requested and
@@ -2054,8 +2057,23 @@ class LocalJobs:
                     if (discovered_build is not None and not
                             re.fullmatch(r"[a-f0-9]{64}",live_sha or "")):
                         raise
-                    raise InstalledFjSelectionRequired(
-                        game_build,live_sha,target_ilevel,resolution) from exc
+                    # The ordinary automatic preparation already authorizes
+                    # the original source-owned default build on a cache miss.
+                    # Missing proof is not a usable installation: recover from
+                    # independently verified sources, not an arbitrary SHA.
+                    # Keep real gameplay choices and proven runtime conflicts
+                    # blocked; never weaken receipt verification or rewrite it.
+                    if (auto_initial_core_build and
+                            auto_initial_core_simc_binary is not None and
+                            resolution.get("status") in (
+                                "NO_REQUESTED_LAYOUT",
+                                "INSTALLED_LAYOUT_PROOF_UNAVAILABLE",
+                                "RUNTIME_INPUT_PROOF_UNAVAILABLE")):
+                        automatic_layout_rebuild={
+                            **resolution,"fallback":"ORIGINAL_SOURCE_BUILD"}
+                    else:
+                        raise InstalledFjSelectionRequired(
+                            game_build,live_sha,target_ilevel,resolution) from exc
             if prior is not None:
                 # A true original v212 receipt carries its installed SHA.
                 # Previous API mocks/legacy reuse results retain old behavior.
@@ -2255,7 +2273,10 @@ class LocalJobs:
                 observed,required_reference_G_track=reference_G_track)
             self.persist_verified_fresh_profile()
         return self._with_verified_ko_localization(
-            game_build,target_ilevel,{**observed,"web_environment_scope":{
+            game_build,target_ilevel,{**observed,
+            **({"automatic_installed_layout_resolution":automatic_layout_rebuild}
+               if automatic_layout_rebuild is not None else {}),
+            "web_environment_scope":{
             "schema":"v113_web_season_environment_build_scope_v1",
             "game_build":game_build,"target_ilevel":target_ilevel,
             "game_build_source":(

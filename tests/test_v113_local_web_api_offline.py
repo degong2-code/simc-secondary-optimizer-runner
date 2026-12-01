@@ -2701,7 +2701,7 @@ class LocalWebAPIOffline(unittest.TestCase):
                 "auto_select_observed_F_no_oil"])
 
     def test_v488_unqualified_web_build_never_picks_latest_FJ_install(self):
-        """Ambiguous verified O=0 F/J variants fail before Build or Native."""
+        """Cache-only ambiguous F/J variants never pick an install or run Native."""
         jobs=self.app.state.jobs
         with (mock.patch.object(web.environment_build,
                 "find_verified_installed_season_environment",
@@ -2714,8 +2714,7 @@ class LocalWebAPIOffline(unittest.TestCase):
                 side_effect=AssertionError("NO_DPS_NATIVE"))):
             response=self.post("/api/v1/environment/season-build",{
                 "game_build":"12.1.5.70783","target_ilevel":334,
-                "auto_initial_core_build":True,
-                "auto_initial_core_simc_binary":str(self.binary)})
+                "auto_initial_core_build":True})
         self.assertEqual(response.status_code,422,response.text)
         self.assertIn(
             "V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA",
@@ -2784,14 +2783,17 @@ class LocalWebAPIOffline(unittest.TestCase):
             restore.reset_mock()
             proof[b]={**proof[b],"runtime_snapshot":"different",
                       "runtime_fields":{"COMPILATION_GEM_LAYOUT":"different"}}
-            conflict=self.post("/api/v1/environment/season-build",payload)
+            conflict=self.post("/api/v1/environment/season-build",{
+                **payload,"auto_initial_core_simc_binary":str(self.binary)})
             self.assertEqual(conflict.status_code,422,conflict.text)
             self.assertEqual(conflict.json()["detail"]["check"],"DIFFERENT_VERIFIED_RUNTIME_INPUTS")
             self.assertIn("COMPILATION_GEM_LAYOUT",conflict.json()["detail"]["difference_codes"])
             restore.assert_not_called()
             # Actual different physical flask is a gameplay choice, not a duplicate.
             originals[b]["official_F_physical_source"]["physical_item_id"]=241327
-            distinct=self.post("/api/v1/environment/season-build",payload)
+            distinct=self.post("/api/v1/environment/season-build",{
+                **payload,"auto_initial_core_simc_binary":str(self.binary)})
+            self.assertEqual(distinct.status_code,422,distinct.text)
             self.assertEqual(distinct.json()["detail"]["check"],"DISTINCT_FLASK_CHOICES")
             restore.assert_not_called()
             # Only a matches the requested four-socket layout. No comparison needed.
@@ -2801,6 +2803,15 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(unique.json()["automatic_installed_layout_resolution"]["status"],
                              "UNIQUE_REQUESTED_LAYOUT")
             compare.assert_not_called()
+            # Authenticated installs for other socket layouts are not a
+            # cache hit for this request. No existing SHA may be selected.
+            layouts[a]=5
+            restore.reset_mock()
+            no_layout=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(no_layout.status_code,422,no_layout.text)
+            self.assertEqual(no_layout.json()["detail"]["check"],"NO_REQUESTED_LAYOUT")
+            restore.assert_not_called()
+            layouts[a]=4
             # An authentic but unreadable competing profile cannot be guessed away.
             layouts[b]=None;restore.reset_mock()
             held=self.post("/api/v1/environment/season-build",payload)
@@ -2832,8 +2843,7 @@ class LocalWebAPIOffline(unittest.TestCase):
               mock.patch.object(web.environment_build,"build_environment",
                   side_effect=AssertionError("NO_RECOLLECT_OR_NATIVE")) as build):
             response=self.post("/api/v1/environment/season-build",{
-                "target_ilevel":334,"auto_initial_core_build":True,
-                "auto_initial_core_simc_binary":str(self.binary)})
+                "target_ilevel":334,"auto_initial_core_build":True})
         self.assertEqual(response.status_code,422,response.text)
         detail=response.json()["detail"]
         self.assertEqual(detail["code"],code)
@@ -2845,6 +2855,65 @@ class LocalWebAPIOffline(unittest.TestCase):
         live.assert_called_once_with(region="KR")
         finder.assert_called_once()
         build.assert_not_called()
+
+    def test_v971_missing_install_proof_uses_original_auto_core_build(self):
+        """An ordinary cache miss may re-prepare from sources, not choose SHA."""
+        jobs=self.app.state.jobs
+        code="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA"
+        source={"status":"SOURCE_ONLY_PENDING","environment_ready":False,
+                "environment_installed":False,"native_calls":0}
+        payload={"game_build":"12.1.5.70961","target_ilevel":334,
+                 "auto_initial_core_build":True,
+                 "auto_initial_core_simc_binary":str(self.binary)}
+        with (mock.patch.object(web.environment_build,
+                "find_verified_installed_season_environment",
+                side_effect=web.environment_build.EnvironmentBuildBlocked(code)),
+              mock.patch.object(jobs,"restore_verified_fresh_profile",
+                side_effect=AssertionError("NO_ARBITRARY_INSTALL")) as restore,
+              mock.patch.object(jobs,"remember_verified_fresh_environment",
+                side_effect=AssertionError("NO_PENDING_ADMISSION")) as remember,
+              mock.patch.object(web.environment_build,"build_environment",
+                return_value=source) as builder,
+              mock.patch.object(jobs,"_with_verified_ko_localization",
+                side_effect=lambda _b,_l,result,**kw:result)):
+            for reason in ("INSTALLED_LAYOUT_PROOF_UNAVAILABLE",
+                           "NO_REQUESTED_LAYOUT","RUNTIME_INPUT_PROOF_UNAVAILABLE"):
+                with self.subTest(reason=reason), mock.patch.object(
+                        web,"_resolve_unqualified_installed_layout",
+                        return_value=(None,{"status":reason,"difference_codes":[]})):
+                    builder.reset_mock()
+                    response=self.post("/api/v1/environment/season-build",payload)
+                    self.assertEqual(response.status_code,200,response.text)
+                    report=response.json()
+                    self.assertEqual(report["automatic_installed_layout_resolution"],
+                        {"status":reason,"difference_codes":[],
+                         "fallback":"ORIGINAL_SOURCE_BUILD"})
+                    self.assertFalse(report["web_environment_scope"]["environment_ready"])
+                    self.assertFalse(report["web_environment_scope"]["environment_installed"])
+                    self.assertFalse(report["web_environment_scope"]["dps_optimization_started"])
+                    self.assertNotIn("installed_manifest_sha256",report)
+                    builder.assert_called_once()
+                    params=builder.call_args.kwargs
+                    fresh=params["fresh_collection_inputs"]
+                    self.assertEqual(params["binary"],self.binary.resolve())
+                    self.assertIsNone(params["user"])
+                    self.assertTrue(fresh["default_auto_core_build_requested"])
+                    self.assertTrue(fresh["auto_select_observed_F_no_oil"])
+                    self.assertNotIn("selected_budget_items",fresh)
+                    self.assertEqual(fresh["source_target_socket_count"],4)
+            builder.reset_mock()
+            # Without the automatic action no new source build is authorized.
+            response=self.post("/api/v1/environment/season-build",{
+                "game_build":payload["game_build"],"target_ilevel":334})
+            self.assertEqual(response.status_code,422,response.text)
+            # Invalid executable is rejected by the existing cache-miss guard.
+            bad=self.post("/api/v1/environment/season-build",{
+                **payload,"auto_initial_core_simc_binary":str(self.root/"missing.exe")})
+            self.assertEqual(bad.status_code,422,bad.text)
+            self.assertIn("SEASON_INITIAL_CORE_SIMC_BINARY_INVALID",bad.text)
+            builder.assert_not_called()
+            restore.assert_not_called()
+            remember.assert_not_called()
 
     def test_p1_first_install_core_reuses_original_g_f_stages(self):
         """Automatic cold-start selection calls original Build, not a new engine."""

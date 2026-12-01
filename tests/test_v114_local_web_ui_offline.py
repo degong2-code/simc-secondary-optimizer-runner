@@ -330,6 +330,8 @@ assert(start>=0&&end>start,'diagnostic function missing');
 const compact=Function('seasonBuildRecoveryPlan',raw.slice(start,end)+
   '\nreturn compactSeasonBuildReceipt;')(()=>null);
 const first={
+ automatic_installed_layout_resolution:{
+   status:'NO_REQUESTED_LAYOUT',fallback:'ORIGINAL_SOURCE_BUILD'},
  web_environment_scope:{
    game_build:'12.1.5.70783',target_ilevel:334,
    environment_ready:false,environment_installed:false,
@@ -362,6 +364,8 @@ assert.strictEqual(p.explicit_no_oil_awaits_v222,true);
 assert.strictEqual(p.verified_budget,null);
 assert.strictEqual(p.environment_ready,false);
 assert.strictEqual(p.source_mode.native_O,null);
+assert.strictEqual(p.source_mode.installed_layout_status,'NO_REQUESTED_LAYOUT');
+assert.strictEqual(p.source_mode.installed_layout_fallback,'ORIGINAL_SOURCE_BUILD');
 assert(!compact(first).includes('private'));
 assert(!compact(first).includes('THIS_SHOULD_NOT_LEAK'));
 assert(!compact(first).includes('simc.exe'));

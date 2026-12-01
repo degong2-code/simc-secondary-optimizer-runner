@@ -4239,7 +4239,9 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
       native_G:seenBoolean(scope.local_native_G_requested),
       native_F:seenBoolean(scope.auto_native_F_requested),
       native_O:seenBoolean(scope.auto_native_O_requested),
-      reused_verified_install:seenBoolean(scope.reused_verified_installed_season)
+      reused_verified_install:seenBoolean(scope.reused_verified_installed_season),
+      installed_layout_status:cleanCode(data?.automatic_installed_layout_resolution?.status),
+      installed_layout_fallback:cleanCode(data?.automatic_installed_layout_resolution?.fallback)
     },
     season_discovery_status:cleanCode(data?.season_discovery?.status),
     season_join_status:cleanCode(data?.season_join?.status),
