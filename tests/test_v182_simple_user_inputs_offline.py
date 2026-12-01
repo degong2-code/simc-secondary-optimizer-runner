@@ -842,34 +842,31 @@ const run=Function("state","$","field","valueInt","syncOilUseToggle",
 
 class CombinedEmbellishmentUI(unittest.TestCase):
     def test_server_marker_combined_count_and_selection_removal(self):
-        import shutil, subprocess
-        from pathlib import Path
-        node=shutil.which("node")
-        if node is None:self.skipTest("Node required")
-        raw=Path(__file__).resolve().parents[1]/"runner/webui/app.js"
-        script=r"""
-const fs=require("fs"),vm=require("vm"),assert=require("assert");
-const src=fs.readFileSync(process.argv[1],"utf8");
-const a=src.indexOf("function combinedEmbellishmentStatus(");
-const b=src.indexOf("function refreshEquipmentSelectionUI(",a);
-assert(a>=0&&b>a,"missing combined UI projection");
+        """Production projection, submit gating and request rejection from DOM choices."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+state.token="combined-embellishment-test";
+state.busy=false;state.running=false;
 const marker=(id,cap)=>({limit_category_id:id,equipment_quantity:cap});
 const fixed={item_id:91,inherent_crafted_input:marker(42,2)};
 const strict={item_id:92,inherent_crafted_input:marker(42,1)};
 const other={item_id:93,inherent_crafted_input:marker(43,2)};
 const ordinary={item_id:94};
 const variable={item_id:95,inherent_crafted_input:marker(42,2)};
-const state={seasonGear:{choices:{special_effect_gear_candidate:[fixed,strict,other,ordinary],
- selectable_stat_craft:[variable]}}};
+state.seasonGear.choices.special_effect_gear_candidate=[fixed,strict,other,ordinary];
+state.seasonGear.choices.selectable_stat_craft=[variable];
 let specials=[],crafts=[];
-const note={textContent:""};
-const row=value=>({querySelector:()=>({value})});
-const $=id=>id==="combined-embellishment-note"?note:{querySelectorAll:()=>
-  (id==="special-rows"?specials:crafts).map(row)};
-const run=vm.runInNewContext(src.slice(a,b)+"\nrefreshCombinedEmbellishmentStatus",{state,$});
+const row=(name,value)=>({querySelector:selector=>
+  selector==='[data-field="'+name+'"]'?{value:String(value)}:null});
+node("special-rows").querySelectorAll=selector=>selector===".gear-row"?
+  specials.map(v=>row("item_id",v)):[];
+node("crafted-rows").querySelectorAll=selector=>selector===".gear-row"?
+  crafts.map(v=>row("embellishment",v)):[];
+const note=node("combined-embellishment-note");
 function check(s,c,want,label){
-  specials=s.map(String);crafts=c;
-  const result=run();
+  specials=s;crafts=c;
+  const result=refreshCombinedEmbellishmentStatus();
   assert.deepStrictEqual([result.inherent,result.added,result.total,result.cap,result.remaining,result.blocked],want,label);
   assert(note.textContent.includes("합계 "+result.total+"/"+result.cap+"개"),label+" display");
   return result;
@@ -885,11 +882,31 @@ check([999],[],[0,0,0,2,2,false],"unknown not invented");
 check([],["inherent_craft_95"],[1,0,1,2,1,false],"variable inherent once");
 check([91],["inherent_craft_95"],[2,0,2,2,0,false],"variable and fixed");
 check([91],["inherent_craft_95","a"],[2,1,3,2,0,true],"variable fixed added over cap");
-assert(src.includes("!hasRequiredSelections()||oilPending||combined?.blocked===true"),"button preflight");
-assert(src.includes("if(combined?.blocked)throw Error(combined.reason)"),"request preflight");
-"""
-        result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
-                              text=True,encoding="utf8",timeout=20)
-        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+// Isolate the combined-limit guard from unrelated physical-slot validation
+// and guide rendering. The actual projection, button and request run.
+selectedGear=()=>[];
+updateUserGuide=()=>{};
+assert(!optimizerNeedsSeasonPreparation(),"FIXTURE_MUST_HAVE_READY_ENVIRONMENT");
+for(const [s,c,label] of [
+ [[91],["a","b"],"over cap"],
+ [[91,93],[],"category conflict"],
+ [[92],["a"],"lower cap"],
+ [[91],["inherent_craft_95","a"],"variable inherent over cap"]
+]){
+ specials=s;crafts=c;
+ const expected=refreshCombinedEmbellishmentStatus().reason;
+ assert(expected,label);
+ buttonState();
+ assert.equal(node("start-btn").disabled,true,label+" button");
+ assert.equal(node("optimizer-submit-note").textContent,expected,label+" reason");
+ assert.throws(()=>buildRequest(),err=>err.message===expected,label+" request");
+}
+specials=[];crafts=["a","b"];
+buttonState();
+assert.equal(node("start-btn").disabled,false,"REMOVAL_REENABLES_START");
+const request=buildRequest();
+assert.equal(request.installed_manifest_sha256,f.sha,"REMOVAL_ALLOWS_REQUEST");
+""")
+
 
 if __name__=="__main__":unittest.main()
