@@ -2127,6 +2127,7 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
         return {}
     by_id={}
     families={}
+    ambiguous_source_ids=set()
     fields=("simc_token","item_class","inventory_type_mask",
             "item_subclass_mask")
     for row in records:
@@ -2144,20 +2145,36 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
                 type(row.get("quality_rank")) is not int or
                 any(key not in row for key in fields)):
             return {}
-        if row["enchant_id"] in by_id:
-            # A contradictory original ID must never be arbitrarily chosen.
-            return {}
-        by_id[row["enchant_id"]]=row
+        eid=row["enchant_id"]
+        if eid in by_id:
+            # Keep both family memberships, but never choose one source
+            # row for an ambiguous ID. Other independent families survive.
+            ambiguous_source_ids.add(eid)
+        else:
+            by_id[eid]=row
         key=tuple(row[key] for key in fields)
         families.setdefault(key,[]).append(row)
     links={}
+    ambiguous_link_ids=set()
+    physical_families={}
     for match in physical_v583["matches"]:
         if type(match) is not dict:
             return {}
         eid=match.get("enchant_id")
-        if type(eid) is not int or eid in links:
+        if type(eid) is not int or type(match.get("physical_items")) is not list:
             return {}
-        links[eid]=match
+        if eid in links:
+            ambiguous_link_ids.add(eid)
+        else:
+            links[eid]=match
+        # Index all physical family memberships, including ambiguous
+        # links. A conflict cannot be hidden by dropping one duplicate.
+        for item in match["physical_items"]:
+            if (type(item) is dict and item.get("exact_join")==
+                    "WAGO_301_CRAFTDATA_QUALITY_TO_SIMC_ID"
+                    and type(item.get("crafting_data_id")) is int):
+                physical_families.setdefault(item["crafting_data_id"],set()).add(eid)
+    ambiguous_ids=ambiguous_source_ids|ambiguous_link_ids
     ready={}
     for row in catalog["v196_enchant_source"]["rows"]:
         eid=row["enchant_id"]
@@ -2167,7 +2184,8 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
         key=tuple(source[k] for k in fields)
         family=families[key]
         ranks=[r["quality_rank"] for r in family]
-        if (len(set(ranks))!=len(ranks)
+        if (any(member["enchant_id"] in ambiguous_ids for member in family)
+                or len(set(ranks))!=len(ranks)
                 or source["quality_rank"]!=max(ranks)
                 or source["simc_token"]!=row["token"]
                 or source["inventory_type_mask"]!=row["inventory_type_mask"]
@@ -2210,12 +2228,7 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
         # The exact Wago crafting family must contain NO additional
         # physical quality rank whose SimC ID is missing or has drifted
         # into another token/class/inventory/subclass family.
-        physical_family_ids={
-            link["enchant_id"] for link in physical_v583["matches"]
-            if any(type(p) is dict and p.get("exact_join")==
-                   "WAGO_301_CRAFTDATA_QUALITY_TO_SIMC_ID"
-                   and p.get("crafting_data_id")==crafting_id
-                   for p in link["physical_items"])}
+        physical_family_ids=physical_families.get(crafting_id,set())
         if physical_family_ids!={member["enchant_id"] for member in family}:
             continue
         selected=[]

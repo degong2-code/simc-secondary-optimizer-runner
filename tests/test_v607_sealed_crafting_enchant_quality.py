@@ -162,6 +162,64 @@ class SealedCraftingQualityTests(unittest.TestCase):
             "quality_rank"]="not_a_rank"
         self.assertEqual(self.eligible(v191=malformed),{})
 
+    def test_independent_families_survive_ambiguous_original_or_physical_id(self):
+        # Two independently sealed Wago/SimC families. A malformed member
+        # in one family must not erase the verified other family.
+        source=copy.deepcopy(self.v191)
+        physical=copy.deepcopy(self.v583)
+        doc=copy.deepcopy(self.catalog)
+        other_token="enchant_chest__other"
+        other_mask=1<<5
+        for i,row in enumerate(self.rows):
+            other={**row,"enchant_id":99111+i,"simc_token":other_token,
+                   "inventory_type_mask":other_mask}
+            source["enchants"]["permanent"]["source_records"].append(other)
+            match=copy.deepcopy(self.v583["matches"][i])
+            match["enchant_id"]=other["enchant_id"]
+            match["simc_rank_rows"]=[dict(other)]
+            item=match["physical_items"][0]
+            item["item_id"]+=100
+            item["crafting_data_id"]+=1
+            item["wago_quality_row_id"]+=100
+            physical["matches"].append(match)
+        doc["v196_enchant_source"]["rows"].append({
+            "enchant_id":99112,"token":other_token,"quality_rank":2,
+            "inventory_type_mask":other_mask})
+        baseline=self.eligible(doc=doc,v191=source,v583=physical)
+        self.assertEqual(set(baseline),{99012,99112})
+        for conflict in ("source","physical","cross_family"):
+            with self.subTest(conflict=conflict):
+                a=copy.deepcopy(source)
+                p=copy.deepcopy(physical)
+                if conflict=="source":
+                    a["enchants"]["permanent"]["source_records"].append(
+                        dict(self.rows[0]))
+                elif conflict=="physical":
+                    p["matches"].append(copy.deepcopy(p["matches"][0]))
+                else:
+                    # The same physical ID in a second original scope
+                    # taints BOTH families, not just the first occurrence.
+                    a["enchants"]["permanent"]["source_records"].append({
+                        **self.rows[0],"simc_token":other_token,
+                        "inventory_type_mask":other_mask})
+                display={}
+                result=build._v607_sealed_highest_crafting_quality(
+                    catalog=doc,original_v191=a,physical_v583=p,
+                    v191_sha="a"*64,v583_sha="b"*64,display_item_ids=display)
+                if conflict=="cross_family":
+                    self.assertEqual(result,{})
+                    self.assertEqual(display,{})
+                else:
+                    self.assertEqual(result,{99112:baseline[99112]})
+                    self.assertEqual(display,{99112:240114})
+        # An extra physical family membership must remain visible even
+        # if that member is ambiguous: no incomplete top-rank approval.
+        extra=copy.deepcopy(physical["matches"][0])
+        extra["physical_items"][0]["crafting_data_id"]=90002
+        p=copy.deepcopy(physical)
+        p["matches"].append(extra)
+        self.assertEqual(self.eligible(doc=doc,v191=source,v583=p),{})
+
     def test_original_v196_policy_A_uses_quality_without_effect_dominance(self):
         source_row={"enchant_id":99012,"token":self.token,"quality_rank":2,
                     "item_class":4,"inventory_type_mask":self.mask,
