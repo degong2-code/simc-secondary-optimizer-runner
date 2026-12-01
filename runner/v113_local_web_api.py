@@ -1155,6 +1155,14 @@ def blocked(exc, *, stage=None):
     A fixed stage is diagnostic only. It does not change admission, receipts,
     or reveal the actual exception message on a generic HTTP 409.
     """
+    if isinstance(exc, environment_build.SourceCompilerBlocked):
+        return HTTPException(422,detail={
+            "code":"V216_ZERO_HISTORY_SOURCE_COMPILER_INVALID",
+            "stage":"SEASON_ENVIRONMENT_BUILD",
+            "compiler_phase":exc.phase,
+            "kind":exc.error_kind,
+            "cause_codes":exc.cause_codes[:8],
+            "environment_ready":False})
     if isinstance(exc, InstalledFjSelectionRequired):
         # Only the already-discovered public build, never a source path,
         # session identity or permission to use an unselected environment.

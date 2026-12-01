@@ -70,6 +70,37 @@ def _compile_or_reuse_identical(*,root,stage_id,inputs,output_name,
                     all(c in "0123456789abcdef" for c in old),
                     "FRESH_STAGE_ORIGINAL_FINGERPRINT_INVALID")
             stages._check_identity(prior,stage_id,version,old,paths)
+            if prior.get("status")=="RUNNING":
+                # No completed compiler output was sealed. Keep the old
+                # receipt and any partial file, then run just this compiler
+                # again under its current identity. Normal API holds the
+                # season-source lock; no new native or raw source acquisition.
+                require(prior.get("outputs") is None,
+                        "FRESH_STAGE_INTERRUPTED_OUTPUT_SEAL_INVALID")
+                archive_root=receipt_path.parent/"abandoned-compiler"
+                archive=archive_root/prior["receipt_sha256"]
+                require(not archive_root.is_symlink() and not archive.is_symlink(),
+                        "FRESH_STAGE_INTERRUPTED_ARCHIVE_PATH_INVALID")
+                archive.mkdir(parents=True,exist_ok=True)
+                saved_intent=archive/"intent.json"
+                saved_output=archive/"partial-output"
+                require(not saved_intent.is_symlink() and not saved_output.is_symlink(),
+                        "FRESH_STAGE_INTERRUPTED_ARCHIVE_PATH_INVALID")
+                original=receipt_path.read_bytes()
+                if saved_intent.exists():
+                    require(saved_intent.is_file() and saved_intent.read_bytes()==original,
+                            "FRESH_STAGE_INTERRUPTED_ARCHIVE_COLLISION")
+                else:
+                    stages._atomic_write(saved_intent,original)
+                if target.exists():
+                    require(target.is_file() and not target.is_symlink() and not saved_output.exists(),
+                            "FRESH_STAGE_INTERRUPTED_OUTPUT_PATH_INVALID")
+                    target.rename(saved_output)
+                receipt_path.unlink()
+                return stages.execute_stage(
+                    root=root,stage_id=stage_id,stage_version=version,
+                    inputs=inputs,outputs=outputs,execute=lambda:compile_to(target),
+                    validate=validate)
             require(prior.get("status")=="COMPLETE",
                     "FRESH_STAGE_ORIGINAL_INCOMPLETE")
             total=stages._verify_outputs(prior,paths)

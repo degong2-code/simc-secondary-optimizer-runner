@@ -47,6 +47,29 @@ class LocalWebAPIOffline(unittest.TestCase):
 
 
 
+    def test_v965_compiler_diagnostic_keeps_safe_cause_and_phase(self):
+        def fail(*args,**kwargs):
+            try:
+                raise web.stage_engine.StageExecutionBlocked("STAGE_INPUT_FINGERPRINT_MISMATCH")
+            except ValueError as exc:
+                wrapped=web.environment_build.EnvironmentBuildBlocked(
+                    "V216_FRESH_GEM_ITEM_JOIN_BLOCKED:C:/private/secret.txt")
+                wrapped.__cause__=exc
+                raise web.environment_build.SourceCompilerBlocked("GEM_SOURCE",wrapped)
+        # Exercise the actual HTTP handler and safe error adapter.
+        with mock.patch.object(web.LocalJobs,"build_season_environment",side_effect=fail):
+            # The API method name is asserted by the existing route; fixture
+            # validation occurs before its invocation.
+            response=self.post("/api/v1/environment/season-build",{"target_ilevel":334})
+        self.assertEqual(response.status_code,422,response.text)
+        detail=response.json()["detail"]
+        self.assertEqual(detail["code"],"V216_ZERO_HISTORY_SOURCE_COMPILER_INVALID")
+        self.assertEqual(detail["stage"],"SEASON_ENVIRONMENT_BUILD")
+        self.assertEqual(detail["compiler_phase"],"GEM_SOURCE")
+        self.assertEqual(detail["cause_codes"],["V216_FRESH_GEM_ITEM_JOIN_BLOCKED","STAGE_INPUT_FINGERPRINT_MISMATCH"])
+        self.assertNotIn("private",response.text)
+        self.assertFalse(detail["environment_ready"])
+
     def test_selected_special_preview_reuses_exact_installed_consumable_preflight(self):
         """Verified food + special gear must share one v212 choice result.
 

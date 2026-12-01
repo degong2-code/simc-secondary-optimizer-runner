@@ -77,6 +77,27 @@ class EnvironmentBuildBlocked(environment_manifest.EnvironmentBlocked):
     pass
 
 
+class SourceCompilerBlocked(EnvironmentBuildBlocked):
+    """Keep bounded diagnostic fields; never export exception paths or text."""
+    PHASES=frozenset(("SOURCE_COMPILER","DEFAULT_CONSUMABLES","SOCKET_SOURCE",
+                      "GEM_SOURCE","SOURCE_PREFLIGHT","PREFLIGHT_RESULT"))
+    def __init__(self,phase,exc):
+        super().__init__("V216_ZERO_HISTORY_SOURCE_COMPILER_INVALID")
+        self.phase=phase if phase in self.PHASES else "SOURCE_COMPILER"
+        self.error_kind=type(exc).__name__
+        self.cause_codes=[]
+        # Only machine-code tokens with known producer namespaces. Never
+        # return generic KeyError text, a file path, or raw native output.
+        visited=set()
+        while exc is not None and id(exc) not in visited and len(visited)<8:
+            visited.add(id(exc))
+            for part in str(exc).split(":",3)[:3]:
+                if (re.fullmatch(r"(?:V[0-9]+_|STAGE_|FRESH_|GEM_|SIMC_|SOURCE_)[A-Z0-9_]{2,105}",part)
+                        and part not in self.cause_codes):
+                    self.cause_codes.append(part)
+            exc=exc.__cause__
+
+
 def need(condition, code):
     if not condition:
         raise EnvironmentBuildBlocked(code)
@@ -13323,9 +13344,11 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         # Reuse v241's already tested v191 -> v211 -> v213 compilers, not
         # another source builder. A missing original input is a specific
         # source-work item rather than a fake legacy file or J/F default.
+        compiler_phase="SOURCE_COMPILER"
         try:
             source_compilation=source_wiring.compile_collected(
                 collected,compiler=fresh_stage.compile_fresh_candidate)
+            compiler_phase="DEFAULT_CONSUMABLES"
             default_observation=None
             if (default_auto_core and binary is not None and
                     source_compilation.get("status")==
@@ -13394,6 +13417,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                         "simc_revision":source_compilation["simc_revision"],
                         "source_receipt_sha256":sha,
                         "rows":[]})
+            compiler_phase="SOCKET_SOURCE"
             _fresh_attach_existing_v280_socket_preview(
                 collected=collected,compilation=source_compilation,
                 progress=progress,selected_roles=source_selected_gem_roles,
@@ -13420,6 +13444,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                 progress["dk_runeforge_source_options"]=rune_options
             if source_compilation["status"]==(
                     "FRESH_V191_V211_V213_COMPILED_UNADMITTED"):
+                compiler_phase="GEM_SOURCE"
                 if auto_four_stat_default:
                     # Reuse the original v221/v266 receipts; the normal
                     # preflight reads their same-build source again by cache.
@@ -13730,6 +13755,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                             enchant_mask_preview)
                     progress["sealed_reference_enchant_mask_status"]=(
                         enchant_mask_preview["status"])
+                compiler_phase="SOURCE_PREFLIGHT"
                 preflight=preflight_new_season_source(
                     source_catalog_path=source_compilation["source_catalog_path"],
                     expected_game_build=collected["expected_game_build"],
@@ -13781,6 +13807,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                     manual_final_T=(
                         manual_T if zero_history_budget_evidence is not None
                         else None))
+                compiler_phase="PREFLIGHT_RESULT"
                 if "physical_gem_layout_unadmitted" in preflight:
                     source_compilation["physical_gem_layout_unadmitted"]=(
                         preflight["physical_gem_layout_unadmitted"])
@@ -13861,9 +13888,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                     "preflight_sha256"]
                 source_compilation["preflight_status"]=preflight["status"]
         except (ValueError, OSError, KeyError, TypeError) as exc:
-            raise EnvironmentBuildBlocked(
-                "V216_ZERO_HISTORY_SOURCE_COMPILER_INVALID:"
-                +str(exc).split(":",1)[0]) from exc
+            raise SourceCompilerBlocked(compiler_phase,exc) from exc
         # Build the exact original v281 measurement *worklist* from the
         # sealed same-build physical item relation. This does not select
         # F/O on the user's behalf, run Native or approve the candidate.

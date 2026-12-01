@@ -1785,6 +1785,37 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
         self.assertIsNone(tampered["source_dir"])
         self.assertEqual(tampered["network_calls_by_stage"],0)
 
+    def test_v965_compiler_interrupted_generation_restarts_only_unsealed_output(self):
+        root=self.root/"v965_compiler";root.mkdir()
+        opts=dict(root=root,stage_id="test-compiler",output_name="candidate",
+                  relative="source/candidate.json",
+                  validate=lambda paths:json.loads(paths["candidate"].read_text())=={"ok":True})
+        def fail(destination):
+            destination.parent.mkdir(parents=True,exist_ok=True)
+            destination.write_bytes(b"partial")
+            raise ValueError("INTERRUPTED_TEST_COMPILER")
+        with self.assertRaisesRegex(ValueError,"INTERRUPTED_TEST_COMPILER"):
+            v216.fresh_stage._compile_or_reuse_identical(**opts,
+                 inputs={"code":"old"},compile_to=fail)
+        active=root/".stage_receipts"/"test-compiler.json"
+        old=active.read_bytes()
+        sentinel=root/"unrelated-source";sentinel.write_bytes(b"retain")
+        calls=[]
+        def compile_to(destination):
+            calls.append(destination)
+            destination.write_text('{"ok":true}',encoding="utf8")
+        result=v216.fresh_stage._compile_or_reuse_identical(**opts,
+             inputs={"code":"new"},compile_to=compile_to)
+        self.assertEqual(result["status"],"EXECUTED_AND_SEALED")
+        archive=active.parent/"abandoned-compiler"/json.loads(old)["receipt_sha256"]
+        self.assertEqual((archive/"intent.json").read_bytes(),old)
+        self.assertEqual((archive/"partial-output").read_bytes(),b"partial")
+        self.assertEqual(sentinel.read_bytes(),b"retain")
+        again=v216.fresh_stage._compile_or_reuse_identical(**opts,
+             inputs={"code":"new"},compile_to=compile_to)
+        self.assertEqual(again["status"],"REUSED_VERIFIED")
+        self.assertEqual(len(calls),1)
+
     def test_v962_interrupted_prior_seed_retries_only_missing_stage(self):
         from tests.test_v229_simc_only_source_seed import (
             SimCCollectorTests,REVISION,BUILD,OLD)
