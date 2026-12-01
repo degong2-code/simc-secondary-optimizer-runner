@@ -205,10 +205,115 @@ def run(args):
                 report["selected"]={"enchant_id":eid,"slot":slot,
                     "physical_scroll_item_id":choice.get("physical_scroll_item_id"),
                     "fixed_E":E,"quality":choice["highest_verified_quality_rank"]}
+                selection={slot:eid}
+                selected_E=dict(E)
+                if args.incremental_e_once:
+                    # Establish a real old session before the extension exists.
+                    # No DPS Native on this previously proven route.
+                    def request_for(choices,final_T=None):
+                        controls=web.sessions.standard_controls(("paladin","retribution"))
+                        controls.update(oil_hands=[],final_T=final_T,special_items=[],
+                                        embellishments=[],enchant_choices=choices)
+                        return {"controls":controls,"binary":str(binary),"revision":REV,
+                            "current_season_product":True,"installed_season_game_build":BUILD,
+                            "installed_manifest_sha256":sha,"selected_flask_item_id":FLASK,
+                            "selected_oil_item_ids_by_hand":{},"user_socket_total":4}
+                    old_req=request_for(selection)
+                    save("OLD_SESSION_BEFORE_ADDITIVE_RECOVERY")
+                    old_plan=call(client,"POST","/api/v1/sessions/plan",json=old_req)
+                    check("V954_OLD_PLAN_READY",old_plan.get("status"),"READY_ZERO_NATIVE")
+                    old_sid=old_plan["session_id"]
+                    old_p=root/old_sid/"generated"/"profile.simc"
+                    old_m=root/old_sid/"generated"/"manifest.json"
+                    old_bytes=[digest(old_p),digest(old_m)]
+                    report["old_session_before"]={"session_id_sha256":digest(old_p),
+                        "profile_sha256":old_bytes[0],"manifest_sha256":old_bytes[1],
+                        "B":old_plan["plan"]["base_B"],"T":old_plan["plan"]["final_T"]}
+                    old_ids={r["enchant_id"] for r in attachment["rows"]}
+                    old_registry_sha=attachment["registry_sha256"]
+                    pending=attachment["registry"]["prepared"]["other_proofs_pending_by_item_id"]
+                    missing={int(k) for k,v in pending.items()
+                             if v==["EVIDENCE_MISSING:chmv_budget"] and int(k) not in old_ids}
+                    report["exact_missing_E_ids"]=sorted(missing)
+                    need(bool(missing),"V954_NO_EXACT_MISSING_E_WITNESS")
+                    # The normal automatic Build supplies the internally restored
+                    # profile and the same configured SimC. No browser proof/SHA choice.
+                    auto_retry={**retry,"auto_initial_core_build":True,
+                                "auto_initial_core_simc_binary":str(binary)}
+                    save("REAL_ADDITIVE_RECOVERY")
+                    extended=call(client,"POST",build_url,json=auto_retry)
+                    extra=extended.get("optional_permanent_enchant_refresh") or {}
+                    report["additive_recovery"]={k:extra.get(k) for k in (
+                        "status","reason","candidate_count","new_options_registered",
+                        "network_calls","native_calls","budget_rebuilt","policy_A_preparation")}
+                    save()
+                    check("V954_BASE_REUSED",extended.get("environment_ready"),True)
+                    check("V954_NO_BUDGET_REBUILD",extra.get("budget_rebuilt"),False)
+                    check("V954_EXTENSION_REGISTERED",extra.get("status"),
+                          "PERMANENT_ENCHANT_RECOVERED_OPTIONS_REGISTERED")
+                    check("V954_EXTENSION_NO_SOURCE_REDOWNLOAD",extra.get("network_calls"),0)
+                    need(type(extra.get("native_calls")) is int and
+                         0<=extra["native_calls"]<=len(missing)+1,
+                         "V954_EXACT_E_NATIVE_BOUND")
+                    prep_E=extra["policy_A_preparation"]["scaled_E_recovery"]
+                    need(set(prep_E["attempted_enchant_ids"])<=missing,
+                         "V954_ALREADY_REGISTERED_OR_UNRELATED_E_REMEASURED")
+                    first=installed.read_recovered_enchant_registration(stage_root,doc)
+                    check("V954_OLD_ATTACHMENT_SHA",first["registry_sha256"],old_registry_sha)
+                    extensions=installed.read_recovered_enchant_extensions(stage_root,doc,first)
+                    new_rows=[r for batch in extensions for r in batch["rows"]]
+                    new_ids={r["enchant_id"] for r in new_rows}
+                    need(bool(new_ids) and new_ids<=missing and not (old_ids&new_ids),
+                         "V954_EXTENSION_EXACT_NEW_IDS")
+                    check("V954_NEW_REGISTERED_COUNT",extra["new_options_registered"],len(new_ids))
+                    after_menu=call(client,"GET","/api/v1/season-option-catalog",params=query)
+                    check("V954_MERGED_MENU_EXACT_IDS",sorted(r["enchant_id"] for r in
+                        after_menu["verified_installed_enchant_registrations"]["items"]),
+                        sorted(old_ids|new_ids))
+                    report["extension_ids"]=sorted(new_ids)
+                    report["extension_registry_sha256"]=[batch["registry_sha256"] for batch in extensions]
+                    save("OLD_SESSION_AFTER_ADDITIVE_RECOVERY")
+                    old_again=call(client,"POST","/api/v1/sessions/plan",json=old_req)
+                    check("V954_OLD_SESSION_ID",old_again["session_id"],old_sid)
+                    check("V954_OLD_SESSION_BYTES",[digest(old_p),digest(old_m)],old_bytes)
+                    check("V954_OLD_SESSION_B_T",[old_again["plan"]["base_B"],old_again["plan"]["final_T"]],
+                          [old_plan["plan"]["base_B"],old_plan["plan"]["final_T"]])
+                    # Choose one exact new positive E on a different ordinary
+                    # physical slot, including the second ring where applicable.
+                    candidates=[]
+                    for row in new_rows:
+                        if not sum(row["verified_fixed_E"].values()):continue
+                        available=(("finger1","finger2") if row["slot"]=="finger1/finger2"
+                                   else (slots[row["slot"]],) if row["slot"] in slots else ())
+                        for hand in available:
+                            if hand not in selection:candidates.append((row["enchant_id"],hand,row))
+                    need(bool(candidates),"V954_NO_COMPATIBLE_NEW_POSITIVE_E")
+                    new_id,new_slot,new=min(candidates,key=lambda x:(x[0],x[1]))
+                    selection[new_slot]=new_id
+                    selected_E={k:E[k]+new["verified_fixed_E"][k] for k in E}
+                    report["mixed_selected"]=[report["selected"],{"enchant_id":new_id,
+                        "slot":new_slot,"fixed_E":new["verified_fixed_E"]}]
+                    # Manual T is an inclusive user total, not base+E again.
+                    manual_T=doc["official_T"]+sum(selected_E.values())+100
+                    manual=call(client,"POST","/api/v1/sessions/plan",
+                                json=request_for(selection,manual_T))
+                    check("V954_MANUAL_PLAN",manual.get("status"),"READY_ZERO_NATIVE")
+                    check("V954_MANUAL_T",manual["plan"]["final_T"],manual_T)
+                    report["mixed_manual_T"]=manual_T
+                    # Repeating the actual automatic Build cannot remeasure
+                    # previously registered E or re-fetch the source.
+                    save("REPEAT_AUTOMATIC_BUILD")
+                    repeat_auto=call(client,"POST",build_url,json=auto_retry)
+                    repeat_extra=repeat_auto.get("optional_permanent_enchant_refresh") or {}
+                    report["repeat_auto_recovery"]={k:repeat_extra.get(k) for k in (
+                        "status","reason","network_calls","native_calls","new_options_registered")}
+                    check("V954_REPEAT_AUTO_COST",[repeat_extra.get("network_calls"),
+                        repeat_extra.get("native_calls"),repeat_extra.get("new_options_registered")],[0,0,0])
+                    save()
                 save("ACTUAL_USER_START_PREPARE")
                 controls=web.sessions.standard_controls(("paladin","retribution"))
                 controls.update(oil_hands=[],final_T=None,special_items=[],embellishments=[],
-                                enchant_choices={slot:eid})
+                                enchant_choices=selection)
                 request={"controls":controls,"binary":str(binary),"revision":REV,
                     "current_season_product":True,"installed_season_game_build":BUILD,
                     "installed_manifest_sha256":sha,"selected_flask_item_id":FLASK,
@@ -224,11 +329,16 @@ def run(args):
                 sid=prep["session_id"]
                 generated=root/sid/"generated"
                 profile=(generated/"profile.simc").read_text("utf8")
-                token="enchant_id="+str(eid)
+                def exact_selected_profile(text):
+                    for chosen_slot,chosen_id in selection.items():
+                        token="enchant_id="+str(chosen_id)
+                        matching=[l for l in text.splitlines() if l.startswith(chosen_slot+"=")]
+                        need(len(matching)==1 and matching[0].split(",").count(token)==1 and
+                             sum(l.split(",").count(token) for l in text.splitlines())==
+                                 list(selection.values()).count(chosen_id),
+                             "V913_FINAL_PROFILE_EXACT_ENCHANT")
+                exact_selected_profile(profile)
                 matching=[l for l in profile.splitlines() if l.startswith(slot+"=")]
-                need(len(matching)==1 and token in matching[0].split(",") and
-                     sum(l.split(",").count(token) for l in profile.splitlines())==1,
-                     "V913_FINAL_PROFILE_EXACT_ENCHANT")
                 report["profile_sha256"]=digest(generated/"profile.simc")
                 report["selected"]["item_id"]=int(next(x.split("=")[1] for x in
                     matching[0].split("=",1)[1].split(",") if x.startswith("id=")))
@@ -236,7 +346,7 @@ def run(args):
                 manifest=json.loads(manifest_path.read_text("utf8"))
                 signed=manifest[web.bootstrap.entry.FRESH_SEASON_FIELD]
                 check("V913_MANIFEST_ORIGINAL_INSTALL",signed["installed_manifest_sha256"],sha)
-                expected_B=doc["official_B"]+sum(E.values())
+                expected_B=doc["official_B"]+sum(selected_E.values())
                 plan=call(client,"POST","/api/v1/sessions/plan",json=request)
                 check("V913_PLAN",plan.get("status"),"READY_ZERO_NATIVE")
                 check("V913_PLAN_SAME_SESSION",plan.get("session_id"),sid)
@@ -246,7 +356,7 @@ def run(args):
                 check("V913_INTERNAL_SOURCE",internal["budget_source"],"ADMITTED_FRESH_SEASON_GJFO_V212_V217")
                 check("V913_INTERNAL_B_T",[internal["base_B"],internal["final_T"]],
                     [expected_B,expected_B])
-                report["plan"]={"B":expected_B,"T":expected_B,"fixed_E":E,
+                report["plan"]={"B":expected_B,"T":expected_B,"fixed_E":selected_E,
                     "source":internal["budget_source"]}
                 save("ACTUAL_TWO_DPS_CASES")
                 url="/api/v1/sessions/"+sid
@@ -276,9 +386,7 @@ def run(args):
                         names=("input.simc","result.json","native_receipt.json")
                         if not all((p/name).is_file() for name in names):continue
                         text=(p/"input.simc").read_text("utf8")
-                        match=[line for line in text.splitlines() if line.startswith(slot+"=")]
-                        need(len(match)==1 and token in match[0].split(","),
-                             "V913_ACTUAL_NATIVE_ENCHANT_INPUT_DRIFT")
+                        exact_selected_profile(text)
                         out.append({name:digest(p/name) for name in names})
                     return out
                 seen=[]
@@ -308,7 +416,8 @@ def run(args):
                 need(best["observed_dps_mean"]>0 and best["simc_sem"]>=0,"V913_DPS_SEM_INVALID")
                 check("V913_ORIGINAL_INSTALL_BYTES",digest(path),original_sha)
                 check("V913_ORIGINAL_CATALOG_BYTES",digest(original_catalog),original_catalog_sha)
-                report.update(status="PASS_REAL_RECOVERED_ENCHANT_TWO_DPS_CACHE",
+                report.update(status=("PASS_REAL_ADDITIVE_MIXED_ENCHANT_TWO_DPS_CACHE"
+                    if args.incremental_e_once else "PASS_REAL_RECOVERED_ENCHANT_TWO_DPS_CACHE"),
                     dps=best["observed_dps_mean"],sem=best["simc_sem"],
                     rating=best["absolute_rating_T"],confidence=.95,cases=seen,
                     cache_reused=True)
@@ -325,4 +434,5 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     for name in ("simc","identity","out","raw-reuse","category-reuse"):
         p.add_argument("--"+name,required=True)
+    p.add_argument("--incremental-e-once",action="store_true")
     raise SystemExit(run(p.parse_args()))

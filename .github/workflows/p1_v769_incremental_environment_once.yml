@@ -511,7 +511,7 @@ jobs:
           if-no-files-found: warn
 
   v913-recovered-enchant-once:
-    if: contains(github.event.head_commit.message, '[v913-recovered-enchant-once]')
+    if: contains(github.event.head_commit.message, '[v913-recovered-enchant-once]') || contains(github.event.head_commit.message, '[v954-additive-e-once]')
     runs-on: windows-2022
     timeout-minutes: 40
     env:
@@ -564,8 +564,12 @@ jobs:
           python -m unittest -v tests.test_v213_source_to_catalog.SourceToCatalogTests.test_v908_optional_bundle_missing_installs_base_and_preserves_generations tests.test_v287_zero_history_v222_user_budget_bridge.ZeroHistoryPreprofileUserBudget.test_v914_normal_build_routes_sealed_partial_compiler_to_existing_installer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: One real optional source fault, recovery, menu, user two DPS and cache
+        env:
+          ADDITIVE_E_ONCE: ${{ contains(github.event.head_commit.message, '[v954-additive-e-once]') }}
         run: |
-          python -u integration_probes/p1_v913_recovered_enchant_user_once.py --simc .v618-simc-cache/simc.exe --identity .v618-simc-cache/identity.json --out out/v913 --raw-reuse out/v913/prior-raw --category-reuse out/v913/prior-category
+          $extra = @()
+          if ($env:ADDITIVE_E_ONCE -eq 'true') { $extra += '--incremental-e-once' }
+          python -u integration_probes/p1_v913_recovered_enchant_user_once.py --simc .v618-simc-cache/simc.exe --identity .v618-simc-cache/identity.json --out out/v913 --raw-reuse out/v913/prior-raw --category-reuse out/v913/prior-category @extra
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v6
         if: always()
