@@ -365,54 +365,43 @@ class SelectedOilPreparationRouting(unittest.TestCase):
 
 
     def test_actual_build_consumable_flags_are_scoped_to_selected_variant(self):
-        import shutil, subprocess
-        from pathlib import Path
-        node=shutil.which("node")
-        if node is None:self.skipTest("Node required")
-        raw=Path(__file__).resolve().parents[1]/"runner/webui/app.js"
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const src=fs.readFileSync(process.argv[1],"utf8");
-const start=src.indexOf("async function buildSeasonEnvironment(forUserVariant=false)");
-const a=src.indexOf("let reference_G_track=",start);
-const b=src.indexOf("const existingSpecial=",a);
-assert(start>=0&&a>start&&b>a,"missing Build request source");
-const nodes={},$=id=>nodes[id]??=({value:"",checked:false});
-const field=id=>String($(id).value).trim();
-const run=Function("$","field","forUserVariant",src.slice(a,b)+
- "return {selected_flask_item_id,selected_oil_item_ids_by_hand,auto_native_F_requested,auto_native_O_requested,auto_select_observed_F_no_oil};");
-$("season-auto-f-no-oil").checked=true;
-$("season-native-f").checked=true;
-$("season-selected-flask-id").value="241324";
-$("season-oil-main-id").value="243734";
-$("optimizer-oil-main-id").value="243734";
-const selected=run($,field,true);
-assert.equal(selected.selected_flask_item_id,241324,"explicit F retained");
-assert.deepStrictEqual(selected.selected_oil_item_ids_by_hand,{main_hand:243734},"selected oil");
-assert.equal(selected.auto_native_O_requested,true,"selected O measured");
-assert.equal(selected.auto_select_observed_F_no_oil,false,"base no-oil flag must not leak");
-const baseline=run($,field,false);
-assert.equal(baseline.selected_flask_item_id,null,"default Build not user F");
-assert.deepStrictEqual(baseline.selected_oil_item_ids_by_hand,{},"default Build not user oil");
-assert.equal(baseline.auto_select_observed_F_no_oil,true,"default F flag retained");
-assert.equal(baseline.auto_native_O_requested,false,"base O flag retained");
-$("season-oil-main-id").value="";$("optimizer-oil-main-id").value="";
-$("season-native-o").checked=true;
-const noOil=run($,field,true);
-assert.equal(noOil.auto_native_O_requested,false,"base O flag must not leak");
-assert.equal(noOil.auto_select_observed_F_no_oil,false,"explicit F not auto-selected");
-$("season-selected-flask-id").value="";
-const autoF=run($,field,true);
-assert.equal(autoF.auto_select_observed_F_no_oil,true,"selected no-F/no-O fallback");
-$("season-oil-main-id").value="243734";
-assert.throws(()=>run($,field,true),/정확한 영약 ItemID/,"missing F not guessed");
-$("optimizer-oil-main-id").value="999999";
-assert.throws(()=>run($,field,true),/서로 다릅니다/,"different IDs not silently replaced");
-"""
-        result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
-                              text=True,encoding="utf8",timeout=20)
-        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
-
+        """Full production request dispatch, not a function-source slice."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+const run=async variant=>{
+  await buildSeasonEnvironment(variant);
+  return f.calls.filter(c=>c.path==="/api/v1/environment/season-build").at(-1).payload;
+};
+node("season-auto-f-no-oil").checked=true;
+node("season-native-f").checked=true;
+setFields({"season-selected-flask-id":"241324","season-oil-main-id":"243734",
+  "optimizer-oil-main-id":"243734"});
+const selected=await run(true);
+assert.equal(selected.selected_flask_item_id,241324);
+assert.deepStrictEqual(selected.selected_oil_item_ids_by_hand,{main_hand:243734});
+assert.equal(selected.auto_native_O_requested,true);
+assert.equal(selected.auto_select_observed_F_no_oil,false);
+const baseline=await run(false);
+assert.equal(baseline.selected_flask_item_id,null);
+assert.deepStrictEqual(baseline.selected_oil_item_ids_by_hand,{});
+assert.equal(baseline.auto_select_observed_F_no_oil,true);
+assert.equal(baseline.auto_native_O_requested,false);
+setFields({"season-oil-main-id":"","optimizer-oil-main-id":""});
+node("season-native-o").checked=true;
+const noOil=await run(true);
+assert.equal(noOil.auto_native_O_requested,false);
+assert.equal(noOil.auto_select_observed_F_no_oil,false);
+node("season-selected-flask-id").value="";
+const autoF=await run(true);
+assert.equal(autoF.auto_select_observed_F_no_oil,true);
+node("season-oil-main-id").value="243734";
+const before=f.calls.length;
+await assert.rejects(buildSeasonEnvironment(true),/정확한 영약 ItemID/);
+node("optimizer-oil-main-id").value="999999";
+await assert.rejects(buildSeasonEnvironment(true),/서로 다릅니다/);
+assert.equal(f.calls.length,before,"INVALID_SELECTION_NO_HTTP");
+""")
 
     def test_v832_named_special_gem_preparation_preserves_socket_intent(self):
         import shutil,subprocess
@@ -457,62 +446,34 @@ const execute=()=>run($,field,valueInt,state,()=>true,()=>[],async()=>{calls++;r
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
 
     def test_v831_actual_js_expanded_socket_scope_and_fury_track(self):
-        import shutil,subprocess
-        from pathlib import Path
-        node=shutil.which("node")
-        if node is None:self.skipTest("Node required")
-        raw=Path(__file__).resolve().parents[1]/"runner/webui/app.js"
-        code=r"""
-const fs=require("fs"),assert=require("assert");
-const src=fs.readFileSync(process.argv[1],"utf8");
-const start=src.indexOf("async function buildSeasonEnvironment(forUserVariant=false)");
-const a=src.indexOf("let reference_G_track=",start);
-const b=src.indexOf("if(auto_select_observed_F_no_oil&&(!auto_native_F_requested",a);
-assert(start>=0&&a>start&&b>a);
-const nodes={},$=id=>nodes[id]??=({value:"",checked:false});
-const field=id=>String($(id).value).trim(),valueInt=id=>Number(field(id));
-const run=Function("$","field","valueInt","forUserVariant",src.slice(a,b)+
- "return {reference_G_track,socket_profile_spec,source_target_socket_count};");
-$("spec").value="mage/fire";$("season-target-socket-count").value="5";
-assert.deepStrictEqual(run($,field,valueInt,true),{
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+const run=async variant=>{
+  await buildSeasonEnvironment(variant);
+  const p=f.calls.filter(c=>c.path==="/api/v1/environment/season-build").at(-1).payload;
+  return {reference_G_track:p.reference_G_track,
+    socket_profile_spec:p.socket_profile_spec??null,
+    source_target_socket_count:p.source_target_socket_count};
+};
+setFields({spec:"mage/fire","season-target-socket-count":"5"});
+assert.deepStrictEqual(await run(true),{
  reference_G_track:"general",socket_profile_spec:"mage/fire",source_target_socket_count:5});
-$("spec").value="warrior/fury";$("final_T").value="4000";
-assert.deepStrictEqual(run($,field,valueInt,true),{
+setFields({spec:"warrior/fury",final_T:"4000"});
+assert.deepStrictEqual(await run(true),{
  reference_G_track:"fury_dual_2h",socket_profile_spec:"warrior/fury",source_target_socket_count:5});
-assert.deepStrictEqual(run($,field,valueInt,false),{
+assert.deepStrictEqual(await run(false),{
  reference_G_track:"general",socket_profile_spec:null,source_target_socket_count:4});
-$("season-target-socket-count").value="4";
-assert.deepStrictEqual(run($,field,valueInt,true),{
+node("season-target-socket-count").value="4";
+assert.deepStrictEqual(await run(true),{
  reference_G_track:"general",socket_profile_spec:null,source_target_socket_count:4});
-"""
-        result=subprocess.run([node,"-e",code,str(raw)],capture_output=True,
-                              text=True,encoding="utf8",timeout=20)
-        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+""")
 
     def test_v919_expanded_fjo_menu_changes_rebind_exact_existing_layout(self):
-        import shutil, subprocess
-        from pathlib import Path
-        node=shutil.which("node")
-        if node is None:self.skipTest("Node required")
-        raw=Path(__file__).resolve().parents[1]/"runner/webui/app.js"
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const src=fs.readFileSync(process.argv[1],"utf8");
-const block=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return src.slice(i,j);};
-const sections=[
- block("let oilUseIntent=true;","function oilCompatibility()"),
- block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),
- block("async function chooseInstalledFlask()","function renderOilPreparationChoices("),
- block("function chooseInstalledOilLoadout()","function renderVerifiedGemChoices()"),
- block("async function reuseVerifiedGemVariant(","async function chooseVerifiedGem()"),
- block("function verifiedInstalledGearScopeMatchesRun(","function verifiedExistingBudgetScopeMatchesRun()"),
- block("function explicitOilPreparationRequested()","function explicitGemPreparationRequested()"),
- block("function seasonBuildInputScope(forUserVariant=false)","async function recoverVerifiedFjSelection(")
-].join("\n");
-const nodes={},$=id=>nodes[id]??={value:"",checked:false,type:"text",options:[],querySelectorAll:()=>[]};
-for(const k of ["oil_main","oil_off","optimizer-oil-enabled","manual-t-mode"])$(k).type="checkbox";
-const field=id=>String($(id).value).trim(),valueInt=id=>Number(field(id));
-const build="12.1.5.70961",A="a".repeat(64),B="b".repeat(64),C="c".repeat(64),D="d".repeat(64),X="e".repeat(64);
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+const build=f.build,A="a".repeat(64),B="b".repeat(64),C="c".repeat(64),D="d".repeat(64),X="e".repeat(64);
 const make=(sha,F,oil)=>({installed_manifest_sha256:sha,flask_item_id:F,
  reference_G_track:"general",socket_profile_spec:"mage/frost",socket_total:5,
  special_gem_id:240983,selected_oil_item_ids_by_hand:oil?{main_hand:243734}:{}});
@@ -521,50 +482,49 @@ const menu={...a,verified_variant_count:2,display_name:"oil"};
 const gear=sha=>({installed_manifest_sha256:sha,season_build:build,
  status:"CURRENT_SEASON_CANDIDATE_SELECTION_ONLY",source_scope:"VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",
  reference_G_track:"general",weapon_forms:{"mage/frost":"one_hand"}});
-const state={seasonGear:gear(A),seasonGearTargetIlevel:334,seasonOptionRequestEpoch:0,
- verifiedExistingBudget:{old:true},verifiedBaseFlaskInstalls:[],oilLoadouts:[menu],
- oilCatalog:{schema:"v113_verified_installed_oil_loadouts_v1",game_build:build,target_ilevel:334,verified_gem_installs:[a,b,c,d]}};
-for(const [id,val] of Object.entries({"season-game-build":build,"ilevel":"334",spec:"mage/frost",
- "season-target-socket-count":"5","season-existing-special-gem-id":"240983","season-selected-flask-id":"241324",
- "season-verified-flask":"241324","optimizer-oil-loadout":A,"optimizer-oil-main-id":"243734",
- "season-verified-budget":"f".repeat(64),final_T:"3500",trinket1:"111",trinket2:"222"}))$(id).value=val;
-$("oil_main").checked=true;$("optimizer-oil-enabled").checked=true;$("manual-t-mode").checked=true;
+state.seasonGear=gear(A);state.seasonGearTargetIlevel=334;
+state.verifiedExistingBudget={old:true};state.verifiedBaseFlaskInstalls=[];
+state.oilLoadouts=[menu];
+state.oilCatalog={schema:"v113_verified_installed_oil_loadouts_v1",game_build:build,target_ilevel:334,
+ verified_gem_installs:[a,b,c,d]};
+setFields({"season-game-build":build,ilevel:"334",spec:"mage/frost",
+ "season-target-socket-count":"5","season-existing-special-gem-id":"240983",
+ "season-selected-flask-id":"241324","season-verified-flask":"241324",
+ "optimizer-oil-loadout":A,"optimizer-oil-main-id":"243734",
+ "season-verified-budget":"f".repeat(64),final_T:"3500",trinket1:"111",trinket2:"222"});
+node("oil_main").checked=true;node("optimizer-oil-enabled").checked=true;
+node("manual-t-mode").checked=true;oilUseIntent=true;
+// Preserve the old boundary substitutes; run all F/J/O matching,
+// selection, request scopes and exact bind functions from production JS.
 const calls=[],notices=[];let stale=false;
-const run=Function("state","$","field","valueInt","api","installSeasonGearHints","setTrinketSelection","fillGearRows",
- "renderSeasonOptionCatalog","restoreInstalledSeasonOptionCatalog","updateBudgetPreview","setNotice","oilCompatibility",
- "refreshDefaultConsumableSummaries",sections+"\nreturn {chooseInstalledFlask,applyOilUseToggle,bindUniqueInstalledOilVariant};"
-)(state,$,field,valueInt,async url=>{
- assert(url.startsWith("/api/v1/season-gear?"));const sha=url.split("installed_manifest_sha256=")[1];
- calls.push("gear:"+sha);if(stale)$("season-target-socket-count").value="6";return gear(sha);
-},g=>{state.seasonGear=g;state.seasonGearTargetIlevel=null;},(id,v)=>$(id).value=v,()=>{},()=>{},
- async obj=>{calls.push("options:"+obj.installed_manifest_sha256);},()=>{},s=>notices.push(s),()=>{},()=>{});
+api=async url=>{
+ assert(url.startsWith("/api/v1/season-gear?"));
+ const sha=url.split("installed_manifest_sha256=")[1];calls.push("gear:"+sha);
+ if(stale)node("season-target-socket-count").value="6";return gear(sha);
+};
+restoreInstalledSeasonOptionCatalog=async obj=>{calls.push("options:"+obj.installed_manifest_sha256);};
+updateBudgetPreview=()=>{};setNotice=s=>notices.push(s);oilCompatibility=()=>{};
+refreshDefaultConsumableSummaries=()=>{};
 const expected=sha=>["gear:"+sha,"options:"+sha];
-(async()=>{
- $("season-verified-flask").value="241325";await run.chooseInstalledFlask();
- assert.equal(state.seasonGear.installed_manifest_sha256,B);assert.deepStrictEqual(calls,expected(B));
- assert.equal(field("season-verified-budget"),"");assert.equal(state.verifiedExistingBudget,null);
- calls.length=0;await run.chooseInstalledFlask();assert.deepStrictEqual(calls,[]);
- $("optimizer-oil-enabled").checked=false;await run.applyOilUseToggle();
- assert.equal(state.seasonGear.installed_manifest_sha256,C);assert.deepStrictEqual(calls,expected(C));
- calls.length=0;$("optimizer-oil-enabled").checked=true;await run.applyOilUseToggle();
- assert.equal(state.seasonGear.installed_manifest_sha256,B);assert.deepStrictEqual(calls,expected(B));
- assert.equal(field("season-existing-special-gem-id"),"240983");assert.equal(field("season-target-socket-count"),"5");
- assert.equal(field("final_T"),"3500");assert.deepStrictEqual([field("trinket1"),field("trinket2")],["111","222"]);
- calls.length=0;$("season-verified-flask").value="999999";await run.chooseInstalledFlask();
- assert.equal(state.seasonGearTargetIlevel,null);assert.deepStrictEqual(calls,[]);
- assert(notices.at(-1).includes("계산 시작 시 준비합니다"));
- $("season-verified-flask").value="241324";state.oilCatalog.verified_gem_installs.push(make(X,241324,true));
- await assert.rejects(()=>run.chooseInstalledFlask(),/환경 데이터가 여러 개/);assert.deepStrictEqual(calls,[]);
- state.oilCatalog.verified_gem_installs.pop();stale=true;
- await assert.rejects(()=>run.chooseInstalledFlask(),/조회 중 선택 조건/);
- assert.deepStrictEqual(calls,["gear:"+A]);assert.equal(state.seasonGearTargetIlevel,null);
- console.log("V919_EXPANDED_FJO_EXACT_MENU_REUSE_PASS");
-})().catch(e=>{console.error(e.stack);process.exitCode=1;});
-"""
-        result=subprocess.run([node,"-e",script,str(raw)],capture_output=True,
-                              text=True,encoding="utf8",timeout=20)
-        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
-        self.assertIn("V919_EXPANDED_FJO_EXACT_MENU_REUSE_PASS",result.stdout)
+node("season-verified-flask").value="241325";await chooseInstalledFlask();
+assert.equal(state.seasonGear.installed_manifest_sha256,B);assert.deepStrictEqual(calls,expected(B));
+assert.equal(field("season-verified-budget"),"");assert.equal(state.verifiedExistingBudget,null);
+calls.length=0;await chooseInstalledFlask();assert.deepStrictEqual(calls,[]);
+node("optimizer-oil-enabled").checked=false;await applyOilUseToggle();
+assert.equal(state.seasonGear.installed_manifest_sha256,C);assert.deepStrictEqual(calls,expected(C));
+calls.length=0;node("optimizer-oil-enabled").checked=true;await applyOilUseToggle();
+assert.equal(state.seasonGear.installed_manifest_sha256,B);assert.deepStrictEqual(calls,expected(B));
+assert.equal(field("season-existing-special-gem-id"),"240983");assert.equal(field("season-target-socket-count"),"5");
+assert.equal(field("final_T"),"3500");assert.deepStrictEqual([field("trinket1"),field("trinket2")],["111","222"]);
+calls.length=0;node("season-verified-flask").value="999999";await chooseInstalledFlask();
+assert.equal(state.seasonGearTargetIlevel,null);assert.deepStrictEqual(calls,[]);
+assert(notices.at(-1).includes("계산 시작 시 준비합니다"));
+node("season-verified-flask").value="241324";state.oilCatalog.verified_gem_installs.push(make(X,241324,true));
+await assert.rejects(chooseInstalledFlask(),/환경 데이터가 여러 개/);assert.deepStrictEqual(calls,[]);
+state.oilCatalog.verified_gem_installs.pop();stale=true;
+await assert.rejects(chooseInstalledFlask(),/조회 중 선택 조건/);
+assert.deepStrictEqual(calls,["gear:"+A]);assert.equal(state.seasonGearTargetIlevel,null);
+""")
 
     def test_v924_named_gem_choice_no_receipt_or_socket_override(self):
         import shutil, subprocess
