@@ -2010,6 +2010,14 @@ reply={...myth,target_ilevel:366,currency_csv_sha256:"b".repeat(64)};
 edit=()=>{state.userTargetIlevelManualOverride=true;node("ilevel").value="357";};
 await assert.rejects(buildSeasonEnvironment(false),/시즌 목표 ilvl 확인 중 설정이 변경되었습니다/);
 assert.equal(field("ilevel"),"357");
+// Settings-origin auto target preflight must not submit stale SimC inputs.
+state.userTargetIlevelManualOverride=false;
+node("revision").value="abcdef0";
+calls=[];edit=()=>{node("revision").value="1234567";};
+await assert.rejects(buildSeasonEnvironment(false),/시즌 목표 ilvl 확인 중 설정이 변경되었습니다/);
+assert.equal(calls.length,1,"STALE_SIMC_PREFLIGHT_NO_BUILD");
+assert.equal(calls[0].url,"/api/v1/environment/myth-target");
+assert.equal(field("revision"),"1234567");
 """)
 
     def test_v955_optimizer_build_uses_user_target_not_advanced_settings(self):
@@ -2200,17 +2208,24 @@ const scenarios=[
  {variant:true,field:"season-target-socket-count",value:"5",boundary:"onPost"},
  {variant:true,field:"season-selected-flask-id",value:"241328",boundary:"onPost"},
  {variant:true,field:"optimizer-oil-main-id",value:"241123",boundary:"onGear"},
- {variant:false,field:"season-target-ilevel",value:"340",boundary:"onPost"}
+ {variant:false,field:"season-target-ilevel",value:"340",boundary:"onPost"},
+ {variant:false,field:"binary",value:"C:/new/simc.exe",boundary:"onPost"},
+ {variant:false,field:"revision",value:"1234567",boundary:"onGear"},
+ {variant:true,field:"revision",value:"1234567",boundary:"onPost"},
+ {variant:true,field:"binary",value:"C:/new/simc.exe",boundary:"onGear"},
+ {variant:false,optimizer:true,field:"revision",value:"1234567",boundary:"onPost"}
 ];
 for(const s of scenarios){
  setFields({"season-target-socket-count":4,"season-selected-flask-id":241324,
-  "optimizer-oil-main-id":"","season-target-ilevel":334});
+  "optimizer-oil-main-id":"","season-target-ilevel":334,
+  binary:"C:/local/simc.exe",revision:"abcdef0"});
  node("budget-preview-total").textContent="old result";
  state.session="a".repeat(20);state.budgetPreviewDirty=false;
  const start=f.calls.length;
  f.gearInstalls.length=0;f.optionRenders.length=0;
  f[s.boundary]=async()=>{node(s.field).value=s.value;};
- assert.equal(await buildSeasonEnvironment(s.variant),null);
+ assert.equal(await buildSeasonEnvironment(s.variant,Boolean(s.optimizer)),null,
+  "STALE_RESPONSE_"+s.field+"_"+s.boundary+"_"+s.variant);
  f[s.boundary]=null;
  assert.equal(f.calls.length-start,s.boundary==="onGear"?2:1);
  assert.equal(state.verifiedInstalledBuildFromThisPage,null);
@@ -2224,7 +2239,8 @@ for(const s of scenarios){
  assert.equal(f.timers.size,0);
 }
 setFields({"season-target-ilevel":334,"season-target-socket-count":4,
- "optimizer-oil-main-id":"","season-selected-flask-id":241324});
+ "optimizer-oil-main-id":"","season-selected-flask-id":241324,
+ binary:"C:/local/simc.exe",revision:"abcdef0"});
 assert.equal(await buildSeasonEnvironment(false),f.ready);
 assert.equal(state.verifiedInstalledBuildFromThisPage,f.build);
 assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);

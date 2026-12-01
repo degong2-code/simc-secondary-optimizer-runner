@@ -4869,9 +4869,12 @@ function seasonBuildInputScope(forUserVariant=false,optimizerEntry=false) {
       return [id,node.type==="checkbox"?node.checked:field(id)];
     }),
     ...((forUserVariant||optimizerEntry)?[["oilUseIntent",oilUseIntent]]:[]),
+    // All Build entry points consume the chosen SimC identity. An older
+    // response must not bind after an executable/revision edit, even when
+    // preparation was started from settings or the selected F/J/O path.
+    ["binary",field("binary")],["revision",field("revision")],
     ...(optimizerEntry?[["userTargetManual",state.userTargetIlevelManualOverride],
-      ["autoTarget",state.autoSeasonTargetEnabled],["binary",field("binary")],
-      ["revision",field("revision")]]:[]),
+      ["autoTarget",state.autoSeasonTargetEnabled]]:[]),
     // Season G track follows the actual selected spec, not an ilvl guess.
     ["referenceGSpec",field("spec")],["referenceGManualT",field("final_T")]
   ]);
@@ -5153,7 +5156,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
         "선택한 구성이 변경됨 · 다시 확인 필요",
         game_build,target_ilevel,"변경 전 환경을 현재 조건의 완료로 인정하지 않습니다.");
       $("season-build-summary").textContent=
-        "요청 중 시즌·레벨·보석·영약·기름 설정이 변경되었습니다. "+
+        "요청 중 시즌·레벨·보석·영약·기름 또는 SimC 설정이 변경되었습니다. "+
         "이전 조건의 구축 응답은 진단 영수증으로만 보존하며 현재 구성의 준비 완료로 인정하지 않습니다.";
       $("season-build-stage").textContent=
         "변경 전 조건의 환경 구축 응답 수신 · 현재 선택 구성은 다시 검증해야 합니다.";
