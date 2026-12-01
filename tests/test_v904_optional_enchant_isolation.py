@@ -134,6 +134,59 @@ class OptionalEIsolation(unittest.TestCase):
                     "static_E_repair_plan_unadmitted"]["items"],[plan["items"][0]])
                 self.assertEqual(args["binary"],binary.resolve())
 
+    def test_append_only_recovered_registry_selection_and_delta(self):
+        import v212_environment_manifest as manifest
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            installed={"manifest_sha256":MANIFEST,"published_verified_options":[]}
+            installed_path=root/"fresh_source"/("v212_installed_"+MANIFEST[:20]+".json")
+            rows=[{"enchant_id":i,"verified_fixed_E":dict(ZERO)} for i in (1,2,3)]
+            prepared={"verified_option_inputs_unpublished":rows,
+                "quality_use_scope_pending_item_ids":[],
+                "other_proofs_pending_by_item_id":{},
+                "v220_exact_proof_eligible_count":3,
+                "status":"EXACT_OPTIONS_PREPARED_FOR_VERSIONED_INSTALL",
+                "prepared_options_sha256":"fixture"}
+            delta=manifest.recovered_enchant_addition_prepared(prepared,{1})
+            self.assertEqual(delta["verified_option_inputs_unpublished"],rows[1:])
+            self.assertEqual(delta["v220_exact_proof_eligible_count"],2)
+            self.assertEqual(prepared["verified_option_inputs_unpublished"],rows)
+            # Real v217 receipts and exact registry reader; this fixture
+            # substitutes the already tested v213/physical source scope.
+            def seal(selected,key=None,parent=None):
+                data={"prepared":{"verified_option_inputs_unpublished":selected},
+                      "physical_source":{"fixture":True},
+                      "source_catalog_artifact_sha256":"c"*64}
+                if parent is not None:data["base_registration_sha256"]=parent
+                sid,outputs,paths,_=manifest._recovered_enchant_location(root,installed,key)
+                encoded=(manifest.canonical(data)+"\n").encode("utf8")
+                v216.stage_engine.execute_stage(root=root,stage_id=sid,
+                    stage_version=manifest.RECOVERED_ENCHANT_VERSION,
+                    inputs={"installed_manifest_sha256":MANIFEST,
+                            "registry_sha256":manifest.sha(encoded)},
+                    outputs=outputs,execute=lambda:v216.stage_engine._atomic_write(
+                        paths["registry"][1],encoded))
+                return manifest.sha(encoded),paths["registry"][1]
+            with patch.object(manifest,"_recovered_enchant_scope",return_value={"fixture":True}):
+                original_sha,original_path=seal(rows[:1])
+                original_bytes=original_path.read_bytes()
+                key=manifest._recovered_enchant_extension_key(rows[1:])
+                extra_sha,extra_path=seal(rows[1:],key,original_sha)
+                base=manifest.read_recovered_enchant_registration(root,installed)
+                extra=manifest.read_recovered_enchant_extensions(root,installed,base)
+                self.assertEqual(len(extra),1)
+                self.assertEqual(extra[0]["registry_sha256"],extra_sha)
+                for eid,expected in ((1,original_sha),(2,extra_sha),(3,extra_sha)):
+                    selected=manifest.recovered_enchant_for_selection(installed_path,installed,eid)
+                    self.assertEqual(selected["registry_sha256"],expected)
+                self.assertIsNone(manifest.recovered_enchant_for_selection(installed_path,installed,4))
+                self.assertEqual(original_path.read_bytes(),original_bytes)
+                extra_path.write_bytes(b"corrupt")
+                self.assertEqual(manifest.read_recovered_enchant_extensions(root,installed,base),[])
+                self.assertEqual(manifest.recovered_enchant_for_selection(
+                    installed_path,installed,1)["registry_sha256"],original_sha)
+                self.assertIsNone(manifest.recovered_enchant_for_selection(installed_path,installed,2))
+
     def test_large_optional_worklist_does_not_abort_or_measure(self):
         ids=list(range(1000,1129));original={**{i:proofs(i) for i in ids},42:proofs(42,complete=True)}
         before=copy.deepcopy(original)

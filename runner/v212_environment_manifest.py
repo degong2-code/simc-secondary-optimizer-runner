@@ -1156,11 +1156,16 @@ def verify_fresh_installed_environment(document):
 # budget and a separate complete source generation. Never rewrite v212.
 RECOVERED_ENCHANT_VERSION="recovered-permanent-enchant-registration-v1"
 
-def _recovered_enchant_location(root,document):
+def _recovered_enchant_location(root,document,extension_key=None):
     import v217_stage_execution_engine as stages
     key=document["manifest_sha256"]
     need(valid_sha(key),"RECOVERED_ENCHANT_INSTALL_SHA_INVALID")
     sid="permanent-enchant-install-"+key
+    if extension_key is not None:
+        need(type(extension_key) is str and
+             re.fullmatch(r"[a-f0-9]{20}",extension_key) is not None,
+             "RECOVERED_ENCHANT_EXTENSION_KEY_INVALID")
+        sid+="-add-"+extension_key
     outputs={"registry":"source/"+sid+".json"}
     paths,receipt=stages._safe_paths(root,sid,outputs)
     return sid,outputs,paths,receipt
@@ -1219,7 +1224,8 @@ def _recovered_enchant_scope(root,document,registry):
          "RECOVERED_ENCHANT_SCROLL_IDENTITY_INVALID")
     return full
 
-def read_recovered_enchant_registration(root,document,*,retry_incomplete=False):
+def read_recovered_enchant_registration(root,document,*,retry_incomplete=False,
+                                        extension_key=None,base_registration=None):
     """Exact sealed compact registration; no HTTP, Native, or budget rewrite.
 
     Only explicit Build recovery may continue an original RUNNING stage.
@@ -1227,7 +1233,7 @@ def read_recovered_enchant_registration(root,document,*,retry_incomplete=False):
     """
     import v217_stage_execution_engine as stages
     root=Path(root)
-    sid,outputs,paths,receipt_path=_recovered_enchant_location(root,document)
+    sid,outputs,paths,receipt_path=_recovered_enchant_location(root,document,extension_key)
     path=paths["registry"][1]
     if not path.exists() and not receipt_path.exists():return None
     receipt=stages._read_receipt(receipt_path)
@@ -1247,12 +1253,70 @@ def read_recovered_enchant_registration(root,document,*,retry_incomplete=False):
             "installed_manifest_sha256":document["manifest_sha256"],
             "registry_sha256":raw_sha}),paths)
     full=_recovered_enchant_scope(root,document,registry)
+    if extension_key is not None:
+        need(base_registration is not None and
+             registry.get("base_registration_sha256")==base_registration["registry_sha256"] and
+             registry.get("source_catalog_artifact_sha256")==
+                 base_registration["registry"]["source_catalog_artifact_sha256"] and
+             registry.get("physical_source")==base_registration["registry"]["physical_source"] and
+             extension_key==_recovered_enchant_extension_key(
+                 registry["prepared"]["verified_option_inputs_unpublished"]),
+             "RECOVERED_ENCHANT_EXTENSION_BASE_OR_ID_DRIFT")
+    else:
+        need("base_registration_sha256" not in registry,
+             "RECOVERED_ENCHANT_BASE_REGISTRATION_SHAPE_DRIFT")
     return {"registry":registry,"registry_sha256":raw_sha,"catalog":full,
             "rows":[{**row,"ui_selectable":True} for row in
                 registry["prepared"]["verified_option_inputs_unpublished"]]}
 
+def _recovered_enchant_extension_key(rows):
+    return sha(canonical(sorted(r["enchant_id"] for r in rows)).encode("utf8"))[:20]
+
+
+def read_recovered_enchant_extensions(root,document,base_registration):
+    """Read immutable additive batches, keeping original session owner intact.
+
+    Incomplete/invalid optional batches never publish. Duplicate IDs across
+    otherwise valid batches are ambiguous: hold those batches, not the base.
+    """
+    root=Path(root)
+    prefix="permanent-enchant-install-"+document["manifest_sha256"]+"-add-"
+    results=[]
+    counts={}
+    base_ids={r["enchant_id"] for r in base_registration["rows"]}
+    for path in sorted((root/".stage_receipts").glob(prefix+"*.json")):
+        key=path.stem[len(prefix):]
+        if re.fullmatch(r"[a-f0-9]{20}",key) is None:continue
+        try:
+            item=read_recovered_enchant_registration(
+                root,document,extension_key=key,base_registration=base_registration,
+                retry_incomplete=True)
+            if item is None:continue
+            ids={r["enchant_id"] for r in item["rows"]}
+            if ids&base_ids:continue
+            for eid in ids:counts[eid]=counts.get(eid,0)+1
+            results.append(item)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            continue
+    return [item for item in results
+            if all(counts[r["enchant_id"]]==1 for r in item["rows"])]
+
+
+def recovered_enchant_addition_prepared(prepared,registered_ids):
+    """Narrow already verified prepared rows to an additive publication."""
+    rows=[r for r in prepared["verified_option_inputs_unpublished"]
+          if r["enchant_id"] not in registered_ids]
+    payload={k:v for k,v in prepared.items() if k!="prepared_options_sha256"}
+    payload["verified_option_inputs_unpublished"]=rows
+    payload["v220_exact_proof_eligible_count"]=len(rows)+len(
+        payload["quality_use_scope_pending_item_ids"])
+    payload["status"]=("EXACT_OPTIONS_PREPARED_FOR_VERSIONED_INSTALL"
+                       if rows else "EXACT_OPTIONS_NOT_YET_PREPARED")
+    return {**payload,"prepared_options_sha256":sha(canonical(payload).encode("utf8"))}
+
+
 def attach_recovered_enchant_registration(root,document,base,full,*,prepared,
-        source_stage,physical_source,scroll_item_ids):
+        source_stage,physical_source,scroll_item_ids,extension=False):
     """Internal v216 source owner only; exact core equivalence is required."""
     import v217_stage_execution_engine as stages
     root=Path(root)
@@ -1281,8 +1345,28 @@ def attach_recovered_enchant_registration(root,document,base,full,*,prepared,
             "receipt_sha256":physical_stage["receipt_sha256"],
             "artifact_sha256":physical_receipt["outputs"]["candidate"]["sha256"]},
         "prepared":prepared,"scroll_item_ids":{str(k):v for k,v in scroll_item_ids.items()}}
+    base_registration=None
+    extension_key=None
+    if extension:
+        base_registration=read_recovered_enchant_registration(root,document)
+        need(base_registration is not None,
+             "RECOVERED_ENCHANT_EXTENSION_BASE_REQUIRED")
+        rows=prepared["verified_option_inputs_unpublished"]
+        extension_key=_recovered_enchant_extension_key(rows)
+        registry["base_registration_sha256"]=base_registration["registry_sha256"]
+        need(registry["physical_source"]==base_registration["registry"]["physical_source"] and
+             registry["source_catalog_artifact_sha256"]==
+                 base_registration["registry"]["source_catalog_artifact_sha256"],
+             "RECOVERED_ENCHANT_EXTENSION_SOURCE_DRIFT")
+        prior_ids={r["enchant_id"] for r in base_registration["rows"]}
+        for prior in read_recovered_enchant_extensions(root,document,base_registration):
+            # Exact repeat of same batch may reuse its own sealed receipt.
+            if _recovered_enchant_extension_key(prior["rows"])!=extension_key:
+                prior_ids.update(r["enchant_id"] for r in prior["rows"])
+        need(not (prior_ids&{r["enchant_id"] for r in rows}),
+             "RECOVERED_ENCHANT_EXTENSION_DUPLICATE_ID")
     _recovered_enchant_scope(root,document,registry)
-    sid,outputs,paths,_=_recovered_enchant_location(root,document)
+    sid,outputs,paths,_=_recovered_enchant_location(root,document,extension_key)
     encoded=(canonical(registry)+"\n").encode("utf8")
     need(len(encoded)<=1_000_000,"RECOVERED_ENCHANT_REGISTRATION_SIZE")
     stages.execute_stage(root=root,stage_id=sid,stage_version=RECOVERED_ENCHANT_VERSION,
@@ -1290,7 +1374,8 @@ def attach_recovered_enchant_registration(root,document,base,full,*,prepared,
                 "registry_sha256":sha(encoded)},outputs=outputs,
         execute=lambda:stages._atomic_write(paths["registry"][1],encoded),
         validate=lambda files:files["registry"].read_bytes()==encoded)
-    return read_recovered_enchant_registration(root,document)
+    return read_recovered_enchant_registration(root,document,
+        extension_key=extension_key,base_registration=base_registration)
 
 def recovered_enchant_for_selection(installed_path,document,enchant_id):
     """Only selected recovered IDs consume the attachment; legacy path unchanged."""
@@ -1306,6 +1391,9 @@ def recovered_enchant_for_selection(installed_path,document,enchant_id):
     if registration is None:return None
     if any(r["enchant_id"]==enchant_id for r in registration["rows"]):
         return registration
+    for extension in read_recovered_enchant_extensions(path.parent.parent,document,registration):
+        if any(r["enchant_id"]==enchant_id for r in extension["rows"]):
+            return extension
     return None
 
 
@@ -1433,17 +1521,18 @@ def preview_installed_selected_enchants_budget(*, document, selected,
     base=season_budget.retarget_verified_install(
         document=document,manual_final_T=manual_final_T)
     verified=[]
-    recovered=None
+    recovered_by_id={}
     original_ids={r["enchant_id"] for r in document["published_verified_options"]}
-    if installed_path is not None:
-        missing=next((r["enchant_id"] for r in ordered if r["enchant_id"] not in original_ids),None)
-        if missing is not None:
-            recovered=recovered_enchant_for_selection(installed_path,document,missing)
     for row in ordered:
+        eid=row["enchant_id"]
+        if installed_path is not None and eid not in original_ids and eid not in recovered_by_id:
+            recovered=recovered_enchant_for_selection(installed_path,document,eid)
+            if recovered is not None:
+                recovered_by_id.update({r["enchant_id"]:recovered for r in recovered["rows"]})
         verified.append(_preview_verified_selected_enchant_budget(
             document=document,base=base,slot=row["slot"],item_id=row["item_id"],
             enchant_id=row["enchant_id"],manual_final_T=manual_final_T,
-            recovered=recovered if row["enchant_id"] not in original_ids else None))
+            recovered=recovered_by_id.get(row["enchant_id"])))
     E={stat:sum(proof["fixed_E"][stat] for proof in verified)
        for stat in season_budget.STATS}
     need(all(0<=v<=100000 for v in E.values()),

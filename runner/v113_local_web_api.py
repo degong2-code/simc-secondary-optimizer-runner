@@ -4373,9 +4373,12 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         attachment=environment_manifest.read_recovered_enchant_registration(
                             source_path.parent.parent,doc)
                         if attachment is not None:
-                            confirmed=confirmed+attachment["rows"]
-                            scroll_ids={**scroll_ids,**{
-                                int(k):v for k,v in attachment["registry"]["scroll_item_ids"].items()}}
+                            attachments=[attachment]+environment_manifest.read_recovered_enchant_extensions(
+                                source_path.parent.parent,doc,attachment)
+                            for item in attachments:
+                                confirmed=confirmed+item["rows"]
+                                scroll_ids.update({int(k):v for k,v in
+                                    item["registry"]["scroll_item_ids"].items()})
                             # The original v213 candidate list remains
                             # scoped to its exact installed catalog. Only
                             # the separate verified registration supplies

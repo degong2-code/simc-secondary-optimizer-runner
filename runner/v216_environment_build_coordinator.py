@@ -5619,7 +5619,8 @@ def _saved_recovered_enchant_E_context(*,root,installed,profile_context):
 
 
 def _recover_recovered_enchant_E(*,root,full,source_path,artifact_sha256,
-                                 installed,profile_context,binary,proofs,prepared):
+                                 installed,profile_context,binary,proofs,prepared,
+                                 registered_ids=()):
     """Use the normal scaled-E owner for only exact remaining numeric gaps."""
     target_ilevel=installed["target_ilevel"]
     plan=auto_admission.plan_optional_permanent_enchant_budget_repair(
@@ -5627,6 +5628,7 @@ def _recover_recovered_enchant_E(*,root,full,source_path,artifact_sha256,
         target_ilevel=target_ilevel)
     targets=[item for item in plan["items"]
              if item["next_action"]=="REUSE_EXACT_NATIVE_PAIR_OR_MEASURE_SELECTED_ITEM"
+             and item["enchant_id"] not in registered_ids
              and prepared["other_proofs_pending_by_item_id"].get(
                  str(item["enchant_id"]))==["EVIDENCE_MISSING:chmv_budget"]
              and set(proofs.get(item["enchant_id"],{}))==
@@ -5664,7 +5666,8 @@ def _recover_recovered_enchant_E(*,root,full,source_path,artifact_sha256,
 
 def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=None,
                                                   installed=None,base=None,
-                                                  profile_context=None,binary=None):
+                                                  profile_context=None,binary=None,
+                                                  registered_ids=()):
     """Reconnect recovered compiler output to original physical/Policy A owners.
 
     No new G/J/F/O, installed manifest, session, or publication. All lookups
@@ -5675,10 +5678,14 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
     build=full["game_build"]
     rev=full["simc_revision"]
     calls=0
+    E_recovery=None
     def pending(reason,physical=None):
         return {"status":"RECOVERED_ENCHANT_POLICY_A_PREPARATION_PENDING",
                 "reason":reason,"physical_source":physical,
-                "prepared_option_count":0,"network_calls":calls}
+                "prepared_option_count":0,"network_calls":calls,
+                **({"scaled_E_recovery":E_recovery,
+                    "native_calls":E_recovery["new_native_calls"]}
+                   if E_recovery is not None else {})}
     def locate(sid,keys):
         stamp=stage_engine._read_receipt(root/".stage_receipts"/(sid+".json"))
         need(stamp.get("status")=="COMPLETE" and stamp.get("stage_id")==sid,
@@ -5786,16 +5793,18 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
             public_rows=ui["enchant_candidates"]["items"],
             physical_enchant_source=physical)
         prepared=user_catalog.prepare_verified_fresh_choices(full,ui,proofs)
-        E_recovery=None
         if installed is not None and binary is not None and profile_context is not None:
             updated,E_recovery=_recover_recovered_enchant_E(
                 root=root,full=full,source_path=path,
                 artifact_sha256=att["v213_stage"]["outputs"]["candidate"]["sha256"],
                 installed=installed,profile_context=profile_context,binary=binary,
-                proofs=proofs,prepared=prepared)
+                proofs=proofs,prepared=prepared,registered_ids=registered_ids)
             if updated!=proofs:
                 prepared=user_catalog.prepare_verified_fresh_choices(full,ui,updated)
         environment_manifest._validate_fresh_prepared_option_sources(prepared,full)
+        if registered_ids:
+            prepared=environment_manifest.recovered_enchant_addition_prepared(
+                prepared,registered_ids)
         count=len(prepared["verified_option_inputs_unpublished"])
         registered=0
         if count and installed is not None:
@@ -5814,7 +5823,8 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
                 root,installed,base,full,prepared=prepared,source_stage=att["v213_stage"],
                 physical_source=physical,scroll_item_ids={
                     row["enchant_id"]:display[row["enchant_id"]]
-                    for row in prepared["verified_option_inputs_unpublished"]})
+                    for row in prepared["verified_option_inputs_unpublished"]},
+                **({"extension":True} if registered_ids else {}))
             registered=len(registration["rows"])
         return {"status":("RECOVERED_ENCHANT_POLICY_A_REGISTERED" if registered else
                           "RECOVERED_ENCHANT_POLICY_A_PREPARED_NOT_INSTALLED" if count
@@ -5866,12 +5876,20 @@ def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
         root=pathlib.Path(sessions_root).resolve()/"_fresh_season_sources"/("wago_"+game_build)
         registration=environment_manifest.read_recovered_enchant_registration(
             root,installed,retry_incomplete=True)
+        registered_ids=set()
         if registration is not None:
-            return result("PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED",full=registration["catalog"],
-                preparation={"status":"RECOVERED_ENCHANT_POLICY_A_REGISTERED",
-                    "prepared_option_count":len(registration["rows"]),
-                    "prepared_options_sha256":registration["registry"]["prepared"]["prepared_options_sha256"],
-                    "new_options_registered":0,"network_calls":0})
+            extensions=environment_manifest.read_recovered_enchant_extensions(root,installed,registration)
+            registered_ids={r["enchant_id"] for batch in [registration]+extensions
+                            for r in batch["rows"]}
+            pending=registration["registry"]["prepared"]["other_proofs_pending_by_item_id"]
+            if (binary is None or profile_context is None or not any(
+                    int(eid) not in registered_ids and reasons==["EVIDENCE_MISSING:chmv_budget"]
+                    for eid,reasons in pending.items())):
+                return result("PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED",full=registration["catalog"],
+                    preparation={"status":"RECOVERED_ENCHANT_POLICY_A_REGISTERED",
+                        "prepared_option_count":len(registered_ids),
+                        "prepared_options_sha256":registration["registry"]["prepared"]["prepared_options_sha256"],
+                        "new_options_registered":0,"network_calls":0})
         receipts=root/".stage_receipts"
         need(receipts.is_dir() and not receipts.is_symlink(),
              "OPTIONAL_ENCHANT_ORIGINAL_STAGE_ROOT_REQUIRED")
@@ -5937,6 +5955,7 @@ def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
                 root=root,full=full,installed=installed,base=base,
                 **({"profile_context":profile_context,"binary":binary}
                    if profile_context is not None and binary is not None else {}),
+                **({"registered_ids":registered_ids} if registered_ids else {}),
                 quality_transport=(
                     no_live_quality if transport is not None and quality_transport is None
                     else quality_transport))
@@ -5945,7 +5964,7 @@ def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
                            if preparation.get("new_options_registered",0) else
                            "PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING"),
                           full=full,preparation=preparation)
-        full=recovered()
+        full=registration["catalog"] if registration is not None else recovered()
         if full is not None:
             return prepare(full)
         # Read only receipt metadata until a matching original input SHA
