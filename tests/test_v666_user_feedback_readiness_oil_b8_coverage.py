@@ -29,7 +29,7 @@ assert.equal(node("start-btn").disabled,true);
 assert(node("optimizer-submit-note").textContent.includes("무기 기름"));
 oilUseIntent=false;refresh();
 assert.equal(node("start-btn").disabled,false);
-assert(node("optimizer-submit-note").textContent.includes("실행 조건이 준비"));
+assert.equal(node("optimizer-submit-note").textContent,"계산 준비 완료");
 node("trinket2").value="";refresh();
 assert.equal(node("start-btn").disabled,true);
 assert(node("optimizer-submit-note").textContent.includes("장신구 2개"));
