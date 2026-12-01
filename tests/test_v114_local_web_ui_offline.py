@@ -2295,6 +2295,7 @@ assert.equal(a.refresh_reason,"season_change");assert.equal(b.refresh_reason,nul
 assert.equal(a.source_target_socket_count,4);assert.equal(b.source_target_socket_count,6);
 assert.equal(a.existing_special_gem_id,null);assert.equal(b.existing_special_gem_id,12345);
 assert.equal(a.selected_flask_item_id,null);assert.equal(b.selected_flask_item_id,241324);
+assert.equal(a.prefer_installed_variant,false);assert.equal(b.prefer_installed_variant,true);
 assert.equal(b.socket_profile_spec,"hunter/survival");
 assert.equal(f.report.web_environment_scope.environment_ready,false);
 assert.equal(state.verifiedInstalledBuildFromThisPage,null);

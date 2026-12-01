@@ -2872,6 +2872,96 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(stale.json()["detail"]["check"],"INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
             builder.assert_not_called()
 
+    def test_v973_selected_preparation_reuses_exact_existing_layout(self):
+        """A stale browser list must not cause a new F/J/O build."""
+        jobs=self.app.state.jobs
+        build="12.1.5.70961"
+        docs=jobs.root/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
+        docs.mkdir(parents=True)
+        a,b,c=("a"*64,"b"*64,"c"*64)
+        oils={"main_hand":245678}
+        documents={}
+        for sha,flask,oil in ((a,241326,oils),(b,241327,oils),(c,241326,{})):
+            doc={"manifest_sha256":sha,"game_build":build,"target_ilevel":334,
+                 "official_F_physical_source":{"physical_item_id":flask},
+                 "official_O_physical_source":{"selected_oil_item_ids_by_hand":oil}}
+            documents[sha]=doc
+            (docs/("v212_installed_"+sha[:20]+".json")).write_text(json.dumps(doc))
+        inspected=[]
+        def exact(root,level,**kw):
+            sha=kw["expected_installed_manifest_sha256"]
+            inspected.append(sha)
+            if kw.get("exact_catalog_documents"):return documents[sha],{}
+            self.assertEqual(kw["selected_oil_item_ids_by_hand"],oils)
+            return {"installed_manifest_sha256":sha,"environment_ready":True,
+                    "environment_installed":True,"native_calls":0}
+        runtime={"source_compilation":{"physical_gem_layout_unadmitted":{
+            "schema":"v271_user_socket_gem_layout_stage_v1",
+            "status":"PHYSICAL_GEMS_STAGED_SOURCE_AND_SOCKET_PROOFS_PENDING",
+            "special_gem_id":None,"socket_total":4,
+            "ordinary_gem_ids":[11,12,13,14]}}}
+        payload={"game_build":build,"target_ilevel":334,
+                 "selected_flask_item_id":241326,
+                 "selected_oil_item_ids_by_hand":oils,
+                 "source_target_socket_count":4,
+                 "native_G_binary":str(self.binary),
+                 "consumable_native_binary":str(self.binary),
+                 "auto_native_F_requested":True,"auto_native_O_requested":True,
+                 "prefer_installed_variant":True}
+        pending={"status":"SOURCE_ONLY_PENDING","environment_ready":False,
+                 "environment_installed":False,"native_calls":0}
+        with (mock.patch.object(web.environment_build,
+                  "find_verified_installed_season_environment",side_effect=exact),
+              mock.patch.object(web,"_verified_saved_profile_snapshot",
+                  return_value={"environment_result":runtime}),
+              mock.patch.object(jobs,"restore_verified_fresh_profile",
+                  return_value=runtime) as restore,
+              mock.patch.object(web.environment_build,"refresh_existing_embellishments",return_value={}),
+              mock.patch.object(jobs,"_with_verified_ko_localization",
+                  side_effect=lambda _b,_l,result,**kw:result),
+              mock.patch.object(web.environment_build,"build_environment",
+                  return_value=pending) as builder):
+            hit=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(hit.status_code,200,hit.text)
+            self.assertEqual(hit.json()["installed_manifest_sha256"],a)
+            self.assertTrue(hit.json()["web_environment_scope"]["selected_variant_reused"])
+            self.assertEqual(hit.json()["web_environment_scope"]["native_calls"],0)
+            self.assertEqual(inspected,[a,a])
+            self.assertEqual(restore.call_args.kwargs["selected_oil_item_ids_by_hand"],oils)
+            builder.assert_not_called()
+            legacy=self.post("/api/v1/environment/season-build",
+                {**payload,"prefer_installed_variant":False})
+            self.assertEqual(legacy.status_code,200,legacy.text)
+            builder.assert_called_once()
+            builder.reset_mock();restore.reset_mock();inspected.clear()
+            miss=self.post("/api/v1/environment/season-build",
+                {**payload,"selected_flask_item_id":241328})
+            self.assertEqual(miss.status_code,200,miss.text)
+            self.assertFalse(miss.json()["web_environment_scope"]["environment_ready"])
+            self.assertEqual(miss.json()["automatic_installed_layout_resolution"]["status"],
+                             "NO_REQUESTED_LAYOUT")
+            self.assertEqual(inspected,[])
+            restore.assert_not_called()
+            builder.assert_called_once()
+            self.assertEqual(builder.call_args.kwargs["fresh_collection_inputs"][
+                "selected_budget_items"],{"flask_item_id":241328,
+                "oil_item_ids_by_hand":oils})
+            # Same F/O/J with conflicting verified execution input is not a hit.
+            d="d"*64
+            doc={**documents[a],"manifest_sha256":d}
+            documents[d]=doc
+            (docs/("v212_installed_"+d[:20]+".json")).write_text(json.dumps(doc))
+            builder.reset_mock();restore.reset_mock()
+            with mock.patch.object(web,"_v672_verified_runtime_inputs_digest",
+                    side_effect=lambda docs,doc,path,**kw:{
+                        "installed":"same","source_stage":"same",
+                        "runtime_snapshot":doc["manifest_sha256"],"runtime_fields":{}}):
+                conflict=self.post("/api/v1/environment/season-build",payload)
+            self.assertEqual(conflict.status_code,422,conflict.text)
+            self.assertEqual(conflict.json()["detail"]["check"],"DIFFERENT_VERIFIED_RUNTIME_INPUTS")
+            restore.assert_not_called()
+            builder.assert_not_called()
+
     def test_v696_live_build_identity_survives_multiple_fj_selection(self):
         code="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA"
         with (mock.patch.object(web.retail_build_source,"discover",

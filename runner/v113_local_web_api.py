@@ -670,8 +670,11 @@ def _annotate_equivalent_installed_layouts(result, verified, docs):
             row.update(annotations.get(row["installed_manifest_sha256"],{}))
 
 
-def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
-    """Second pass ONLY after v216 proved multiple authentic O=0 installs.
+def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
+                                         selected_flask_item_id=None,
+                                         selected_oils=None, special_gem_id=None,
+                                         representative_spec=None):
+    """Resolve ordinary ambiguity or an explicitly selected F/J/O layout.
 
     Resolve the actual requested layout, not the newest receipt. Every
     relevant v212 candidate must have an authenticated v113 profile;
@@ -679,11 +682,16 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
     Return an exact original v216 result, or a bounded non-secret reason.
     No source edits, additional admission gate, Native or network.
     """
+    selected_variant=selected_flask_item_id is not None
+    oils=selected_oils or {}
     docs=root/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
     def unresolved(reason, fields=()):
         return None,{"status":reason,"difference_codes":list(fields)}
-    if docs.is_symlink() or not docs.is_dir() or docs.parent.is_symlink():
+    if docs.is_symlink() or docs.parent.is_symlink():
         return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+    if not docs.is_dir():
+        return unresolved("NO_REQUESTED_LAYOUT" if selected_variant else
+                          "INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
     matching=[]
     authenticated_count=0
     for path in docs.glob("v212_installed_*.json"):
@@ -701,6 +709,16 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
                     or preview.get("target_ilevel")!=level
                     or preview.get("official_G_reference_track","general")!=track):
                 continue
+            # Explicit F/O is a locator filter only; a selected candidate
+            # must still pass original v216 authentication of all linked bytes.
+            if selected_variant:
+                preview_f=preview.get("official_F_physical_source")
+                preview_o=preview.get("official_O_physical_source")
+                if (type(preview_f) is not dict or
+                        preview_f.get("physical_item_id")!=selected_flask_item_id or
+                        (preview_o.get("selected_oil_item_ids_by_hand",{})
+                         if type(preview_o) is dict else {})!=oils):
+                    continue
             matched=environment_build.find_verified_installed_season_environment(
                 root,level,expected_game_build=build,
                 expected_installed_manifest_sha256=key,exact_catalog_documents=True)
@@ -711,7 +729,13 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
                     or doc.get("official_G_reference_track","general")!=track):
                 return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
             oil=doc.get("official_O_physical_source")
-            if type(oil) is dict and oil.get("selected_oil_item_ids_by_hand"):continue
+            actual_oils=(oil.get("selected_oil_item_ids_by_hand",{})
+                         if type(oil) is dict else {})
+            if actual_oils!=oils:continue
+            flask=doc.get("official_F_physical_source")
+            if selected_variant and (type(flask) is not dict or
+                    flask.get("physical_item_id")!=selected_flask_item_id):
+                continue
             authenticated_count+=1
             # v212 already verified this optional exact J source. A
             # different physical layout cannot compete for the requested
@@ -719,7 +743,10 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
             physical_J=doc.get("official_J_physical_socket_source")
             if (type(physical_J) is dict and
                     (physical_J.get("socket_total")!=sockets or
-                     physical_J.get("special_gem_id") is not None)):
+                     physical_J.get("special_gem_id")!=special_gem_id or
+                     (representative_spec is not None and
+                      physical_J.get("representative_spec") not in
+                          (None,representative_spec)))):
                 continue
             snapshot=docs/("v113_profile_"+key[:20]+".json")
             profile=_verified_saved_profile_snapshot(docs,doc,snapshot)
@@ -734,7 +761,8 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
                         socket_total=layout.get("socket_total"))):
                 return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
             if not _verified_snapshot_gem_layout_matches(runtime,
-                    special_gem_id=None,socket_total=sockets):
+                    special_gem_id=special_gem_id,socket_total=sockets,
+                    representative_spec=representative_spec):
                 # Independently authenticated different socket intent.
                 continue
             flask=doc.get("official_F_physical_source")
@@ -746,7 +774,7 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
                 environment_manifest.EnvironmentBlocked,
                 environment_build.EnvironmentBuildBlocked):
             return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
-    if authenticated_count<2:
+    if not selected_variant and authenticated_count<2:
         return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
     if not matching:
         return unresolved("NO_REQUESTED_LAYOUT")
@@ -769,7 +797,7 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets):
     # authenticated layout filtering leaves exactly one physical variant.
     key=min(row[0] for row in matching)
     found=environment_build.find_verified_installed_season_environment(
-        root,level,expected_game_build=build,selected_oil_item_ids_by_hand={},
+        root,level,expected_game_build=build,selected_oil_item_ids_by_hand=oils,
         expected_installed_manifest_sha256=key,required_reference_G_track=track)
     if found is None or found.get("installed_manifest_sha256")!=key:
         return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
@@ -971,6 +999,8 @@ class SeasonEnvironmentBuildRequest(BaseModel):
     auto_select_observed_F_no_oil: bool = False
     # Existing v216 G/F measurement sources on first Build; off for legacy clients.
     auto_initial_core_build: bool = False
+    # Selected user layout preparation, not an explicit remeasurement.
+    prefer_installed_variant: bool = False
     auto_initial_core_simc_binary: str | None = Field(
         default=None,min_length=1,max_length=4096)
     # Optional existing selection; never identify or measure the special effect.
@@ -1892,6 +1922,7 @@ class LocalJobs:
                                  auto_select_observed_F_no_oil=False,
                                  auto_initial_core_build=False,
                                  auto_initial_core_simc_binary=None,
+                                 prefer_installed_variant=False,
                                  existing_special_gem_id=None,
                                  source_target_socket_count=None,
                                  socket_profile_spec=None,
@@ -2030,53 +2061,82 @@ class LocalJobs:
                     "MYTH_TARGET_SOURCE_IDENTITY_CHANGED_REDISCOVER")
         notify("CHECK_EXISTING")
         automatic_layout_rebuild=None
-        if (refresh_reason is None and native_G_binary is None and
+        # Only a selected user preparation request may reuse before its
+        # requested measurement. No refresh or default flask is inferred.
+        selected_reuse=(prefer_installed_variant is True and
+            refresh_reason is None and selected_flask_item_id is not None and
+            not auto_initial_core_build)
+        selected_layout={"special_gem_id":existing_special_gem_id,
+                         "socket_total":(source_target_socket_count
+                            if source_target_socket_count is not None else
+                            (5 if existing_special_gem_id is not None else 4)),
+                         **({"representative_spec":socket_profile_spec}
+                            if socket_profile_spec is not None else {})}
+        if selected_reuse or (refresh_reason is None and native_G_binary is None and
             consumable_native_binary is None and
             not auto_native_F_requested and not auto_native_O_requested and
             selected_flask_item_id is None and not selected_oils and
             not auto_select_observed_F_no_oil and
             existing_special_gem_id is None and socket_profile_spec is None):
             resolution=None
-            try:
-                with self.season_source_lock:
-                    prior=environment_build.find_verified_installed_season_environment(
-                        self.root,target_ilevel,expected_game_build=game_build,
-                        require_unique_unqualified=True,
-                        required_reference_G_track=reference_G_track,
-                        required_ordinary_socket_total=(
-                            source_target_socket_count
-                            if source_target_socket_count is not None else 4))
-            except environment_build.EnvironmentBuildBlocked as exc:
-                if str(exc)!="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA":
-                    raise
+            if selected_reuse:
                 with self.season_source_lock:
                     prior,resolution=_resolve_unqualified_installed_layout(
                         self.root,game_build,target_ilevel,reference_G_track,
-                        source_target_socket_count if source_target_socket_count is not None else 4)
+                        selected_layout["socket_total"],
+                        selected_flask_item_id=selected_flask_item_id,
+                        selected_oils=selected_oils,
+                        special_gem_id=existing_special_gem_id,
+                        representative_spec=socket_profile_spec)
                 if prior is None:
-                    # Preserve the original public live-build evidence and
-                    # add only fixed diagnostic codes; no receipt selection.
-                    live_sha=(discovered_build or {}).get("source_sha256")
-                    if (discovered_build is not None and not
-                            re.fullmatch(r"[a-f0-9]{64}",live_sha or "")):
-                        raise
-                    # The ordinary automatic preparation already authorizes
-                    # the original source-owned default build on a cache miss.
-                    # Missing proof is not a usable installation: recover from
-                    # independently verified sources, not an arbitrary SHA.
-                    # Keep real gameplay choices and proven runtime conflicts
-                    # blocked; never weaken receipt verification or rewrite it.
-                    if (auto_initial_core_build and
-                            auto_initial_core_simc_binary is not None and
-                            resolution.get("status") in (
-                                "NO_REQUESTED_LAYOUT",
-                                "INSTALLED_LAYOUT_PROOF_UNAVAILABLE",
-                                "RUNTIME_INPUT_PROOF_UNAVAILABLE")):
-                        automatic_layout_rebuild={
-                            **resolution,"fallback":"ORIGINAL_SOURCE_BUILD"}
-                    else:
+                    if resolution["status"] in ("DIFFERENT_VERIFIED_RUNTIME_INPUTS",
+                                                "DISTINCT_FLASK_CHOICES"):
                         raise InstalledFjSelectionRequired(
-                            game_build,live_sha,target_ilevel,resolution) from exc
+                            game_build,(discovered_build or {}).get("source_sha256"),
+                            target_ilevel,resolution)
+                    automatic_layout_rebuild={
+                        **resolution,"fallback":"ORIGINAL_SOURCE_BUILD"}
+            else:
+                try:
+                    with self.season_source_lock:
+                        prior=environment_build.find_verified_installed_season_environment(
+                            self.root,target_ilevel,expected_game_build=game_build,
+                            require_unique_unqualified=True,
+                            required_reference_G_track=reference_G_track,
+                            required_ordinary_socket_total=(
+                                source_target_socket_count
+                                if source_target_socket_count is not None else 4))
+                except environment_build.EnvironmentBuildBlocked as exc:
+                    if str(exc)!="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA":
+                        raise
+                    with self.season_source_lock:
+                        prior,resolution=_resolve_unqualified_installed_layout(
+                            self.root,game_build,target_ilevel,reference_G_track,
+                            source_target_socket_count if source_target_socket_count is not None else 4)
+                    if prior is None:
+                        # Preserve the original public live-build evidence and
+                        # add only fixed diagnostic codes; no receipt selection.
+                        live_sha=(discovered_build or {}).get("source_sha256")
+                        if (discovered_build is not None and not
+                                re.fullmatch(r"[a-f0-9]{64}",live_sha or "")):
+                            raise
+                        # The ordinary automatic preparation already authorizes
+                        # the original source-owned default build on a cache miss.
+                        # Missing proof is not a usable installation: recover from
+                        # independently verified sources, not an arbitrary SHA.
+                        # Keep real gameplay choices and proven runtime conflicts
+                        # blocked; never weaken receipt verification or rewrite it.
+                        if (auto_initial_core_build and
+                                auto_initial_core_simc_binary is not None and
+                                resolution.get("status") in (
+                                    "NO_REQUESTED_LAYOUT",
+                                    "INSTALLED_LAYOUT_PROOF_UNAVAILABLE",
+                                    "RUNTIME_INPUT_PROOF_UNAVAILABLE")):
+                            automatic_layout_rebuild={
+                                **resolution,"fallback":"ORIGINAL_SOURCE_BUILD"}
+                        else:
+                            raise InstalledFjSelectionRequired(
+                                game_build,live_sha,target_ilevel,resolution) from exc
             if prior is not None:
                 # Carry this request's exact verified v216 result through
                 # profile restoration for both single and resolved installs.
@@ -2087,11 +2147,9 @@ class LocalJobs:
                        if reference_G_track=="fury_dual_2h" else {}),
                     expected_installed_manifest_sha256=prior["installed_manifest_sha256"],
                     _verified_install=prior,
-                    required_gem_layout={
-                        "special_gem_id":None,
-                        "socket_total":(
-                            source_target_socket_count
-                            if source_target_socket_count is not None else 4)})
+                    **({"selected_oil_item_ids_by_hand":selected_oils}
+                       if selected_reuse else {}),
+                    required_gem_layout=selected_layout)
                     if type(prior.get("installed_manifest_sha256")) is str
                     else None)
                 if resolution is not None and snapshot is None:
@@ -2168,6 +2226,8 @@ class LocalJobs:
                     "native_calls":optional_native,"network_calls":total_network,
                     "dps_optimization_started":False,
                     "reused_verified_installed_season":True,
+                    **({"selected_variant_reused":True}
+                       if selected_reuse else {}),
                     "auto_initial_core_build_requested":
                         auto_initial_core_build,
                     "auto_initial_core_native_skipped_existing_ready":
@@ -5394,6 +5454,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 auto_initial_core_build=request.auto_initial_core_build,
                 auto_initial_core_simc_binary=
                     request.auto_initial_core_simc_binary,
+                prefer_installed_variant=request.prefer_installed_variant,
                 reference_G_track=request.reference_G_track,
                 existing_special_gem_id=request.existing_special_gem_id,
                 source_target_socket_count=request.source_target_socket_count,

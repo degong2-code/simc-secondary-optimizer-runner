@@ -5123,6 +5123,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
                               native_G_binary,
                               consumable_native_binary,
                               auto_initial_core_build,auto_initial_core_simc_binary,
+                              prefer_installed_variant:forUserVariant&&selected_flask_item_id!==null,
                               auto_native_F_requested,auto_native_O_requested,
                               auto_select_observed_F_no_oil,
                               selected_flask_item_id,
