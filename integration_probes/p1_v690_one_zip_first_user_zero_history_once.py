@@ -447,13 +447,20 @@ def stage(args):
             request=driver.execute_script(
                 "const r=buildRequest();return {sha:r.installed_manifest_sha256,"
                 "build:r.installed_season_game_build,spec:r.controls.spec,"
-                "trinkets:r.controls.trinket_ids};")
+                "trinkets:r.controls.trinket_ids,talents_blank:r.controls.talents===''};")
             require(request["sha"]==environment["sha"] and
                     request["build"]==environment["build"] and
                     request["spec"]=="destruction" and
                     request["trinkets"]==list(map(int,choices)),
                     "EXACT_USER_SELECTED_REQUEST_DRIFT")
-            # Actual worker Native count is not captured by this browser receipt.
+            # Current deliveries with the revision resolver must demonstrate
+            # that the blank user input becomes the exact cached source talent.
+            # Legacy ZIPs before that feature keep their original acceptance.
+            expect_revision_talent=(root/"runner/v958_simc_default_talents.py").is_file()
+            if expect_revision_talent:
+                require(request["talents_blank"],"DEFAULT_TALENT_INPUT_NOT_BLANK")
+                record["default_talent_user_input_blank"]=True
+            # Historical receipts may have no actual worker Native count.
             record["new_dps_native_calls"]=None
             clickable(driver,driver.find_element(By.ID,"start-btn"))
             sid=WebDriverWait(driver,120).until(lambda d:d.execute_script(
@@ -481,6 +488,9 @@ def stage(args):
             # winning saved candidate from the ORIGINAL on-demand UI. Older
             # accepted ZIPs without the panel remain historically unchanged.
             details=driver.find_elements(By.ID,"result-context")
+            if expect_revision_talent:
+                require(len(details)==1 and details[0].is_displayed(),
+                        "CURRENT_RESULT_CONTEXT_NOT_AVAILABLE")
             if details:
                 driver.execute_script("""window.__v959_context=null;
                   const original=renderResultContext;
@@ -506,6 +516,37 @@ def stage(args):
                     populated:document.getElementById("result-context-rows").children.length>0};""")
                 require(rendered["populated"] and rendered["dps"]==screen["dps"] and
                         rendered["sem"]==screen["sem"],"SAVED_RESULT_CONTEXT_RENDER_DRIFT")
+                if expect_revision_talent:
+                    # Reuse the read-only production cache reader. No source
+                    # redownload, extra Native, or hardcoded historical code.
+                    from v958_simc_default_talents import DefaultTalentCache
+                    revision=provision["revision"].lower()
+                    require(re.fullmatch(r"(?:[0-9a-f]{7,12}|[0-9a-f]{40})",revision),
+                            "DEFAULT_TALENT_REVISION_INVALID")
+                    cache=DefaultTalentCache(pathlib.Path(env["HOME"])/
+                        "SIMC_Secondary_Optimizer"/"simc-default-talents")
+                    docs=[]
+                    for p in cache.root.glob(revision+"*.json"):
+                        if not re.fullmatch(r"[0-9a-f]{40}",p.stem):
+                            continue
+                        doc=cache._read(p.stem)
+                        if doc is not None and (p.stem==revision or
+                                revision in doc["resolved_hints"]):
+                            docs.append(doc)
+                    require(len(docs)==1,"DEFAULT_TALENT_EXACT_CACHE_MISSING")
+                    doc=docs[0]
+                    entry=doc["entries"].get(record["selected_user_spec"])
+                    require(isinstance(entry,dict) and
+                            isinstance(entry.get("talents"),str) and
+                            entry["talents"]==context["profile_settings"]["talents"]==
+                                context["user"]["character"]["talents"] and
+                            doc["revision"].startswith(context["revision"].lower()),
+                            "DEFAULT_TALENT_ACTUAL_INPUT_DRIFT")
+                    record["actual_default_talent_source"]={
+                        "revision":doc["revision"],"source_path":entry["source_path"],
+                        "source_git_blob":entry["source_git_blob"],
+                        "source_kind":entry["source_kind"],
+                        "matched_saved_native_input":True}
                 # The endpoint is deliberately a bounded allowlisted projection
                 # of the actual Native input, not a full profile or JSON2 dump.
                 context.pop("session_id",None)
