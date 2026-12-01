@@ -43,6 +43,97 @@ def proofs(eid,*,complete=False):
 
 
 class OptionalEIsolation(unittest.TestCase):
+    def test_recovered_scaled_E_reuses_original_sealed_profile_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);folder=root/"source";folder.mkdir()
+            rep={"schema":v216.simc_representative.SCHEMA,
+                "game_build":BUILD,"simc_revision":REV,"target_ilevel":LEVEL,
+                "selected_G_slot_ids":{"finger1":ITEM}}
+            rep["receipt_sha256"]=v216.simc_source.digest(
+                v216.simc_source.canonical(rep).encode("utf8"))
+            relative="source/rep.json"
+            rep_path=root/relative
+            stage=v216.stage_engine.execute_stage(root=root,stage_id="fixture-rep",
+                stage_version="fixture",inputs={},outputs={"candidate":relative},
+                execute=lambda:rep_path.write_bytes(json.dumps(rep).encode("utf8")))
+            installed={"manifest_sha256":MANIFEST,"game_build":BUILD,
+                "simc_revision":REV,"target_ilevel":LEVEL}
+            context={"expected_game_build":BUILD,"verified_target_ilevel":LEVEL,
+                "source_compilation":{"verified_environment_install":{"manifest_sha256":MANIFEST}},
+                "fresh_one_spec_simc_representative":{
+                    "candidate_path":str(rep_path),"source_stage":stage},
+                "fresh_lazy_full_pinned_simc_item_source":{"source_dir":str(folder)}}
+            def seal(key,profile):
+                outputs={"input":"source/v257_one_spec_G_probe_"+key+".simc",
+                    "receipt":"source/v257_one_spec_G_probe_receipt_"+key+".json"}
+                proof={"schema":v216.g_probe_profile.SCHEMA,
+                    "status":"EXACT_SIMC_SOURCE_PROFILE_PREPARED_NOT_EXECUTED",
+                    "source_candidate_receipt_sha256":rep["receipt_sha256"],
+                    "game_build_declared_by_simc_source":BUILD,"target_ilevel":LEVEL,
+                    "selected_G_slot_ids":rep["selected_G_slot_ids"],
+                    "physical_profile_sha256":v216.digest(profile)}
+                proof["receipt_sha256"]=v216.simc_source.digest(
+                    v216.simc_source.canonical(proof).encode("utf8"))
+                def write():
+                    (root/outputs["input"]).write_bytes(profile)
+                    (root/outputs["receipt"]).write_bytes(json.dumps(proof).encode("utf8"))
+                v216.stage_engine.execute_stage(root=root,
+                    stage_id="fresh-one-spec-physical-G-probe-"+key,
+                    stage_version="v232-v233-source-profile-v3",
+                    inputs={},outputs=outputs,execute=write)
+                return root/outputs["input"]
+            first=seal("a"*16,b"original profile\n")
+            def locate():
+                return v216._saved_recovered_enchant_E_context(
+                    root=root,installed=installed,profile_context=context)
+            result=locate()
+            self.assertEqual(result["fresh_one_spec_physical_G_probe"]["profile_path"],str(first))
+            # A second distinct valid profile is NOT an arbitrary choice.
+            second=seal("b"*16,b"different profile\n")
+            with self.assertRaisesRegex(ValueError,"MISSING_OR_AMBIGUOUS"):
+                locate()
+            # A corrupted candidate cannot authorize a different profile.
+            second.write_bytes(b"changed")
+            self.assertEqual(locate(),result)
+            first.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError,"MISSING_OR_AMBIGUOUS"):
+                locate()
+
+    def test_recovery_plans_only_exact_missing_E_and_reuses_normal_owner(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            binary=root/"simc.exe";binary.write_bytes(b"fixture")
+            full={"game_build":BUILD,"simc_revision":REV,"manifest_sha256":MANIFEST,
+                "catalog":{"enchants":{"count":3}}}
+            original={1:proofs(1),2:proofs(2,complete=True),3:proofs(3)}
+            prepared={"other_proofs_pending_by_item_id":{
+                "1":["EVIDENCE_MISSING:chmv_budget"],
+                "3":["EVIDENCE_MISSING:product_input","EVIDENCE_MISSING:chmv_budget"]}}
+            plan={"items":[{"enchant_id":i,"next_action":ACTION} for i in (1,3)]}
+            context={"fixture":"original"}
+            collected={"fixture":"authenticated context"}
+            with patch.object(POLICY,"plan_optional_permanent_enchant_budget_repair",
+                              return_value=plan), \
+                 patch.object(v216,"_saved_recovered_enchant_E_context",
+                              return_value=collected) as locate, \
+                 patch("v193_simc_local_updater.probe_cli",return_value=True) as cli, \
+                 patch.object(v216,"_fresh_source_owner_recover_permanent_enchant_scaled_E",
+                              return_value=(original,{"new_native_calls":0})) as owner:
+                got,report=v216._recover_recovered_enchant_E(
+                    root=root,full=full,source_path=root/"catalog.json",
+                    artifact_sha256="d"*64,installed={"target_ilevel":LEVEL},
+                    profile_context=context,binary=binary,proofs=original,prepared=prepared)
+                self.assertEqual(got,original)
+                self.assertEqual(report["new_native_calls"],0)
+                locate.assert_called_once()
+                cli.assert_called_once_with(binary.resolve(),expected_build=BUILD)
+                args=owner.call_args.kwargs
+                self.assertEqual(args["collected"],collected)
+                self.assertEqual(args["original_receipts"],original)
+                self.assertEqual(args["preflight"]["optional_policy_A_evidence_unadmitted"][
+                    "static_E_repair_plan_unadmitted"]["items"],[plan["items"][0]])
+                self.assertEqual(args["binary"],binary.resolve())
+
     def test_large_optional_worklist_does_not_abort_or_measure(self):
         ids=list(range(1000,1129));original={**{i:proofs(i) for i in ids},42:proofs(42,complete=True)}
         before=copy.deepcopy(original)

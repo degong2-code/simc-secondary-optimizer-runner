@@ -2090,7 +2090,13 @@ class LocalJobs:
                             if prior.get("optional_permanent_enchants_status"):
                                 optional_enchants=environment_build.refresh_existing_permanent_enchant_source(
                                     sessions_root=self.root,game_build=game_build,target_ilevel=target_ilevel,
-                                    installed_manifest_sha256=digest)
+                                    installed_manifest_sha256=digest,
+                                    **({"profile_context":snapshot,
+                                        "binary":auto_initial_core_simc_binary}
+                                       if (snapshot is not None and
+                                           auto_initial_core_build and
+                                           auto_initial_core_simc_binary is not None) else {}))
+                    optional_native=optional_enchants.get("native_calls",0)
                     total_network=(version_network_calls+optional_emb.get("network_calls",0)
                                    +optional_enchants.get("network_calls",0))
                     return self._with_verified_ko_localization(
@@ -2101,6 +2107,7 @@ class LocalJobs:
                     **({"optional_embellishment_refresh":optional_emb} if optional_emb else {}),
                     **({"optional_permanent_enchant_refresh":optional_enchants} if optional_enchants else {}),
                     "network_calls":total_network,
+                    **({"new_native_calls":optional_native} if optional_native else {}),
                     "web_environment_scope":{
                     "schema":"v113_web_season_environment_build_scope_v1",
                     "game_build":game_build,
@@ -2119,7 +2126,7 @@ class LocalJobs:
                     "target_ilevel":target_ilevel,
                     "reference_G_track":reference_G_track,
                     "environment_ready":True,"environment_installed":True,
-                    "native_calls":0,"network_calls":total_network,
+                    "native_calls":optional_native,"network_calls":total_network,
                     "dps_optimization_started":False,
                     "reused_verified_installed_season":True,
                     "auto_initial_core_build_requested":

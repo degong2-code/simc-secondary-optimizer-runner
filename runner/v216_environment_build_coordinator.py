@@ -5538,8 +5538,133 @@ def _resolve_selectable_generation(found):
     return preferred[0] if len(preferred)==1 else None
 
 
+def _saved_recovered_enchant_E_context(*,root,installed,profile_context):
+    """Locate the original v232/v233 input of the restored installed profile.
+
+    The caller has restored the exact v113 snapshot. Do not choose a newer
+    representative or a different character when more than one original
+    profile matches. Authenticate small existing stage outputs, not raw DB2.
+    """
+    root=pathlib.Path(root).resolve(strict=True)
+    need(type(profile_context) is dict and
+         profile_context.get("expected_game_build")==installed["game_build"] and
+         profile_context.get("verified_target_ilevel")==installed["target_ilevel"] and
+         profile_context["source_compilation"]["verified_environment_install"][
+             "manifest_sha256"]==installed["manifest_sha256"],
+         "RECOVERED_E_SAVED_PROFILE_INSTALL_SCOPE_DRIFT")
+    representative=profile_context["fresh_one_spec_simc_representative"]
+    summary=representative["source_stage"]
+    relative=summary["output_paths"]["candidate"]
+    sid=summary["stage_id"]
+    paths,stamp_path=stage_engine._safe_paths(root,sid,{"candidate":relative})
+    stamp=stage_engine._read_receipt(stamp_path)
+    need(stamp["status"]=="COMPLETE" and stamp["stage_id"]==sid and
+         stamp["receipt_sha256"]==summary["receipt_sha256"] and
+         stamp["output_paths"]=={"candidate":relative} and
+         pathlib.Path(representative["candidate_path"]).resolve()==paths["candidate"][1],
+         "RECOVERED_E_SAVED_REPRESENTATIVE_STAGE_DRIFT")
+    stage_engine._verify_outputs(stamp,paths)
+    rep,_=environment_manifest.read_json(paths["candidate"][1])
+    need(rep["schema"]==simc_representative.SCHEMA and
+         rep["game_build"]==installed["game_build"] and
+         rep["simc_revision"]==installed["simc_revision"] and
+         rep["target_ilevel"]==installed["target_ilevel"] and
+         rep["receipt_sha256"]==simc_source.digest(simc_source.canonical({
+             k:v for k,v in rep.items() if k!="receipt_sha256"}).encode("utf8")),
+         "RECOVERED_E_SAVED_REPRESENTATIVE_IDENTITY_DRIFT")
+    # Only exact existing v233 outputs linked to this representative.
+    # Legacy v113 snapshots did not retain the G-probe locator.
+    matches={}
+    for receipt in sorted((root/".stage_receipts").glob(
+            "fresh-one-spec-physical-G-probe-*.json")):
+        key=receipt.stem.rsplit("-",1)[-1]
+        if not re.fullmatch(r"[a-f0-9]{16}",key):continue
+        outputs={"input":"source/v257_one_spec_G_probe_"+key+".simc",
+                 "receipt":"source/v257_one_spec_G_probe_receipt_"+key+".json"}
+        try:
+            probe_paths,stamp_file=stage_engine._safe_paths(root,receipt.stem,outputs)
+            probe_stamp=stage_engine._read_receipt(stamp_file)
+            if (probe_stamp["status"]!="COMPLETE" or
+                probe_stamp["stage_id"]!=receipt.stem or
+                probe_stamp["stage_version"]!="v232-v233-source-profile-v3" or
+                probe_stamp["output_paths"]!=outputs):
+                continue
+            proof,_=environment_manifest.read_json(probe_paths["receipt"][1],200_000)
+            if (proof.get("source_candidate_receipt_sha256")!=rep["receipt_sha256"] or
+                proof.get("schema")!=g_probe_profile.SCHEMA or
+                proof.get("status")!="EXACT_SIMC_SOURCE_PROFILE_PREPARED_NOT_EXECUTED" or
+                proof.get("game_build_declared_by_simc_source")!=installed["game_build"] or
+                proof.get("target_ilevel")!=installed["target_ilevel"] or
+                proof.get("selected_G_slot_ids")!=rep["selected_G_slot_ids"] or
+                proof.get("receipt_sha256")!=simc_source.digest(simc_source.canonical({
+                    k:v for k,v in proof.items() if k!="receipt_sha256"}).encode("utf8"))):
+                continue
+            stage_engine._verify_outputs(probe_stamp,probe_paths)
+            if (proof["physical_profile_sha256"]!=
+                    probe_stamp["outputs"]["input"]["sha256"]):
+                continue
+            matches.setdefault(proof["receipt_sha256"],{
+                "profile_path":str(probe_paths["input"][1]),
+                "profile_receipt_path":str(probe_paths["receipt"][1])})
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            continue
+    need(len(matches)==1,"RECOVERED_E_ORIGINAL_PROFILE_MISSING_OR_AMBIGUOUS")
+    seed=profile_context["fresh_lazy_full_pinned_simc_item_source"]
+    seed_dir=pathlib.Path(seed["source_dir"])
+    need(not seed_dir.is_symlink() and seed_dir.resolve(strict=True).is_relative_to(root),
+         "RECOVERED_E_ORIGINAL_PINNED_ITEM_SOURCE_OUTSIDE_ROOT")
+    return {"fresh_one_spec_simc_representative":representative,
+            "fresh_one_spec_physical_G_probe":next(iter(matches.values())),
+            "fresh_lazy_full_pinned_simc_item_source":seed}
+
+
+def _recover_recovered_enchant_E(*,root,full,source_path,artifact_sha256,
+                                 installed,profile_context,binary,proofs,prepared):
+    """Use the normal scaled-E owner for only exact remaining numeric gaps."""
+    target_ilevel=installed["target_ilevel"]
+    plan=auto_admission.plan_optional_permanent_enchant_budget_repair(
+        full,proofs,prepared["other_proofs_pending_by_item_id"],
+        target_ilevel=target_ilevel)
+    targets=[item for item in plan["items"]
+             if item["next_action"]=="REUSE_EXACT_NATIVE_PAIR_OR_MEASURE_SELECTED_ITEM"
+             and prepared["other_proofs_pending_by_item_id"].get(
+                 str(item["enchant_id"]))==["EVIDENCE_MISSING:chmv_budget"]
+             and set(proofs.get(item["enchant_id"],{}))==
+                 {"source_relation","simc_input","product_input"}]
+    preflight={"game_build":full["game_build"],"simc_revision":full["simc_revision"],
+        "source_artifact_sha256":artifact_sha256,
+        "source_catalog_manifest_sha256":full["manifest_sha256"],
+        "enchant_candidates":full["catalog"]["enchants"]["count"],
+        "optional_policy_A_evidence_unadmitted":{
+            "static_E_repair_plan_unadmitted":{**plan,"items":targets}}}
+    collected={}
+    if targets and binary is not None:
+        try:
+            import v193_simc_local_updater as updater
+            collected=_saved_recovered_enchant_E_context(
+                root=root,installed=installed,profile_context=profile_context)
+            exe=pathlib.Path(binary).expanduser()
+            need(not exe.is_symlink() and exe.is_file(),
+                 "RECOVERED_E_SIMC_BINARY_UNAVAILABLE")
+            # Same existing CLI check as other current-source preparation;
+            # v632 verifies the actual JSON2 revision and changed item.
+            updater.probe_cli(exe.resolve(),expected_build=full["game_build"])
+            binary=exe.resolve()
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            return proofs,{"status":"RECOVERED_E_ORIGINAL_INPUT_PENDING",
+                "new_native_calls":0,"native_E_registered":0,
+                "native_E_pending":[{"enchant_id":item["enchant_id"],
+                    "reason":str(exc).split(":",1)[0]} for item in targets]}
+    return _fresh_source_owner_recover_permanent_enchant_scaled_E(
+        preflight=preflight,compilation={"stage_root":str(root),
+            "source_catalog_path":str(source_path)},
+        collected=collected,original_receipts=proofs,binary=binary,
+        target_ilevel=target_ilevel)
+
+
 def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=None,
-                                                  installed=None,base=None):
+                                                  installed=None,base=None,
+                                                  profile_context=None,binary=None):
     """Reconnect recovered compiler output to original physical/Policy A owners.
 
     No new G/J/F/O, installed manifest, session, or publication. All lookups
@@ -5661,6 +5786,15 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
             public_rows=ui["enchant_candidates"]["items"],
             physical_enchant_source=physical)
         prepared=user_catalog.prepare_verified_fresh_choices(full,ui,proofs)
+        E_recovery=None
+        if installed is not None and binary is not None and profile_context is not None:
+            updated,E_recovery=_recover_recovered_enchant_E(
+                root=root,full=full,source_path=path,
+                artifact_sha256=att["v213_stage"]["outputs"]["candidate"]["sha256"],
+                installed=installed,profile_context=profile_context,binary=binary,
+                proofs=proofs,prepared=prepared)
+            if updated!=proofs:
+                prepared=user_catalog.prepare_verified_fresh_choices(full,ui,updated)
         environment_manifest._validate_fresh_prepared_option_sources(prepared,full)
         count=len(prepared["verified_option_inputs_unpublished"])
         registered=0
@@ -5690,6 +5824,9 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
                 "physical_source":physical["status"],
                 "prepared_option_count":count,
                 "prepared_options_sha256":prepared["prepared_options_sha256"],
+                **({"scaled_E_recovery":E_recovery,
+                    "native_calls":E_recovery["new_native_calls"]}
+                   if E_recovery is not None else {}),
                 "network_calls":calls}
     except (OSError,ValueError,TypeError,KeyError,AttributeError,
             stage_engine.StageExecutionBlocked,environment_manifest.EnvironmentBlocked) as exc:
@@ -5700,7 +5837,7 @@ def _prepare_recovered_permanent_enchant_options(*,root,full,quality_transport=N
 
 def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
         target_ilevel,installed_manifest_sha256,transport=None,
-        quality_transport=None):
+        quality_transport=None,profile_context=None,binary=None):
     """Retry only the original optional compiler bundle for a partial install.
 
     The installed v212 identity remains the budget owner. Full v213 is a
@@ -5714,7 +5851,8 @@ def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
                 **({"policy_A_preparation":preparation} if preparation is not None else {}),
                 "candidate_count":full["catalog"]["enchants"]["count"] if full else None,
                 "source_catalog_manifest_sha256":full["manifest_sha256"] if full else None,
-                "network_calls":calls,"native_calls":0,"budget_rebuilt":False,
+                "network_calls":calls,
+                "native_calls":(preparation or {}).get("native_calls",0),"budget_rebuilt":False,
                 "new_options_registered":(preparation or {}).get("new_options_registered",0)}
     try:
         matched=find_verified_installed_season_environment(
@@ -5796,7 +5934,10 @@ def refresh_existing_permanent_enchant_source(*,sessions_root,game_build,
             def no_live_quality(*args,**kwargs):
                 raise OSError("RECOVERED_ENCHANT_INJECTED_QUALITY_TRANSPORT_REQUIRED")
             preparation=_prepare_recovered_permanent_enchant_options(
-                root=root,full=full,installed=installed,base=base,quality_transport=(
+                root=root,full=full,installed=installed,base=base,
+                **({"profile_context":profile_context,"binary":binary}
+                   if profile_context is not None and binary is not None else {}),
+                quality_transport=(
                     no_live_quality if transport is not None and quality_transport is None
                     else quality_transport))
             calls+=preparation["network_calls"]
