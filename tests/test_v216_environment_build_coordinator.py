@@ -1739,6 +1739,52 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
         self.assertIsNone(receipt["G"])
         self.assertFalse(receipt["environment_ready"])
 
+    def test_v960_same_revision_completed_seed_survives_product_and_history_change(self):
+        from tests.test_v229_simc_only_source_seed import (
+            SimCCollectorTests,REVISION,BUILD,OLD)
+        fake=SimCCollectorTests("test_collect_pinned_sources_without_any_legacy_data")
+        fake.setUp()
+        root=self.root/"v960_seed"
+        root.mkdir()
+        opts=dict(stage_root=root,build=BUILD,revision=REVISION,
+                  transport=fake.fetch)
+        # Simulate an earlier installed producer's fingerprint, while the
+        # real collector, parser, stage engine and sealed files all execute.
+        from unittest.mock import patch
+        with patch.object(v216.stage_engine,"module_dependency_fingerprint",
+                          return_value={"sha256":"1"*64}):
+            first=v216._collect_first_party_simc_seed_stage(
+                **opts,previous_game_build=None,season_event="cold_start")
+        self.assertEqual(first["status"],"SIMC_PINNED_SET_SOURCE_RECEIPT_READY")
+        original={p:p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        def no_network(*args,**kwargs):
+            self.fail("completed exact source must not redownload")
+        opts["transport"]=no_network
+        for context in ({"previous_game_build":None,"season_event":"cold_start"},
+                        {"previous_game_build":OLD,"season_event":"season_change"}):
+            reused=v216._collect_first_party_simc_seed_stage(**opts,**context)
+            self.assertEqual(reused["status"],first["status"])
+            self.assertEqual(reused["source_stage"]["status"],"REUSED_VERIFIED")
+            self.assertEqual(reused["source_stage"]["receipt_sha256"],
+                             first["source_stage"]["receipt_sha256"])
+            self.assertEqual(reused["network_calls_by_stage"],0)
+            self.assertEqual(reused["native_calls"],0)
+            self.assertEqual({p:p.read_bytes() for p in root.rglob("*") if p.is_file()},
+                             original)
+        changed=v216._collect_first_party_simc_seed_stage(
+            **{**opts,"revision":"f"*40},previous_game_build=OLD)
+        self.assertEqual(changed["reason"],"V960_ORIGINAL_SIMC_SOURCE_SCOPE_DRIFT")
+        self.assertIsNone(changed["source_dir"])
+        self.assertEqual({p:p.read_bytes() for p in root.rglob("*") if p.is_file()},
+                         original)
+        gem=pathlib.Path(first["source_dir"])/"gem_data.inc"
+        gem.write_bytes(gem.read_bytes().replace(b"2686",b"2685",1))
+        tampered=v216._collect_first_party_simc_seed_stage(
+            **opts,previous_game_build=OLD)
+        self.assertEqual(tampered["status"],"SIMC_FIRST_PARTY_SOURCE_COLLECTION_PENDING")
+        self.assertIsNone(tampered["source_dir"])
+        self.assertEqual(tampered["network_calls_by_stage"],0)
+
     def test_v613_v583_expansion_uses_authenticated_v163_public_scope(self):
         # Real v612: all upstream source stages were SEALED, but v583
         # received None because the collector read an internal source-file

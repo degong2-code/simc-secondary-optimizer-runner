@@ -6562,19 +6562,74 @@ def _collect_first_party_simc_seed_stage(*,stage_root,build,
                 and all(doc["source_files"][name].get("sha256")==
                         simc_source.digest(paths[name].read_bytes())
                         for name in simc_source.SOURCE_FILES))
+    stage_id="fresh-v229-pinned-simc-generated"
+    version="source-three-small-files-no-native-v1"
+    inputs={"game_build":build,"revision":revision,
+            "previous_game_build":previous_game_build,
+            "season_event":season_event,"include_item_data":False,
+            "code_sha256":code["sha256"]}
     try:
-        stage=stage_engine.execute_stage(
-            root=stage_root,stage_id="fresh-v229-pinned-simc-generated",
-            stage_version="source-three-small-files-no-native-v1",
-            inputs={"game_build":build,"revision":revision,
-                    "previous_game_build":previous_game_build,
-                    "season_event":season_event,
-                    "include_item_data":False,
-                    "code_sha256":code["sha256"]},
-            outputs=outputs,execute=execute,validate=validate)
+        try:
+            stage=stage_engine.execute_stage(
+                root=stage_root,stage_id=stage_id,stage_version=version,
+                inputs=inputs,outputs=outputs,execute=execute,validate=validate)
+        except stage_engine.StageExecutionBlocked as exc:
+            if str(exc)!="STAGE_INPUT_FINGERPRINT_MISMATCH":
+                raise
+            # A same-build workspace can outlive a product update or the
+            # user's local acquisition history. Like v766, authenticate the
+            # ORIGINAL completed raw-source receipt, not a new fingerprint.
+            # Derived stages retain their normal identity checks.
+            paths,receipt_path=stage_engine._safe_paths(stage_root,stage_id,outputs)
+            original=stage_engine._read_receipt(receipt_path)
+            fingerprint=original.get("input_fingerprint")
+            need(type(fingerprint) is str and
+                 season_budget_contract.SHA.fullmatch(fingerprint) is not None,
+                 "V960_ORIGINAL_SIMC_SOURCE_FINGERPRINT_INVALID")
+            stage_engine._check_identity(original,stage_id,version,fingerprint,paths)
+            need(original.get("status")=="COMPLETE",
+                 "V960_ORIGINAL_SIMC_SOURCE_INCOMPLETE")
+            need(previous_game_build is None or (
+                 type(previous_game_build) is str and
+                 simc_source.BUILD.fullmatch(previous_game_build) is not None),
+                 "V229_PREVIOUS_GAME_BUILD_RECORD_INVALID")
+            need(season_event!="cold_start" or previous_game_build is None,
+                 "V229_COLD_START_MUST_HAVE_NO_PRIOR_BUILD")
+            receipt_rel,receipt_file=paths[simc_source.RECEIPT]
+            receipt_raw=simc_source.bounded_read(receipt_file,2_000_000)
+            doc=json.loads(receipt_raw)
+            need(type(doc) is dict and doc.get("schema")==simc_source.SCHEMA and
+                 doc.get("simc_revision")==revision and
+                 doc.get("simc_generated_build")==build and
+                 doc.get("item_data_present") is False and
+                 doc.get("provenance_tree_blob_authenticated") is True and
+                 type(doc.get("source_files")) is dict and
+                 set(doc["source_files"])==set(simc_source.SOURCE_FILES),
+                 "V960_ORIGINAL_SIMC_SOURCE_SCOPE_DRIFT")
+            raws={name:simc_source.bounded_read(paths[name][1],limit)
+                  for name,limit in simc_source.SOURCE_FILES.items()}
+            # The original acquisition context is provenance, not the
+            # current season decision. Reconstruct with that exact context.
+            reconstructed=simc_source.inventory(
+                raws,simc_revision=revision,expected_build=build,
+                previous_game_build=doc["previous_game_build"],
+                season_event=doc["season_event"],
+                expected_git_blob={name:doc["source_files"][name]["git_blob_sha1"]
+                                   for name in raws})
+            need(reconstructed==doc,"V960_ORIGINAL_SIMC_SOURCE_INVENTORY_DRIFT")
+            records={name:{"path":paths[name][0],
+                           "size":doc["source_files"][name]["bytes"],
+                           "sha256":doc["source_files"][name]["sha256"]}
+                     for name in raws}
+            records[simc_source.RECEIPT]={"path":receipt_rel,"size":len(receipt_raw),
+                                        "sha256":digest(receipt_raw)}
+            need(original.get("outputs")==records,
+                 "V960_ORIGINAL_SIMC_SOURCE_OUTPUT_SEAL_DRIFT")
+            stage=stage_engine._summary(original,"REUSED_VERIFIED",False,False,0,
+                                         sum(row["size"] for row in records.values()))
     except (stage_engine.StageExecutionBlocked,
             simc_source.SimCSourceBlocked,
-            ValueError,OSError) as exc:
+            ValueError,OSError,KeyError,TypeError) as exc:
         return {"status":"SIMC_FIRST_PARTY_SOURCE_COLLECTION_PENDING",
                 "reason":str(exc).split(":",1)[0],
                 "source_dir":None,
