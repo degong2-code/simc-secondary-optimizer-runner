@@ -1785,6 +1785,76 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
         self.assertIsNone(tampered["source_dir"])
         self.assertEqual(tampered["network_calls_by_stage"],0)
 
+    def test_v962_interrupted_prior_seed_retries_only_missing_stage(self):
+        from tests.test_v229_simc_only_source_seed import (
+            SimCCollectorTests,REVISION,BUILD,OLD)
+        from unittest.mock import patch
+        fake=SimCCollectorTests("test_collect_pinned_sources_without_any_legacy_data")
+        fake.setUp()
+        root=self.root/"v962_seed";root.mkdir()
+        opts=dict(stage_root=root,build=BUILD,revision=REVISION,
+                  previous_game_build=OLD,season_event="season_change")
+        def fail(*args,**kwargs):
+            raise ValueError("OFFLINE_INTERRUPTED_SOURCE")
+        with patch.object(v216.stage_engine,"module_dependency_fingerprint",
+                          return_value={"sha256":"2"*64}):
+            failed=v216._collect_first_party_simc_seed_stage(**opts,transport=fail)
+        self.assertEqual(failed["reason"],"OFFLINE_INTERRUPTED_SOURCE")
+        active=root/".stage_receipts"/"fresh-v229-pinned-simc-generated.json"
+        original=active.read_bytes()
+        self.assertEqual(json.loads(original)["status"],"RUNNING")
+        sentinel=root/"unrelated_verified_source";sentinel.write_bytes(b"retain")
+        calls=[]
+        def fetch(req,timeout):
+            calls.append(req.full_url);return fake.fetch(req,timeout=timeout)
+        recovered=v216._collect_first_party_simc_seed_stage(**opts,transport=fetch)
+        self.assertEqual(recovered["status"],"SIMC_PINNED_SET_SOURCE_RECEIPT_READY")
+        self.assertEqual(len(calls),7)
+        self.assertEqual(recovered["network_calls_by_stage"],7)
+        self.assertEqual(recovered["native_calls"],0)
+        archived=active.parent/"abandoned-v229"/json.loads(original)["receipt_sha256"]/"intent.json"
+        self.assertEqual(archived.read_bytes(),original)
+        self.assertEqual(sentinel.read_bytes(),b"retain")
+        self.assertEqual(json.loads(active.read_bytes())["status"],"COMPLETE")
+        again=v216._collect_first_party_simc_seed_stage(**opts,transport=fetch)
+        self.assertEqual(again["network_calls_by_stage"],0)
+        self.assertEqual(again["source_stage"]["status"],"REUSED_VERIFIED")
+        self.assertEqual(len(calls),7)
+
+    def test_v962_interrupted_prior_seed_recovers_published_exact_bytes(self):
+        from tests.test_v229_simc_only_source_seed import (
+            SimCCollectorTests,REVISION,BUILD,OLD)
+        from unittest.mock import patch
+        fake=SimCCollectorTests("test_collect_pinned_sources_without_any_legacy_data")
+        fake.setUp()
+        root=self.root/"v962_published";root.mkdir()
+        opts=dict(stage_root=root,build=BUILD,revision=REVISION,
+                  previous_game_build=OLD,season_event="season_change")
+        real_collect=v216.simc_source.collect
+        def publish_then_fail(**kw):
+            real_collect(**kw)
+            raise ValueError("OFFLINE_AFTER_PUBLISH")
+        with patch.object(v216.stage_engine,"module_dependency_fingerprint",
+                          return_value={"sha256":"3"*64}), patch.object(
+                              v216.simc_source,"collect",side_effect=publish_then_fail):
+            failed=v216._collect_first_party_simc_seed_stage(**opts,transport=fake.fetch)
+        self.assertEqual(failed["reason"],"OFFLINE_AFTER_PUBLISH")
+        directory=root/"source"/"v229_pinned_generated"
+        original={p:p.read_bytes() for p in directory.iterdir()}
+        active=root/".stage_receipts"/"fresh-v229-pinned-simc-generated.json"
+        intent=active.read_bytes()
+        def no_network(*args,**kw):self.fail("published source must not redownload")
+        recovered=v216._collect_first_party_simc_seed_stage(**opts,transport=no_network)
+        self.assertEqual(recovered["status"],"SIMC_PINNED_SET_SOURCE_RECEIPT_READY")
+        self.assertEqual(recovered["source_stage"]["status"],"RECOVERED_VERIFIED")
+        self.assertEqual(recovered["network_calls_by_stage"],0)
+        self.assertEqual(recovered["native_calls"],0)
+        self.assertEqual({p:p.read_bytes() for p in directory.iterdir()},original)
+        archive=active.parent/"abandoned-v229"/json.loads(intent)["receipt_sha256"]/"intent.json"
+        self.assertEqual(archive.read_bytes(),intent)
+        again=v216._collect_first_party_simc_seed_stage(**opts,transport=no_network)
+        self.assertEqual(again["source_stage"]["status"],"REUSED_VERIFIED")
+
     def test_v613_v583_expansion_uses_authenticated_v163_public_scope(self):
         # Real v612: all upstream source stages were SEALED, but v583
         # received None because the collector read an internal source-file

@@ -6568,6 +6568,95 @@ def _collect_first_party_simc_seed_stage(*,stage_root,build,
             "previous_game_build":previous_game_build,
             "season_event":season_event,"include_item_data":False,
             "code_sha256":code["sha256"]}
+    def verify_original_inventory(paths):
+        receipt_rel,receipt_file=paths[simc_source.RECEIPT]
+        receipt_raw=simc_source.bounded_read(receipt_file,2_000_000)
+        doc=json.loads(receipt_raw)
+        need(type(doc) is dict and doc.get("schema")==simc_source.SCHEMA and
+             doc.get("simc_revision")==revision and
+             doc.get("simc_generated_build")==build and
+             doc.get("item_data_present") is False and
+             doc.get("provenance_tree_blob_authenticated") is True and
+             type(doc.get("source_files")) is dict and
+             set(doc["source_files"])==set(simc_source.SOURCE_FILES),
+             "V960_ORIGINAL_SIMC_SOURCE_SCOPE_DRIFT")
+        raws={name:simc_source.bounded_read(paths[name][1],limit)
+              for name,limit in simc_source.SOURCE_FILES.items()}
+        # The original acquisition context is provenance, not the
+        # current season decision. Reconstruct with that exact context.
+        reconstructed=simc_source.inventory(
+            raws,simc_revision=revision,expected_build=build,
+            previous_game_build=doc["previous_game_build"],
+            season_event=doc["season_event"],
+            expected_git_blob={name:doc["source_files"][name]["git_blob_sha1"]
+                               for name in raws})
+        need(reconstructed==doc,"V960_ORIGINAL_SIMC_SOURCE_INVENTORY_DRIFT")
+        records={name:{"path":paths[name][0],
+                       "size":doc["source_files"][name]["bytes"],
+                       "sha256":doc["source_files"][name]["sha256"]}
+                 for name in raws}
+        records[simc_source.RECEIPT]={"path":receipt_rel,"size":len(receipt_raw),
+                                    "sha256":digest(receipt_raw)}
+        return records
+
+    def preserve_unfinished_intent(paths,receipt_path,original,*,keep_output):
+        # The original v229 destination is atomic. An interrupted RUNNING
+        # intent either has no published files, or has a complete inventory.
+        # Preserve even unexpected partial declared files before retrying.
+        # Called under the existing season source lock in the normal API.
+        archive_parent=receipt_path.parent/"abandoned-v229"
+        archive=archive_parent/original["receipt_sha256"]
+        need(not archive_parent.is_symlink() and not archive.is_symlink(),
+             "V962_INTERRUPTED_SOURCE_ARCHIVE_PATH_INVALID")
+        archive.mkdir(parents=True,exist_ok=True)
+        saved_intent=archive/"intent.json"
+        saved_output=archive/"source"
+        need(not saved_intent.is_symlink() and not saved_output.is_symlink(),
+             "V962_INTERRUPTED_SOURCE_ARCHIVE_PATH_INVALID")
+        raw=receipt_path.read_bytes()
+        if saved_intent.exists():
+            need(saved_intent.is_file() and saved_intent.read_bytes()==raw,
+                 "V962_INTERRUPTED_SOURCE_ARCHIVE_COLLISION")
+        else:
+            stage_engine._atomic_write(saved_intent,raw)
+        if not keep_output and directory.exists():
+            need(directory.is_dir() and not directory.is_symlink() and
+                 all(p.name in outputs and p.is_file() and not p.is_symlink()
+                     for p in directory.iterdir()) and not saved_output.exists(),
+                 "V962_INTERRUPTED_SOURCE_UNEXPECTED_OUTPUT")
+            os.rename(directory,saved_output)
+        # Old intent is durably preserved before clearing the active pointer.
+        # Never touch Wago, installed environments, or other stage receipts.
+        receipt_path.unlink()
+
+    def retry_or_recover_unfinished(paths,receipt_path,original):
+        need(original.get("outputs") is None,
+             "V962_INTERRUPTED_SOURCE_INTENT_HAS_OUTPUT_SEAL")
+        records=None
+        if directory.is_dir() and all(path.is_file() for _,path in paths.values()):
+            try:
+                records=verify_original_inventory(paths)
+            except (stage_engine.StageExecutionBlocked,simc_source.SimCSourceBlocked,
+                    ValueError,OSError,KeyError,TypeError):
+                # Not a recoverable current-revision inventory. Preserve it,
+                # then collect exact requested bytes rather than accepting it.
+                pass
+        preserve_unfinished_intent(paths,receipt_path,original,
+                                   keep_output=records is not None)
+        if records is None:
+            return stage_engine.execute_stage(
+                root=stage_root,stage_id=stage_id,stage_version=version,
+                inputs=inputs,outputs=outputs,execute=execute,validate=validate)
+        sealed=stage_engine._seal({"schema":stage_engine.SCHEMA,
+            "stage_id":stage_id,"stage_version":version,
+            "input_fingerprint":original["input_fingerprint"],
+            "output_paths":original["output_paths"],"outputs":records,
+            "status":"COMPLETE","recovered_from_interruption":True})
+        stage_engine._atomic_write(receipt_path,
+            (stage_engine.canonical(sealed)+"\n").encode("utf8"))
+        return stage_engine._summary(sealed,"RECOVERED_VERIFIED",False,True,1,
+                                     sum(row["size"] for row in records.values()))
+
     try:
         try:
             stage=stage_engine.execute_stage(
@@ -6587,7 +6676,7 @@ def _collect_first_party_simc_seed_stage(*,stage_root,build,
                  season_budget_contract.SHA.fullmatch(fingerprint) is not None,
                  "V960_ORIGINAL_SIMC_SOURCE_FINGERPRINT_INVALID")
             stage_engine._check_identity(original,stage_id,version,fingerprint,paths)
-            need(original.get("status")=="COMPLETE",
+            need(original.get("status") in ("COMPLETE","RUNNING"),
                  "V960_ORIGINAL_SIMC_SOURCE_INCOMPLETE")
             need(previous_game_build is None or (
                  type(previous_game_build) is str and
@@ -6595,38 +6684,14 @@ def _collect_first_party_simc_seed_stage(*,stage_root,build,
                  "V229_PREVIOUS_GAME_BUILD_RECORD_INVALID")
             need(season_event!="cold_start" or previous_game_build is None,
                  "V229_COLD_START_MUST_HAVE_NO_PRIOR_BUILD")
-            receipt_rel,receipt_file=paths[simc_source.RECEIPT]
-            receipt_raw=simc_source.bounded_read(receipt_file,2_000_000)
-            doc=json.loads(receipt_raw)
-            need(type(doc) is dict and doc.get("schema")==simc_source.SCHEMA and
-                 doc.get("simc_revision")==revision and
-                 doc.get("simc_generated_build")==build and
-                 doc.get("item_data_present") is False and
-                 doc.get("provenance_tree_blob_authenticated") is True and
-                 type(doc.get("source_files")) is dict and
-                 set(doc["source_files"])==set(simc_source.SOURCE_FILES),
-                 "V960_ORIGINAL_SIMC_SOURCE_SCOPE_DRIFT")
-            raws={name:simc_source.bounded_read(paths[name][1],limit)
-                  for name,limit in simc_source.SOURCE_FILES.items()}
-            # The original acquisition context is provenance, not the
-            # current season decision. Reconstruct with that exact context.
-            reconstructed=simc_source.inventory(
-                raws,simc_revision=revision,expected_build=build,
-                previous_game_build=doc["previous_game_build"],
-                season_event=doc["season_event"],
-                expected_git_blob={name:doc["source_files"][name]["git_blob_sha1"]
-                                   for name in raws})
-            need(reconstructed==doc,"V960_ORIGINAL_SIMC_SOURCE_INVENTORY_DRIFT")
-            records={name:{"path":paths[name][0],
-                           "size":doc["source_files"][name]["bytes"],
-                           "sha256":doc["source_files"][name]["sha256"]}
-                     for name in raws}
-            records[simc_source.RECEIPT]={"path":receipt_rel,"size":len(receipt_raw),
-                                        "sha256":digest(receipt_raw)}
-            need(original.get("outputs")==records,
-                 "V960_ORIGINAL_SIMC_SOURCE_OUTPUT_SEAL_DRIFT")
-            stage=stage_engine._summary(original,"REUSED_VERIFIED",False,False,0,
-                                         sum(row["size"] for row in records.values()))
+            if original["status"]=="RUNNING":
+                stage=retry_or_recover_unfinished(paths,receipt_path,original)
+            else:
+                records=verify_original_inventory(paths)
+                need(original.get("outputs")==records,
+                     "V960_ORIGINAL_SIMC_SOURCE_OUTPUT_SEAL_DRIFT")
+                stage=stage_engine._summary(original,"REUSED_VERIFIED",False,False,0,
+                                             sum(row["size"] for row in records.values()))
     except (stage_engine.StageExecutionBlocked,
             simc_source.SimCSourceBlocked,
             ValueError,OSError,KeyError,TypeError) as exc:
