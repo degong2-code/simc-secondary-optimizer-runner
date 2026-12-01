@@ -1,0 +1,344 @@
+{
+  "additive_recovery": {
+    "budget_rebuilt": false,
+    "candidate_count": 38,
+    "native_calls": 9,
+    "network_calls": 0,
+    "new_options_registered": 8,
+    "policy_A_preparation": {
+      "native_calls": 9,
+      "network_calls": 0,
+      "new_options_registered": 8,
+      "physical_source": "PERMANENT_ENCHANT_EXACT_WAGO_SIMC_SOURCE_ONLY",
+      "prepared_option_count": 8,
+      "prepared_options_sha256": "6f5eea386191b70bb2d48101683813edd57a7ef8e3a0792155ee82a1f3c5cb52",
+      "reason": null,
+      "scaled_E_recovery": {
+        "attempted_enchant_ids": [
+          7965,
+          7969,
+          7995,
+          7997,
+          8021,
+          8023,
+          8025,
+          8027
+        ],
+        "base_GJFO_not_blocked_by_optional_E": true,
+        "effect_proc_dps_not_reimplemented": true,
+        "full_product_e2e": "PENDING",
+        "native_E_pending": [],
+        "native_E_registered": 8,
+        "new_native_calls": 9,
+        "original_source_candidates": 38,
+        "schema": "v632_v216_original_scaled_enchant_E_repair_v1",
+        "status": "OPTIONAL_ENCHANT_SCALED_E_ALL_TARGETS_VERIFIED"
+      },
+      "status": "RECOVERED_ENCHANT_POLICY_A_REGISTERED"
+    },
+    "reason": null,
+    "status": "PERMANENT_ENCHANT_RECOVERED_OPTIONS_REGISTERED"
+  },
+  "attachment_sha256": "27af25e357ec59ac6dad625140739d47585bf7aa516be696fe39e05dcd85d960",
+  "base_budget": {
+    "B": 3107,
+    "F": 165,
+    "G": 2850,
+    "J": 92,
+    "O": {
+      "crit_rating": 0,
+      "haste_rating": 0,
+      "mastery_rating": 0,
+      "versatility_rating": 0
+    },
+    "T": 3107
+  },
+  "base_install_sha256": "5c5fc062e4f7f0a521999f53b62e4020ad3b7066b8b042ec19e4cef088e1f25e",
+  "binary_sha256": "4f4472ac8687d029cd7d6041741f44aa98750ea1b3e953dfa7002dee1f38879f",
+  "cache_reused": true,
+  "cases": [
+    {
+      "input.simc": "73b4b3aec40635d16c1c1e28aef77effe3207f3afd6c7c50b35049d9a7a0dc13",
+      "native_receipt.json": "bdefdfc667922999635fea9f45fa8d68673b2456cb984b123d9f28e48bd3427d",
+      "result.json": "ef42f1332c49e3d27335dc3ce5eb322f06d85e7536f2718d3db80a355432a09e"
+    },
+    {
+      "input.simc": "d38756096126169d26f3131c8d24b26c563b014d5bbcd98285fb3b0d24a9a378",
+      "native_receipt.json": "aa62d616409e3c32851561e457134b65b54ae98edcca3b44f1a853f643567d20",
+      "result.json": "ec995fddab859949cabe00f491616dd77f8870a0c61fd6665f1e1173fa5f3086"
+    }
+  ],
+  "confidence": 0.95,
+  "dps": 159855.20732435066,
+  "exact_missing_E_ids": [
+    7965,
+    7969,
+    7995,
+    7997,
+    8021,
+    8023,
+    8025,
+    8027
+  ],
+  "extension_ids": [
+    7965,
+    7969,
+    7995,
+    7997,
+    8021,
+    8023,
+    8025,
+    8027
+  ],
+  "extension_registry_sha256": [
+    "f43d0de12d78f60345b91890c1e1ef4ec0914d975396e9593887adf5e0334a44"
+  ],
+  "fault_injection": "INITIAL_OPTIONAL_PERMANENT_ENCHANT_HTTP_ONLY",
+  "full_product_e2e": "PENDING",
+  "game_build": "12.1.5.70961",
+  "global_optimum_proven": false,
+  "initial_build": {
+    "budget": {
+      "B": 3107,
+      "F": 165,
+      "G": 2850,
+      "J": 92,
+      "O": {
+        "crit_rating": 0,
+        "haste_rating": 0,
+        "mastery_rating": 0,
+        "versatility_rating": 0
+      },
+      "T": 3107
+    },
+    "catalog_receipt_sha256": "8d3001dee0aab5756f197b1ac68e626fdccfefba998fcfac3d35f03bb333a0d8",
+    "compiler_status": "FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+    "dps_optimization_started": false,
+    "environment_installed": true,
+    "environment_ready": true,
+    "full_item_source_network_calls": 5,
+    "full_item_source_receipt_sha256": "f101d558a84855885770d743b781902c549c231abfd239d5575f81570cfe3b3b",
+    "installed_manifest_sha256": "5c5fc062e4f7f0a521999f53b62e4020ad3b7066b8b042ec19e4cef088e1f25e",
+    "native_calls": 8,
+    "requires": [],
+    "same_build_cache_reuse": true,
+    "source_stage_receipt_sha256": "8983e9a8c621d36e0af44e78f88e31469417be4685ce077f6cf3ceccf21f610d",
+    "source_stage_status": "REUSED_VERIFIED"
+  },
+  "injected_optional_requests": 1,
+  "last_worker": {
+    "completed_jobs": 2,
+    "native_attempts": 2,
+    "reason_code": "",
+    "status": "PAUSED_CACHE_ONLY",
+    "worker_status": "PAUSED_CACHE_ONLY"
+  },
+  "mixed_manual_T": 3231,
+  "mixed_selected": [
+    {
+      "enchant_id": 7957,
+      "fixed_E": {
+        "crit_rating": 0,
+        "haste_rating": 0,
+        "mastery_rating": 0,
+        "versatility_rating": 0
+      },
+      "item_id": 268222,
+      "physical_scroll_item_id": 243947,
+      "quality": 2,
+      "slot": "chest"
+    },
+    {
+      "enchant_id": 7965,
+      "fixed_E": {
+        "crit_rating": 0,
+        "haste_rating": 0,
+        "mastery_rating": 24,
+        "versatility_rating": 0
+      },
+      "slot": "finger1"
+    }
+  ],
+  "new_dps_native_calls": 2,
+  "observed_selected_native_receipts": {
+    "counts_are_observed_receipts_not_unrecorded_processes": true,
+    "oil_cases": [
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "45dc4dec141d76cd31dacacd7442ddd01275665f219d955f873abf6930d80e66",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "4fd1399cc0444bc209735582925e982cea4f57e2ff002adaea8dd63f5a26dceb",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "32a9bd93bc19252115c3876e6617ad8d22fa582f4238757490878e685106ecd2",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "73b095f522d301c27267edf227a2dd470855dfce5d94eee0d5f8cc0b6effaa2b",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "43d6a1c3b07e2c257e72405c0455bd6c5b97d7cb8477d842bed1347af78c6791",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "ba5ad5cab1425ab3d412cb047b79ea32e2df3ae12683f466975bf2bd4ec06810",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "aff970b37592c38b18805662cf1c03c2d1cbd7d89151f6e905222b54c4326809",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "c9512cea3f0702bef7386781c939692802b9254439720244d676428e8a6625ed",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "95c8044e464144a0eb68c82cfad947f87c8632d515682b77a29f57387e2a4743",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "78f327403342acc06408195c6cc090f197c5103b12c6024f8df8b2a6c4212dee",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "12230bfa0e6b167c14df30ec53661d0cef3abb8ed80d453397d235374e2c995b",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "378fbfea5a621743b73b2973d46e7cea33430187680480c8d920a86cde6bc3ac",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "049e16bf6e25e186e308cf96440548eaf88845b6947c0315396d0d37b04dd03a",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "71d20416d6370ec4ad0b44b35e9ef4d40d025703b2fb73883a65cce145aee019",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "5458030369d00f3551adcbabdee0b4442aa6bf7071f8df87883df154b572cb8e",
+        "status": "NATIVE_JSON2_CAPTURED"
+      },
+      {
+        "new_native_calls": 1,
+        "receipt_sha256": "ad060975dbdefe1706438b882df718557c151cf38bb2202b6382ad88b8bf78a0",
+        "status": "NATIVE_JSON2_CAPTURED"
+      }
+    ],
+    "oil_completed_attempt_receipts": 16,
+    "static_cases": [],
+    "static_logged_attempts": 0
+  },
+  "old_session_before": {
+    "B": 3107,
+    "T": 3107,
+    "manifest_sha256": "0962689363ec468f4d9985dc964ab6f71efad53cdd047383c0d6e292f5bd73de",
+    "profile_sha256": "4fe52464ced41753a55bc3bb310623bd4e8a87f4bbdf6119aaeff295ae909bdd",
+    "session_id_sha256": "4fe52464ced41753a55bc3bb310623bd4e8a87f4bbdf6119aaeff295ae909bdd"
+  },
+  "plan": {
+    "B": 3131,
+    "T": 3131,
+    "fixed_E": {
+      "crit_rating": 0,
+      "haste_rating": 0,
+      "mastery_rating": 24,
+      "versatility_rating": 0
+    },
+    "source": "ADMITTED_FRESH_SEASON_GJFO_V212_V217"
+  },
+  "prepare": {
+    "new_dps_native_calls": 0,
+    "static_L_native_calls_this_start": 0,
+    "status": "LONGRUN_SOURCE_PREPARED_NO_DPS_NATIVE"
+  },
+  "profile_sha256": "33a2ea9a688178a810c9efb27e84583cd82ef97de7ffbb99ad1c86ab22cab2b5",
+  "rating": {
+    "crit_rating": 736,
+    "haste_rating": 901,
+    "mastery_rating": 759,
+    "versatility_rating": 735
+  },
+  "real_browser_clicks": false,
+  "recovery": {
+    "budget_rebuilt": false,
+    "candidate_count": 38,
+    "native_calls": 0,
+    "network_calls": 11,
+    "new_options_registered": 30,
+    "policy_A_preparation": {
+      "network_calls": 1,
+      "new_options_registered": 30,
+      "physical_source": "PERMANENT_ENCHANT_EXACT_WAGO_SIMC_SOURCE_ONLY",
+      "prepared_option_count": 30,
+      "prepared_options_sha256": "a5bf2dd40d8f5112c2f97f20e1aefb17491f3e3f942d526f6792a47c7525f200",
+      "reason": null,
+      "status": "RECOVERED_ENCHANT_POLICY_A_REGISTERED"
+    },
+    "reason": null,
+    "status": "PERMANENT_ENCHANT_RECOVERED_OPTIONS_REGISTERED"
+  },
+  "registered_count": 30,
+  "repeat_auto_recovery": {
+    "native_calls": 0,
+    "network_calls": 0,
+    "new_options_registered": 0,
+    "reason": null,
+    "status": "PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED"
+  },
+  "repeat_recovery": {
+    "budget_rebuilt": false,
+    "native_calls": 0,
+    "network_calls": 0,
+    "new_options_registered": 0,
+    "status": "PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED"
+  },
+  "reused_raw_receipts": {
+    "fresh-wago-db2": "8983e9a8c621d36e0af44e78f88e31469417be4685ce077f6cf3ceccf21f610d",
+    "season-bonus-raw-ItemBonus": "58769df3a0574c219e49fe80d2e3308d6e552f31585be8a8b0db020219cda561",
+    "season-bonus-raw-ItemBonusListGroupEntry": "8e23ba6246576c9790832a5b153645c6d186a6a8fed5b3c0b4116d64785f8384",
+    "season-bonus-raw-ItemBonusTreeNode": "76b9b262d85def3b68929a8c58027dfdea3325f0d95051a9f86eaf2f524ac51b",
+    "season-bonus-raw-ItemXBonusTree": "b6b56aa6f8399522c5ab53d469743bc24581a3676b9ec5dff289d174e36a7bb6",
+    "season-gear-effect-raw": "c2cd9e03fa432ec5ddd9b269c96d747fc883c2ff1cfee95ce2955440399431e0",
+    "season-limit-raw-ItemLimitCategory": "efddea6b4d01ee39dd9299e2a763359444294c2d73bb54fb9ed869932e6a90b8",
+    "season-limit-raw-ItemLimitCategoryCondition": "75af891ac21d4affb8978f0f0680a6e1e7a7a27b5da2226bb4226dd4485028d7"
+  },
+  "schema": "p1_v913_real_recovered_enchant_user_once_v1",
+  "selected": {
+    "enchant_id": 7957,
+    "fixed_E": {
+      "crit_rating": 0,
+      "haste_rating": 0,
+      "mastery_rating": 0,
+      "versatility_rating": 0
+    },
+    "item_id": 268222,
+    "physical_scroll_item_id": 243947,
+    "quality": 2,
+    "slot": "chest"
+  },
+  "sem": 600.1918211088293,
+  "simc_revision": "9933ffb946fb55b1fa66657b848f519ac19006e1",
+  "stage": "CACHE_ONLY",
+  "status": "PASS_REAL_ADDITIVE_MIXED_ENCHANT_TWO_DPS_CACHE",
+  "target_ilevel": 334
+}
