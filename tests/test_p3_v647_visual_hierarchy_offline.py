@@ -113,90 +113,80 @@ assert.equal(element.textContent,'조회 정상');
 
 
     def test_v649_passive_polling_cadence_keeps_native_and_restore_live(self):
-        """Execute actual JS: idle GETs are throttled, active work is not."""
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node not installed")
-        script=r"""
-const assert=require('node:assert/strict'),fs=require('node:fs');
-const source=fs.readFileSync(process.argv[1],'utf8');
-function cut(a,b){
-  const i=source.indexOf(a),j=source.indexOf(b,i);
-  assert(i>=0&&j>i,'source function missing '+a);
-  return source.slice(i,j);
-}
-const functions=
-  cut('function renderProgress(data) {','\nfunction renderResult(payload) {')+
-  '\n'+cut('function beginPolling() {','\nasync function loadRecentSessions() {')+
-  '\n'+cut('function markSession(id) {','\nfunction buttonState(');
-const nodes=new Map();
-function $(id){
-  if(!nodes.has(id))nodes.set(id,{
-    value:'',hidden:false,textContent:'',style:{},options:[{value:''}]
-  });
-  return nodes.get(id);
-}
-const state={
-  session:'a'.repeat(20),running:false,busy:false,pollBusy:false,
-  pollTimer:null,pollFailures:0,nextPollAt:0,nextPassivePollAt:0,
-  longrunCompleted:false,budgetPreviewDirty:false,longrunResultReady:false
+        """Whole production JS: actual status GET cadence, restore and backoff."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+state.session="a".repeat(20);
+state.busy=false;state.pollBusy=false;state.pollTimer=null;
+state.nextPollAt=0;state.nextPassivePollAt=0;state.pollFailures=0;
+let now=500000,tick=null;
+Date.now=()=>now;
+globalThis.setInterval=(callback,ms)=>{
+  assert.equal(ms,1400,"active polling cadence");
+  tick=callback;return 1;
 };
-let now=500000,tick=null,calls=0;
-const f=Function('state',String.fromCharCode(36),'number','showEnvironmentBuild',
-  'longrunSavedResultDisplayable','buttonState','setInterval','clearInterval',
-  'pollOnce','handlePollFailure','Date','refreshResultNavigation',
-  'switchView','localStorage',functions+
-  '\nreturn {renderProgress,beginPolling,markSession};');
-const x=f(state,$,v=>String(v),()=>{},()=>false,
-  active=>{state.running=active},
-  callback=>{tick=callback;return 1},()=>{},
-  ()=>{calls++;return Promise.resolve()},()=>{},
-  {now:()=>now},()=>{},()=>{},{setItem(){}});
-const report=(active,status)=>({
-  enabled:true,active,result_ready:false,
+globalThis.clearInterval=()=>{};
+const report=(active,status)=>({enabled:true,active,result_ready:false,
   progress:{completed_jobs:3,planned_jobs:64,
-            progress_percent:4.6875,worker:{status}}
-});
-const flush=()=>new Promise(done=>setImmediate(done));
-(async()=>{
-  x.renderProgress(report(false,'PAUSED_USER_CANCEL'));
-  assert.equal(state.nextPassivePollAt,now+15000);
-  x.beginPolling();
-  tick();assert.equal(calls,0);
-  now+=14999;tick();assert.equal(calls,0);
-  now++;tick();assert.equal(calls,1);
-  await flush();
-  x.renderProgress(report(true,'RUNNING'));
-  assert.equal(state.nextPassivePollAt,0);
-  now+=1400;tick();assert.equal(calls,2);
-  await flush();
-  x.renderProgress(report(false,'QUEUED'));
-  assert.equal(state.nextPassivePollAt,now+5000);
-  now+=4999;tick();assert.equal(calls,2);
-  now++;tick();assert.equal(calls,3);
-  await flush();
-  x.renderProgress(report(false,'PAUSED_ELAPSED_BUDGET'));
-  assert(state.nextPassivePollAt>now);
-  x.markSession('b'.repeat(20));
-  assert.equal(state.nextPassivePollAt,0);
-  now+=1400;tick();assert.equal(calls,4);
-  await flush();
-  state.nextPollAt=now+30000;
-  x.renderProgress(report(true,'RUNNING'));
-  now+=1400;tick();assert.equal(calls,4);
-  now+=30000;tick();assert.equal(calls,5);
-  await flush();
-  console.log('V649_PASSIVE_POLL_ACTIVE_IDLE_RESTORE_AND_BACKOFF_PASS');
-})().catch(err=>{console.error(err);process.exitCode=1});
-"""
-        result=subprocess.run(
-            [node,"-e",script,str(ROOT/"runner/webui/app.js")],
-            capture_output=True,text=True,encoding="utf8",errors="replace",
-            timeout=20,cwd=ROOT)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn(
-            "V649_PASSIVE_POLL_ACTIVE_IDLE_RESTORE_AND_BACKOFF_PASS",
-            result.stdout)
+    progress_percent:4.6875,worker:{status}}});
+let response=report(false,"PAUSED_USER_CANCEL"),failure=false;
+const calls=[];
+api=async(path,options)=>{
+  assert.equal(options?.method||"GET","GET");
+  assert.equal(path,"/api/v1/sessions/"+state.session+"/longrun/status");
+  calls.push(path);
+  if(failure)throw Error("SIMULATED_LOCAL_STATUS_FAILURE");
+  return response;
+};
+const flush=()=>new Promise(done=>setTimeout(done,0));
+const expectCalls=(n,label)=>assert.equal(calls.length,n,label);
+const publish=(active,status)=>{
+  response=report(active,status);
+  renderProgress(response);
+};
+// Keep actual rendering, controls, session switching and pollOnce/readSession.
+// Simulate only wall clock, timer delivery and the local API boundary.
+publish(false,"PAUSED_USER_CANCEL");
+assert.equal(state.nextPassivePollAt,now+15000);
+assert.equal(node("resume-btn").disabled,false);
+beginPolling();
+tick();expectCalls(0,"paused immediately");
+now+=14999;tick();expectCalls(0,"paused before cooldown");
+now++;tick();expectCalls(1,"paused cooldown elapsed");await flush();
+publish(true,"RUNNING");
+assert.equal(state.nextPassivePollAt,0);
+assert.equal(node("resume-btn").disabled,true);
+assert.equal(node("cancel-btn").disabled,false);
+now+=1400;tick();expectCalls(2,"active status cadence");await flush();
+publish(false,"QUEUED");
+assert.equal(state.nextPassivePollAt,now+5000);
+now+=4999;tick();expectCalls(2,"queued before cooldown");
+now++;tick();expectCalls(3,"queued cooldown elapsed");await flush();
+publish(false,"PAUSED_ELAPSED_BUDGET");
+assert(state.nextPassivePollAt>now);
+// A previously expanded result must not survive switching saved sessions.
+node("result-context").hidden=false;
+node("result-context-rows").append(document.createElement("p"));
+markSession("b".repeat(20));
+assert.equal(state.nextPassivePollAt,0);
+assert.equal(node("result-context").hidden,true);
+assert.equal(node("result-context-rows").children.length,0);
+now+=1400;tick();expectCalls(4,"restored session not delayed");await flush();
+assert.equal(calls[3],"/api/v1/sessions/"+"b".repeat(20)+"/longrun/status");
+// Exercise the actual failure handler's maximum backoff, not a fake timer gate.
+publish(true,"RUNNING");
+state.pollFailures=4;failure=true;
+tick();expectCalls(5,"failing status GET");await flush();
+assert.equal(state.pollFailures,5);
+assert.equal(state.nextPollAt,now+30000);
+failure=false;
+publish(true,"RUNNING");
+now+=1400;tick();expectCalls(5,"active cannot bypass error backoff");
+now+=30000;tick();expectCalls(6,"retry after error backoff");await flush();
+assert.equal(state.nextPollAt,0);
+assert.equal(state.pollFailures,0);
+""")
 
 
     def test_v650_item_catalog_sort_cache_reuses_exact_installed_scope(self):
