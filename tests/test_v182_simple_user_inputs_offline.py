@@ -646,7 +646,7 @@ let updates=0;
 updateBudgetPreview=()=>updates++;
 buttonState=()=>{};
 setNotice=()=>{};
-const values=hand=>node("oil-preparation-"+hand).options.map(o=>o.value).sort();
+const values=hand=>Array.from(node("oil-preparation-"+hand).options,o=>o.value).sort();
 renderOilPreparationChoices(data);
 assert.deepEqual(values("main"),["","11","22","33","off"]);
 assert.equal(node("oil-choice-off-field").hidden,true);
@@ -668,7 +668,7 @@ node("oil-preparation-main").value="999";chooseOilPreparationCandidate("main");a
 node("season-game-build").value="12.1.5.70960";
 node("oil-preparation-main").value="33";chooseOilPreparationCandidate("main");assert.equal(updates,3);
 renderOilPreparationChoices(data);
-assert.deepEqual(node("oil-preparation-main").options.filter(x=>!x.disabled).map(x=>x.value),["","off"]);
+assert.deepEqual(Array.from(node("oil-preparation-main").options).filter(x=>!x.disabled).map(x=>x.value),["","off"]);
 assert.equal(field("optimizer-oil-main-id"),"22");
 oilUseIntent=false;renderOilPreparationChoices(data);
 assert.equal(node("oil-preparation-main").disabled,false);
