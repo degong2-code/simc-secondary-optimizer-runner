@@ -41,6 +41,15 @@ def start_server(root,env,log):
     return p
 
 def check_cold_browser_state(browser,evidence,*,observation_key="cold_browser_observed"):
+    # Current packages explicitly ask which task to start. Follow the
+    # real new-calculation button; preserve the original legacy path.
+    home=browser.find_elements(By.ID,"view-home")
+    if home and home[0].is_displayed():
+        browser.find_element(By.CSS_SELECTOR,
+            "#view-home [data-view=optimizer]").click()
+        WebDriverWait(browser,20).until(
+            lambda b:b.find_element(By.ID,"view-optimizer").is_displayed())
+        evidence["cold_home_new_calculation_selected"]=True
     info=browser.execute_script("""
       const start=document.getElementById("start-btn");
       const prep=document.getElementById("equipment-prepare-btn");
