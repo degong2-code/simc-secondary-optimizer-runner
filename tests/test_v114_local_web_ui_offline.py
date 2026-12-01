@@ -34,6 +34,7 @@ class RealHTTPPageOffline(unittest.TestCase):
 setupOptimizerRequestFixture();
 state.token="test";state.session="";state.busy=false;state.running=false;
 state.seasonGear=null;
+node("class-choice").value="hunter";
 node("season-build-running").hidden=true;
 node("season-build-remedy").hidden=true;
 node("filled-result").hidden=true;

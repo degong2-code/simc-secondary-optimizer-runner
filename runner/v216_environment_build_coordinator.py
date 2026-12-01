@@ -82,7 +82,6 @@ class SourceCompilerBlocked(EnvironmentBuildBlocked):
     PHASES=frozenset(("SOURCE_COMPILER","DEFAULT_CONSUMABLES","SOCKET_SOURCE",
                       "GEM_SOURCE","SOURCE_PREFLIGHT","PREFLIGHT_RESULT"))
     def __init__(self,phase,exc):
-        super().__init__("V216_ZERO_HISTORY_SOURCE_COMPILER_INVALID")
         self.phase=phase if phase in self.PHASES else "SOURCE_COMPILER"
         self.error_kind=type(exc).__name__
         self.cause_codes=[]
@@ -96,6 +95,8 @@ class SourceCompilerBlocked(EnvironmentBuildBlocked):
                         and part not in self.cause_codes):
                     self.cause_codes.append(part)
             exc=exc.__cause__
+        super().__init__("V216_ZERO_HISTORY_SOURCE_COMPILER_INVALID"+
+                         (":"+self.cause_codes[0] if self.cause_codes else ""))
 
 
 def need(condition, code):
