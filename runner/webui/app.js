@@ -5199,7 +5199,7 @@ function renderProgress(data) {
   const previousResultOnly=data?.enabled===true &&
     !longrunSavedResultDisplayable(data);
   if(data?.active || !data?.result_ready || previousResultOnly) {
-    if(typeof clearResultContext==="function")clearResultContext();
+    if(state.resultContextKey||!$("result-context").hidden)clearResultContext();
     $("filled-result").hidden=true;
     $("empty-result").hidden=false;
   }
@@ -5282,6 +5282,7 @@ function resultContextKey(payload) {
 }
 function clearResultContext(){
   state.resultContextKey=null;
+  state.resultContextRequest=(state.resultContextRequest||0)+1;
   $("result-context").hidden=true;$("result-context").open=false;
   $("result-context-rows").replaceChildren();
   $("result-context-status").textContent="";
@@ -5296,7 +5297,8 @@ function renderResultContextState(payload){
 }
 function renderResultContext(doc){
   const root=$("result-context-rows");root.replaceChildren();
-  const show=v=>v===null||v===undefined?"기록 없음":v===""?"빈 입력":String(v);
+  const show=v=>v===null||v===undefined?"기록 없음":v===""?"빈 입력":
+    v==="disabled"?"미사용 (disabled)":String(v);
   const section=(title,rows)=>{
     const heading=document.createElement("h3");heading.textContent=title;
     const list=document.createElement("dl");
@@ -5312,7 +5314,15 @@ function renderResultContext(doc){
     ["종족",displayRace(p.race??ch.race)],["실제 특성 코드",p.talents],
     ["목표 ilvl",u.target.ilevel],["최종 CHMV 입력",u.target.final_T??"자동"],
     ["단일 스탯 최대 비중",u.max_single_stat_percent==null?null:u.max_single_stat_percent+"%"],
-    ["SimC revision",doc.revision],["Native 보고 revision",doc.simc_reported_revision]
+    ["게임 빌드",doc.game_build],["SimC revision",doc.revision],
+    ["Native 보고 revision",doc.simc_reported_revision]
+  ]);
+  const itemSummary=rows=>Array.isArray(rows)?(rows.map(x=>(slotNames[x.slot]||x.slot)+
+    " #"+x.item_id+(x.ilevel?" · ilvl "+x.ilevel:"")).join(" / ")||"미선택"):null;
+  section("사용자 장비 선택",[
+    ["특수효과 장비",itemSummary(u.special_items)],
+    ["장식 제작장비",itemSummary(u.embellishments)],
+    ["기름 적용 손",Array.isArray(u.oil_hands)?u.oil_hands.map(k=>slotNames[k]||k).join(" · ")||"미사용":null]
   ]);
   section("실제 SimC 전투·소모품 입력",[
     ["전투 유형",p.fight_style],["대상 수",p.desired_targets],
@@ -5342,14 +5352,17 @@ async function loadResultContext(){
   if(!key||$("filled-result").hidden)return;
   const epoch=state.pollEpoch;
   const button=$("result-context-load"),status=$("result-context-status");
-  const current=()=>state.session===id&&state.resultContextKey===key&&
-    state.pollEpoch===epoch&&!$("filled-result").hidden;
+  if(button.disabled)return;
+  const request=state.resultContextRequest=(state.resultContextRequest||0)+1;
+  const sameRequest=()=>state.resultContextRequest===request&&
+    state.session===id&&state.resultContextKey===key;
+  const current=()=>sameRequest()&&state.pollEpoch===epoch&&!$("filled-result").hidden;
   button.disabled=true;status.textContent="저장된 관측 기록 확인 중…";
   try{
     const doc=await api("/api/v1/sessions/"+id+"/longrun/result-context");
     if(!current())return;
     if(doc.schema!=="v959_saved_result_context_v1"||
-       resultContextKey({...doc,scout_iterations_per_CHMV:0})!==key)
+       resultContextKey(doc)!==key)
       throw Error("V959_RESULT_CONTEXT_CHANGED");
     renderResultContext(doc);
     status.textContent="기존 Native 영수증·실제 입력 기준 · 새 계산 0회";
@@ -5357,7 +5370,7 @@ async function loadResultContext(){
     if(!current())return;
     $("result-context-rows").replaceChildren();
     status.textContent="현재 표시된 결과의 실제 입력 기록을 확인하지 못했습니다. 과거 기록을 추정하지 않습니다.";
-  }finally{if(current())button.disabled=false;}
+  }finally{if(sameRequest())button.disabled=false;}
 }
 function renderResult(payload) {
   const r=payload.user_result;
@@ -5434,9 +5447,7 @@ function renderResult(payload) {
     list.appendChild(row);
   }
   $("empty-result").hidden=true;$("filled-result").hidden=false;
-  // Historical source-slice tests are migrated separately; the whole
-  // production UI always has this on-demand result context projection.
-  if(typeof renderResultContextState==="function")renderResultContextState(payload);
+  renderResultContextState(payload);
 }
 async function readSession(id) {
   // GET only: no SimC Native, no session file writes.

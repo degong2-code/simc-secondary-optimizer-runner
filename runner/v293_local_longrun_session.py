@@ -425,7 +425,8 @@ def result_context(folder):
     user=durable.read_json(folder/"user.json")
     need(identity.get("schema")==sessions.SCHEMA and identity.get("user")==user and
          sessions.sha(sessions.canonical(identity).encode("utf8"))[:20]==folder.name and
-         native.get("simc_binary_sha256")==identity.get("binary_sha256"),
+         native.get("simc_binary_sha256")==identity.get("simc_binary_sha256") and
+         isinstance(identity.get("simc_binary_sha256"),str),
          "V959_RESULT_CONTEXT_CHANGED")
     profile_fields=("race","spec","talents","level","role","fight_style",
         "desired_targets","max_time","vary_combat_length","fixed_time",
@@ -467,6 +468,8 @@ def result_context(folder):
         "session_id":folder.name,"native_calls_cumulative":report["native_attempts_cumulative"],
         "user_result":result,"user":user,
         "revision":identity["simc_revision"],
+        "game_build":(identity.get("current_season_source_catalog") or {}).get("game_build"),
+        "scout_iterations_per_CHMV":selected_scout_iterations(saved),
         "simc_reported_revision":native.get("native_revision"),
         "candidate":{"iterations":row["iterations"],"samples":row["samples"],
                      "phase":row["phase"]},

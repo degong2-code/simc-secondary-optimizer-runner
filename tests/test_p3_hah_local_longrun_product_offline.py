@@ -63,7 +63,7 @@ class LocalLongRunHTTP(unittest.TestCase):
         root=self.folder.parent
         user=web.sessions.user_scenario(self.valid_controls)
         identity={"schema":web.sessions.SCHEMA,"user":user,
-                  "simc_revision":"abc1234","binary_sha256":"a"*64}
+                  "simc_revision":"abc1234","simc_binary_sha256":"a"*64}
         key=web.sessions.sha(web.sessions.canonical(identity).encode("utf8"))[:20]
         folder=root/key
         generated=folder/"generated";generated.mkdir(parents=True)

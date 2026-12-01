@@ -3479,84 +3479,37 @@ assert.equal(state.seasonGearTargetIlevel,334);
         self.assertIn('for (let i=0;i<limit;i++)',js)
 
     def test_v459_old_session_result_cannot_recertify_edited_budget(self):
-        """Run actual JS render/edit behavior with fake DOM; no Native."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node is not installed on this runner")
-        source=ROOT/"runner/webui/app.js"
-        code=r"""
-const fs=require("fs"),vm=require("vm"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const take=(start,end)=>{
-  const a=raw.indexOf(start),b=raw.indexOf(end,a+start.length);
-  assert(a>=0&&b>a,start+" missing");return raw.slice(a,b);
-};
-const update=take("function updateBudgetPreview() {","/* v359:");
-const result=take("function renderResult(payload) {","async function readSession(id)");
-const mark=take("function markSession(id) {","function buttonState(");
-const events=take("  const resultBoundInputIds=new Set([",
-                  '  $("optimizer-oil-enabled").addEventListener');
-const nodes={};
-function n(){
-  return {value:"",checked:false,hidden:false,style:{},textContent:"",
-    listeners:{},append(){},appendChild(){},replaceChildren(){},
-    querySelector(){return n();},
-    addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);}};
-}
-const $=id=>(nodes[id]??=(n()));
-const stats=["crit_rating","haste_rating","mastery_rating","versatility_rating"];
-const vec=Object.fromEntries(stats.map(k=>[k,750]));
-const pct=Object.fromEntries(stats.map(k=>[k,25]));
-const state={session:"0123456789abcdef0123",budgetPreviewDirty:false};
-const context={state,$,field:id=>$(id).value,
-  number:value=>String(value),document:{createElement:n,createTextNode:s=>({textContent:s})},
-  statOrder:stats.map(k=>[k,k,"#abc"]),setNotice(){},
-  switchView(){},refreshResultNavigation(){},
-  refreshExactEnchantAvailability(){},localStorage:{setItem(){}},
-  performSeasonBuildRecovery(){},
-  Error,Number,Object,String,Math,Array,Set};
-vm.createContext(context);
-vm.runInContext(update+result+mark+"function attachUserEdits(){"+events+"}",context);
-const payload={user_result:{
-  confidence_level:0.95,global_optimum_proven:false,selected_pair_95_only:false,
-  observed_first_choice:{
-    observed_dps_mean:123456,simc_sem:100,
-    absolute_rating_T:vec,percent_of_final_T:pct},
-  final_T:3000,base_B:3000,fixed_O:Object.fromEntries(stats.map(k=>[k,0])),
-  confirmation_pair_direction_supported_at_95:false,
-  material_near_alternatives:[],observed_unique_candidates:2
-}};
-context.renderResult(payload);
-assert.strictEqual($("budget-preview-total").textContent,"3000 rating · 검증된 세션");
-context.attachUserEdits();
+        """Whole production UI: editing input never recertifies an old result."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+state.session="0123456789abcdef0123";state.budgetPreviewDirty=false;
+refreshExactEnchantAvailability=()=>{};registerHandlers();
+const vec=Object.fromEntries(statOrder.map(([k])=>[k,750]));
+const pct=Object.fromEntries(statOrder.map(([k])=>[k,25]));
+const payload={user_result:{confidence_level:.95,global_optimum_proven:false,
+ selected_pair_95_only:false,observed_first_choice:{observed_dps_mean:123456,
+ simc_sem:100,absolute_rating_T:vec,percent_of_final_T:pct},final_T:3000,
+ base_B:3000,fixed_O:Object.fromEntries(statOrder.map(([k])=>[k,0])),
+ confirmation_pair_direction_supported_at_95:false,material_near_alternatives:[],
+ observed_unique_candidates:2}};
+renderResult(payload);
+const sealed=number(3000)+" rating · 검증된 세션";
+assert.equal(node("budget-preview-total").textContent,sealed);
 const fire=(type,id,insideGear=false)=>{
-  for(const fn of $("optimizer-form").listeners[type]||[])
-    fn({target:{id,closest:selector=>insideGear&&selector===".gear-row"?{}:null}});
+ for(const fn of node("optimizer-form").listeners[type]||[])
+  fn({target:{id,closest:s=>insideGear&&s===".gear-row"?{}:null}});
 };
-fire("input","equipment-search");
-assert.strictEqual(state.budgetPreviewDirty,false,"search is not a user scenario");
-fire("change","spec");
-assert.strictEqual(state.budgetPreviewDirty,true);
-assert.strictEqual($("budget-preview-total").textContent,"시즌 구성 검증 후 표시");
-context.renderResult(payload);
-assert.strictEqual($("budget-preview-total").textContent,
-                   "시즌 구성 검증 후 표시","poll must not certify old T");
-fire("input","",true);
-assert.strictEqual(state.budgetPreviewDirty,true,"crafted gear marks input dirty");
-context.markSession("aaaaabbbbbcccccddddd");
-assert.strictEqual(state.budgetPreviewDirty,false,"new plan owns fresh input");
-context.renderResult(payload);
-assert.strictEqual($("budget-preview-total").textContent,"3000 rating · 검증된 세션");
-assert(raw.includes("!state.budgetPreviewDirty"));
-assert(raw.includes("현재 입력이 변경됨: 이 결과는 이전 세션 기준"));
-assert(raw.includes("updateBudgetPreview();\n  drawClassSpecTiles();"));
-console.log("V459_STALE_SESSION_BUDGET_PREVIEW_PASS");
-"""
-        result=subprocess.run([node,"-e",code,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V459_STALE_SESSION_BUDGET_PREVIEW_PASS",result.stdout)
+fire("input","equipment-search");assert.equal(state.budgetPreviewDirty,false);
+fire("change","spec");assert.equal(state.budgetPreviewDirty,true);
+const pending=node("budget-preview-total").textContent;
+assert.notEqual(pending,sealed);
+renderResult(payload);assert.equal(node("budget-preview-total").textContent,pending);
+assert.match(node("result-panel").querySelector(".result-warning").textContent,/이전 세션/);
+fire("input","",true);assert.equal(state.budgetPreviewDirty,true);
+markSession("aaaaabbbbbcccccddddd");assert.equal(state.budgetPreviewDirty,false);
+renderResult(payload);assert.equal(node("budget-preview-total").textContent,sealed);
+""")
 
     def test_new_plan_does_not_display_previous_specialization_dps(self):
         """Session change invalidates prior result and polling cooldown."""
@@ -3587,66 +3540,49 @@ assert.equal(shown[0],state.session);
 """)
 
     def test_m3_blocked_or_interrupted_resume_retains_but_hides_old_v291_result(self):
-        """Real UI JS: prior result cannot masquerade as the failed new run."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        source=ROOT/"runner/webui/app.js"
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const p=raw.indexOf("function longrunSavedResultDisplayable(data) {");
-const e=raw.indexOf("function renderResult(payload) {",p);
-const a=raw.indexOf("async function readSession(id) {",e);
-const b=raw.indexOf("async function pollOnce() {",a);
-assert(p>=0&&e>p&&a>e&&b>a);
-const nodes={};
-const $=id=>(nodes[id]??={hidden:false,textContent:"",style:{}});
-const state={longrunEnabled:false,longrunCompleted:false,
-  longrunResultReady:false,busy:false,token:"test",session:"abc"};
-const calls=[];
-let response;
-const api=async url=>{
+        """Whole production UI, prior results never masquerade as a failed resume."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();state.session="abc";state.token="test";
+const calls=[];let response;
+api=async url=>{
  calls.push(url);
  if(url.endsWith("/longrun/status"))return response;
  if(url.endsWith("/longrun/result"))return {user_result:{final_T:3000}};
  throw Error("UNEXPECTED_GET_"+url);
 };
-const app=Function("state","$","api","showEnvironmentBuild","buttonState","number",
- raw.slice(p,e)+raw.slice(a,b)+"return {renderProgress,readSession};")(
- state,$,api,()=>{},()=>{},v=>String(v));
-(async()=>{
+showEnvironmentBuild=()=>{};buttonState=()=>{};
  const base={enabled:true,active:false,result_ready:true,
   progress:{status:"PARTIAL_OR_BLOCKED",completed_jobs:7,
             planned_jobs:64,progress_percent:10.94,
             worker:{status:"BLOCKED_OR_PARTIAL",reason:"EXACT_NATIVE_ERROR"}}};
  response=base;
- assert.strictEqual((await app.readSession("abc")).result,null);
+ assert.strictEqual((await readSession("abc")).result,null);
  assert.deepStrictEqual(calls,["/api/v1/sessions/abc/longrun/status"],
    "BLOCKED_NO_OLD_RESULT_GET");
  $("filled-result").hidden=false;
- app.renderProgress(base);
+ renderProgress(base);
  assert.strictEqual($("filled-result").hidden,true);
  assert.strictEqual($("empty-result").hidden,false);
  assert.strictEqual($("run-label").textContent,"실행 차단");
  assert($("stage-text").textContent.includes("이전 관측 파일은 보존"));
  response={...base,progress:{...base.progress,
    worker:{status:"RUNNING"}}};
- assert.strictEqual((await app.readSession("abc")).result,null,
+ assert.strictEqual((await readSession("abc")).result,null,
    "INTERRUPTED_OLD_RESULT_NOT_CURRENT");
- app.renderProgress(response);
+ renderProgress(response);
  assert.strictEqual($("filled-result").hidden,true);
  assert($("stage-text").textContent.includes("재개할 수 있습니다"));
  response={...base,active:true,progress:{...base.progress,
    worker:{status:"RUNNING"}}};
- assert.strictEqual((await app.readSession("abc")).result,null,
+ assert.strictEqual((await readSession("abc")).result,null,
    "ACTIVE_OLD_RESULT_NOT_CURRENT");
  response={...base,progress:{...base.progress,
    status:"PAUSED_INVOCATION_NATIVE_BUDGET",
    worker:{status:"PAUSED_INVOCATION_NATIVE_BUDGET"}}};
- assert.strictEqual((await app.readSession("abc")).result.user_result.final_T,3000,
+ assert.strictEqual((await readSession("abc")).result.user_result.final_T,3000,
    "SUCCESSFUL_PAUSE_KEEPS_SAVED_OBSERVATIONS_READABLE");
- app.renderProgress(response);
+ renderProgress(response);
  assert.strictEqual($("run-label").textContent,"회차 중단 · 재개 가능");
  assert.strictEqual(calls.filter(x=>x.endsWith("/longrun/result")).length,1);
  // A real saved report may have summary=null before the first observation.
@@ -3657,10 +3593,10 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
    response={...base,result_file_saved:true,result_ready:false,
      progress:{status,completed_jobs:0,planned_jobs:64,progress_percent:0,
                worker:{status}}};
-   assert.strictEqual((await app.readSession("abc")).result,null);
+   assert.strictEqual((await readSession("abc")).result,null);
    assert.deepStrictEqual(calls,["/api/v1/sessions/abc/longrun/status"]);
    $("filled-result").hidden=false;
-   app.renderProgress(response);
+   renderProgress(response);
    assert.strictEqual($("filled-result").hidden,true);
    assert.strictEqual($("empty-result").hidden,false);
    assert($("stage-text").textContent.includes("아직 완료한 후보가 없습니다."));
@@ -3670,8 +3606,8 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
  }
  response={...response,result_ready:true,
    progress:{...response.progress,completed_jobs:1,progress_percent:1.56}};
- assert.strictEqual((await app.readSession("abc")).result.user_result.final_T,3000);
- app.renderProgress(response);
+ assert.strictEqual((await readSession("abc")).result.user_result.final_T,3000);
+ renderProgress(response);
  assert(!$("stage-text").textContent.includes("아직 완료한 후보가 없습니다."));
  assert.strictEqual(state.longrunResultReady,true);
 
@@ -3680,65 +3616,42 @@ const app=Function("state","$","api","showEnvironmentBuild","buttonState","numbe
    ["CACHE_INTEGRITY","불일치 근거"],["SESSION_IDENTITY","무조건 시즌 환경"],
    ["NATIVE_OUTPUT","JSON2"],["NATIVE_TIMEOUT","시간 제한"],
    ["WORKER_LAUNCH","Python"],["UNKNOWN","최초 원인"]]){
-   app.renderProgress({...base,failure_diagnostic:{category,stage:"NATIVE_OR_REPLAY",code:"EXACT_CODE"}});
+   renderProgress({...base,failure_diagnostic:{category,stage:"NATIVE_OR_REPLAY",code:"EXACT_CODE"}});
    assert($("stage-text").textContent.includes(expected));
    assert($("stage-text").textContent.includes("EXACT_NATIVE_ERROR"));
    assert($("stage-text").textContent.includes("V293_WORKER.log"));
    assert($("filled-result").hidden);
    assert.strictEqual(state.longrunCompleted,false);
  }
- app.renderProgress({...base,progress:{...base.progress,error:"OLD_NATIVE_ERROR",
+ renderProgress({...base,progress:{...base.progress,error:"OLD_NATIVE_ERROR",
    worker:{status:"BLOCKED_OR_PARTIAL"}},failure_diagnostic:{category:"UNKNOWN",stage:null,code:null}});
  assert(!$("stage-text").textContent.includes("OLD_NATIVE_ERROR"));
  assert($("stage-text").textContent.includes("최초 원인"));
- console.log("M3_STALE_BLOCKED_RESUME_RESULT_HIDDEN_WITH_NO_NATIVE_PASS");
-})().catch(e=>{console.error(e);process.exitCode=1});
-"""
-        result=subprocess.run([node,"-e",script,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("M3_STALE_BLOCKED_RESUME_RESULT_HIDDEN_WITH_NO_NATIVE_PASS",
-                      result.stdout)
+
+""")
 
     def test_v944_cancel_acknowledgement_and_terminal_race(self):
-        """Production cancellation/refresh path, mocked HTTP and DOM, no worker."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-function cut(a,b){const i=raw.indexOf(a),j=raw.indexOf(b,i+a.length);
-  assert(i>=0&&j>i,a);return raw.slice(i,j);}
-const code=cut("function longrunSavedResultDisplayable(data) {","function renderResult(payload) {")
- +cut("async function requestSessionCancel() {","function registerHandlers() {")
- +cut("function buttonState(active=false,ready=false) {","async function withBusy(");
-const nodes={};
-const $=id=>nodes[id]??={value:"",textContent:"",style:{},hidden:false};
-const field=id=>$(id).value;
-const state={session:"a".repeat(20),running:true,longrunEnabled:true,
-  token:"token",busy:false,cancelPending:false};
-const requests=[],notices=[];
-let failure=null,pollFailure=null,observation=null,polls=0;
-const params={state,$,field,number:String,showEnvironmentBuild:()=>{},
-  optimizerNeedsSeasonPreparation:()=>false,validTargetIlevel:()=>true,
-  selectedOilInputIssue:()=>null,hasRequiredSelections:()=>true,
-  api:async(url,options)=>{requests.push([url,options]);if(failure)throw Error(failure);},
-  setNotice:v=>notices.push(v),
-  pollOnce:async()=>{polls++;if(pollFailure)throw Error(pollFailure);
-    if(observation)app.renderProgress(observation);}};
-const app=Function(...Object.keys(params),code+
-  "\nreturn {requestSessionCancel,renderProgress,buttonState};")(...Object.values(params));
+        """Whole production cancellation/refresh, mocked HTTP and DOM only."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();state.session="a".repeat(20);state.running=true;
+state.longrunEnabled=true;state.token="token";state.busy=false;
+const requests=[],notices=[];let failure=null,pollFailure=null,observation=null,polls=0;
+showEnvironmentBuild=()=>{};optimizerNeedsSeasonPreparation=()=>false;
+validTargetIlevel=()=>true;selectedOilInputIssue=()=>null;hasRequiredSelections=()=>true;
+api=async(url,options)=>{requests.push([url,options]);if(failure)throw Error(failure);};
+setNotice=v=>notices.push(v);
+pollOnce=async()=>{polls++;if(pollFailure)throw Error(pollFailure);
+ if(observation)renderProgress(observation);};
 const report=(active,cancel_requested,worker,ready=false,enabled=true)=>({
   enabled,active,cancel_requested,result_ready:ready,
   progress:{worker:{status:worker},completed_jobs:ready?64:1,planned_jobs:64}
 });
-(async()=>{
-  app.renderProgress(report(true,false,"RUNNING"));
+  renderProgress(report(true,false,"RUNNING"));
   assert.equal($("cancel-btn").disabled,false);
   assert.equal($("run-label").textContent,"진행 중");
   observation=report(true,true,"RUNNING");
-  await app.requestSessionCancel();
+  await requestSessionCancel();
   assert.equal(requests.length,1);
   assert(requests[0][0].endsWith("/longrun/cancel"));
   assert.equal(state.cancelPending,true);
@@ -3746,45 +3659,42 @@ const report=(active,cancel_requested,worker,ready=false,enabled=true)=>({
   assert.equal($("cancel-btn").disabled,true);
   assert.equal($("longrun-cancel-btn").disabled,true);
   assert.equal($("resume-btn").disabled,true);
-  await app.requestSessionCancel();
+  await requestSessionCancel();
   assert.equal(requests.length,1,"acknowledged stop cannot send duplicate POST");
-  app.renderProgress(report(false,true,"PAUSED_USER_CANCEL"));
+  renderProgress(report(false,true,"PAUSED_USER_CANCEL"));
   assert.equal(state.cancelPending,false);
   assert.equal($("cancel-btn").disabled,true);
   assert.equal($("resume-btn").disabled,false);
   assert.equal($("run-label").textContent,"취소됨 · 재개 가능");
 
-  app.renderProgress(report(true,true,"RUNNING"));
+  renderProgress(report(true,true,"RUNNING"));
   assert.equal(state.cancelPending,true,"refresh uses server cancel flag");
-  app.renderProgress(report(true,false,"RUNNING"));
+  renderProgress(report(true,false,"RUNNING"));
   failure="LONGRUN_NOT_RUNNING";observation=report(false,false,"BUDGET_EXHAUSTED",true);
-  await app.requestSessionCancel();
+  await requestSessionCancel();
   assert.equal(requests.length,2);
   assert.equal(state.cancelPending,false);
   assert.equal($("run-label").textContent,"탐색 상한 완료 · 결과 저장");
   assert(notices.at(-1).includes("이미 종료"));
-  app.renderProgress(report(false,false,"BUDGET_EXHAUSTED"));
+  renderProgress(report(false,false,"BUDGET_EXHAUSTED"));
   assert($("stage-text").textContent.includes("결과 확인 필요"));
   assert($("run-label").textContent.includes("결과 확인 필요"));
-  app.renderProgress(report(false,false,"PARTIAL_OR_BLOCKED"));
+  renderProgress(report(false,false,"PARTIAL_OR_BLOCKED"));
   assert.equal($("run-label").textContent,"실행 차단");
 
   failure=null;observation=null;pollFailure="HTTP_503";
-  app.renderProgress(report(true,false,"RUNNING",false,false));
-  await assert.rejects(app.requestSessionCancel(),/HTTP_503/);
+  renderProgress(report(true,false,"RUNNING",false,false));
+  await assert.rejects(requestSessionCancel(),/HTTP_503/);
   assert(requests.at(-1)[0].endsWith("/cancel"));
   assert.equal(state.cancelPending,true,"POST ack survives failed status read");
-  app.buttonState(true,false);
+  buttonState(true,false);
   assert.equal($("cancel-btn").disabled,true);
   const count=requests.length;
-  await app.requestSessionCancel();
+  await requestSessionCancel();
   assert.equal(requests.length,count);
   assert.equal(polls,3);
-})().catch(err=>{console.error(err);process.exitCode=1;});
-"""
-        result=subprocess.run([node,"-e",script,str(ROOT/"runner/webui/app.js")],
-            cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stderr)
+
+""")
 
     def test_v900_known_selection_blocker_reaches_user_before_consent(self):
         """Actual start event, request builder and diagnostics reject unapproved inputs before consent."""
@@ -4050,7 +3960,7 @@ const result={confidence_level:.95,global_optimum_proven:false,final_T:3000,
 const payload={session_id:state.session,native_calls_cumulative:2,
  scout_iterations_per_CHMV:56,user_result:result};
 const doc={schema:"v959_saved_result_context_v1",session_id:state.session,
- native_calls_cumulative:2,user_result:result,user:{character:{class:"warlock",
+ scout_iterations_per_CHMV:56,native_calls_cumulative:2,user_result:result,user:{character:{class:"warlock",
  spec:"destruction",race:"dwarf"},target:{ilevel:334,final_T:null}},
  profile_settings:{race:"dwarf",talents:"SAVED_TALENTS",food:"disabled"},
  revision:"abc1234",candidate:{iterations:320,samples:320},
