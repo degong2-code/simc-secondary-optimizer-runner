@@ -351,18 +351,86 @@ _REVIEWED_QUALITY_FAMILIES = (
 )
 
 
-def _reviewed_quality_scope(game_build, simc_revision):
-    return (game_build=="12.1.5.70961" and
-            simc_revision=="9933ffb946fb55b1fa66657b848f519ac19006e1")
+# The old review is a source snapshot, not a permanent revision ban.
+# Only a complete, bounded upstream comparison containing PTR-only edits
+# can extend its scope. Any Live or code edit requires new source evidence.
+_REVIEWED_BUILD = "12.1.5.70961"
+_REVIEWED_REVISION = "9933ffb946fb55b1fa66657b848f519ac19006e1"
+_PTR_ONLY_PATH = re.compile(
+    r"(?:SpellDataDump/[^/]+_ptr\.txt|engine/dbc/generated/[^/]+_ptr\.inc)\Z")
 
 
-def reviewed_quality_item_evidence(game_build, simc_revision, rows, metadata):
+def _ptr_only_paths(paths):
+    return (type(paths) is list and 0 < len(paths) < 300 and
+            all(type(p) is str and _PTR_ONLY_PATH.fullmatch(p) for p in paths) and
+            len(set(paths)) == len(paths))
+
+
+def reviewed_live_revision_compatibility(simc_revision, *, compare_reader=None):
+    """One bounded first-party compare, no generated blob or Native read.
+
+    GitHub's compare file inventory is capped at 300; never accept that
+    boundary or a partial commit page. A non-PTR change or unknown response
+    leaves the old review in its original scope. The v680 derived stage
+    caches the compact proof, not the upstream diff.
+    """
+    need(type(simc_revision) is str and HEX40.fullmatch(simc_revision)
+         and simc_revision != _REVIEWED_REVISION,
+         "V987_REVIEWED_COMPATIBILITY_REVISION_INVALID")
+    if compare_reader is None:
+        import v229_simc_only_source_seed as seed
+        compare_reader = lambda url: seed._http_json(url, seed.urlopen)
+    url = ("https://api.github.com/repos/simulationcraft/simc/compare/"
+           + _REVIEWED_REVISION + "..." + simc_revision + "?per_page=20&page=1")
+    doc = compare_reader(url)
+    if (type(doc) is not dict or doc.get("status") != "ahead" or
+            doc.get("base_commit", {}).get("sha") != _REVIEWED_REVISION or
+            doc.get("merge_base_commit", {}).get("sha") != _REVIEWED_REVISION or
+            doc.get("behind_by") != 0):
+        return None
+    count = doc.get("total_commits")
+    commits = doc.get("commits")
+    files = doc.get("files")
+    if (type(count) is not int or not 1 <= count <= 20 or
+            doc.get("ahead_by") != count or
+            type(commits) is not list or len(commits) != count or
+            not all(type(c) is dict and type(c.get("sha")) is str and
+                    HEX40.fullmatch(c["sha"]) for c in commits) or
+            commits[-1]["sha"] != simc_revision or
+            len({c["sha"] for c in commits}) != count or
+            type(files) is not list or
+            not all(type(f) is dict and f.get("status") == "modified" and
+                    not f.get("previous_filename") for f in files)):
+        return None
+    paths = [f.get("filename") for f in files]
+    if not _ptr_only_paths(paths):
+        return None
+    return {"base_revision": _REVIEWED_REVISION, "head_revision": simc_revision,
+            "compared_commits": count, "ptr_only_modified_paths": sorted(paths)}
+
+
+def _reviewed_quality_scope(game_build, simc_revision, compatibility=None):
+    if game_build != _REVIEWED_BUILD:
+        return False
+    if simc_revision == _REVIEWED_REVISION:
+        return True
+    return (type(compatibility) is dict and
+            compatibility.get("base_revision") == _REVIEWED_REVISION and
+            compatibility.get("head_revision") == simc_revision and
+            type(simc_revision) is str and HEX40.fullmatch(simc_revision) is not None and
+            type(compatibility.get("compared_commits")) is int and
+            1 <= compatibility["compared_commits"] <= 20 and
+            _ptr_only_paths(compatibility.get("ptr_only_modified_paths")))
+
+
+def reviewed_quality_item_evidence(game_build, simc_revision, rows, metadata,
+                                   compatibility=None):
     """Bind the reviewed numerical source to the EXISTING exact item join.
 
     No raw file read, source download, Native or extra item scan. A source
     mismatch leaves the corresponding quality comparison pending.
     """
-    if (not _reviewed_quality_scope(game_build, simc_revision) or
+    if (not _reviewed_quality_scope(game_build, simc_revision, compatibility) or
             metadata.get("source_sha256") != _REVIEWED_ITEM_DATA_SHA):
         return None
     by_id = {row["item_id"]: row for row in metadata["items"]}
@@ -377,13 +445,16 @@ def reviewed_quality_item_evidence(game_build, simc_revision, rows, metadata):
                     row.get("class_id") == 0 and row.get("subclass_id") == 1 and
                     row.get("inventory_type") == 0):
                 levels[str(iid)] = level
-    return {"item_data_sha256": _REVIEWED_ITEM_DATA_SHA, "item_levels": levels}
+    return {"item_data_sha256": _REVIEWED_ITEM_DATA_SHA, "item_levels": levels,
+            **({"live_revision_compatibility": compatibility}
+               if simc_revision != _REVIEWED_REVISION else {})}
 
 
 def _reviewed_quality_family_components(game_build, simc_revision, rows, evidence):
     """Adapt the old exact reviewed snapshot; never extend its source scope."""
-    if (not _reviewed_quality_scope(game_build, simc_revision) or
-            type(evidence) is not dict or
+    if (type(evidence) is not dict or
+            not _reviewed_quality_scope(game_build, simc_revision,
+                evidence.get("live_revision_compatibility")) or
             evidence.get("item_data_sha256") != _REVIEWED_ITEM_DATA_SHA or
             type(evidence.get("item_levels")) is not dict):
         return None
@@ -1239,8 +1310,29 @@ def _fresh_v680_source_owned_food_potion_uncached(*,collected,compilation,defaul
                 "effect_identity":effect,
                 "use_condition_identity":"wago_on_use_0",
                 "name_enUS":row["name"]})
+        # Reuse the reviewed Live snapshot only when physical data matches
+        # and the exact upstream comparison proves no Live/code changes.
+        # This is ordinary automatic Build only; synthetic/source-only
+        # callers do not acquire new network dependencies.
+        compatibility=None
+        compatibility_status=None
+        reviewed_ids={v[0] for _,_,_,variants in _REVIEWED_QUALITY_FAMILIES
+                      for v in variants}
+        if (default_observation is not None and build==_REVIEWED_BUILD and
+                revision!=_REVIEWED_REVISION and
+                metadata.get("source_sha256")==_REVIEWED_ITEM_DATA_SHA and
+                any(r["physical_item_id"] in reviewed_ids for r in rows)):
+            try:
+                compatibility=reviewed_live_revision_compatibility(revision)
+                compatibility_status={"status":("LIVE_SOURCE_UNCHANGED"
+                    if compatibility else "REVIEWED_SCOPE_NOT_EXTENDED"),
+                    "network_calls":1}
+            except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                compatibility_status={"status":"REVIEWED_COMPATIBILITY_PENDING",
+                    "reason":str(exc)[:200],"network_calls":1,
+                    "retry_on_next_build":isinstance(exc,OSError)}
         quality_evidence=reviewed_quality_item_evidence(
-            build,revision,rows,metadata)
+            build,revision,rows,metadata,compatibility)
         source_quality=reviewed_as_source_quality_evidence(
             build,revision,rows,metadata,quality_evidence)
         quality_status=None
@@ -1250,6 +1342,13 @@ def _fresh_v680_source_owned_food_potion_uncached(*,collected,compilation,defaul
             source_quality,quality_status=collect_direct_quality_source(
                 stage_root=stage_root,game_build=build,simc_revision=revision,
                 rows=rows,metadata=metadata,known=source_quality)
+        if compatibility_status is not None:
+            quality_status={**(quality_status or {}),
+                "reviewed_live_revision_compatibility":compatibility_status,
+                "network_calls":(quality_status or {}).get("network_calls",0)+
+                    compatibility_status["network_calls"],
+                **({"retry_on_next_build":True}
+                   if compatibility_status.get("retry_on_next_build") else {})}
         return {"game_build":build,"simc_revision":revision,
                 "source_receipt_sha256":stage_engine.digest(stage_engine.canonical({
                     "wago_stage":original["source_stage"]["receipt_sha256"],

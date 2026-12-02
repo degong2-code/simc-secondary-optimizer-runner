@@ -675,5 +675,77 @@ class DirectQualitySource(unittest.TestCase):
         fetch.assert_not_called()
 
 
+class ReviewedLiveRevisionCompatibility(unittest.TestCase):
+    def sample(self):
+        base=subject._REVIEWED_REVISION
+        head="c"*40
+        return head,{"status":"ahead","base_commit":{"sha":base},
+            "merge_base_commit":{"sha":base},"behind_by":0,"ahead_by":1,
+            "total_commits":1,"commits":[{"sha":head}],
+            "files":[{"filename":"engine/dbc/generated/sc_spell_data_ptr.inc",
+                      "status":"modified"},
+                     {"filename":"SpellDataDump/allspells_ptr.txt",
+                      "status":"modified"}]}
+
+    def test_ptr_only_revision_reuses_exact_quality_through_install(self):
+        from v212_environment_manifest import project_fresh_optional_consumables
+        head,doc=self.sample()
+        compare=mock.Mock(return_value=doc)
+        proof=subject.reviewed_live_revision_compatibility(head,compare_reader=compare)
+        compare.assert_called_once()
+        self.assertIn(subject._REVIEWED_REVISION+"..."+head,compare.call_args.args[0])
+        rows=[];items=[]
+        for name,stem,effect,variants in subject._REVIEWED_QUALITY_FAMILIES:
+            for rank,(iid,level,_) in enumerate(variants,1):
+                rows.append({"kind":"potion","physical_item_id":iid,
+                    "simc_input_token":stem+"_"+str(rank),"crafting_quality":rank,
+                    "effect_identity":effect,"use_condition_identity":"wago_on_use_0",
+                    "name_enUS":name})
+                items.append({"item_id":iid,"name":name,"ilevel_unscaled":level,
+                    "crafting_quality":rank,"class_id":0,"subclass_id":1,
+                    "inventory_type":0})
+        build=subject._REVIEWED_BUILD
+        metadata={"source_sha256":subject._REVIEWED_ITEM_DATA_SHA,
+                  "source_receipt_sha256":"b"*64,"items":items}
+        self.assertIsNone(subject.reviewed_quality_item_evidence(build,head,rows,metadata))
+        evidence=subject.reviewed_quality_item_evidence(build,head,rows,metadata,proof)
+        signed=subject.reviewed_as_source_quality_evidence(build,head,rows,metadata,evidence)
+        self.assertEqual(len(signed["families"]),3)
+        result=project_fresh_optional_consumables(game_build=build,simc_revision=head,
+            source={"game_build":build,"simc_revision":head,
+                    "source_receipt_sha256":"a"*64,"rows":rows,
+                    "signed_quality_source_evidence":signed,
+                    "parser_first_match_item_ids":{str(r["physical_item_id"]):
+                        r["physical_item_id"] for r in rows}})
+        self.assertEqual({r["simc_token"] for r in result["categories"]["potion"]["options"]},
+            {"lights_potential_2","liquid_luster_2",
+             "potion_of_recklessness_1","potion_of_recklessness_2"})
+        self.assertIsNone(subject.reviewed_quality_item_evidence(
+            "12.2.0.99999",head,rows,metadata,proof))
+        self.assertIsNone(subject.reviewed_quality_item_evidence(
+            build,head,rows,{**metadata,"source_sha256":"e"*64},proof))
+        self.assertIsNone(subject.reviewed_quality_item_evidence(
+            build,"d"*40,rows,metadata,proof))
+
+    def test_live_changes_partial_compare_and_wrong_head_never_extend(self):
+        head,doc=self.sample()
+        bad=[{**doc,"files":[{"filename":"engine/player/consumable.cpp",
+                             "status":"modified"}]},
+             {**doc,"files":[{"filename":"engine/dbc/generated/item_effect.inc",
+                             "status":"modified"}]},
+             {**doc,"files":[{"filename":"SpellDataDump/x_ptr.txt","status":"renamed",
+                             "previous_filename":"engine/player/consumable.cpp"}]},
+             {**doc,"files":[{"filename":"SpellDataDump/p%d_ptr.txt"%i,
+                             "status":"modified"} for i in range(300)]},
+             {**doc,"total_commits":2,"ahead_by":2},
+             {**doc,"commits":[{"sha":"d"*40}]},
+             {**doc,"merge_base_commit":{"sha":"d"*40}},
+             {**doc,"files":[]}]
+        for invalid in bad:
+            with self.subTest(invalid=str(invalid)[:140]):
+                self.assertIsNone(subject.reviewed_live_revision_compatibility(
+                    head,compare_reader=lambda url:invalid))
+
+
 if __name__=="__main__":
     unittest.main()
