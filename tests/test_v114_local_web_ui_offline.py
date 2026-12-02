@@ -3189,6 +3189,48 @@ assert.equal(node("ilevel").value,"330");
 assert.match(node("gear-scope-note").textContent,/대표 장비.*자동 구성/);
 """)
 
+    def test_v986_slot_first_craft_menu_preserves_exact_restoration(self):
+        """Actual production row events and exact physical recipe filtering."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+node("spec").value="mage/frost";
+state.seasonGear.embellishments={
+ lining:{name:"안감",slots:["head"]},
+ thread:{name:"실",slots:["shoulders"]},
+ unknown:{name:"목걸이 장식",slots:["neck"]}
+};
+state.seasonGear.choices.selectable_stat_craft=[
+ {item_id:246001,class_id:4,subclass_id:1,slot_hint:"head"},
+ {item_id:246002,class_id:4,subclass_id:1,slot_hint:"shoulders"}
+];
+const g=setupGearRowsFixture(),row=g.rows("crafted-rows")[0];
+const slot=g.fieldOf(row,"slot"),kind=g.fieldOf(row,"embellishment");
+const values=el=>Array.from(el.options,x=>x.value);
+assert.deepEqual(values(slot),["","head","shoulders"]);
+assert.equal(kind.disabled,true);
+g.edit(row,"slot","head");
+assert.deepEqual(values(kind),["","lining"]);
+assert.equal(kind.disabled,false);
+g.edit(row,"embellishment","lining");
+assert.equal(kind.value,"lining");
+g.edit(row,"slot","shoulders");
+assert.equal(kind.value,"");
+assert.deepEqual(values(kind),["","thread"]);
+fillGearRows("crafted-rows",[{slot:"head",item_id:246001,ilevel:334,
+ options:{embellishment:"lining",crafted_stats:"32/36",bonus_id:"777"}}]);
+assert.equal(slot.value,"head");
+assert.equal(kind.value,"lining");
+assert.equal(selectedGear("crafted-rows","embellishments")[0].item_id,246001);
+assert.equal(selectedGear("crafted-rows","embellishments")[0].options.bonus_id,"777");
+state.seasonGear.embellishments={thread:{name:"실",slots:["shoulders"]}};
+refreshCraftChoices();
+assert.equal(slot.value,"head");assert.equal(kind.value,"lining");
+assert(slot.options.find(x=>x.value==="head").disabled);
+assert(kind.options.find(x=>x.value==="lining").disabled);
+assert.throws(()=>selectedGear("crafted-rows","embellishments"));
+""")
+
     def test_v457_exact_crafted_item_id_source_bound_and_restored(self):
         """Actual generated numeric field, exact source-bound serialization and restore."""
         from tests.webui_behavior import run_web_behavior

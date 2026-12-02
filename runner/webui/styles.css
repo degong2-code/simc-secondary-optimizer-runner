@@ -2053,3 +2053,11 @@ html:has(.user-guide[data-quiet="true"]) .shell{padding-bottom:32px}
 .equipment-preview-tooltip[hidden]{display:none}
 .equipment-preview-tooltip strong{display:block;color:#e4beef;font-size:14px;margin-bottom:5px}
 .equipment-preview-tooltip .equipment-preview-meta{color:#aaa3a0;font-size:11px;margin-top:3px}
+
+/* Slot availability, not a new enchant admission policy. */
+#optimizer-form .env-enchant-grid>.field:has(select:disabled)>label{color:#85858a!important}
+#optimizer-form .env-enchant-grid>.field select:disabled,
+#optimizer-form .env-enchant-grid>.field .choice-picker input:disabled{
+  color:#85858a!important;background:#1c1d22!important;border-color:#303137!important;
+  opacity:.72!important;cursor:not-allowed
+}

@@ -1519,28 +1519,53 @@ function refreshSpecialSlots() {
       (valid.length>1?" (동일 유형의 다른 장비는 남는 칸으로 배정)":"");
   }
 }
-function syncCraftRow(row,restored=false) {
+// Slot-first UI uses the existing physical recipe/spec compatibility owner.
+function craftChoiceMatrix(){
+  const metadata=craftMetadata(),matrix=new Map();
+  for(const slot of statOptions){
+    const options=Object.entries(metadata).filter(([token,meta])=>
+      (meta?.item_ids||(meta?.slots||[]).includes(slot)&&armorCraftSlots.has(slot))&&
+      !!chosenCraft(slot,null,token,metadata));
+    if(options.length)matrix.set(slot,options);
+  }
+  return matrix;
+}
+function syncCraftRow(row,preserveSelection=true,matrix=null) {
   const kind=row.querySelector('[data-field="embellishment"]');
   const slot=row.querySelector('[data-field="slot"]');
-  const previous=slot.value;
-  const meta=craftMetadata()[kind.value];
-  const slots=meta?.item_ids?statOptions.filter(x=>!!chosenCraft(x,null,kind.value)):
-    (meta?.slots||[]).filter(x=>armorCraftSlots.has(x)&&!!chosenCraft(x));
+  const previousSlot=slot.value,previousKind=kind.value;
+  const compatible=matrix||craftChoiceMatrix();
   slot.replaceChildren(option("","적용 부위 선택"));
-  for(const x of statOptions)if(slots.includes(x))
-    slot.appendChild(option(x,slotNames[x]));
-  if(previous&&slots.includes(previous))slot.value=previous;
-  else if(restored&&previous) {
-    const optionOld=option(previous,slotNames[previous]||previous);
-    optionOld.dataset.historic="true";slot.appendChild(optionOld);slot.value=previous;
+  for(const name of statOptions)if(compatible.has(name))
+    slot.appendChild(option(name,slotNames[name]));
+  if(previousSlot&&compatible.has(previousSlot))slot.value=previousSlot;
+  else if(previousSlot&&preserveSelection){
+    const prior=option(previousSlot,(slotNames[previousSlot]||previousSlot)+" · 재확인 필요");
+    prior.dataset.historic="true";prior.disabled=true;
+    slot.appendChild(prior);slot.value=previousSlot;
   }
+  slot.disabled=!compatible.size&&!slot.value;
+  const options=compatible.get(slot.value)||[];
+  kind.replaceChildren(option("",slot.value?"장식 종류 선택":"부위를 먼저 선택하세요"));
+  for(const [token,details] of options)
+    kind.appendChild(option(token,details.name+(details.effect?" · "+details.effect:"")));
+  if(options.some(([token])=>token===previousKind))kind.value=previousKind;
+  else if(previousKind&&preserveSelection){
+    const details=craftMetadata()[previousKind];
+    const prior=option(previousKind,(details?.name||previousKind)+" · 환경 재확인 필요");
+    prior.dataset.historic="true";prior.disabled=true;
+    kind.appendChild(prior);kind.value=previousKind;
+  }
+  kind.disabled=!options.length&&!kind.value;
   const note=row.querySelector(".craft-slot-note");
-  note.textContent=!kind.value?(state.seasonGear?.embellishments_source_pending?
+  note.textContent=!slot.value?(state.seasonGear?.embellishments_source_pending?
     "이번 시즌 장식 원본 확인 보류 · 일반 장비 최적화는 계속 가능":
-    "장식 종류를 먼저 선택하면 호환 부위가 표시됩니다."):
-    !meta?"검증되지 않은 이전 장식 · 새 계획은 재선택 필요":
-    slots.length?(meta?.item_ids?"정확한 제작장비별 적용 관계 확인":"지원 유형: 방어구 전용 · 목걸이/반지/무기에는 적용 불가"):
-    "이 전문화에서 선택 가능한 제작장비가 없습니다.";
+    "부위를 먼저 선택하면 적용 가능한 장식만 표시됩니다."):
+    !options.length?"현재 전문화·부위의 검증된 장식 없음":
+    kind.value&&!options.some(([token])=>token===kind.value)?
+    "이전 장식과 현재 부위가 일치하지 않습니다. 다시 선택하세요.":
+    "선택 부위에 적용 가능한 장식 "+options.length+"종";
+  syncSearchChoices();
 }
 
 function showRepresentativeScope() {
@@ -2767,25 +2792,17 @@ function craftMetadata() {
   return result;
 }
 function refreshCraftChoices(){
-  for(const row of ($("crafted-rows")?.querySelectorAll(".gear-row")||[])){
-    const selector=row.querySelector('[data-field="embellishment"]'),old=selector.value;
-    const choices=craftMetadata();
-    selector.replaceChildren(option("","장식 종류 선택"));
-    for(const [token,details] of Object.entries(choices))
-      selector.appendChild(option(token,details.name+(details.effect?" · "+details.effect:"")));
-    if(old&&!choices[old]){
-      const prior=option(old,old+" · 환경 재확인 필요");
-      prior.dataset.historic="true";selector.appendChild(prior);
-    }
-    selector.value=old;syncCraftRow(row,true);
-  }
+  const rows=Array.from($("crafted-rows")?.querySelectorAll(".gear-row")||[]);
+  if(!rows.length)return;
+  const matrix=craftChoiceMatrix();
+  for(const row of rows)syncCraftRow(row,true,matrix);
 }
-function chosenCraft(slot,exactItemId=null,token=null) {
+function chosenCraft(slot,exactItemId=null,token=null,metadata=null) {
   const family=classArmor[field("spec").split("/")[0]];
   const rows=state.seasonGear?.choices?.selectable_stat_craft||[];
+  const meta=token?(metadata||craftMetadata())[token]:null;
+  if(token&&!meta)return null;
   const valid=rows.filter(item=>{
-    const meta=token?craftMetadata()[token]:null;
-    if(token&&!meta)return false;
     if(meta&&!meta.inherent&&
        item.inherent_crafted_input?.basis==="SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")return false;
     if(meta?.item_ids){
@@ -2879,9 +2896,14 @@ function gearInputs(nodeId, config) {
       }else if(name==="slot") {
         input.appendChild(option("","미선택"));
         for(const slot of statOptions)input.appendChild(option(slot,slotNames[slot]));
+        if(!isSpecial)input.addEventListener("change",()=>{
+          syncCraftRow(row,false);syncGearOptionOwnership(row);
+          refreshCombinedEmbellishmentStatus();updateBudgetPreview();
+        });
       }else if(name==="embellishment") {
-        input.appendChild(option("","장식 종류 선택"));
-        input.addEventListener("change",()=>syncCraftRow(row));
+        input.appendChild(option("","부위를 먼저 선택하세요"));
+        input.disabled=true;
+        input.addEventListener("change",()=>syncCraftRow(row,false));
       }else if(name==="stat_a"||name==="stat_b") {
         input.appendChild(option("","스탯 선택"));
         for(const [value,labelName] of Object.entries(statNames))
@@ -2900,7 +2922,7 @@ function gearInputs(nodeId, config) {
     const note=document.createElement("p");
     note.className="hint "+(isSpecial?"auto-slot-note":"craft-slot-note");
     note.textContent=isSpecial?"장비를 선택하면 부위가 자동 지정됩니다.":
-      "장식 종류를 먼저 선택하면 호환 부위가 표시됩니다.";
+      "부위를 먼저 선택하면 적용 가능한 장식만 표시됩니다.";
     row.appendChild(note);
     const clear=document.createElement("button");
     clear.type="button";clear.className="btn secondary gear-clear";
@@ -2913,6 +2935,7 @@ function gearInputs(nodeId, config) {
       buttonState(state.running,state.longrunResultReady);
     });
     row.appendChild(clear);group.appendChild(row);
+    if(!isSpecial)syncCraftRow(row,true);
     syncGearOptionOwnership(row,true);
     for(const name of ["item_id","ilevel",...(isSpecial?[]:
         ["slot","embellishment","stat_a","stat_b"])]){
@@ -2967,8 +2990,12 @@ function fillGearRows(nodeId, entries) {
           old.dataset.historic="true";input.appendChild(old);
         }
       }
-      if(nodeId==="crafted-rows"&&name==="embellishment"&&value&&!craftMetadata()[value]){
-        const prior=option(value,value+" · 환경 재확인 필요");
+      if(nodeId==="crafted-rows"&&["slot","embellishment"].includes(name)&&value&&
+         !Array.from(input.options).some(o=>o.value===value)){
+        // A slot-first filtered menu might not yet contain a restored token.
+        // Keep the exact historic value until both fields have been restored.
+        const label=name==="slot"?slotNames[value]||value:craftMetadata()[value]?.name||value;
+        const prior=option(value,label+" · 환경 재확인 필요");
         prior.dataset.historic="true";input.appendChild(prior);
       }
       input.value=value;
@@ -3181,7 +3208,7 @@ function selectedGear(nodeId, group) {
       throw Error("이전 시즌/레벨의 장비 옵션이 남아 있습니다. 해당 장비의 ‘이 장비 선택 해제’ 후 현재 조건으로 다시 선택하세요.");
     if(isCraft) {
       if(!fields.slot||!fields.embellishment||!fields.stat_a||!fields.stat_b)
-        throw Error("장식 종류·호환 부위·제작 스탯 2개를 선택해 주세요.");
+        throw Error("적용 부위·장식 종류·제작 스탯 2개를 선택해 주세요.");
       const meta=craftMetadata()[fields.embellishment];
       if(!meta||(!meta.item_ids&&!meta.slots?.includes(fields.slot)))
         throw Error("이 장식은 선택 부위에 사용할 수 없습니다.");
