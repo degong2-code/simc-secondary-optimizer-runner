@@ -29,7 +29,11 @@ MAX_FILE=900_000
 ROLES=frozenset((
     "trinket","special_effect_gear_candidate","selectable_stat_craft",
     "flask","ordinary_gem","special_gem","weapon_oil",
-    "verified_enchant","verified_other_item","food","potion","augmentation"))
+    "verified_enchant","verified_other_item","food","potion","augmentation",
+    "embellishment_material"))
+DETAIL_ROLES=frozenset(("food","potion","augmentation","flask","weapon_oil",
+                        "ordinary_gem","special_gem","embellishment_material"))
+DETAIL_FIELDS=frozenset(("official_effect_ko","official_effect_source"))
 NAME_FIELDS=frozenset(("item_id","name_ko","api_url",
                        "response_canonical_sha256"))
 STATUS_READY="VERIFIED_OFFICIAL_NAMES_COMPLETE"
@@ -56,7 +60,16 @@ def _path(root,build):
             "localization"/"v335_official_ko_KR.json")
 
 def _validate_row(row,allowed=None):
-    need(type(row) is dict and set(row)==NAME_FIELDS,"ROW_FIELDS")
+    need(type(row) is dict and set(row) in (NAME_FIELDS,NAME_FIELDS|DETAIL_FIELDS),
+         "ROW_FIELDS")
+    if DETAIL_FIELDS<=set(row):
+        need(type(row["official_effect_ko"]) is str and
+             len(row["official_effect_ko"])<=600 and
+             row["official_effect_source"] in ("PREVIEW_ITEM_SPELL_DESCRIPTIONS",
+                 "ITEM_DESCRIPTION","NO_COMPACT_OFFICIAL_DESCRIPTION") and
+             bool(row["official_effect_ko"])==
+                 (row["official_effect_source"]!="NO_COMPACT_OFFICIAL_DESCRIPTION"),
+             "ROW_OFFICIAL_EFFECT_FIELDS_INVALID")
     i=row["item_id"]
     need(type(i) is int and 0<i<=999999999 and
          (allowed is None or i in allowed) and
@@ -105,8 +118,8 @@ def _read(root,build):
          "CACHE_MANIFEST_DRIFT")
     return doc
 
-def read_names(root,build,ids):
-    """Read-only ID/name projection. Corruption fails closed, no network."""
+def read_display(root,build,ids):
+    """Read-only exact ID/name/official description, never a runtime proof."""
     try:
         need(type(ids) in (set,list,tuple) and len(ids)<=MAX_IDS,
              "REQUESTED_IDS_INVALID")
@@ -115,10 +128,42 @@ def read_names(root,build,ids):
              "REQUESTED_ID_INVALID")
         doc=_read(root,build)
         if doc is None:return {}
-        return {r["item_id"]:r["name_ko"] for r in doc["items"]
-                if r["item_id"] in allowed}
+        return {r["item_id"]:{"official_name_ko":r["name_ko"],
+                    **({k:r[k] for k in DETAIL_FIELDS} if DETAIL_FIELDS<=set(r) else {})}
+                for r in doc["items"] if r["item_id"] in allowed}
     except (LocalizationBlocked,OSError,TypeError,ValueError):
         return {}
+
+def read_names(root,build,ids):
+    """Compatibility name projection; same existing cache, no network."""
+    return {i:r["official_name_ko"] for i,r in read_display(root,build,ids).items()}
+
+def official_description(document):
+    """Retain complete compact official text; never parse or scale effects."""
+    def localized(value):
+        if type(value) is dict:value=value.get("ko_KR")
+        return " ".join(value.split()) if type(value) is str else ""
+    preview=document.get("preview_item")
+    preview=preview if type(preview) is dict else {}
+    spells=preview.get("spells")
+    lines=[]
+    if type(spells) is list and spells:
+        if len(spells)<=24:
+            for row in spells:
+                desc=localized(row.get("description")) if type(row) is dict else ""
+                if not desc:
+                    lines=[]
+                    break
+                if desc not in lines:lines.append(desc)
+        text=" / ".join(lines)
+        if text and len(text)<=600:
+            return {"official_effect_ko":text,
+                    "official_effect_source":"PREVIEW_ITEM_SPELL_DESCRIPTIONS"}
+    else:
+        text=localized(preview.get("description")) or localized(document.get("description"))
+        if text and len(text)<=600:
+            return {"official_effect_ko":text,"official_effect_source":"ITEM_DESCRIPTION"}
+    return {"official_effect_ko":"","official_effect_source":"NO_COMPACT_OFFICIAL_DESCRIPTION"}
 
 def verified_enchant_scroll_ids(stage_root,installed,source_catalog):
     """Recover only the physical scroll whose existing quality proof matches.
@@ -203,7 +248,7 @@ def verified_enchant_scroll_ids(stage_root,installed,source_catalog):
 
 
 def verified_environment_items(installed,physical_layout=None,
-                               *,catalog=None,enchant_scroll_ids=None):
+                               *,catalog=None,enchant_scroll_ids=None,embellishments=None):
     """Worklist is source-owned; *no* new selection/admission from names."""
     manifests.verify_fresh_installed_environment(installed)
     roles={}
@@ -230,6 +275,11 @@ def verified_environment_items(installed,physical_layout=None,
         for role in ("food","potion","augmentation"):
             for row in optional["categories"][role]["options"]:
                 add(role,row["item_id"])
+    # Only the already verified registry/attachment, not pending recipes.
+    if embellishments is None:
+        embellishments=(installed.get("installed_embellishments") or {}).get("options",{})
+    for row in embellishments.values():
+        add("embellishment_material",row["material_item_id"])
     for opt in installed["published_verified_options"]:
         if type(opt) is dict and opt.get("ui_selectable") is True:
             i=opt.get("physical_item_id",opt.get("item_id"))
@@ -284,7 +334,7 @@ def _static_build():
     except (gear.GearBlocked,OSError,ValueError,KeyError):
         return None
 
-def _fetch_ids(ids,*,token=None,credentials=None):
+def _fetch_ids(ids,*,token=None,credentials=None,detail_ids=()):
     """No automatic auth call when the worklist is already fully cached."""
     need(len(ids)<=MAX_FETCH,"FETCH_LIMIT")
     if not ids:return [],[],0
@@ -309,6 +359,7 @@ def _fetch_ids(ids,*,token=None,credentials=None):
             doc=blizzard.request_json(official.url_for(i),
                 headers={"Authorization":"Bearer "+token})
             row=official.row_from_api(i,doc)
+            if i in detail_ids:row.update(official_description(doc))
             _validate_row(row,{i})
             return row,None
         except Exception as exc:
@@ -348,11 +399,12 @@ def _store(root,build,rows,requested,roles):
 
 def build_from_verified_install(root,installed,physical_layout=None,
                                 *,catalog=None,allow_network=True,credentials=None,
-                                enchant_scroll_ids=None):
+                                enchant_scroll_ids=None,embellishments=None):
     """Automatic Environment Build stage: never another item-admission gate."""
     game_build=installed["game_build"]
     roles=verified_environment_items(installed,physical_layout,catalog=catalog,
-                                     enchant_scroll_ids=enchant_scroll_ids)
+                                     enchant_scroll_ids=enchant_scroll_ids,
+                                     embellishments=embellishments)
     return _build_for_roles(root,game_build,roles,allow_network=allow_network,
                             credentials=credentials)
 
@@ -386,17 +438,30 @@ def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None
     # not selected, for incremental same-season future option updates.
     for r in _static_seed(game_build,roles):
         old.setdefault(r["item_id"],r)
-    needed=sorted(chosen-set(old))
-    # Prioritize user-selected consumables in the same bounded request;
-    # gear has its existing independent presentation retry path.
-    priority={"flask","ordinary_gem","special_gem","weapon_oil",
-              "food","potion","augmentation","verified_enchant"}
-    ordered=sorted(needed,key=lambda i:(not bool(priority.intersection(roles[i])),i))
+    prior_names=set(old)
+    detail_ids={i for i in chosen if DETAIL_ROLES.intersection(roles[i])}
+    missing_names=chosen-prior_names
+    missing_details={i for i in detail_ids if not DETAIL_FIELDS<=set(old.get(i,{}))}
+    priority=DETAIL_ROLES|{"verified_enchant"}
+    ordered=sorted(missing_names|missing_details,key=lambda i:(
+        not bool(priority.intersection(roles[i])),i not in missing_names,i))
     query=ordered[:MAX_FETCH] if allow_network else []
     collected,errors,network_calls=(
-        _fetch_ids(query,**({"credentials":credentials} if credentials is not None else {}))
+        _fetch_ids(query,detail_ids=detail_ids,
+                   **({"credentials":credentials} if credentials is not None else {}))
         if query else ([],[],0))
-    for row in collected:old[row["item_id"]]=row
+    new_names=0
+    new_details=0
+    for row in collected:
+        i=row["item_id"]
+        existing=old.get(i)
+        if existing is not None and existing["name_ko"]!=row["name_ko"]:
+            errors.append({"item_id":i,"code":"EXISTING_OFFICIAL_NAME_CONFLICT"})
+            continue
+        if existing is None:new_names+=1
+        if DETAIL_FIELDS<=set(row) and not DETAIL_FIELDS<=set(existing or {}):
+            new_details+=1
+        old[i]=row
     if chosen or old:
         _store(root,game_build,list(old.values()),chosen,roles)
     complete=sum(i in old for i in chosen)
@@ -409,9 +474,13 @@ def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None
             "selected_categories":{k:sum(k in value for value in roles.values())
                  for k in sorted({r for v in roles.values() for r in v})},
             "source_membership_sha256":sha(canonical(roles).encode("utf8")),
-            "existing_same_build_name_records_reused":
-                len(chosen.intersection(old))-len(collected),
-            "new_official_name_records":len(collected),
+            "existing_same_build_name_records_reused":len(chosen.intersection(prior_names)),
+            "new_official_name_records":new_names,
+            "new_official_description_observations":new_details,
+            "official_description_observations":sum(
+                DETAIL_FIELDS<=set(old.get(i,{})) for i in detail_ids),
+            "pending_official_description_observations":sum(
+                not DETAIL_FIELDS<=set(old.get(i,{})) for i in detail_ids),
             "network_calls_now":network_calls,"native_calls_now":0,
             "source_only_names_not_item_approval":True,
             "errors":errors[:MAX_FETCH]}
@@ -488,6 +557,12 @@ def build_for_environment(root,game_build,result,*,target_ilevel,credentials=Non
         except (OSError,ValueError,KeyError,TypeError):
             # Optional translation must not invalidate core installation.
             catalog=None
+    embellishments=None
+    try:
+        import v848_embellishment_recipe_source as embellishment_source
+        embellishments=embellishment_source.effective_installed_options(path,doc)
+    except (OSError,ValueError,KeyError,TypeError):
+        embellishments={}
     return build_from_verified_install(root,doc,physical,catalog=catalog,
-        enchant_scroll_ids=scroll_ids,
+        enchant_scroll_ids=scroll_ids,embellishments=embellishments,
         **({"credentials":credentials} if credentials is not None else {}))

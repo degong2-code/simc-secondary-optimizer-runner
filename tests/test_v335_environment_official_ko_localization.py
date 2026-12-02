@@ -172,6 +172,57 @@ class EnvironmentKoTests(unittest.TestCase):
                     "source_scope":"HISTORICAL_BROWSING_ONLY"})
             self.assertEqual(get.call_count,2)
 
+    def test_same_response_description_and_legacy_name_backfill(self):
+        build="12.1.5.70961"
+        doc=install(build)
+        doc["installed_optional_consumables"]={"categories":{
+            "food":{"options":[{"item_id":280021}]},
+            "potion":{"options":[{"item_id":280022}]},
+            "augmentation":{"options":[]}}}
+        doc["installed_embellishments"]={"options":{
+            "test_effect":{"material_item_id":280023}}}
+        roles=loc.verified_environment_items(doc)
+        self.assertEqual(roles[280023],["embellishment_material"])
+        legacy=v332.row_from_api(280021,{"id":280021,"name":"공식 테스트 이름 280021"})
+        loc._store(self.root,build,[legacy],{280021},roles)
+        self.assertEqual(loc.read_display(self.root,build,{280021}),{
+            280021:{"official_name_ko":"공식 테스트 이름 280021"}})
+        def get(url,headers=None):
+            row=self.fake_get(url,headers=headers)
+            row["preview_item"]={"spells":[{"description":"주능력치 +50"},
+                                           {"description":"받는 피해 증가"}]}
+            return row
+        with (mock.patch.dict("os.environ",{"BLIZZARD_ACCESS_TOKEN":"fixture-token"}),
+              mock.patch.object(loc.blizzard,"request_json",side_effect=get) as fetch):
+            first=loc.build_from_verified_install(self.root,doc)
+            self.assertEqual(first["new_official_name_records"],3)
+            self.assertEqual(first["new_official_description_observations"],4)
+            self.assertEqual(first["network_calls_now"],4)
+            display=loc.read_display(self.root,build,{280021,280022,280023})
+            self.assertEqual(display[280022]["official_effect_ko"],
+                             "주능력치 +50 / 받는 피해 증가")
+            self.assertEqual(display[280023]["official_effect_source"],
+                             "PREVIEW_ITEM_SPELL_DESCRIPTIONS")
+            self.assertEqual(loc.build_from_verified_install(self.root,doc)["network_calls_now"],0)
+            self.assertEqual(fetch.call_count,4)
+            self.assertEqual(loc.read_display(self.root,"12.2.0.99999",{280022}),{})
+        self.assertEqual(loc.official_description({"preview_item":{"spells":[
+            {"description":"x"*601}]}})["official_effect_ko"],"")
+        self.assertEqual(loc.official_description({"description":"공식 제작 설명"}),
+            {"official_effect_ko":"공식 제작 설명","official_effect_source":"ITEM_DESCRIPTION"})
+
+    def test_same_build_name_conflict_does_not_overwrite_original(self):
+        doc=install()
+        build=doc["game_build"]
+        row=v332.row_from_api(280001,{"id":280001,"name":"원래 이름"})
+        loc._store(self.root,build,[row],{280001},{280001:["flask"]})
+        with (mock.patch.dict("os.environ",{"BLIZZARD_ACCESS_TOKEN":"fixture-token"}),
+              mock.patch.object(loc.blizzard,"request_json",
+                return_value={"id":280001,"name":"다른 이름","description":"다른 설명"})):
+            result=loc.build_from_verified_install(self.root,doc)
+        self.assertEqual(loc.read_names(self.root,build,{280001}),{280001:"원래 이름"})
+        self.assertEqual(result["errors"][0]["code"],"EXISTING_OFFICIAL_NAME_CONFLICT")
+
     def test_no_candidate_does_not_create_empty_cache(self):
         empty=install()
         empty["official_F_physical_source"]=None
