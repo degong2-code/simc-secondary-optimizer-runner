@@ -93,7 +93,8 @@ assert.strictEqual(simc.dataset.state,'pending');
 assert(simc.textContent.includes('연결 정보 없음'));
 
 const full={status:'VERIFIED_INSTALLED_SAME_SEASON_SOURCE_REUSED',
- G:2850,J:92,F:165,O:0,T:3107,
+ G:2850,J:92,F:165,B:3107,T:3107,
+ O:{crit_rating:0,haste_rating:0,mastery_rating:0,versatility_rating:0},
  web_environment_scope:{
   environment_ready:true,environment_installed:true,
   game_build:'12.1.5.70961',target_ilevel:334
@@ -142,7 +143,7 @@ f.onPost=()=>{
  assert.match(flatten(season),/시즌 환경 확인 중/);
  assert(!flatten(season).includes("3,107 rating"));
 };
-f.report=f.ready;
+f.report={...f.ready,O:{crit_rating:0,haste_rating:0,mastery_rating:0,versatility_rating:0}};
 await buildSeasonEnvironment(false);
 assert.equal(season.dataset.state,"ok");
 assert.match(flatten(season),/3,107 rating/);
