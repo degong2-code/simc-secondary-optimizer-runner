@@ -2022,6 +2022,12 @@ assert.equal(field("revision"),"1234567");
 // common Build with the selected older CLI, or replace the current target.
 edit=null;calls=[];reply=myth;
 rememberSelectedSimcBuild("12.1.5.70962");
+// The fixture starts with an explicit historical build pin. Its earlier
+// guard must stop locally; clear only that pin for the automatic Live case.
+assert.equal(field("season-game-build"),f.build);
+await assert.rejects(buildSeasonEnvironment(false,true),/SimC 게임 빌드가 다릅니다/);
+assert.equal(calls.length,0,"EXPLICIT_MISMATCH_NO_HTTP");
+node("season-game-build").value="";
 const priorTarget=state.lastVerifiedSeasonTarget;
 const priorLevel=field("ilevel"),priorCommon=field("season-target-ilevel");
 await assert.rejects(buildSeasonEnvironment(false,true),/SIMC_CURRENT_GAME_BUILD_MISMATCH/);
