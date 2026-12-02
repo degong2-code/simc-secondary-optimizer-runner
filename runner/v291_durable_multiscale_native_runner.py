@@ -65,7 +65,20 @@ def read_json(path):
 
 
 def atomic(path, data):
-    engine.write_atomic(path, data)
+    # Windows may briefly deny atomic replacement while another process
+    # reads/scans the checkpoint. Retry only the Windows sharing/access
+    # errors, never rerun a candidate or replace a file non-atomically.
+    # Keep this at the runtime boundary so static source fingerprints do
+    # not change just because progress persistence became more resilient.
+    delays = (0.05, 0.1, 0.2, 0.4, 0.8)
+    for attempt in range(len(delays) + 1):
+        try:
+            engine.write_atomic(path, data)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == len(delays):
+                raise
+            time.sleep(delays[attempt])
 
 
 def case_folder(output, number):
@@ -1159,12 +1172,18 @@ def run(context, flask_vector, binary, output, *,
                 traced_cases.append(entry)
     except Exception as exc:
         status = "PARTIAL_OR_BLOCKED"
-        atomic(progress_path, {
-            "schema": SCHEMA, "status": status,
-            "error": type(exc).__name__ + ":" + str(exc),
-            "completed_cases": len(observations),
-            "native_attempts_cumulative": _count_attempts(output),
-            "global_optimum_proven": False})
+        try:
+            atomic(progress_path, {
+                "schema": SCHEMA, "status": status,
+                "error": type(exc).__name__ + ":" + str(exc),
+                "completed_cases": len(observations),
+                "native_attempts_cumulative": _count_attempts(output),
+                "global_optimum_proven": False})
+        except OSError as persist_error:
+            # A second checkpoint failure must not replace the original
+            # exception. v293 owns the separate worker-state report.
+            print("V291_FAILURE_PROGRESS_WRITE_BLOCKED:",
+                  type(persist_error).__name__, str(persist_error), file=sys.stderr, flush=True)
         raise
     summary = _summary(observations, context)
     report = {"schema": SCHEMA, "status": status,

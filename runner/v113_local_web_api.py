@@ -1251,6 +1251,8 @@ class LocalJobs:
         self.locale_cache_lock = threading.Lock()
         self.equipment_icon_lock = threading.Lock()
         self.equipment_icon_cache = {}
+        self.equipment_detail_lock = threading.Lock()
+        self.equipment_detail_cache = {}
         self.season_gear_refresh_cache = {}
         self._verified_fresh_profile_result = None
         self._current_fresh_game_build = None
@@ -5297,6 +5299,31 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         return {**doc,"names_ko":{str(i):name for i,name in names.items()},
                 "localization_network_calls_now":
                     doc.get("localization_network_calls_now",0)}
+
+    @app.get("/api/v1/season-item-preview")
+    def installed_season_item_preview(game_build: str, target_ilevel: int,
+                                      installed_manifest_sha256: str, item_id: int):
+        # Display-only and only exact installed selectable IDs. No arbitrary
+        # remote URL, no input supplied to the simulator, no source writes.
+        if (re.fullmatch(r"\d+(?:\.\d+){3}",game_build) is None or
+                not 1<=target_ilevel<=1000 or not 1<=item_id<=999999999 or
+                re.fullmatch(r"[a-f0-9]{64}",installed_manifest_sha256) is None):
+            raise HTTPException(422,detail={"code":"ITEM_PREVIEW_SCOPE_INVALID"})
+        gear=current_season_gear(game_build,target_ilevel,installed_manifest_sha256)
+        if (gear.get("status")!="CURRENT_SEASON_CANDIDATE_SELECTION_ONLY" or
+            gear.get("source_scope")!="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES" or
+            gear.get("installed_manifest_sha256")!=installed_manifest_sha256 or
+            not any(row.get("item_id")==item_id for kind in
+                    ("trinket","special_effect_gear_candidate")
+                    for row in gear.get("choices",{}).get(kind,[]))):
+            raise HTTPException(404,detail={"code":"ITEM_PREVIEW_NOT_IN_VERIFIED_CATALOG"})
+        with jobs.equipment_detail_lock:
+            cache=jobs.equipment_detail_cache.setdefault(game_build,{})
+            try:
+                credentials=jobs.source_credential_store.load()
+            except (local_source_keys.CredentialBlocked,OSError):
+                credentials=None
+            return official_item_icons.collect_item_preview(item_id,credentials,cache)
 
     @app.get("/api/v1/native-batches")
     def native_batches():

@@ -2047,3 +2047,9 @@ html:has(.user-guide[data-quiet="true"]) .shell{padding-bottom:32px}
 @media(max-width:400px){
   #optimizer-form .conditions-panel .env-input-grid{grid-template-columns:minmax(0,1fr)!important}
 }
+
+/* Optional official item preview: fixed outside the scroll-clipped cards. */
+.equipment-preview-tooltip{position:fixed;z-index:1000;width:max-content;max-width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:hidden;pointer-events:none;background:#141316;color:#f2e9d9;border:1px solid #89754e;border-radius:5px;box-shadow:0 5px 18px #0009;padding:11px 13px;font-size:12px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
+.equipment-preview-tooltip[hidden]{display:none}
+.equipment-preview-tooltip strong{display:block;color:#e4beef;font-size:14px;margin-bottom:5px}
+.equipment-preview-tooltip .equipment-preview-meta{color:#aaa3a0;font-size:11px;margin-top:3px}

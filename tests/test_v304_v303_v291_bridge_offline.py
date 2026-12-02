@@ -17,6 +17,40 @@ F, fake_native, fake_ingest = (fixture_module.F,
                                fixture_module.fake_ingest)
 
 
+class V985WindowsCheckpoint(unittest.TestCase):
+    def test_transient_windows_replace_retry_and_persistent_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=pathlib.Path(d)/"V291_PROGRESS.json"
+            runner.atomic(path,{"completed_cases":18})
+            original=runner.engine.os.replace
+            calls=[]
+            def replace(src,dest):
+                calls.append(dest)
+                if len(calls)<=2:
+                    exc=PermissionError("simulated Windows access denied")
+                    exc.winerror=5
+                    raise exc
+                return original(src,dest)
+            with mock.patch.object(runner.engine.os,"replace",side_effect=replace), \
+                 mock.patch.object(runner.time,"sleep") as sleep:
+                runner.atomic(path,{"completed_cases":19})
+                self.assertEqual(sleep.call_count,2)
+            self.assertEqual(runner.read_json(path),{"completed_cases":19})
+            self.assertFalse(list(path.parent.glob(".v065-*.tmp")))
+            saved=path.read_bytes()
+            for code,tries in ((5,6),(32,6),(33,6),(None,1)):
+                with self.subTest(code=code):
+                    exc=PermissionError("simulated persistent access denied")
+                    exc.winerror=code
+                    with mock.patch.object(runner.engine.os,"replace",side_effect=exc) as replace, \
+                         mock.patch.object(runner.time,"sleep"):
+                        with self.assertRaises(PermissionError):
+                            runner.atomic(path,{"completed_cases":20})
+                        self.assertEqual(replace.call_count,tries)
+                    self.assertEqual(path.read_bytes(),saved)
+                    self.assertFalse(list(path.parent.glob(".v065-*.tmp")))
+
+
 class V304DurableRegionalBridge(unittest.TestCase):
     TOTAL = 24
     GLOBAL = 8

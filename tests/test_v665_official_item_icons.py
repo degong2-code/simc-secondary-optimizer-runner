@@ -100,6 +100,29 @@ class ItemIcons(unittest.TestCase):
         self.assertEqual(first["network_calls_now"],161)
         self.assertEqual(len(cache),160)
 
+    def test_v985_official_item_preview_id_and_cache(self):
+        iid=270175;cache={}
+        payload={"id":iid,"name":"테스트 장신구","preview_item":{
+            "level":{"value":219},
+            "stats":[{"display":{"display_string":"+100 치명타"}}],
+            "spells":[{"description":"사용 효과"}]}}
+        def read(url,headers=None):
+            self.calls.append(url)
+            return payload
+        first=icons.collect_item_preview(iid,self.cred,cache,
+             token_loader=lambda *args:"secret-token",reader=read)
+        self.assertEqual(first["status"],"COMPLETE")
+        self.assertEqual(first["preview"]["lines"],["+100 치명타","사용 효과"])
+        self.assertEqual(first["preview"]["preview_ilevel"],219)
+        self.assertEqual(first["network_calls_now"],2)
+        self.assertNotIn("secret-token",str(first))
+        self.assertEqual(icons.collect_item_preview(iid,{},cache)["network_calls_now"],0)
+        self.assertEqual(len(self.calls),1)
+        bad=icons.collect_item_preview(iid+1,self.cred,cache,
+             token_loader=lambda *args:"token",reader=read)
+        self.assertEqual(bad["status"],"DETAIL_PROVIDER_UNAVAILABLE")
+        self.assertNotIn(iid+1,cache)
+
     def test_unbounded_or_incorrect_id_rejected_before_api(self):
         for bad in ([],[0],[-1],["270175"],list(range(1,82))):
             with self.subTest(bad=str(bad)[:30]):

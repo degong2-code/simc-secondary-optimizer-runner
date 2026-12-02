@@ -267,6 +267,22 @@ function trinketLootRoleLabel(item){
   return "획득: "+["DPS","TANK","HEALER"].filter(role=>meta.roles.includes(role))
     .map(role=>labels[role]).join("·");
 }
+function explicitlyNonDpsTrinket(item){
+  const m=item?.loot_spec_metadata;
+  return m?.source==="SAME_BUILD_DB2_EXPLICIT_LOOT_SPEC_OVERRIDE"&&
+    m.status==="EXPLICIT_NON_DPS_ROLES_ONLY"&&Array.isArray(m.roles)&&m.roles.length>0&&
+    m.roles.every(role=>role==="TANK"||role==="HEALER")&&
+    Array.isArray(m.unknown_spec_ids)&&m.unknown_spec_ids.length===0;
+}
+function visibleEquipmentChoices(group,spec,items){
+  // Only a supported DPS selection activates the user's loot-role filter.
+  // Keep historic/explicitly selected IDs visible for deselection, not as
+  // new recommendations. Metadata can be merged into cached rows in place.
+  if(group!=="trinket"||!Object.hasOwn(specLabels,spec))return items;
+  const selected=new Set([field("trinket1"),field("trinket2")]);
+  if(!items.some(x=>explicitlyNonDpsTrinket(x)&&!selected.has(String(x.item_id))))return items;
+  return items.filter(x=>!explicitlyNonDpsTrinket(x)||selected.has(String(x.item_id)));
+}
 function mergeTrinketRoleMetadata(items,metadata){
   if(!metadata||typeof metadata!=="object"||Array.isArray(metadata))return false;
   let changed=false;
@@ -281,6 +297,83 @@ function mergeTrinketRoleMetadata(items,metadata){
     }
   }
   return changed;
+}
+// One optional hover/focus preview, fetched only for a deliberately hovered
+// item. The display cache never authorizes a loadout or an ilvl scaling value.
+const equipmentPreviewCache=new Map();
+let equipmentPreviewActive=null,equipmentPreviewTimer=null,equipmentPreviewPanel=null;
+function equipmentPreviewScope(item){
+  const gear=state.seasonGear,level=String(field("ilevel"));
+  if(gear?.source_scope!=="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"||
+     !/^\d+(?:\.\d+){3}$/.test(gear.season_build||"")||
+     !/^[a-f0-9]{64}$/.test(gear.installed_manifest_sha256||"")||
+     !/^[1-9][0-9]{0,3}$/.test(level)||!Number.isSafeInteger(item.item_id))return null;
+  return {key:gear.season_build+":"+item.item_id,
+    params:new URLSearchParams({game_build:gear.season_build,target_ilevel:level,
+      installed_manifest_sha256:gear.installed_manifest_sha256,item_id:String(item.item_id)}),gear,level};
+}
+function closeEquipmentPreview(card){
+  if(equipmentPreviewActive?.card!==card)return;
+  clearTimeout(equipmentPreviewTimer);equipmentPreviewActive=null;
+  if(equipmentPreviewPanel)equipmentPreviewPanel.hidden=true;
+}
+function attachEquipmentPreview(card,item,type){
+  function open(){
+    if(!document.body||typeof card.getBoundingClientRect!=="function")return;
+    clearTimeout(equipmentPreviewTimer);
+    if(!equipmentPreviewPanel){
+      equipmentPreviewPanel=document.createElement("div");
+      equipmentPreviewPanel.className="equipment-preview-tooltip";
+      equipmentPreviewPanel.setAttribute("role","tooltip");
+      document.body.appendChild(equipmentPreviewPanel);
+    }
+    const scope=equipmentPreviewScope(item),active={card,item,scope};
+    equipmentPreviewActive=active;
+    const panel=equipmentPreviewPanel;
+    const render=(preview,loading=false)=>{
+      if(equipmentPreviewActive!==active||!card.isConnected)return;
+      const head=document.createElement("strong");
+      head.textContent=preview?.name||item.name_ko||item.name||"아이템 #"+item.item_id;
+      const rows=[head];
+      function line(text,kind=""){
+        if(!text)return;
+        const node=document.createElement("div");node.className=kind;node.textContent=text;rows.push(node);
+      }
+      line(type==="trinket"?trinketLootRoleLabel(item):"", "equipment-preview-meta");
+      if(preview){
+        if(Number.isSafeInteger(preview.preview_ilevel))line("원본 아이템 레벨 "+preview.preview_ilevel,"equipment-preview-meta");
+        for(const text of Array.isArray(preview.lines)?preview.lines.slice(0,32):[])
+          if(typeof text==="string")line(text.slice(0,1200));
+        line("Blizzard 공식 원본 미리보기 · 선택 ilvl의 계산 수치와 다를 수 있음","equipment-preview-meta");
+      }else line(loading?"아이템 정보 확인 중…":"상세 원본 미확인 · ItemID "+item.item_id,"equipment-preview-meta");
+      panel.replaceChildren(...rows);panel.hidden=false;
+      const rect=card.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;
+      panel.style.left=Math.max(8,Math.min(rect.right+8,window.innerWidth-w-8)) + "px";
+      panel.style.top=Math.max(8,Math.min(rect.top,window.innerHeight-h-8)) + "px";
+    };
+    if(scope&&equipmentPreviewCache.has(scope.key)){render(equipmentPreviewCache.get(scope.key));return;}
+    render(null,Boolean(scope));
+    if(!scope)return;
+    equipmentPreviewTimer=setTimeout(async()=>{
+      if(equipmentPreviewActive!==active)return;
+      let preview=null;
+      try{
+        const report=await api("/api/v1/season-item-preview?"+scope.params.toString());
+        if(report?.schema==="v985_official_item_preview_v1"&&report.status==="COMPLETE"&&
+           report.item_id===item.item_id&&report.preview?.item_id===item.item_id&&
+           typeof report.preview.name==="string"&&Array.isArray(report.preview.lines)){
+          preview=report.preview;
+          if(equipmentPreviewCache.size<2048)equipmentPreviewCache.set(scope.key,preview);
+        }
+      }catch{}
+      if(state.seasonGear===scope.gear&&String(field("ilevel"))===scope.level)render(preview);
+      else closeEquipmentPreview(card);
+    },250);
+  }
+  card.addEventListener("pointerenter",open);
+  card.addEventListener("focus",open);
+  card.addEventListener("pointerleave",()=>closeEquipmentPreview(card));
+  card.addEventListener("blur",()=>closeEquipmentPreview(card));
 }
 function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
   const b=document.createElement("button");
@@ -316,8 +409,11 @@ function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
   const mark=document.createElement("span");mark.className="inline-item-mark";
   mark.textContent=selected?"✓":"";
   b.append(icon,text,mark);
-  b.title=itemName+(roleLabel?" · "+roleLabel+" (획득 전문화 정보, DPS 판정 아님)":"")+(reason?" · "+reason:"");
-  b.addEventListener("click",onSelect);
+  b.title=itemName+(roleLabel?" · "+roleLabel+" (획득 전문화 정보, DPS 판정 아님)":"")+
+    (type==="trinket"&&selected&&explicitlyNonDpsTrinket(item)?" · 기존 선택 (딜러 획득 제외 대상)":"")+
+    (reason?" · "+reason:"");
+  attachEquipmentPreview(b,item,type);
+  b.addEventListener("click",()=>{closeEquipmentPreview(b);onSelect();});
   return b;
 }
 // A preserved historical ID is visible intent, not a filled current slot.
@@ -326,6 +422,7 @@ function nextUnapprovedTrinketSlot(fallback){
     !seasonChoice("trinket",field(id)))||fallback;
 }
 function drawInlineEquipment(){
+  if(equipmentPreviewActive)closeEquipmentPreview(equipmentPreviewActive.card);
   const trinketGrid=$("equipment-trinket-grid");
   const specialGrid=$("equipment-special-grid");
   if(!trinketGrid||!specialGrid)return;
@@ -497,14 +594,15 @@ function eligibleEquipment(group){
   const input=catalog.choices?.[group];
   const saved=cached.get(group);
   const spec=field("spec");
-  if(saved&&saved.input===input&&saved.spec===spec)return saved.items;
+  if(saved&&saved.input===input&&saved.spec===spec)
+    return visibleEquipmentChoices(group,spec,saved.items);
   const items=[...(input||[])]
     .filter(x=>Number.isSafeInteger(Number(x.item_id))&&Number(x.item_id)>0&&
       equipmentSpecCompatible(x,group,spec))
     .sort((a,b)=>String(a.name_ko||a.name||"").localeCompare(
       String(b.name_ko||b.name||""),"ko-KR")||a.item_id-b.item_id);
   cached.set(group,{input,spec,items});
-  return items;
+  return visibleEquipmentChoices(group,spec,items);
 }
 // Advisory view of the v101 source-owned combined limit. No browser
 // item/season rule table; server preflight remains authoritative.

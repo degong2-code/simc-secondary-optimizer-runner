@@ -825,6 +825,76 @@ assert.equal(node("trinket2").value,"");
 assert.deepEqual(events.at(-1),["trinket2","change",true]);
 """)
 
+    def test_v985_dps_loot_filter_updates_existing_cached_candidates(self):
+        """Actual cards retain unknown/shared and selected old intent."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+const group="trinket",gear=state.seasonGear;
+const base={compatible_dps_specs:[field("spec")]};
+const meta=(roles,status,unknown=[])=>({source:"SAME_BUILD_DB2_EXPLICIT_LOOT_SPEC_OVERRIDE",
+ roles,status,unknown_spec_ids:unknown});
+gear.choices[group]=[
+ {...base,item_id:1,name:"DPS",loot_spec_metadata:meta(["DPS"],"EXPLICIT_DPS_ROLE_ONLY")},
+ {...base,item_id:2,name:"Tank",loot_spec_metadata:meta(["TANK"],"EXPLICIT_NON_DPS_ROLES_ONLY")},
+ {...base,item_id:3,name:"Heal",loot_spec_metadata:meta(["HEALER"],"EXPLICIT_NON_DPS_ROLES_ONLY")},
+ {...base,item_id:4,name:"Shared",loot_spec_metadata:meta(["DPS","HEALER"],"EXPLICIT_SHARED_WITH_DPS")},
+ {...base,item_id:5,name:"Unknown"},
+ {...base,item_id:6,name:"Incomplete",loot_spec_metadata:meta(["TANK"],"EXPLICIT_NON_DPS_ROLES_ONLY",[99])},
+ {...base,item_id:7,name:"Unproven",loot_spec_metadata:{roles:["TANK"],status:"EXPLICIT_NON_DPS_ROLES_ONLY"}}
+];
+setFields({trinket1:"2",trinket2:""});
+const ids=()=>eligibleEquipment(group).map(x=>x.item_id).sort((a,b)=>a-b);
+assert.deepEqual(ids(),[1,2,4,5,6,7]);
+drawInlineEquipment();
+assert.match(node("equipment-trinket-grid").children.find(b=>b.dataset.itemId==="2").title,/기존 선택/);
+node("trinket1").value="";
+assert.deepEqual(ids(),[1,4,5,6,7]);
+// Same list identity, asynchronously merged source metadata: must not
+// retain a stale filtered result from the eligibility WeakMap.
+mergeTrinketRoleMetadata(gear.choices[group],{"5":meta(["TANK","HEALER"],"EXPLICIT_NON_DPS_ROLES_ONLY")});
+assert.deepEqual(ids(),[1,4,6,7]);
+assert.equal(gear.choices[group].length,7);
+drawInlineEquipment();
+assert.deepEqual(node("equipment-trinket-grid").children.map(x=>Number(x.dataset.itemId)).sort((a,b)=>a-b),[1,4,6,7]);
+""")
+
+    def test_v985_item_preview_hover_and_cached_scope(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+state.seasonGear.source_scope="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES";
+state.seasonGear.season_build="12.1.5.70961";
+state.seasonGear.installed_manifest_sha256="a".repeat(64);
+node("ilevel").value="334";
+document.body=document.createElement("body");
+window.innerWidth=1400;window.innerHeight=900;
+const item=state.seasonGear.choices.trinket[0];
+const card=inlineEquipmentCard(item,{type:"trinket",selected:false,disabled:false,onSelect:()=>{}});
+card.isConnected=true;card.getBoundingClientRect=()=>({right:200,top:100});
+let calls=0;
+api=async path=>{
+ calls++;
+ assert.match(path,/season-item-preview/);
+ assert(path.includes("item_id="+item.item_id));
+ return {schema:"v985_official_item_preview_v1",status:"COMPLETE",item_id:item.item_id,
+ preview:{item_id:item.item_id,name:"공식 아이템",preview_ilevel:219,lines:["치명타 +100","사용 효과"]}};
+};
+card.listeners.pointerenter[0]();
+assert.equal(equipmentPreviewPanel.hidden,false);
+await new Promise(r=>setTimeout(r,300));
+assert.equal(calls,1);
+assert(equipmentPreviewPanel.children.some(x=>x.textContent==="사용 효과"));
+assert(equipmentPreviewPanel.children.some(x=>x.textContent.includes("선택 ilvl")));
+card.listeners.pointerleave[0]();
+assert.equal(equipmentPreviewPanel.hidden,true);
+card.listeners.focus[0]();
+assert.equal(calls,1);
+assert(equipmentPreviewPanel.children.some(x=>x.textContent==="치명타 +100"));
+card.listeners.blur[0]();
+assert.equal(equipmentPreviewPanel.hidden,true);
+""")
+
     def test_v841_historic_trinkets_replaced_in_distinct_slots(self):
         """Actual rendered card actions replace both stale selections independently."""
         from tests.webui_behavior import run_web_behavior

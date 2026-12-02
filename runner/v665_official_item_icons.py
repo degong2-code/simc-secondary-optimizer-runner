@@ -113,3 +113,68 @@ def _collect_validated(ids,credentials,*,token_loader=None,reader=None):
             "icons":icons,"requested":len(ids),
             "network_calls_now":1+len(ids),
             "native_calls":0,"display_only":True}
+
+
+# Optional item detail uses the existing official item endpoint and local
+# credentials. It is an API base preview, not target-ilvl scaled evidence.
+DETAIL_SCHEMA="v985_official_item_preview_v1"
+
+def verified_item_preview(item_id,document):
+    need(type(document) is dict and type(document.get("id")) is int and
+         document["id"]==item_id,"DETAIL_PROVIDER_ITEM_ID_MISMATCH")
+    preview=document.get("preview_item")
+    need(type(preview) is dict,"DETAIL_PROVIDER_PREVIEW_MISSING")
+    def text(value):
+        if type(value) is dict:value=value.get("ko_KR")
+        return value.strip()[:1200] if type(value) is str and value.strip() else None
+    def nested(obj,*keys):
+        for key in keys:
+            if type(obj) is not dict:return None
+            obj=obj.get(key)
+        return obj
+    name=text(document.get("name"))
+    need(name is not None,"DETAIL_PROVIDER_NAME_MISSING")
+    lines=[]
+    def add(value):
+        line=text(value)
+        if line and line not in lines and len(lines)<32:lines.append(line)
+    for key in ("quality","inventory_type","binding"):
+        add(nested(preview,key,"name") or nested(document,key,"name"))
+    add(nested(preview,"level","display_string"))
+    add(nested(preview,"armor","display","display_string"))
+    add(nested(preview,"weapon","damage","display_string"))
+    add(preview.get("unique_equipped"))
+    for key,path in (("stats",("display","display_string")),
+                     ("spells",("description",))):
+        rows=preview.get(key)
+        if type(rows) is list:
+            for row in rows[:24]:add(nested(row,*path))
+    add(preview.get("description"))
+    add(document.get("description"))
+    level=nested(preview,"level","value")
+    return {"item_id":item_id,"name":name,"lines":lines,
+            "preview_ilevel":level if type(level) is int and level>=0 else None}
+
+def collect_item_preview(item_id,credentials,cache,*,token_loader=None,reader=None):
+    from v332_blizzard_ko_item_labels import url_for
+    url=url_for(item_id)
+    base={"schema":DETAIL_SCHEMA,"item_id":item_id,"display_only":True,
+          "native_calls":0,"network_calls_now":0}
+    if item_id in cache:return {**base,"status":"COMPLETE","preview":cache[item_id]}
+    expected=("BLIZZARD_CLIENT_ID","BLIZZARD_CLIENT_SECRET")
+    if not isinstance(credentials,dict) or not all(
+            type(credentials.get(k)) is str and credentials[k] for k in expected):
+        return {**base,"status":"CREDENTIALS_NOT_CONFIGURED"}
+    acquire=token_loader or (lambda cid,secret:blizzard.oauth_token(
+        blizzard.BLIZZARD_TOKEN_URL,cid,secret))
+    fetch=reader or blizzard.request_json
+    calls=1
+    try:
+        token=acquire(credentials[expected[0]],credentials[expected[1]])
+        need(type(token) is str and bool(token),"DETAIL_OAUTH_TOKEN_MISSING")
+        calls+=1
+        result=verified_item_preview(item_id,fetch(url,headers={"Authorization":"Bearer "+token}))
+    except Exception:
+        return {**base,"status":"DETAIL_PROVIDER_UNAVAILABLE","network_calls_now":calls}
+    if len(cache)<MAX_VISIBLE_ITEMS:cache[item_id]=result
+    return {**base,"status":"COMPLETE","preview":result,"network_calls_now":calls}
