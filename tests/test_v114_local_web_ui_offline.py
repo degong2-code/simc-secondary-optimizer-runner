@@ -856,7 +856,7 @@ mergeTrinketRoleMetadata(gear.choices[group],{"5":meta(["TANK","HEALER"],"EXPLIC
 assert.deepEqual(ids(),[1,4,6,7]);
 assert.equal(gear.choices[group].length,7);
 drawInlineEquipment();
-assert.deepEqual(node("equipment-trinket-grid").children.map(x=>Number(x.dataset.itemId)).sort((a,b)=>a-b),[1,4,6,7]);
+assert.deepEqual(Array.from(node("equipment-trinket-grid").children,x=>Number(x.dataset.itemId)).sort((a,b)=>a-b),[1,4,6,7]);
 """)
 
     def test_v985_item_preview_hover_and_cached_scope(self):
@@ -3385,9 +3385,9 @@ const fetch=async(url,opts)=>{
 };
 const api=load("async function api(","function markSession(");
 const mergeTrinketRoleMetadata=load("function mergeTrinketRoleMetadata(",
-  "function inlineEquipmentCard(");
+  "// One optional hover/focus preview");
 const trinketLootRoleLabel=load("function trinketLootRoleLabel(",
-  "function mergeTrinketRoleMetadata(");
+  "function explicitlyNonDpsTrinket(");
 const refresh=load("async function refreshExistingSeasonTrinkets(",
                    "const explicitEquipmentUpdates=new WeakMap()");
 (async()=>{
