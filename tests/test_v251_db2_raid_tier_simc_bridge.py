@@ -21,7 +21,7 @@ def fixture(root):
     return tier,corroboration
 
 
-def pinned_thirteen_class_source(root,candidate,*,alter_one=False):
+def pinned_thirteen_class_source(root,candidate,*,alter_one=False,revision="b"*40):
     """Make an actual v229 byte-validated synthetic first-party seed, once."""
     lines=[]
     for cls,entry in sorted(candidate["classes"].items()):
@@ -43,7 +43,7 @@ def pinned_thirteen_class_source(root,candidate,*,alter_one=False):
     sources["item_set_bonus.inc"]=txt.encode("utf8")
     for name,raw in sources.items():
         (Path(root)/name).write_bytes(raw)
-    receipt=seed.inventory(sources,simc_revision="b"*40,
+    receipt=seed.inventory(sources,simc_revision=revision,
                            expected_build=BUILD,
                            previous_game_build=OLD,
                            expected_git_blob={
@@ -298,6 +298,112 @@ class DB2SimCBridgeTests(unittest.TestCase):
                   (bridge.simc_tier.TierCandidateBlocked,
                    seed.SimCSourceBlocked),"SOURCE|SET_BYTES"):
                 bridge.simc_tier.read_receipt(root)
+
+class TierUpgradeReuseTests(unittest.TestCase):
+    """Same-output recovery is not a relaxation of v217's normal guard."""
+    def setUp(self):
+        from runner import v216_environment_build_coordinator as env
+        self.env=env
+        temporary=tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root=Path(temporary.name)
+        self.tier,self.bonus=fixture(self.root)
+        self.stage=self.root/"stage";self.stage.mkdir()
+        self.t=self.root/"tier.json";self.b=self.root/"bonus.json"
+        self.t.write_text(json.dumps(self.tier),encoding="utf8")
+        self.b.write_text(json.dumps(self.bonus),encoding="utf8")
+        self.old=env.tier_simc_bridge.build_stage(
+            stage_root=self.stage,db2_candidate_path=self.t,
+            bonus_candidate_path=self.b,db2_receipt="a"*64,bonus_receipt="b"*64)
+        self.path=Path(self.old["candidate_path"])
+        self.receipt=self.stage/".stage_receipts/fresh-v251-db2-raid-tier-candidate.json"
+        self.old_output,self.old_receipt=self.path.read_bytes(),self.receipt.read_bytes()
+        self.fresh={"status":self.tier["status"],"candidate_path":str(self.t),
+                    "source_stage":{"receipt_sha256":"c"*64}}
+        self.raid={"status":self.bonus["status"],"candidate_path":str(self.b),
+                    "source_stage":{"receipt_sha256":"b"*64}}
+
+    def physical(self):
+        return self.env._physical_tier_to_simc_candidate(
+            stage_root=self.stage,fresh_tier=self.fresh,tier_bonus=self.raid)
+
+    def test_identical_current_physical_reuses_original_seal(self):
+        result=self.physical()
+        self.assertEqual(result["status"],
+            "OBSERVED_CURRENT_RAID_CORRELATED_65_PIECE_TIER_CANDIDATE",result)
+        self.assertEqual(result["piece_count"],65)
+        stage=result["source_stage"]
+        self.assertTrue(stage["current_result_revalidated"])
+        self.assertFalse(stage["receipt_input_fingerprint_matches_current"])
+        self.assertEqual(stage["receipt_sha256"],self.old["source_stage"]["receipt_sha256"])
+        self.assertEqual(stage["receipt_writes"],0)
+        self.assertEqual(result["network_calls_by_stage"],0)
+        self.assertEqual(result["native_calls"],0)
+        self.assertFalse(result["environment_ready"])
+        self.assertEqual(self.physical()["source_stage"],stage)
+        self.assertEqual(self.path.read_bytes(),self.old_output)
+        self.assertEqual(self.receipt.read_bytes(),self.old_receipt)
+        self.fresh["source_stage"]["receipt_sha256"]="a"*64
+        normal=self.physical()["source_stage"]
+        self.assertEqual(normal["status"],"REUSED_VERIFIED")
+        self.assertNotIn("current_result_revalidated",normal)
+
+    def test_changed_current_physical_not_reused(self):
+        selected=self.bonus["observed_leading_cohort"]["item_set_ids_by_class"]["paladin"][0]
+        for row in self.tier["candidates"]:
+            if row["item_set_id"]==selected:
+                row["tier_piece_ids"]["head"]+=1000000
+        self.t.write_text(json.dumps(self.tier),encoding="utf8")
+        result=self.physical()
+        self.assertEqual(result["reason"],"V983_TIER_REVALIDATION_RESULT_DIFFERS",result)
+        self.assertNotIn("candidate_path",result)
+        self.assertEqual(self.path.read_bytes(),self.old_output)
+        self.assertEqual(self.receipt.read_bytes(),self.old_receipt)
+
+    def test_damaged_output_or_receipt_still_fails_closed(self):
+        self.path.write_bytes(self.old_output+b" ")
+        result=self.physical()
+        self.assertEqual(result["reason"],"STAGE_OUTPUT_HASH_MISMATCH",result)
+        self.path.write_bytes(self.old_output)
+        receipt=json.loads(self.old_receipt)
+        receipt["receipt_sha256"]="f"*64
+        self.receipt.write_text(json.dumps(receipt),encoding="utf8")
+        result=self.physical()
+        self.assertEqual(result["reason"],"STAGE_RECEIPT_DIGEST_INVALID",result)
+        self.assertNotIn("candidate_path",result)
+
+    def test_exact_pinned_simc_revalidation_and_reuse_consumer(self):
+        candidate=self.physical()
+        seed_dir=self.root/"seed";seed_dir.mkdir()
+        pinned_thirteen_class_source(seed_dir,json.loads(self.old_output))
+        exact=self.env.tier_simc_bridge.build_first_party_match_stage(
+            stage_root=self.stage,physical_candidate_path=self.path,
+            physical_stage_receipt="d"*64,seed_directory=seed_dir)
+        path=Path(exact["candidate_path"])
+        receipt=self.stage/".stage_receipts/fresh-v251-exact-first-party-simc-options.json"
+        before=(path.read_bytes(),receipt.read_bytes())
+        def match():
+            return self.env._verified_first_party_tier_options_stage(
+                stage_root=self.stage,tier_bridge=candidate,simc_seed_directory=seed_dir)
+        result=match()
+        self.assertEqual(result["status"],
+            "EXACT_13_CLASS_SIMC_SET_OPTIONS_MATCHED_SEASON_PENDING",result)
+        self.assertTrue(result["source_stage"]["current_result_revalidated"])
+        selected=self.env._reuse_existing_tier_source_stage(
+            build=BUILD,tier_bridge=candidate,first_party=result,
+            request={"class":"paladin","spec":"retribution"})
+        self.assertTrue(selected["source_evidence_reused"],selected)
+        self.assertEqual(selected["piece_count"],65)
+        self.assertEqual((path.read_bytes(),receipt.read_bytes()),before)
+        path.write_bytes(before[0]+b" ")
+        self.assertEqual(match()["reason"],"STAGE_OUTPUT_HASH_MISMATCH")
+        path.write_bytes(before[0])
+        pinned_thirteen_class_source(seed_dir,json.loads(self.old_output),revision="c"*40)
+        changed=match()
+        self.assertEqual(changed["reason"],"V983_TIER_REVALIDATION_RESULT_DIFFERS",changed)
+        self.assertNotIn("candidate_path",changed)
+        self.assertEqual((path.read_bytes(),receipt.read_bytes()),before)
+
 
 if __name__=="__main__":
     unittest.main()

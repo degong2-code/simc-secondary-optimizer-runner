@@ -6577,6 +6577,50 @@ def _raid_correlated_tier_stage(*,stage_root,build,linked,fresh_tier,
                 "source_season_verified":False}
 
 
+def _tier_revalidation_allowed(exc):
+    # Only an actual v217 identity mismatch may enter this narrow recovery.
+    return (isinstance(exc.__cause__,stage_engine.StageExecutionBlocked) and
+            str(exc.__cause__)=="STAGE_INPUT_FINGERPRINT_MISMATCH")
+
+
+def _tier_stage_reason(exc):
+    # Preserve the real bounded machine code instead of the outer wrapper.
+    for error in (exc.__cause__,exc):
+        if isinstance(error,(stage_engine.StageExecutionBlocked,
+                             tier_simc_bridge.BridgeBlocked,EnvironmentBuildBlocked,
+                             tier_simc_bridge.simc_tier.TierCandidateBlocked,
+                             tier_simc_bridge.simc_tier.seed.SimCSourceBlocked)):
+            code=str(error).split(":",1)[0]
+            if re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",code):return code
+    return "V983_TIER_SOURCE_REVALIDATION_FAILED"
+
+
+def _revalidate_completed_tier_json(*,stage_root,stage_id,stage_version,
+                                    output_key,relative,current_document):
+    """Verify the original seal and compare the ENTIRE current result.
+
+    Only small deterministic v251 JSON outputs use this path. No old input
+    fingerprint is renamed, no receipt/output is rewritten, no raw/Native
+    stage is bypassed. Caller recomputes with today's verified upstream data.
+    """
+    paths,receipt_path=stage_engine._safe_paths(
+        stage_root,stage_id,{output_key:relative})
+    original=stage_engine._read_receipt(receipt_path)
+    fp=original.get("input_fingerprint")
+    need(type(fp) is str and re.fullmatch(r"[0-9a-f]{64}",fp) is not None,
+         "V983_TIER_ORIGINAL_FINGERPRINT_INVALID")
+    stage_engine._check_identity(original,stage_id,stage_version,fp,paths)
+    need(original.get("status")=="COMPLETE","V983_TIER_ORIGINAL_NOT_COMPLETE")
+    total=stage_engine._verify_outputs(original,paths)
+    path=paths[output_key][1]
+    stored=json.loads(tier_simc_bridge.raw_report(path))
+    need(canonical(stored)==canonical(current_document),
+         "V983_TIER_REVALIDATION_RESULT_DIFFERS")
+    return path,{**stage_engine._summary(original,"REUSED_VERIFIED",False,False,0,total),
+                 "current_result_revalidated":True,
+                 "receipt_input_fingerprint_matches_current":False}
+
+
 def _physical_tier_to_simc_candidate(*,stage_root,fresh_tier,tier_bonus):
     """Source-only 13x5 piece bridge; no Native, option inference or Gate.
 
@@ -6599,8 +6643,29 @@ def _physical_tier_to_simc_candidate(*,stage_root,fresh_tier,tier_bonus):
             db2_receipt=fresh_tier["source_stage"]["receipt_sha256"],
             bonus_receipt=tier_bonus["source_stage"]["receipt_sha256"])
     except tier_simc_bridge.BridgeBlocked as exc:
+        if _tier_revalidation_allowed(exc):
+            try:
+                current=tier_simc_bridge.preview(
+                    db2=tier_simc_bridge.load(fresh_tier["candidate_path"]),
+                    corroboration=tier_simc_bridge.load(tier_bonus["candidate_path"]))
+                path,stage=_revalidate_completed_tier_json(
+                    stage_root=stage_root,
+                    stage_id="fresh-v251-db2-raid-tier-candidate",
+                    stage_version="exact-13x5-no-season-promotion-1",
+                    output_key="candidate",
+                    relative="source/v251_raid_correlated_tier_65_piece_candidate.json",
+                    current_document=current)
+                return {"schema":tier_simc_bridge.SCHEMA,"status":current["status"],
+                        "candidate_path":str(path.resolve()),
+                        "class_count":13,"piece_count":65,
+                        "season_membership_verified":False,"simc_source_verified":False,
+                        "environment_ready":False,"native_calls":0,"network_calls_by_stage":0,
+                        "source_stage":stage}
+            except (stage_engine.StageExecutionBlocked,tier_simc_bridge.BridgeBlocked,
+                    EnvironmentBuildBlocked,OSError,ValueError,KeyError,TypeError) as error:
+                exc=error
         return {"status":"TIER_SIMC_PHYSICAL_CANDIDATE_PENDING",
-                "reason":str(exc).split(":",1)[0],
+                "reason":_tier_stage_reason(exc),
                 "source_season_verified":False,
                 "simc_source_verified":False,
                 "network_calls_by_stage":0}
@@ -7037,8 +7102,32 @@ def _verified_first_party_tier_options_stage(*,stage_root,tier_bridge,
     except (tier_simc_bridge.BridgeBlocked,
             tier_simc_bridge.simc_tier.TierCandidateBlocked,
             tier_simc_bridge.simc_tier.seed.SimCSourceBlocked) as exc:
+        if _tier_revalidation_allowed(exc):
+            try:
+                receipt,groups=tier_simc_bridge.simc_tier.read_receipt(simc_seed_directory)
+                current=tier_simc_bridge.match_first_party_roster(
+                    candidate=tier_simc_bridge.load(tier_bridge["candidate_path"]),
+                    simc_receipt=receipt,simc_set_groups=groups)
+                path,stage=_revalidate_completed_tier_json(
+                    stage_root=stage_root,
+                    stage_id="fresh-v251-exact-first-party-simc-options",
+                    stage_version="same-build-exact-class-65-source-1",
+                    output_key="result",
+                    relative="source/v251_exact_first_party_13_class_simc_options.json",
+                    current_document=current)
+                return {"schema":tier_simc_bridge.SCHEMA,"status":current["status"],
+                        "candidate_path":str(path.resolve()),
+                        "simc_seed_receipt_sha256":receipt["receipt_sha256"],
+                        "class_count":13,"piece_count":65,
+                        "season_membership_verified":False,"environment_ready":False,
+                        "native_calls":0,"network_calls_by_stage":0,"source_stage":stage}
+            except (stage_engine.StageExecutionBlocked,tier_simc_bridge.BridgeBlocked,
+                    tier_simc_bridge.simc_tier.TierCandidateBlocked,
+                    tier_simc_bridge.simc_tier.seed.SimCSourceBlocked,
+                    EnvironmentBuildBlocked,OSError,ValueError,KeyError,TypeError) as error:
+                exc=error
         return {"status":"FIRST_PARTY_SIMC_EXACT_OPTION_PENDING",
-                "reason":str(exc).split(":",1)[0],
+                "reason":_tier_stage_reason(exc),
                 "network_calls_by_stage":0,"source_season_verified":False}
 
 
