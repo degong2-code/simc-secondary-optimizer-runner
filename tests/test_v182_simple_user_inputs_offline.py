@@ -248,35 +248,47 @@ console.log("V852_EXACT_CRAFT_CHOICE_PASS");
         self.assertIn("V852_EXACT_CRAFT_CHOICE_PASS",result.stdout)
 
     def test_loot_role_display_and_metadata_only_refresh_preserve_all_items(self):
-        import shutil, subprocess
-        if shutil.which("node") is None:
-            self.skipTest("node unavailable")
-        code=r"""
-const fs=require("fs"),vm=require("vm"),assert=require("assert");
-const src=fs.readFileSync("runner/webui/app.js","utf8");
-const a=src.indexOf("function trinketLootRoleLabel(");
-const b=src.indexOf("function inlineEquipmentCard(",a);
-assert(a>=0&&b>a);
-const helpers=vm.runInNewContext(src.slice(a,b)+"\n({trinketLootRoleLabel,mergeTrinketRoleMetadata})");
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
 const make=(status,roles)=>({source:"SAME_BUILD_DB2_EXPLICIT_LOOT_SPEC_OVERRIDE",status,roles});
 const tank=make("EXPLICIT_NON_DPS_ROLES_ONLY",["TANK"]);
 const shared=make("EXPLICIT_SHARED_WITH_DPS",["HEALER","DPS"]);
 const unknown=make("NO_EXPLICIT_OVERRIDE_UNKNOWN",[]);
 const items=[{item_id:1,name:"Tank"},{item_id:2,name:"Shared"},{item_id:3,name:"Unknown"}];
-assert(helpers.mergeTrinketRoleMetadata(items,{"1":tank,"2":shared,"3":unknown,"4":tank}));
-assert.equal(helpers.trinketLootRoleLabel(items[0]),"획득: 탱커");
-assert.equal(helpers.trinketLootRoleLabel(items[1]),"획득: 딜러·힐러");
-assert.equal(helpers.trinketLootRoleLabel(items[2]),"");
-assert.equal(helpers.trinketLootRoleLabel({}),"");
-assert.equal(helpers.trinketLootRoleLabel({loot_spec_metadata:make("OVERRIDE_REFERENCE_OR_ROLE_PENDING",["DPS"])}),"");
+assert(mergeTrinketRoleMetadata(items,{"1":tank,"2":shared,"3":unknown,"4":tank}));
+assert.equal(trinketLootRoleLabel(items[0]),"획득: 탱커");
+assert.equal(trinketLootRoleLabel(items[1]),"획득: 딜러·힐러");
+assert.equal(trinketLootRoleLabel(items[2]),"");
+assert.equal(trinketLootRoleLabel({}),"");
+assert.equal(trinketLootRoleLabel({loot_spec_metadata:make("OVERRIDE_REFERENCE_OR_ROLE_PENDING",["DPS"])}),"");
 assert.deepStrictEqual(items.map(x=>x.item_id),[1,2,3]);
-assert(!helpers.mergeTrinketRoleMetadata(items,{"1":tank,"2":shared,"3":unknown}));
-assert(src.includes("if(rolesChanged||corrections.size)refreshEquipmentSelectionUI();"));
-assert(src.includes("gear.loot_spec_source_status===\"TRINKET_LOOT_SPEC_SOURCE_OBSERVED\""));
-"""
-        completed=subprocess.run(["node","-e",code],cwd=ROOT,
-                                 capture_output=True,text=True)
-        self.assertEqual(completed.returncode,0,completed.stdout+"\n"+completed.stderr)
+assert(!mergeTrinketRoleMetadata(items,{"1":tank,"2":shared,"3":unknown}));
+const build="12.1.5.70961",sha="a".repeat(64),catalog="b".repeat(64);
+const gear={source_scope:"VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",
+ season_build:build,installed_manifest_sha256:sha,source_catalog_manifest_sha256:catalog,
+ choices:{trinket:items,special_effect_gear_candidate:[],selectable_stat_craft:[]}};
+state.seasonGear=gear;state.seasonGearTargetIlevel=334;
+setFields({ilevel:"334",trinket1:"2",trinket2:"3"});
+let calls=0,redraws=0;
+refreshEquipmentSelectionUI=()=>{redraws++};
+api=async()=>{calls++;return {schema:"season_selectable_gear_refresh_v1",
+ status:"SEASON_TRINKET_SOURCE_REFRESHED",season_build:build,target_ilevel:334,
+ installed_manifest_sha256:sha,source_catalog_manifest_sha256:catalog,native_calls_now:0,
+ budget_rebuilt:false,equipment_source_retry_pending:false,
+ supplementary_delve_status:"SUPPLEMENTARY_SOURCE_OBSERVED",
+ loot_spec_source_status:"TRINKET_LOOT_SPEC_SOURCE_OBSERVED",
+ trinket_loot_spec_metadata:{"1":tank,"2":shared,"3":unknown},
+ trinket_equipment_limits:{"2":{kind:"embellishment",limit_category_id:7,equipment_quantity:2}},
+ new_trinkets:[],new_special_items:[]}};
+const result=await refreshExistingSeasonTrinkets(gear,334,false,true);
+assert.equal(result.status,"SEASON_TRINKET_SOURCE_REFRESHED");
+assert.equal(redraws,1);
+assert.equal(gear.choices.trinket[1].equipment_limit.kind,"embellishment");
+assert.deepStrictEqual(gear.choices.trinket.map(x=>x.item_id),[1,2,3]);
+assert.equal(node("trinket1").value,"2");assert.equal(node("trinket2").value,"3");
+await refreshExistingSeasonTrinkets(gear,334,false);
+assert.equal(calls,1);
+""")
 
     def test_season_source_missing_owner_and_skipped_g_are_diagnostic_only(self):
         # Execute the existing two pure JS projections, without DOM, HTTP,
