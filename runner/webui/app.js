@@ -2900,6 +2900,11 @@ function fillSessionInputs(payload) {
   $("talents").value=c.talents;
   showCharacterDefaultHint();
   $("ilevel").value=t.ilevel;
+  // Restoring a sealed target is explicit user intent, not a fresh
+  // auto-Myth placeholder. Keep it on subsequent new-run preparation
+  // and spec changes; a different season must not silently replace it.
+  state.userTargetIlevelManualOverride=true;
+  state.lastVerifiedSeasonTarget=null;
   syncSeasonTargetIlevel();
   // Exact v212 installation is recovered from the sealed session, never
   // from whichever build happens to be selected on the current page.
@@ -3871,6 +3876,10 @@ function describeUserBlocker(err,context) {
     step="SimC 기본 특성";
     problem="연결한 SimC revision의 해당 전문화 대표 특성 원본을 확인하지 못했습니다.";
     next="다시 시도하거나 현재 게임의 특성 코드를 직접 입력하세요. 과거 기본 특성을 대신 적용하지 않습니다.";
+  }else if(code==="SIMC_CURRENT_GAME_BUILD_MISMATCH"){
+    step="SimulationCraft 연결";
+    problem="선택한 SimC 내장 게임 빌드와 확인한 현재 시즌 원본이 다릅니다.";
+    next="설정에서 SimC 자동 확보·설치를 실행하세요. 새 환경 구축이나 DPS 계산은 시작하지 않았습니다.";
   }else if(code==="LOCAL_SESSION_PRECHECK_BLOCKED"){
     step="최적화 사전검사";
     problem="서버 사전검사가 중단됐지만 실제 내부 원인은 이 응답으로 확정할 수 없습니다.";
@@ -4217,6 +4226,8 @@ async function withBusy(fn) {
     else {
       // Never treat missing exact L as zero or run Native to guess it.
       const guidance={
+        "SIMC_CURRENT_GAME_BUILD_MISMATCH":
+          "현재 시즌과 연결된 SimC 게임 빌드가 다릅니다. SimC 자동 확보·설치를 먼저 실행하세요. 신규 환경 구축이나 DPS는 시작하지 않았습니다.",
         "V106_SPECIAL_EQUIPMENT_REQUIRES_EXACT_STATIC_CACHE":
           "선택 특수장비의 정적 캐시가 없습니다. 최신 시즌 경로에서 ‘SimC 최적화 실행’을 누르면 내부에서 정확한 L을 먼저 조회합니다.",
         "V106_STATIC_CACHE_NOT_FOUND":
@@ -5171,6 +5182,14 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     if(typeof evidence.currency_csv_sha256!=="string" ||
        !/^[a-f0-9]{64}$/.test(evidence.currency_csv_sha256))
       throw Error("MYTH_TARGET_SOURCE_SHA_INVALID");
+    // We now know the verified Retail source build. If the selected CLI
+    // is already known to differ, stop before changing the user's target
+    // or sending a costly environment Build with the wrong executable.
+    if(state.simcBuildObservation&&selectedSimcBuildMismatch(evidence.game_build)){
+      $("season-build-stage").textContent=
+        "현재 시즌과 선택한 SimC 게임 빌드 불일치 · SimC 자동 확보·설치가 필요합니다.";
+      throw Error("SIMC_CURRENT_GAME_BUILD_MISMATCH");
+    }
     autoMythTargetSourceBuild=evidence.game_build;
     autoMythTargetSourceSha256=evidence.currency_csv_sha256;
     state.lastVerifiedSeasonTarget={

@@ -2018,6 +2018,27 @@ await assert.rejects(buildSeasonEnvironment(false),/시즌 목표 ilvl 확인 �
 assert.equal(calls.length,1,"STALE_SIMC_PREFLIGHT_NO_BUILD");
 assert.equal(calls[0].url,"/api/v1/environment/myth-target");
 assert.equal(field("revision"),"1234567");
+// A valid source observation for a different Live build must not begin
+// common Build with the selected older CLI, or replace the current target.
+edit=null;calls=[];reply=myth;
+rememberSelectedSimcBuild("12.1.5.70962");
+const priorTarget=state.lastVerifiedSeasonTarget;
+const priorLevel=field("ilevel"),priorCommon=field("season-target-ilevel");
+await assert.rejects(buildSeasonEnvironment(false,true),/SIMC_CURRENT_GAME_BUILD_MISMATCH/);
+assert.equal(calls.length,1);
+assert.equal(calls[0].url,"/api/v1/environment/myth-target");
+assert.equal(field("ilevel"),priorLevel);
+assert.equal(field("season-target-ilevel"),priorCommon);
+assert.equal(state.lastVerifiedSeasonTarget,priorTarget);
+assert.match(node("season-build-stage").textContent,/SimC 자동 확보/);
+assert.match(describeUserBlocker(Error("SIMC_CURRENT_GAME_BUILD_MISMATCH"),"optimizer").message,/SimC 자동 확보/);
+// Matching proof uses the original full Build path.
+rememberSelectedSimcBuild(f.build);
+calls=[];
+await buildSeasonEnvironment(false,true);
+assert.equal(calls.length,2);
+assert.equal(calls[1].url,"/api/v1/environment/season-build");
+assert.equal(calls[1].payload.target_ilevel,365);
 """)
 
     def test_v955_optimizer_build_uses_user_target_not_advanced_settings(self):
@@ -2117,9 +2138,15 @@ fillSessionInputs(h.input);
 assert.equal(node("ilevel").value,"330");
 assert.equal(node("season-target-ilevel").value,"334");
 state.seasonBuildTargetManualOverride=false;
+state.userTargetIlevelManualOverride=false;
+state.lastVerifiedSeasonTarget={game_build:"12.1.5.70962",target_ilevel:370};
 h.input.user.target.ilevel=332;
 fillSessionInputs(h.input);
 assert.equal(node("season-target-ilevel").value,"332");
+assert.equal(state.userTargetIlevelManualOverride,true,"RESTORED_TARGET_IS_EXPLICIT");
+assert.equal(state.lastVerifiedSeasonTarget,null,"NO_STALE_MYTH_TARGET");
+fillDefault(baseline);
+assert.equal(field("ilevel"),"332","SPEC_CHANGE_PRESERVES_RESTORED_TARGET");
 for(const invalid of ["","0","334.5","1001"]){
  node("ilevel").value=invalid;
  syncSeasonTargetIlevel();
@@ -3979,6 +4006,39 @@ assert.equal(selectedSimcBuildMismatch(f.build),true);
 state.verifiedInstalledBuildFromThisPage=f.build;
 await assert.rejects(prepareSeasonBeforeOptimizerStart(true),/SimC 자동 확보/);
 assert.equal(builds.length,1);
+""")
+
+    def test_v979_current_season_transition_uses_real_build_with_retained_target(self):
+        """A retained target and new-build consent reach the actual common Build payload."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+state.autoSeasonTargetEnabled=true;
+state.userTargetIlevelManualOverride=true;
+setFields({"season-game-build":f.oldBuild,ilevel:342,
+ "season-target-ilevel":342,"season-target-socket-count":6,
+ "season-selected-flask-id":241324,"season-existing-special-gem-id":12345,
+ final_T:3300});
+node("manual-t-mode").checked=true;
+state.token="test";state.session="a".repeat(20);
+rememberSelectedSimcBuild(f.build);
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+await prepareSeasonBeforeOptimizerStart(true);
+const posts=f.calls.filter(x=>x.method==="POST");
+assert.equal(posts.length,1,"NO_AUTO_TARGET_OR_DPS_REQUEST");
+assert.equal(posts[0].path,"/api/v1/environment/season-build");
+const p=posts[0].payload;
+assert.equal(p.game_build,null,"LIVE_DISCOVERY_NOT_OLD_PIN");
+assert.equal(p.target_ilevel,342);
+assert.equal(p.source_target_socket_count,4,"COMMON_LAYOUT_FIRST");
+assert.equal(p.selected_flask_item_id,null);
+assert.equal(p.existing_special_gem_id,null);
+assert.deepEqual(p.selected_oil_item_ids_by_hand,{});
+assert.equal(p.auto_initial_core_build,true);
+assert.equal(field("ilevel"),"342");
+assert.equal(field("final_T"),"3300");
+assert.equal(field("season-target-socket-count"),"6");
+assert.equal(state.session,"a".repeat(20));
 """)
 
     def test_v899_ready_scope_uses_exact_selected_fjo_variant(self):
