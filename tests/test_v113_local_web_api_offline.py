@@ -766,8 +766,8 @@ class LocalWebAPIOffline(unittest.TestCase):
                  return_value=True) as catalog_check,
               mock.patch.object(web.stage_engine,"verify_stage",
                  wraps=web.stage_engine.verify_stage) as stage_check,
-              mock.patch.object(web.official_ko_env,"read_names",
-                 return_value={269999:"현 시즌 장신구"}),
+              mock.patch.object(web.official_ko_env,"read_display",
+                 return_value={269999:{"official_name_ko":"현 시즌 장신구"}}),
               mock.patch.object(web.season_gear,"read",
                  side_effect=AssertionError("packaged v167 fallback forbidden")),
               mock.patch.object(web.subprocess,"Popen",
@@ -1433,8 +1433,10 @@ class LocalWebAPIOffline(unittest.TestCase):
                                 return_value=(doc,{})),
               mock.patch.object(web,"_verified_saved_profile_snapshot",
                                 return_value=profile),
-              mock.patch.object(web.official_ko_env,"read_names",
-                                return_value={101:"검증 보석"}),
+              mock.patch.object(web.official_ko_env,"read_display",
+                                return_value={101:{"official_name_ko":"검증 보석",
+                                  "official_effect_ko":"치명타 증가",
+                                  "official_effect_source":"PREVIEW_ITEM_SPELL_DESCRIPTIONS"}}),
               mock.patch.object(web.subprocess,"Popen",
                                 side_effect=AssertionError("NO_NATIVE"))):
             url="/api/v1/verified-oil-loadouts?ilevel=334&game_build="+build
@@ -1445,7 +1447,8 @@ class LocalWebAPIOffline(unittest.TestCase):
                 "ordinary_gem_item_ids":[11,12,13,14],"J":92,"F":165,
                 "simc_revision":"fixture-v921",
                 "selected_oil_item_ids_by_hand":{},"reference_G_track":"general",
-                "official_name_ko":"검증 보석"}])
+                "official_name_ko":"검증 보석","official_effect_ko":"치명타 증가",
+                "official_effect_source":"PREVIEW_ITEM_SPELL_DESCRIPTIONS"}])
             layout["socket_total"]=6
             self.assertEqual(self.client.get(url,headers=self.headers).json()[
                 "verified_gem_installs"],[])
@@ -2109,7 +2112,7 @@ class LocalWebAPIOffline(unittest.TestCase):
               mock.patch.object(web.environment_build,
                   "find_verified_installed_season_environment",
                   side_effect=verify_exact),
-              mock.patch.object(web.official_ko_env,"read_names",
+              mock.patch.object(web.official_ko_env,"read_display",
                   return_value={}),
               mock.patch.object(web.subprocess,"Popen",
                   side_effect=AssertionError("NO_NATIVE"))):
