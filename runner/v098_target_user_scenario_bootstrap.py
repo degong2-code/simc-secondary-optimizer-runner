@@ -2927,6 +2927,27 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             user=user,gear=docs["gear"],
             stage_root=pathlib.Path(originals["catalog"]).resolve().parent.parent,
             pinned=environment_result.get("selected_refresh_binding"))
+    if installed_path is not None:
+        # Enforce exact observed trinket limits before selected profile or
+        # DPS work. Do not mutate any installed receipt, gear input or key.
+        from v216_environment_build_coordinator import read_trinket_equipment_limits
+        trinket_ids={r["item_id"] for r in user.get("trinkets",[])}
+        known_trinkets={r["item_id"]:r for r in docs["gear"]["items"]
+                        if r["item_id"] in trinket_ids and r["category"]=="trinket"}
+        # Missing source membership must not imply a non-crafted variant.
+        crafted_ids=(trinket_ids-set(known_trinkets))|{
+            i for i,r in known_trinkets.items() if
+            {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
+                set(r.get("source_kinds",[]))|
+                {e.get("source") for e in r.get("source_evidence",[])})}
+        limits=read_trinket_equipment_limits(
+            stage_root=pathlib.Path(originals["catalog"]).resolve().parent.parent,
+            build=docs["gear"]["season_build"],item_ids=trinket_ids,crafted_ids=crafted_ids)
+        if limits:
+            indexed={r["item_id"]:r for r in docs["gear"]["items"]}
+            indexed.update({r["item_id"]:r for r in refresh_rows})
+            common.validate_combined_inherent_embellishments(
+                user,indexed,need,trinket_limits=limits)
     result=build(user,folder,binary,revision,
                  **({"selected_refresh_rows":refresh_rows,
                      "selected_refresh_binding":refresh_binding} if refresh_rows else {}),

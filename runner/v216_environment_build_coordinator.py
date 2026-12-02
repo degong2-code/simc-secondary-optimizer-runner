@@ -4833,6 +4833,143 @@ def _project_inherent_fixed_craft_inputs(craft,categories):
     return {"rows":out,"pending":pending}
 
 
+def _project_trinket_equipment_limits(ids,graph,base,quantity,craft=None,*,crafted_ids=()):
+    """Exact category observations for default physical trinket inputs.
+
+    Base and item-root assignments cannot disagree. A bonus-only crafted
+    case must meet the existing fixed-craft source contract; a mere
+    crafted item, direct leaf or quantity of two is not an embellishment.
+    No explicit user bonus variant is admitted by this display projection.
+    """
+    reviewed=set(graph["reviewed_item_ids"])
+    bases={r["item_id"]:r for r in base["items"]}
+    links={r["item_id"]:r["potential_links"] for r in graph["items"]}
+    facts={r["limit_category_id"]:r for r in quantity["categories"]}
+    crafted={}
+    if craft is not None:
+        rows=[{**row,"source_category":"special_effect_gear_candidate"}
+              for row in craft["items"] if row["source_category"]=="trinket"
+              and row["item_id"] in ids]
+        crafted={r["item_id"]:r["inherent_crafted_input"] for r in
+                 _project_inherent_fixed_craft_inputs({**craft,"items":rows},quantity)["rows"]}
+    craft_rows={r["item_id"]:r for r in (craft or {}).get("items",[])}
+    roots={r["tree_id"]:r for r in (craft or {}).get("recipe_root_scopes",[])}
+    out={}
+    for iid in sorted(set(ids)&reviewed):
+        row=bases.get(iid,{})
+        if row.get("base_limit_observed") is not True:continue
+        cid=row.get("base_limit_category_id")
+        if type(cid) is not int or cid<0:continue
+        potential={r["limit_category_id"] for r in links.get(iid,[])}
+        # Recipe roots can assign a category independently of ItemXBonusTree.
+        variant=craft_rows.get(iid)
+        if iid in crafted_ids and variant is None:continue
+        if variant is not None:
+            recipe=[roots.get(k,{}) for k in variant.get("recipe_root_ids",[])]
+            if not recipe or any(not root or any(root.get(k) for k in
+                ("missing_tree_ids","missing_group_ids","missing_bonus_list_ids",
+                 "nested_bonus_ids_requiring_resolution")) for root in recipe):
+                continue
+            potential.update(c for root in recipe
+                for c in root.get("potential_recipe_limit_category_ids",[]))
+        if iid in crafted and (not cid or cid==crafted[iid]["limit_category_id"]):
+            cid=crafted[iid]["limit_category_id"]
+        if not cid or potential-{cid}:continue
+        # A crafted item with an unresolved variant cannot be inferred from
+        # a category name; the existing source contract is needed for that
+        # bonus-only assignment. Positive base with no competing assignment
+        # is a separate observation.
+        fact=facts.get(cid,{})
+        cap=fact.get("unconditional_equipment_quantity")
+        if (fact.get("status")!="UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED" or
+                type(cap) is not int or not 1<=cap<=255 or
+                not isinstance(fact.get("name_enUS"),str) or not fact["name_enUS"].strip()):continue
+        out[iid]={"limit_category_id":cid,"equipment_quantity":cap,
+                  "kind":"embellishment" if fact.get("name_enUS")=="Embellished"
+                         else "unique_equipped"}
+    return out
+
+
+def read_trinket_equipment_limits(*,stage_root,build,item_ids,crafted_ids=()):
+    """Consume existing sealed compact DB2 derivatives, without HTTP/Native.
+
+    Join quantity -> base -> graph by original receipt SHA. Only the
+    requested already-selectable physical IDs are returned. Ambiguous or
+    missing records remain unknown rather than zero/unlimited.
+    """
+    root=pathlib.Path(stage_root)
+    receipts=root/".stage_receipts"
+    ids=set(item_ids)
+    if (not ids or len(ids)>2048 or not all(type(i) is int and i>0 for i in ids)
+            or not receipts.is_dir() or receipts.is_symlink()):return {}
+    specs={
+        "graph":("season-equipment-limit-review","review",
+                 "equipment-limit-bonus-source-v1","equipment_limit_bonus_source_v1"),
+        "base":("season-equipment-limit-base","base",
+                "equipment-limit-base-v1","equipment_limit_base_source_v1"),
+        "quantity":("season-equipment-limit-quantity","categories",
+                    "equipment-limit-quantity-v1","equipment_limit_category_source_v1"),
+        "craft":("season-crafted-effect-variant","variants",
+                 "crafted-effect-variant-source-v1","crafted_effect_variant_source_v1")}
+    def records(kind):
+        family,key,version,schema=specs[kind]
+        paths=sorted(receipts.glob(family+"-*.json"))
+        if len(paths)>64:return {}
+        result={}
+        for path in paths:
+            try:
+                stage=stage_engine._read_receipt(path)
+                sid=path.stem
+                rel="source/"+sid+".json"
+                if (stage.get("stage_id")!=sid or stage.get("status")!="COMPLETE"
+                    or stage.get("stage_version")!=version or
+                    stage.get("output_paths")!={key:rel}):continue
+                files,_=stage_engine._safe_paths(root,sid,{key:rel})
+                doc=_read_verified_compact_gear_json(stage,key,files[key])
+                identity=doc.get("source_identity",{})
+                if (doc.get("schema")!=schema or identity.get("game_build")!=build
+                    or sid!=_derived_source_generation(family,identity) or
+                    stage.get("input_fingerprint")!=stage_engine._input_sha(sid,version,identity)):
+                    continue
+                # Retain only the compact subset needed for this UI/selection.
+                # The full original bytes were authenticated before projection.
+                if kind in ("graph","base","craft"):
+                    doc={"source_identity":identity,
+                         "items":[row for row in doc["items"] if row["item_id"] in ids],
+                         **({"reviewed_item_ids":sorted(ids.intersection(doc["reviewed_item_ids"]))}
+                            if kind=="graph" else {}),
+                         **({"recipe_root_scopes":doc["recipe_root_scopes"]} if kind=="craft" else {})}
+                    if kind=="graph" and not doc["reviewed_item_ids"]:continue
+                result[stage["receipt_sha256"]]=doc
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,
+                    stage_engine.StageExecutionBlocked):
+                continue
+        return result
+    graphs,bases,quantities,crafts=(records(k) for k in ("graph","base","quantity","craft"))
+    found={};conflicts=set()
+    for quantity in quantities.values():
+        base=bases.get(quantity["source_identity"].get("base_receipt_sha256"))
+        if base is None:continue
+        gid=base["source_identity"].get("graph_receipt_sha256")
+        graph=graphs.get(gid)
+        if graph is None:continue
+        variants=[c for c in crafts.values() if
+            c["source_identity"].get("graph_receipt_sha256")==gid and
+            c["source_identity"].get("wago_receipt_sha256")==
+                base["source_identity"].get("wago_receipt_sha256")]
+        # A missing crafted attachment never invalidates the observed
+        # physical base category, but cannot prove a bonus-only assignment.
+        try:
+            for variant in variants or [None]:
+                for iid,proof in _project_trinket_equipment_limits(
+                        ids,graph,base,quantity,variant,crafted_ids=crafted_ids).items():
+                    if iid in found and found[iid]!=proof:conflicts.add(iid)
+                    else:found[iid]=proof
+        except (ValueError,TypeError,KeyError,AttributeError):
+            continue
+    return {iid:proof for iid,proof in found.items() if iid not in conflicts}
+
+
 def _project_inherent_variable_craft_inputs(craft,categories):
     """Same direct-effect/quantity/root proof, but retain variable stat ownership.
 

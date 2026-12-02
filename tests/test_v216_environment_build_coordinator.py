@@ -3212,5 +3212,64 @@ class FirstSealedEnchantScopeBridgeTests(unittest.TestCase):
             self.assertEqual((out["native_calls"],out["network_calls"]),(0,0))
 
 
+class TrinketEquipmentLimitSourceTests(unittest.TestCase):
+    def fixture(self):
+        graph={"reviewed_item_ids":[11,12,13,14,15,16],
+               "items":[{"item_id":15,"potential_links":[{"limit_category_id":8}]}]}
+        base={"items":[{"item_id":i,"base_limit_category_id":c,
+                         "base_limit_observed":c is not None}
+                       for i,c in ((11,7),(12,8),(13,8),(14,None),(15,7),(16,9))]}
+        quantity={"categories":[{"limit_category_id":c,"name_enUS":name,
+            "unconditional_equipment_quantity":n,"status":status}
+            for c,name,n,status in ((7,"Embellished",2,"UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED"),
+              (8,"Other",1,"UNCONDITIONAL_EQUIPMENT_QUANTITY_OBSERVED"),
+              (9,"Conditional",None,"CONDITIONAL_QUANTITY_UNRESOLVED"))]}
+        return graph,base,quantity
+
+    def test_existing_source_ownership_and_conflicts(self):
+        graph,base,quantity=self.fixture()
+        expected={11:{"limit_category_id":7,"equipment_quantity":2,"kind":"embellishment"},
+                  12:{"limit_category_id":8,"equipment_quantity":1,"kind":"unique_equipped"},
+                  13:{"limit_category_id":8,"equipment_quantity":1,"kind":"unique_equipped"}}
+        self.assertEqual(v216._project_trinket_equipment_limits(
+            set(range(11,17)),graph,base,quantity),expected)
+        self.assertEqual(v216._project_trinket_equipment_limits(
+            {11,12},graph,base,quantity,crafted_ids={11}),{12:expected[12]})
+        quantity["categories"][0]["name_enUS"]="Different group"
+        result=v216._project_trinket_equipment_limits({11},graph,base,quantity)
+        self.assertEqual(result[11]["kind"],"unique_equipped")
+
+    def test_reuse_real_sealed_compact_parents_and_reject_changed_bytes(self):
+        graph,base,quantity=self.fixture()
+        build="12.1.5.70961"
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            (root/"source").mkdir()
+            def seal(family,key,version,schema,body,identity):
+                identity={"game_build":build,**identity}
+                sid=v216._derived_source_generation(family,identity)
+                relative="source/"+sid+".json"
+                doc={"schema":schema,"source_identity":identity,**body}
+                stage=v216.stage_engine.execute_stage(root=root,stage_id=sid,
+                    stage_version=version,inputs=identity,outputs={key:relative},
+                    execute=lambda:(root/relative).write_text(json.dumps(doc),encoding="utf8"))
+                return stage["receipt_sha256"],root/relative
+            g,_=seal("season-equipment-limit-review","review",
+                "equipment-limit-bonus-source-v1","equipment_limit_bonus_source_v1",graph,{})
+            b,p=seal("season-equipment-limit-base","base",
+                "equipment-limit-base-v1","equipment_limit_base_source_v1",base,
+                {"graph_receipt_sha256":g,"wago_receipt_sha256":"a"*64})
+            seal("season-equipment-limit-quantity","categories",
+                 "equipment-limit-quantity-v1","equipment_limit_category_source_v1",quantity,
+                 {"base_receipt_sha256":b})
+            with mock.patch.object(v216,"urlopen",side_effect=AssertionError("NO_HTTP")):
+                read=lambda:v216.read_trinket_equipment_limits(stage_root=root,build=build,item_ids={11,12,99})
+                result=read()
+                self.assertEqual(set(result),{11,12})
+                self.assertEqual(result[11]["kind"],"embellishment")
+                self.assertEqual(read(),result)
+                p.write_bytes(p.read_bytes()+b" ")
+                self.assertEqual(read(),{})
+
 if __name__=="__main__":
     unittest.main()

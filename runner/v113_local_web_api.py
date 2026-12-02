@@ -113,6 +113,11 @@ def _project_user_equipment_compatibility(public, source_rows):
                 else None)
             mask=raw.get("allowed_class_mask")
             row["source_allowed_class_mask"]=mask if type(mask) is int else None
+            if role=="trinket":
+                row["source_crafted_equipment"]=bool(
+                    {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
+                        set(raw.get("source_kinds",[]))|
+                        {r.get("source") for r in raw.get("source_evidence",[])}))
             if role=="special_effect_gear_candidate":
                 proof=common.inherent_crafted_input(raw)
                 if proof is not None:
@@ -4852,6 +4857,16 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 roles.annotate_trinkets(base["choices"]["trinket"],build,role_sources)
         except (OSError,ValueError,TypeError,KeyError):
             pass
+        try:
+            rows=base["choices"]["trinket"]
+            limits=environment_build.read_trinket_equipment_limits(
+                stage_root=root,build=build,item_ids={r["item_id"] for r in rows},
+                crafted_ids={r["item_id"] for r in rows if r.get("source_crafted_equipment")})
+            for row in rows:
+                if row["item_id"] in limits:
+                    row["equipment_limit"]=limits[row["item_id"]]
+        except (OSError,ValueError,TypeError,KeyError):
+            pass
         return base
 
     def _current_season_gear(game_build,target_ilevel,installed_manifest_sha256,
@@ -5145,12 +5160,14 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 source["items"])["choices"]
             # Metadata may change even when no new equipment is admitted.
             # Project once over the union of the installed and new IDs.
+            union=base["choices"]["trinket"]+[
+                r for r in rows["trinket"] if r["item_id"] in new_ids]
+            enriched=_annotate_current_trinket_roles(
+                {"choices":{"trinket":union}},
+                jobs.root/"_fresh_season_sources"/("wago_"+game_build),game_build)
+            result["trinket_equipment_limits"]={str(r["item_id"]):r.get("equipment_limit")
+                for r in enriched["choices"]["trinket"]}
             if role_review["status"]=="TRINKET_LOOT_SPEC_SOURCE_OBSERVED":
-                union=base["choices"]["trinket"]+[
-                    r for r in rows["trinket"] if r["item_id"] in new_ids]
-                enriched=_annotate_current_trinket_roles(
-                    {"choices":{"trinket":union}},
-                    jobs.root/"_fresh_season_sources"/("wago_"+game_build),game_build)
                 metadata={str(r["item_id"]):r["loot_spec_metadata"]
                     for r in enriched["choices"]["trinket"] if "loot_spec_metadata" in r}
                 if metadata:result["trinket_loot_spec_metadata"]=metadata

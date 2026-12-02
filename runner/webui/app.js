@@ -399,17 +399,22 @@ function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
   const itemName=item.name_ko||item.name||"아이템 #"+item.item_id;
   text.textContent=itemName;
   const roleLabel=type==="trinket"?trinketLootRoleLabel(item):"";
-  if(roleLabel){
+  const limit=type==="trinket"?item.equipment_limit:null;
+  const limitLabel=limit?.kind==="embellishment"?"장식 1개 소모":
+    limit?.kind==="unique_equipped"?"고유 장착 "+limit.equipment_quantity+"개":"";
+  const details=[roleLabel,limitLabel].filter(Boolean).join(" · ");
+  if(details){
     const name=document.createElement("span");name.className="inline-item-name";
     name.textContent=itemName;
     const role=document.createElement("span");role.className="inline-item-role";
-    role.textContent=roleLabel;
+    role.textContent=details;
     text.replaceChildren(name,role);
   }
   const mark=document.createElement("span");mark.className="inline-item-mark";
   mark.textContent=selected?"✓":"";
   b.append(icon,text,mark);
   b.title=itemName+(roleLabel?" · "+roleLabel+" (획득 전문화 정보, DPS 판정 아님)":"")+
+    (limitLabel?" · "+limitLabel:"")+
     (type==="trinket"&&selected&&explicitlyNonDpsTrinket(item)?" · 기존 선택 (딜러 획득 제외 대상)":"")+
     (reason?" · "+reason:"");
   attachEquipmentPreview(b,item,type);
@@ -606,9 +611,9 @@ function eligibleEquipment(group){
 }
 // Advisory view of the v101 source-owned combined limit. No browser
 // item/season rule table; server preflight remains authoritative.
-function combinedEmbellishmentStatus(specialRows,added){
+function combinedEmbellishmentStatus(specialRows,added,trinkets=[]){
   let inherent=0,cap=2;
-  const categories=new Set();
+  const categories=new Set(),other=new Map();
   for(const row of specialRows){
     const proof=row?.inherent_crafted_input;
     if(!proof||!Number.isSafeInteger(proof.limit_category_id)||
@@ -618,10 +623,24 @@ function combinedEmbellishmentStatus(specialRows,added){
     categories.add(proof.limit_category_id);
     cap=Math.min(cap,proof.equipment_quantity);
   }
+  for(const row of trinkets){
+    const proof=row?.equipment_limit;
+    if(!proof||!Number.isSafeInteger(proof.limit_category_id)||
+       proof.limit_category_id<=0||!Number.isSafeInteger(proof.equipment_quantity)||
+       proof.equipment_quantity<=0)continue;
+    if(proof.kind==="embellishment"){
+      inherent++;categories.add(proof.limit_category_id);
+      cap=Math.min(cap,proof.equipment_quantity);
+    }else if(proof.kind==="unique_equipped"){
+      const prior=other.get(proof.limit_category_id)||{n:0,cap:proof.equipment_quantity};
+      other.set(proof.limit_category_id,{n:prior.n+1,cap:Math.min(prior.cap,proof.equipment_quantity)});
+    }
+  }
+  const uniqueConflict=[...other.values()].some(x=>x.n>x.cap);
   const total=inherent+added,conflict=categories.size>1;
   return {inherent,added,total,cap,remaining:Math.max(0,cap-total),
-    blocked:conflict||total>cap,
-    reason:conflict?"서로 다른 고유 장식 장착 제한을 함께 적용할 수 없습니다.":
+    blocked:conflict||total>cap||uniqueConflict,
+    reason:uniqueConflict?"장신구의 동일 고유 장착 제한을 초과했습니다. 장신구를 변경하세요.":conflict?"서로 다른 고유 장식 장착 제한을 함께 적용할 수 없습니다.":
       total>cap?"고유 장식과 추가 장식의 합계가 장착 한도를 초과했습니다. 장비 또는 장식을 선택 해제하세요.":""};
 }
 function refreshCombinedEmbellishmentStatus(){
@@ -636,7 +655,10 @@ function refreshCombinedEmbellishmentStatus(){
   const variable=tokens.filter(x=>/^inherent_craft_[1-9][0-9]*$/.test(x))
     .map(token=>craftRows.find(r=>"inherent_craft_"+r.item_id===token));
   const added=tokens.filter(x=>!/^inherent_craft_[1-9][0-9]*$/.test(x)).length;
-  const status=combinedEmbellishmentStatus([...selected.map(id=>byId.get(id)),...variable],added);
+  const trinkets=["trinket1","trinket2"].map(id=>
+    (state.seasonGear?.choices?.trinket||[]).find(r=>String(r.item_id)===field(id)))
+    .filter(Boolean);
+  const status=combinedEmbellishmentStatus([...selected.map(id=>byId.get(id)),...variable],added,trinkets);
   const note=$("combined-embellishment-note");
   if(note)note.textContent="고유 장식 "+status.inherent+"개 · 추가 장식 "+status.added+
     "개 · 합계 "+status.total+"/"+status.cap+"개 · 추가 가능 "+status.remaining+"개"+
@@ -1217,11 +1239,24 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
     gear.loot_spec_source_status=data.loot_spec_source_status;
     const rolesChanged=mergeTrinketRoleMetadata(
       [...(gear.choices.trinket||[]),...added],data.trinket_loot_spec_metadata);
+    let limitsChanged=false;
+    if(data.trinket_equipment_limits&&typeof data.trinket_equipment_limits==="object"){
+      for(const row of [...(gear.choices.trinket||[]),...added]){
+        const id=String(row.item_id);
+        if(!Object.prototype.hasOwnProperty.call(data.trinket_equipment_limits,id))continue;
+        const next=data.trinket_equipment_limits[id];
+        if(JSON.stringify(row.equipment_limit??null)!==JSON.stringify(next)){
+          if(next===null)delete row.equipment_limit;
+          else row.equipment_limit=next;
+          limitsChanged=true;
+        }
+      }
+    }
     const unresolved=data.supplementary_delve_unresolved_count;
     const coverageNote=Number.isSafeInteger(unresolved)&&unresolved>0
       ?" · 구렁 미확인 "+unresolved+"종":"";
     if(!added.length&&!specialAdded.length){
-      if(rolesChanged||corrections.size)refreshEquipmentSelectionUI();
+      if(rolesChanged||limitsChanged||corrections.size)refreshEquipmentSelectionUI();
       if(coverageNote) $("season-gear-note").textContent=
         "기존 예산·목록 유지"+coverageNote+" · 시즌 전체 목록 완전성 미확인";
       return data;

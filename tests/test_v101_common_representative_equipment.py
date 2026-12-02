@@ -184,4 +184,47 @@ class RepresentativeCatalog(unittest.TestCase):
                 core.source_backed_gear(("evoker","devastation"),
                     pathlib.Path(td),334,self.need)
 
+class TrinketCombinedLimitTests(unittest.TestCase):
+    def test_embellishment_and_other_unique_groups_remain_distinct(self):
+        limits={11:{"kind":"embellishment","limit_category_id":7,"equipment_quantity":2},
+                12:{"kind":"unique_equipped","limit_category_id":8,"equipment_quantity":1},
+                13:{"kind":"unique_equipped","limit_category_id":8,"equipment_quantity":1}}
+        def need(ok,why):
+            if not ok:raise ValueError(why)
+        added={"slot":"feet","item_id":20,"options":{"embellishment":"test"}}
+        def validate(ids,n):
+            user={"trinkets":[{"item_id":i,"options":{}} for i in ids],
+                  "special_items":[],"embellishments":[added]*n}
+            return core.validate_combined_inherent_embellishments(
+                user,{},need,trinket_limits=limits)
+        self.assertEqual(validate([11,12],1),2)
+        self.assertEqual(validate([12,99],2),2)
+        with self.assertRaisesRegex(ValueError,"COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"):
+            validate([11,12],2)
+        with self.assertRaisesRegex(ValueError,"TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED"):
+            validate([12,13],0)
+
+    def test_full_app_counts_selected_trinket_in_actual_note(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+state.seasonGear={choices:{trinket:[
+ {item_id:11,equipment_limit:{kind:"embellishment",limit_category_id:7,equipment_quantity:2}},
+ {item_id:12,equipment_limit:{kind:"unique_equipped",limit_category_id:8,equipment_quantity:1}},
+ {item_id:13,equipment_limit:{kind:"unique_equipped",limit_category_id:8,equipment_quantity:1}}],
+ special_effect_gear_candidate:[],selectable_stat_craft:[]}};
+setFields({trinket1:"11",trinket2:"12"});
+const craft={querySelector:()=>({value:"test_added"})};
+node("crafted-rows").querySelectorAll=()=>[craft];
+let status=refreshCombinedEmbellishmentStatus();
+assert.equal(status.total,2);assert.equal(status.remaining,0);assert.equal(status.blocked,false);
+assert(node("combined-embellishment-note").textContent.includes("합계 2/2"));
+node("crafted-rows").querySelectorAll=()=>[craft,craft];
+assert.equal(refreshCombinedEmbellishmentStatus().blocked,true);
+setFields({trinket1:"12",trinket2:"13"});
+assert.equal(refreshCombinedEmbellishmentStatus().total,2);
+assert.equal(refreshCombinedEmbellishmentStatus().blocked,true);
+setFields({trinket2:""});
+assert.equal(refreshCombinedEmbellishmentStatus().blocked,false);
+""")
+
 if __name__=="__main__":unittest.main()

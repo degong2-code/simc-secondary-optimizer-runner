@@ -519,7 +519,7 @@ def inherent_variable_crafted_input(row):
     return proof
 
 
-def validate_combined_inherent_embellishments(user,indexed,need):
+def validate_combined_inherent_embellishments(user,indexed,need,*,trinket_limits=None):
     """Validate source-owned inherent effects together with added tokens.
 
     Run before changing any physical rows. Inherent variable crafts are
@@ -553,6 +553,21 @@ def validate_combined_inherent_embellishments(user,indexed,need):
              "INHERENT_VARIABLE_CRAFTED_INPUT_OPTION_CONFLICT:"+selected["slot"])
         categories.add(proof["limit_category_id"])
         cap=min(cap,proof["equipment_quantity"])
+    # Source-owned default physical trinket restrictions, not inferred
+    # from crafting origin or the numerical cap alone.
+    trinket_groups={}
+    for selected in user.get("trinkets",[]):
+        if selected.get("options",{}).get("bonus_id"):continue
+        proof=(trinket_limits or {}).get(selected["item_id"])
+        if proof is None:continue
+        cid=proof["limit_category_id"];quantity=proof["equipment_quantity"]
+        if proof["kind"]=="embellishment":
+            categories.add(cid);cap=min(cap,quantity);count+=1
+        else:
+            prior,limit=trinket_groups.get(cid,(0,quantity))
+            trinket_groups[cid]=(prior+1,min(limit,quantity))
+    need(all(n<=limit for n,limit in trinket_groups.values()),
+         "TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED")
     need(len(categories)<=1,"INHERENT_EMBELLISHMENT_CATEGORY_CONFLICT")
     need(count<=cap,"COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED")
     return count
