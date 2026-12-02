@@ -589,6 +589,9 @@ def source_quality_family_winners(game_build, simc_revision, rows, evidence, *,
         return None
     if family.get("potion_rank_scope_verified") is True:
         # Exact structural scope evidence; no fabricated signed numbers.
+        if any(type(family.get(k)) is not str or not HEX64.fullmatch(family[k])
+               for k in ("physical_scope_sha256","item_effect_signature_sha256")):
+            return None
         return highest_same_scope_potion(rows,with_replacements=with_replacements)
     if family.get("signed_component_coverage_complete") is not True:
         return None
@@ -713,8 +716,11 @@ def potion_rank_scope_families(groups,metadata,relation_bytes,effect_bytes):
             continue
         # Require actual complete condition/cooldown fields, not a CSV
         # containing only the three fields of the compact spell join.
+        # 12.x ItemEffect also carries the player condition and slot index.
+        # Never treat a missing restriction column as a zero restriction.
         if not {"Charges","CoolDownMSec","CategoryCoolDownMSec",
-                "SpellCategoryID","ChrSpecializationID"}<=set(signatures[0]):
+                "SpellCategoryID","ChrSpecializationID","PlayerConditionID",
+                "LegacySlotIndex"}<=set(signatures[0]):
             continue
         result.append({"rows":group,"effect_and_use_scope_verified":True,
             "potion_rank_scope_verified":True,
@@ -1486,38 +1492,44 @@ def _fresh_v680_source_owned_food_potion_uncached(*,collected,compilation,defaul
                 "effect_identity":effect,
                 "use_condition_identity":"wago_on_use_0",
                 "name_enUS":row["name"]})
-        # Reuse the reviewed Live snapshot only when physical data matches
-        # and the exact upstream comparison proves no Live/code changes.
-        # This is ordinary automatic Build only; synthetic/source-only
-        # callers do not acquire new network dependencies.
-        compatibility=None
+        # Exact old-revision evidence needs no HTTP; try the normal same-
+        # season scope proof before requesting compatibility of old review.
+        quality_evidence=reviewed_quality_item_evidence(build,revision,rows,metadata)
+        source_quality=reviewed_as_source_quality_evidence(
+            build,revision,rows,metadata,quality_evidence)
+        source_quality,quality_status=collect_potion_rank_scope(
+            stage_root=stage_root,game_build=build,simc_revision=revision,
+            rows=rows,metadata=metadata,known=source_quality,collected=collected)
         compatibility_status=None
-        reviewed_ids={v[0] for _,_,_,variants in _REVIEWED_QUALITY_FAMILIES
-                      for v in variants}
+        available={r["physical_item_id"] for r in rows}
+        proven={frozenset(r["physical_item_id"] for r in f["rows"])
+                for f in (source_quality or {}).get("families",[])}
+        reviewed_groups=[frozenset(v[0] for v in variants)
+                         for _,_,_,variants in _REVIEWED_QUALITY_FAMILIES]
         if (default_observation is not None and build==_REVIEWED_BUILD and
                 revision!=_REVIEWED_REVISION and
                 metadata.get("source_sha256")==_REVIEWED_ITEM_DATA_SHA and
-                any(r["physical_item_id"] in reviewed_ids for r in rows)):
+                any(g<=available and g not in proven for g in reviewed_groups)):
             try:
                 compatibility=reviewed_live_revision_compatibility(revision)
                 compatibility_status={"status":("LIVE_SOURCE_UNCHANGED"
                     if compatibility else "REVIEWED_SCOPE_NOT_EXTENDED"),
                     "network_calls":1}
+                if compatibility:
+                    quality_evidence=reviewed_quality_item_evidence(
+                        build,revision,rows,metadata,compatibility)
+                    fallback=reviewed_as_source_quality_evidence(
+                        build,revision,rows,metadata,quality_evidence)
+                    if fallback:
+                        extra=[f for f in fallback["families"]
+                               if frozenset(r["physical_item_id"] for r in f["rows"]) not in proven]
+                        if extra:
+                            source_quality={**fallback,"families":[
+                                *(source_quality or {}).get("families",[]),*extra]}
             except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
                 compatibility_status={"status":"REVIEWED_COMPATIBILITY_PENDING",
                     "reason":str(exc)[:200],"network_calls":1,
                     "retry_on_next_build":isinstance(exc,OSError)}
-        quality_evidence=reviewed_quality_item_evidence(
-            build,revision,rows,metadata,compatibility)
-        source_quality=reviewed_as_source_quality_evidence(
-            build,revision,rows,metadata,quality_evidence)
-        quality_status=None
-        # User now requires highest quality for the SAME potion effect.
-        # Existing parent Wago data + full exact SimC item scope can prove
-        # this without downloading or calculating four numerical tables.
-        source_quality,quality_status=collect_potion_rank_scope(
-            stage_root=stage_root,game_build=build,simc_revision=revision,
-            rows=rows,metadata=metadata,known=source_quality,collected=collected)
         if compatibility_status is not None:
             quality_status={**(quality_status or {}),
                 "reviewed_live_revision_compatibility":compatibility_status,

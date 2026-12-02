@@ -733,8 +733,8 @@ class SameEffectPotionRankScope(unittest.TestCase):
         groups=subject.pending_potion_rank_families(rows,meta,None)
         self.assertEqual(groups,[rows])
         relation=b"ItemID,ItemEffectID\n101,11\n102,12\n"
-        header=b"ID,SpellID,TriggerType,Charges,CoolDownMSec,CategoryCoolDownMSec,SpellCategoryID,ChrSpecializationID\n"
-        effects=header+b"11,1000,0,1,300000,300000,1,0\n12,1000,0,1,300000,300000,1,0\n"
+        header=b"ID,SpellID,TriggerType,Charges,CoolDownMSec,CategoryCoolDownMSec,SpellCategoryID,ChrSpecializationID,PlayerConditionID,LegacySlotIndex\n"
+        effects=header+b"11,1000,0,1,300000,300000,1,0,0,0\n12,1000,0,1,300000,300000,1,0,0,0\n"
         found=subject.potion_rank_scope_families(groups,meta,relation,effects)
         self.assertEqual(len(found),1)
         self.assertTrue(found[0]["potion_rank_scope_verified"])
@@ -749,14 +749,55 @@ class SameEffectPotionRankScope(unittest.TestCase):
         self.assertEqual([x["item_id"] for x in result["categories"]["potion"]["options"]],[102])
         self.assertEqual(result["categories"]["potion"]["dominated_default_token_replacements"],
                          {"test_1":"test_2"})
-        different=header+b"11,1000,0,1,300000,300000,1,0\n12,1000,0,1,200000,300000,1,0\n"
+        different=header+b"11,1000,0,1,300000,300000,1,0,0,0\n12,1000,0,1,200000,300000,1,0,0,0\n"
         self.assertEqual(subject.potion_rank_scope_families(groups,meta,relation,different),[])
         self.assertEqual(subject.potion_rank_scope_families(groups,meta,
             relation+b"102,13\n",effects),[])
         self.assertEqual(subject.potion_rank_scope_families(groups,meta,relation,
             b"ID,SpellID,TriggerType\n11,1000,0\n12,1000,0\n"),[])
+        changed_condition=header+b"11,1000,0,1,300000,300000,1,0,0,0\n12,1000,0,1,300000,300000,1,0,7,0\n"
+        self.assertEqual(subject.potion_rank_scope_families(groups,meta,relation,changed_condition),[])
         meta["consumable_quality_physical_scopes"]["102"]="f"*64
         self.assertEqual(subject.pending_potion_rank_families(rows,meta,None),[])
+
+    def test_actual_sealed_parent_reuse_without_fetch_or_new_native(self):
+        import v280_consumable_item_use_spell_source as bridge
+        rows=[{"kind":"potion","physical_item_id":i,"simc_input_token":"test_"+str(rank),
+               "crafting_quality":rank,"effect_identity":"simc:consumables::test:spell:1000",
+               "use_condition_identity":"wago_on_use_0","name_enUS":"Test"}
+              for rank,i in enumerate((101,102),1)]
+        meta={"consumable_quality_physical_scopes":{"101":"a"*64,"102":"a"*64},
+              "source_sha256":"c"*64,"source_receipt_sha256":"d"*64}
+        relation=b"ItemID,ItemEffectID\n101,11\n102,12\n"
+        effect=(b"ID,SpellID,TriggerType,Charges,CoolDownMSec,CategoryCoolDownMSec,SpellCategoryID,ChrSpecializationID,PlayerConditionID,LegacySlotIndex\n"
+                b"11,1000,0,1,300000,300000,1,0,0,0\n12,1000,0,1,300000,300000,1,0,0,0\n")
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            def seal(stage_id,key,relative,raw):
+                path=root/relative
+                path.parent.mkdir(parents=True,exist_ok=True)
+                return stages.execute_stage(root=root,stage_id=stage_id,
+                    stage_version="test-v988",inputs={"game_build":BUILD},
+                    outputs={key:relative},execute=lambda:path.write_bytes(raw))
+            rel=seal("test-v988-relation","effect","source/relation.csv",relation)
+            eff=seal("test-v988-effects","item_effect","source/effect.csv",effect)
+            collected={"fresh_ordinary_gear":{"source_stage":rel},
+                       "fresh_consumable_item_spell_source":{"source_stage":eff}}
+            def collect():
+                return subject.collect_potion_rank_scope(stage_root=root,game_build=BUILD,
+                    simc_revision=REV,rows=rows,metadata=meta,known=None,collected=collected)
+            with mock.patch.object(bridge,"urlopen",side_effect=AssertionError("NO_HTTP")), \
+                 mock.patch("subprocess.Popen",side_effect=AssertionError("NO_NATIVE")):
+                evidence,status=collect()
+                self.assertEqual(status["network_calls"],0)
+                self.assertEqual(status["new_families"],1)
+                self.assertEqual(subject.source_quality_family_winners(
+                    BUILD,REV,rows,evidence),[rows[1]])
+                (root/"source/effect.csv").write_bytes(effect+b"\n")
+                failed,status=collect()
+                self.assertIsNone(failed)
+                self.assertEqual(status["status"],"POTION_RANK_SCOPE_PENDING")
+                self.assertIn("V988_PARENT_SOURCE_BYTES_DRIFT",status["reason"])
 
 
 if __name__=="__main__":
