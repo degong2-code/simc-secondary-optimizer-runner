@@ -5125,11 +5125,14 @@ def _review_crafted_set_inputs(*,root,build,pool,gear_stage,bonus_stage,category
         tier_id="fresh-db2-class-tier-candidates-ilvl"
         expected={t:"source/db2_tier_ilvl_"+t+".csv" for t in tier_db.TABLES}
         expected["candidates"]="source/v245_db2_tier_candidates_ilvl.json"
-        files,receipt_path=stage_engine._safe_paths(root,tier_id,expected)
+        wago=stage_engine._read_receipt(root/".stage_receipts/fresh-wago-db2.json")
+        scoped_root=_tier_scope_generation_root(root,build,pool["expansion_id"],
+                                                 wago["receipt_sha256"])
+        tier_root=scoped_root if scoped_root is not None and scoped_root.exists() else root
+        files,receipt_path=stage_engine._safe_paths(tier_root,tier_id,expected)
         tier=stage_engine._read_receipt(receipt_path)
         need(tier["status"]=="COMPLETE" and tier["stage_id"]==tier_id and
              tier["output_paths"]==expected,"CRAFT_SET_TIER_SOURCE_PENDING")
-        wago=stage_engine._read_receipt(root/".stage_receipts/fresh-wago-db2.json")
         qs=category_review["category_source_stage"]
         # Bind the exact current non-set parent once; old pins keep their
         # existing parent, and a later parent can get its own attachment.
@@ -5153,7 +5156,7 @@ def _review_crafted_set_inputs(*,root,build,pool,gear_stage,bonus_stage,category
             actual,_=stage_engine._snapshot(subset)
             need(all(actual[k]==tier["outputs"][k] for k in actual),
                  "CRAFT_SET_TIER_SOURCE_DRIFT")
-            td=json.loads((root/expected["candidates"]).read_text("utf8"))
+            td=json.loads(files["candidates"][1].read_text("utf8"))
             need(td["schema"]==tier_db.SCHEMA and td["game_build"]==build and
                  td["expansion_id"]==pool["expansion_id"],"CRAFT_SET_TIER_BUILD_DRIFT")
             names={"Item":"wago/Item.csv","ItemSparse":"wago/ItemSparse.csv",
@@ -5165,7 +5168,7 @@ def _review_crafted_set_inputs(*,root,build,pool,gear_stage,bonus_stage,category
             wd=json.loads((root/names["receipt"]).read_text("utf8"))
             need(wd["build"]==build and wd["locale"]=="enUS","CRAFT_SET_WAGO_BUILD_DRIFT")
             membership=_project_crafted_set_membership(scope,
-                (root/expected["ItemSet"]).read_bytes(),(root/expected["ItemSetSpell"]).read_bytes())
+                files["ItemSet"][1].read_bytes(),files["ItemSetSpell"][1].read_bytes())
             selected=[]
             if membership:
                 chosen={i:scope[i] for i in membership}
@@ -6405,6 +6408,23 @@ def refresh_existing_season_gear_source(*,stage_root,build,transport=None):
                 bonus_review["network_calls_by_stage"],"native_calls":0}
 
 
+def _tier_scope_generation_root(root,build,expansion_id,wago_receipt_sha256):
+    """Separate a later authenticated scope from a legacy unscoped derivation.
+
+    Same-build raw DB2 ownership stays at the original root. v245/v217 still
+    verify the exact scoped inputs and outputs; no old receipt is relabeled.
+    """
+    if type(expansion_id) is not int or expansion_id<=0:return None
+    root=pathlib.Path(root)
+    sid=_derived_source_generation("season-tier-scope",{
+        "game_build":build,"expansion_id":expansion_id,
+        "wago_receipt_sha256":wago_receipt_sha256})
+    target=root/"source"/sid
+    need(not (root/"source").is_symlink() and not target.is_symlink(),
+         "V216_TIER_SCOPE_GENERATION_PATH_UNSAFE")
+    return target
+
+
 def _db2_first_tier_stage(*,stage_root,wago_folder,build,linked,
                          wago_receipt_sha256,transport=None):
     """Same Build: ItemSet + ItemSetSpell + ChrSpecialization, NO title seed.
@@ -6452,12 +6472,50 @@ def _db2_first_tier_stage(*,stage_root,wago_folder,build,linked,
             obtain=lambda:tier_db.fetch_table(table,build,transport=tracked_transport),
             validate_bytes=valid_raw)
         return SealedRawReader(raw)
-    try:
-        result=tier_db.build_stage(
-            stage_root=stage_root,wago_folder=wago_folder,build=build,
-            expansion_id=scope.get("expansion_id"),
-            wago_receipt_sha256=wago_receipt_sha256,
+    expansion_id=scope.get("expansion_id")
+    def collect(candidate_root):
+        return tier_db.build_stage(
+            stage_root=candidate_root,wago_folder=wago_folder,build=build,
+            expansion_id=expansion_id,wago_receipt_sha256=wago_receipt_sha256,
             transport=shared_reader)
+    try:
+        scoped_root=_tier_scope_generation_root(root,build,expansion_id,
+                                                 wago_receipt_sha256)
+        if scoped_root is not None and scoped_root.exists():
+            # v245 verifies the scoped generation itself on every reuse.
+            result=collect(scoped_root)
+        else:
+            try:
+                result=collect(root)
+            except tier_db.TierDBBlocked as exc:
+                if (scoped_root is None or
+                    not isinstance(exc.__cause__,stage_engine.StageExecutionBlocked) or
+                    str(exc.__cause__)!="STAGE_INPUT_FINGERPRINT_MISMATCH"):
+                    raise
+                # Only recover the proven None -> authenticated expansion
+                # transition with the SAME Wago receipt and producer code.
+                # Other input drift or damaged receipts remain fail-closed.
+                sid="fresh-db2-class-tier-candidates-ilvl"
+                version="v245-physical-base-ilvl-roster-1"
+                outputs={t:"source/db2_tier_ilvl_"+t+".csv" for t in tier_db.TABLES}
+                outputs["candidates"]="source/v245_db2_tier_candidates_ilvl.json"
+                paths,receipt_path=stage_engine._safe_paths(root,sid,outputs)
+                original=stage_engine._read_receipt(receipt_path)
+                code=stage_engine.module_dependency_fingerprint([
+                    pathlib.Path(tier_db.__file__),pathlib.Path(stage_engine.__file__)])
+                legacy_sha=stage_engine._input_sha(sid,version,{
+                    "game_build":build,"expansion_id":None,
+                    "v161_receipt_sha256":wago_receipt_sha256,
+                    "wago_extra_tables":list(tier_db.TABLES),
+                    "code_sha256":code["sha256"]})
+                if original.get("input_fingerprint")!=legacy_sha:raise
+                stage_engine._check_identity(original,sid,version,legacy_sha,paths)
+                need(original.get("status") in ("COMPLETE","RUNNING"),
+                     "V216_TIER_UNSCOPED_STAGE_STATUS_INVALID")
+                # Preserve the original intent/outputs at their exact paths.
+                # Recompute only the scoped derivation from shared raw owners.
+                scoped_root.mkdir(parents=True,exist_ok=True)
+                result=collect(scoped_root)
         return {**result,"network_calls_by_stage":attempted[0]}
     except (tier_db.TierDBBlocked,tier_db.physical.TierBlocked,
             stage_engine.StageExecutionBlocked,EnvironmentBuildBlocked) as exc:

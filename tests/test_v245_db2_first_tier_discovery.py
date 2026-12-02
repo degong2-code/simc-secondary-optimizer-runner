@@ -12,7 +12,7 @@ from tests.test_v168_current_season_tier_discovery import synthetic,write_csv
 
 BUILD="12.2.0.99999"
 
-def arrange(folder,*,two_seasons=True,omit_4pc=False,bad_mask=False):
+def arrange(folder,*,two_seasons=True,omit_4pc=False,bad_mask=False,first_expansion=11):
     """Only synthetic source identity, never using any tier name seed."""
     root=Path(folder)
     receipt=synthetic(root)
@@ -21,6 +21,7 @@ def arrange(folder,*,two_seasons=True,omit_4pc=False,bad_mask=False):
     items=list(csv.DictReader((root/"Item.csv").open()))
     classes=sorted(physical.FAMILY)
     for row in sparse:
+        row["ExpansionID"]=str(first_expansion)
         idx=(number_id-500 if (number_id:=int(row["ItemSet"]))>=500 else -1)
         if 0<=idx<len(classes):
             row["AllowableClass"]=str(1<<(tierdb.CLASS_IDS[classes[idx]]-1))
@@ -235,6 +236,94 @@ class DB2CandidateTest(unittest.TestCase):
             self.assertFalse(a["used_publisher_names"])
             self.assertFalse(a["environment_installed"])
             self.assertFalse(a["source_season_verified"])
+
+class AuthenticatedScopeTransition(unittest.TestCase):
+    """Exercise actual coordinator, v245/v217 and downstream tier producers."""
+    def setUp(self):
+        from runner import v216_environment_build_coordinator as env
+        self.env=env
+        temporary=tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root=Path(temporary.name)
+        wago=self.root/"wago";wago.mkdir()
+        self.sources=arrange(wago,first_expansion=10)
+        self.calls=[]
+        self.args={"stage_root":self.root,"wago_folder":wago,"build":BUILD,
+                   "wago_receipt_sha256":"a"*64,"transport":self.transport}
+        self.auth={"source_scope":{"expansion_id":11}}
+
+    def transport(self,request,timeout):
+        class Response(io.BytesIO):
+            status=200
+        table=request.full_url.split("/db2/")[1].split("/")[0]
+        self.calls.append(table)
+        return Response(self.sources[table])
+
+    def test_same_source_unscoped_then_authenticated_keeps_old_and_links_65(self):
+        from tests.test_v250_raid_tier_bonus_corroboration import source_rows,raid_scope
+        first=self.env._db2_first_tier_stage(**self.args,linked={})
+        self.assertEqual(first["candidate_set_count"],26)
+        self.assertEqual(first["candidate_counts_by_expansion_id"],{"10":13,"11":13})
+        old=Path(first["candidate_path"])
+        receipt=self.root/".stage_receipts/fresh-db2-class-tier-candidates-ilvl.json"
+        old_bytes,old_receipt=old.read_bytes(),receipt.read_bytes()
+        scoped=self.env._db2_first_tier_stage(**self.args,linked=self.auth)
+        self.assertEqual(scoped["status"],"DB2_CLASS_TIER_CANDIDATES_SEASON_PENDING",scoped)
+        self.assertEqual(scoped["candidate_set_count"],13)
+        self.assertEqual(scoped["candidate_counts_by_expansion_id"],{"11":13})
+        self.assertNotEqual(scoped["candidate_path"],str(old))
+        self.assertEqual(scoped["network_calls_by_stage"],0)
+        again=self.env._db2_first_tier_stage(**self.args,linked=self.auth)
+        self.assertEqual(again["source_stage"]["status"],"REUSED_VERIFIED")
+        self.assertEqual(again["candidate_path"],scoped["candidate_path"])
+        self.assertEqual(self.calls,list(tierdb.TABLES))
+        self.sources.update(source_rows())
+        raid=self.root/"raid.json"
+        raid.write_text(json.dumps(raid_scope()),encoding="utf8")
+        linked={**self.auth,"candidate_path":str(raid),
+                "stage":{"receipt_sha256":"b"*64}}
+        def correlate(tier):
+            return self.env._raid_correlated_tier_stage(
+                stage_root=self.root,build=BUILD,linked=linked,
+                fresh_tier=tier,transport=self.transport)
+        bonus=correlate(scoped)
+        self.assertEqual(bonus["status"],
+            "UNIQUE_RAID_BONUS_CORRELATED_TIER_COHORT_SEASON_PENDING",bonus)
+        bridge=self.env._physical_tier_to_simc_candidate(
+            stage_root=self.root,fresh_tier=scoped,tier_bonus=bonus)
+        self.assertEqual(bridge["status"],
+            "OBSERVED_CURRENT_RAID_CORRELATED_65_PIECE_TIER_CANDIDATE",bridge)
+        self.assertEqual(bridge["piece_count"],65)
+        self.assertFalse(bridge["environment_ready"])
+        self.assertEqual(correlate(again)["source_stage"]["status"],"REUSED_VERIFIED")
+        self.assertEqual(len(self.calls),5)
+        # Integrity guard: never fall back to old unscoped output on damage.
+        candidate=Path(scoped["candidate_path"])
+        candidate.write_bytes(candidate.read_bytes()+b"\n")
+        blocked=self.env._db2_first_tier_stage(**self.args,linked=self.auth)
+        self.assertEqual(blocked["status"],"TIER_DB2_STRUCTURAL_CANDIDATES_PENDING")
+        self.assertEqual(len(self.calls),5)
+        self.assertEqual(old.read_bytes(),old_bytes)
+        self.assertEqual(receipt.read_bytes(),old_receipt)
+
+    def test_other_wago_receipt_is_not_scope_transition(self):
+        first=self.env._db2_first_tier_stage(**self.args,linked={})
+        self.assertEqual(first["candidate_set_count"],26)
+        changed={**self.args,"wago_receipt_sha256":"b"*64}
+        blocked=self.env._db2_first_tier_stage(**changed,linked=self.auth)
+        self.assertEqual(blocked["status"],"TIER_DB2_STRUCTURAL_CANDIDATES_PENDING")
+        self.assertEqual(self.calls,list(tierdb.TABLES))
+        self.assertFalse(list((self.root/"source").glob("season-tier-scope-*")))
+
+    def test_normal_authenticated_first_build_uses_original_path(self):
+        first=self.env._db2_first_tier_stage(**self.args,linked=self.auth)
+        again=self.env._db2_first_tier_stage(**self.args,linked=self.auth)
+        self.assertEqual(first["candidate_set_count"],13)
+        self.assertEqual(Path(first["candidate_path"]).parent,self.root/"source")
+        self.assertEqual(again["source_stage"]["status"],"REUSED_VERIFIED")
+        self.assertEqual(self.calls,list(tierdb.TABLES))
+        self.assertFalse(list((self.root/"source").glob("season-tier-scope-*")))
+
 
 if __name__=="__main__":
     unittest.main()
