@@ -1143,11 +1143,10 @@ def _v680_public_installed_optional_choices(doc,*,root=None):
     # GETs stay read-only. Do not mutate any sealed v212 row, token,
     # recommendation, cache identity or selected effect.
     if root is not None and items:
-        names=official_ko_env.read_names(root,doc["game_build"],
+        display=official_ko_env.read_display(root,doc["game_build"],
                                           {row["item_id"] for row in items})
         for row in items:
-            if row["item_id"] in names:
-                row["official_name_ko"]=names[row["item_id"]]
+            row.update(display.get(row["item_id"],{}))
     return {"schema":"v113_current_season_optional_consumables_v1",
             **approved,"source_default_simc_token":"disabled",
             "recommended_tokens_by_spec":_v775_source_optional_defaults(doc,approved),
@@ -2718,28 +2717,24 @@ class LocalJobs:
                      for entry in result["verified_gem_installs"]
                      if entry["special_gem_id"] is not None}
         preparation_ids={row["physical_item_id"] for row in preparation["items"]}
-        official_names=official_ko_env.read_names(
+        official_display=official_ko_env.read_display(
             self.root,build,set(flasks_by_id)|oil_ids|special_ids|preparation_ids|
             set(prep_by_id)|set(flask_preparation_by_id))
+        official_names={i:r["official_name_ko"] for i,r in official_display.items()}
         if flask_preparation_by_id:
             result["flask_preparation_source"]={
                 "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY",
-                "items":[{**row,**({"official_name_ko":official_names[i]}
-                         if i in official_names else {})}
+                "items":[{**row,**official_display.get(i,{})}
                          for i,row in sorted(flask_preparation_by_id.items())]}
         result["gem_preparation_source"]={
             "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY" if prep_by_id else
                      "SOURCE_PREPARATION_PENDING",
-            "items":[{**row,**({"official_name_ko":official_names[i]}
-                     if i in official_names else {})}
+            "items":[{**row,**official_display.get(i,{})}
                      for i,row in sorted(prep_by_id.items())]}
         for row in preparation["items"]:
-            if row["physical_item_id"] in official_names:
-                row["official_name_ko"]=official_names[row["physical_item_id"]]
+            row.update(official_display.get(row["physical_item_id"],{}))
         for entry in result["verified_gem_installs"]:
-            item_id=entry["special_gem_id"]
-            if item_id in official_names:
-                entry["official_name_ko"]=official_names[item_id]
+            entry.update(official_display.get(entry["special_gem_id"],{}))
         result["verified_gem_installs"].sort(
             key=lambda x:(x["special_gem_id"] or 0,x["socket_total"],
                           x["installed_manifest_sha256"]))
@@ -2750,15 +2745,15 @@ class LocalJobs:
             key=lambda x:(x["flask_item_id"],x["J"],
                           x["installed_manifest_sha256"]))
         result["verified_flasks"]=[
-            {**flasks_by_id[k],
-             **({"official_name_ko":official_names[k]}
-                if k in official_names else {})}
+            {**flasks_by_id[k],**official_display.get(k,{})}
             for k in sorted(flasks_by_id)]
         for entry in result["items"]:
             items=entry["selected_oil_item_ids_by_hand"]
             for item_id in items.values():
                 if item_id in official_names:
                     entry["oil_item_names_by_id"][str(item_id)]=official_names[item_id]
+            entry["oil_item_display_by_id"]={str(i):official_display[i]
+                for i in items.values() if i in official_display}
             if items and all(item_id in official_names
                              for item_id in items.values()):
                 entry["display_name"]=" / ".join(
@@ -4898,16 +4893,21 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                      for item in rows if item.get("category") in (
                          "trinket","special_effect_gear_candidate",
                          "selectable_stat_craft")}
-                names=official_ko_env.read_names(jobs.root,game_build,ids)
+                import v848_embellishment_recipe_source as embellishment_source
+                emb=embellishment_source.effective_installed_options(receipt,installed)
+                material_ids={row["material_item_id"] for row in (emb or {}).values()}
+                display=official_ko_env.read_display(jobs.root,game_build,ids|material_ids)
+                names={i:display[i]["official_name_ko"] for i in ids if i in display}
                 base=_project_user_equipment_compatibility(
                     season_gear.public_installed_v213_candidates(
                         source,installed_manifest_sha256=installed_manifest_sha256,
                         official_names=names),
                     (row for group in groups.values() for row in group))
-                import v848_embellishment_recipe_source as embellishment_source
-                emb=embellishment_source.effective_installed_options(receipt,installed)
                 if emb is not None:
-                    base["embellishments"]=emb
+                    # Presentation copy only; never rename the sealed SimC effect.
+                    base["embellishments"]={token:{**row,
+                        **display.get(row["material_item_id"],{})}
+                        for token,row in emb.items()}
                     if not emb and installed.get("installed_embellishments_pending") is True:
                         base["embellishments_source_pending"]=True
                 # Gear source selection is also a specific G budget track.

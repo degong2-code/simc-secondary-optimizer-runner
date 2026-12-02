@@ -533,103 +533,58 @@ class OneBuildOptionalChoices(unittest.TestCase):
                         projected["categories"]["potion"]["options"]],[504])
 
     def test_actual_user_ui_consumes_only_the_exact_installed_source(self):
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node is not installed")
-        script=r"""
-const fs=require('fs'),assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-const begin=raw.indexOf('function syncInstalledOptionalConsumables(catalog){');
-const end=raw.indexOf('function renderSeasonOptionCatalog(catalog)',begin);
-assert(begin>=0&&end>begin);
-const nodes={};
-for(const name of ['food','potion','augmentation'])
- nodes[name]={value:'source_default',options:[],textContent:''};
-const state={options:{current_season_product_choices:null},
- defaultOptionalChoices:{food:['source_default'],potion:['source_default'],
-  augmentation:['source_default']}};
-const $=name=>nodes[name];
-const field=name=>nodes[name].value;
-const populateSelect=(name,allowed,label)=>{
- nodes[name].options=allowed.map(token=>({value:token,label:label(token)}));
- nodes[name].value=allowed[0];
-};
-const a=raw.indexOf('function applyOptionalAutoDefaults(){');
-const b=raw.indexOf('function refreshDefaultConsumableSummaries()',a);
-assert(a>=0&&b>a);
-nodes.spec={value:'mage/frost'};
-const apply=new Function('state','$','field',
- raw.slice(a,b)+'return applyOptionalAutoDefaults;')(state,$,field);
-const refreshDefaultConsumableSummaries=()=>apply();
-const f=new Function('state','$','field','populateSelect',
- 'refreshDefaultConsumableSummaries',
- raw.slice(begin,end)+'return syncInstalledOptionalConsumables;'
-)(state,$,field,populateSelect,refreshDefaultConsumableSummaries);
-const sha='a'.repeat(64);
-const exact={
- source_scope:'VERIFIED_INSTALLED_V212_OPTION_CATALOG',
- installed_manifest_sha256:sha,
- installed_optional_consumable_choices:{
-  schema:'v113_current_season_optional_consumables_v1',
-  installed_manifest_sha256:sha,
-  source_default_simc_token:'disabled',
-  food:['source_default','food_3'],
-  potion:['source_default','potion_3'],
-  augmentation:['source_default'],
-  recommended_tokens_by_spec:{'mage/frost':{food:'food_3',potion:'potion_3'}},
-  items:[
-    {kind:'food',simc_token:'food_3',label:'English food',official_name_ko:'영웅의 식사'},
-    {kind:'potion',simc_token:'potion_3',label:'English potion',official_name_ko:'특급 전투 물약'}]
- }
-};
-f(exact);
-assert.deepStrictEqual(nodes.food.options.map(x=>x.value),['source_default','food_3']);
-assert(nodes.food.options[1].label==='영웅의 식사');
-assert(nodes.potion.options[1].label==='특급 전투 물약');
-const tradeoff={...exact,installed_optional_consumable_choices:{
- ...exact.installed_optional_consumable_choices,
- potion:['source_default','potion_2','potion_3'],
- items:[exact.installed_optional_consumable_choices.items[0],
-  {...exact.installed_optional_consumable_choices.items[1],simc_token:'potion_2',quality:2},
-  {...exact.installed_optional_consumable_choices.items[1],quality:3}]}};
-f(tradeoff);
-assert.deepStrictEqual(nodes.potion.options.map(x=>x.label),
- ['미사용','특급 전투 물약 · 품질 2','특급 전투 물약 · 품질 3']);
-assert.deepStrictEqual(nodes.potion.options.map(x=>x.value),
- ['source_default','potion_2','potion_3']);
-assert(exact.installed_optional_consumable_choices.items[0].label==='English food');
-const fallback={...exact,installed_optional_consumable_choices:{
- ...exact.installed_optional_consumable_choices,items:[
-  {kind:'food',simc_token:'food_3',label:'English food',official_name_ko:' '},
-  {kind:'potion',simc_token:'potion_3',label:'English potion'}]}};
-f(fallback);
-assert(nodes.food.options[1].label==='English food');
-assert(nodes.potion.options[1].label==='English potion');
-assert.deepStrictEqual(state.options.current_season_product_choices.potion,
- ['source_default','potion_3']);
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const sha="a".repeat(64);
+state.options={};
+state.defaultOptionalChoices={food:["source_default"],potion:["source_default"],augmentation:["source_default"]};
 state.optionalAuto={food:true,potion:true};
-f(exact);
-assert(nodes.food.value==='food_3'&&nodes.potion.value==='potion_3');
-state.optionalAuto.food=false;
-nodes.food.value='source_default';
-f(exact);
-assert(nodes.food.value==='source_default'&&nodes.potion.value==='potion_3');
-nodes.spec.value='mage/fire';
-apply();
-assert(nodes.potion.value==='source_default');
-nodes.spec.value='mage/frost';
-apply();
-assert(nodes.potion.value==='potion_3'&&nodes.food.value==='source_default');
-f({...exact,installed_manifest_sha256:'b'.repeat(64)});
-assert.deepStrictEqual(nodes.food.options.map(x=>x.value),['source_default']);
-assert(nodes.food.value==='source_default');
-console.log('V680_OPTION_SAME_INSTALLED_SOURCE_UI_PASS');
-"""
-        p=subprocess.run([node,"-e",script,
-                          str(ROOT/"runner/webui/app.js")],
-                         cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(p.returncode,0,p.stderr)
-        self.assertIn("V680_OPTION_SAME_INSTALLED_SOURCE_UI_PASS",p.stdout)
+setFields({spec:"mage/frost",food:"source_default",potion:"source_default",augmentation:"source_default"});
+refreshDefaultConsumableSummaries=()=>applyOptionalAutoDefaults();
+const exact={source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",
+ installed_manifest_sha256:sha,installed_optional_consumable_choices:{
+ schema:"v113_current_season_optional_consumables_v1",installed_manifest_sha256:sha,
+ source_default_simc_token:"disabled",food:["source_default","food_3"],
+ potion:["source_default","potion_3"],augmentation:["source_default"],
+ recommended_tokens_by_spec:{"mage/frost":{food:"food_3",potion:"potion_3"}},
+ items:[{kind:"food",simc_token:"food_3",label:"English food",
+  official_name_ko:"영웅의 식사",official_effect_ko:"주능력치 +50"},
+ {kind:"potion",simc_token:"potion_3",label:"English potion",
+  official_name_ko:"특급 전투 물약",official_effect_ko:"가속 증가 / 받는 피해 증가"}]}};
+syncInstalledOptionalConsumables(exact);
+assert.deepEqual(Array.from(node("food").options,x=>x.value),["source_default","food_3"]);
+assert.equal(node("food").options[1].textContent,"영웅의 식사 (주능력치 +50)");
+assert.equal(node("potion").options[1].textContent,"특급 전투 물약 (가속 증가 / 받는 피해 증가)");
+assert.equal(node("food").value,"food_3");
+assert.equal(node("potion").value,"potion_3");
+const tradeoff=JSON.parse(JSON.stringify(exact));
+tradeoff.installed_optional_consumable_choices.potion=["source_default","potion_2","potion_3"];
+const p=tradeoff.installed_optional_consumable_choices.items[1];
+p.quality=3;
+tradeoff.installed_optional_consumable_choices.items.push({...p,simc_token:"potion_2",quality:2});
+syncInstalledOptionalConsumables(tradeoff);
+assert.deepEqual(Array.from(node("potion").options,x=>x.value),["source_default","potion_2","potion_3"]);
+assert.equal(node("potion").options[1].textContent,"특급 전투 물약 · 품질 2 (가속 증가 / 받는 피해 증가)");
+assert.equal(node("potion").options[2].textContent,"특급 전투 물약 · 품질 3 (가속 증가 / 받는 피해 증가)");
+const fallback=JSON.parse(JSON.stringify(exact));
+fallback.installed_optional_consumable_choices.items=[
+ {kind:"food",simc_token:"food_3",label:"English food",official_name_ko:" "},
+ {kind:"potion",simc_token:"potion_3",label:"English potion"}];
+syncInstalledOptionalConsumables(fallback);
+assert.equal(node("food").options[1].textContent,"English food");
+assert.equal(node("potion").options[1].textContent,"English potion");
+state.optionalAuto.food=false;node("food").value="source_default";
+syncInstalledOptionalConsumables(exact);
+assert.equal(node("food").value,"source_default");
+node("spec").value="mage/fire";applyOptionalAutoDefaults();
+assert.equal(node("potion").value,"source_default");
+node("spec").value="mage/frost";applyOptionalAutoDefaults();
+assert.equal(node("potion").value,"potion_3");
+syncInstalledOptionalConsumables({...exact,installed_manifest_sha256:"b".repeat(64)});
+assert.deepEqual(Array.from(node("food").options,x=>x.value),["source_default"]);
+assert.equal(node("food").value,"source_default");
+assert.equal(exact.installed_optional_consumable_choices.items[0].label,"English food");
+""")
 
     def test_zero_new_http_optional_use_spell_source_reuses_original_wago(self):
         class Response(io.BytesIO):

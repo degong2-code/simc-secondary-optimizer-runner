@@ -1547,8 +1547,12 @@ function syncCraftRow(row,preserveSelection=true,matrix=null) {
   slot.disabled=!compatible.size&&!slot.value;
   const options=compatible.get(slot.value)||[];
   kind.replaceChildren(option("",slot.value?"장식 종류 선택":"부위를 먼저 선택하세요"));
-  for(const [token,details] of options)
-    kind.appendChild(option(token,details.name+(details.effect?" · "+details.effect:"")));
+  for(const [token,details] of options){
+    // Official name belongs to the exact material, not the SimC token.
+    const name=details.official_name_ko||details.name;
+    const effect=details.official_effect_ko||details.effect;
+    kind.appendChild(option(token,name+(effect?" ("+effect+")":"")));
+  }
   if(options.some(([token])=>token===previousKind))kind.value=previousKind;
   else if(previousKind&&preserveSelection){
     const details=craftMetadata()[previousKind];
@@ -2046,14 +2050,16 @@ function renderInstalledFlaskChoices(data) {
          (data.conflicting_flask_item_ids||[]).includes(item.physical_item_id))continue;
       const name=typeof item.official_name_ko==="string"&&item.official_name_ko.trim()?
         item.official_name_ko:(item.source_name||item.simc_input_token.replace(/_/g," "));
-      choices.set(item.physical_item_id,{name,quality:item.crafting_quality});
+      choices.set(item.physical_item_id,{name,quality:item.crafting_quality,
+        effect:item.official_effect_ko||""});
     }
   }
   const counts=new Map();
   for(const {name} of choices.values())counts.set(name,(counts.get(name)||0)+1);
-  for(const [id,{name,quality}] of [...choices].sort((a,b)=>
+  for(const [id,{name,quality,effect}] of [...choices].sort((a,b)=>
     a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0]))
-    selector.appendChild(option(id,name+(counts.get(name)>1?" · 품질 "+quality:"")));
+    selector.appendChild(option(id,name+(counts.get(name)>1?" · 품질 "+quality:"")+
+      (effect?" ("+effect+")":"")));
   if(prior&&!choices.has(Number(prior))){
     const unavailable=option(prior,"현재 영약 (목록 확인 필요)");
     unavailable.disabled=true;selector.appendChild(unavailable);
@@ -2282,13 +2288,16 @@ function renderOilPreparationChoices(data) {
     for(const row of rows){
       const name=row.official_name_ko||row.name_enUS;
       if(typeof name==="string"&&name.trim())
-        choices.set(row.physical_item_id,{name,quality:row.source_quality_rank});
+        choices.set(row.physical_item_id,{name,quality:row.source_quality_rank,
+          effect:row.official_effect_ko||""});
     }
     for(const row of installed){
       const itemId=row.selected_oil_item_ids_by_hand?.[physicalHand];
       const name=row.oil_item_names_by_id?.[String(itemId)];
       if(Number.isSafeInteger(itemId)&&itemId>0&&typeof name==="string"&&name.trim())
-        choices.set(itemId,{...choices.get(itemId),name});
+        choices.set(itemId,{...choices.get(itemId),name,
+          effect:row.oil_item_display_by_id?.[String(itemId)]?.official_effect_ko||
+            choices.get(itemId)?.effect||""});
     }
     const applicable=hand==="main"||oilNeedsOffhand();
     const holder=document.getElementById("oil-choice-"+hand+"-field");
@@ -2304,7 +2313,7 @@ function renderOilPreparationChoices(data) {
     for(const [itemId,row] of [...choices].sort((a,b)=>a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
       // Distinct physical ranks are not collapsed by their translated name.
       const label=row.name+(counts.get(row.name)>1&&Number.isSafeInteger(row.quality)?
-        " · 품질 "+row.quality:"");
+        " · 품질 "+row.quality:"")+(row.effect?" ("+row.effect+")":"");
       node.appendChild(option(itemId,label));
     }
     if(prior&&!choices.has(Number(prior))){
@@ -2661,12 +2670,12 @@ function renderVerifiedGemChoices(){
       const id=row.physical_item_id,name=row.official_name_ko||row.source_name;
       if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&name.trim()&&
          row.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&row.user_selectable===false)
-        names.set(id,name);
+        names.set(id,name+(row.official_effect_ko?" ("+row.official_effect_ko+")":""));
     }
   for(const row of matchingInstalledGemVariants({allowPendingOil:true})){
     const id=row.special_gem_id,name=row.official_name_ko;
     if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&name.trim())
-      names.set(id,name);
+      names.set(id,name+(row.official_effect_ko?" ("+row.official_effect_ko+")":""));
   }
   selector.replaceChildren(option("none","특수보석 미사용"));
   for(const [id,name] of [...names].sort((a,b)=>a[1].localeCompare(b[1],"ko-KR")||a[0]-b[0]))
@@ -6395,7 +6404,9 @@ function syncInstalledOptionalConsumables(catalog){
         label:(typeof item.official_name_ko==="string"&&
            item.official_name_ko.trim()===item.official_name_ko&&
            item.official_name_ko.length>0&&item.official_name_ko.length<=200?
-           item.official_name_ko:item.label)}));
+           item.official_name_ko:item.label),
+        effect:typeof item.official_effect_ko==="string"&&
+          item.official_effect_ko.length<=600?item.official_effect_ko:""}));
     const labelCounts=new Map();
     for(const row of displayRows)
       labelCounts.set(row.label,(labelCounts.get(row.label)||0)+1);
@@ -6403,7 +6414,7 @@ function syncInstalledOptionalConsumables(catalog){
     // Add quality only when names collide; a sole verified rank stays simple.
     const names=new Map(displayRows.map(row=>[row.token,row.label+
       (labelCounts.get(row.label)>1&&Number.isSafeInteger(row.quality)&&row.quality>0?
-        " · 품질 "+row.quality:"")]));
+        " · 품질 "+row.quality:"")+(row.effect?" ("+row.effect+")":"")]));
     const node=$(name),previously=field(name);
     const prior=node.selectedOptions?.[0];
     const explicit=state.optionalAuto?.[name]!==true;
