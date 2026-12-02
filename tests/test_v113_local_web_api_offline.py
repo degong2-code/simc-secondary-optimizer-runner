@@ -768,6 +768,9 @@ class LocalWebAPIOffline(unittest.TestCase):
                  wraps=web.stage_engine.verify_stage) as stage_check,
               mock.patch.object(web.official_ko_env,"read_display",
                  return_value={269999:{"official_name_ko":"현 시즌 장신구"}}),
+              mock.patch.object(web.environment_build,"read_trinket_equipment_limits",
+                 return_value={269999:{"kind":"embellishment",
+                     "limit_category_id":7,"equipment_quantity":2}}) as limits,
               mock.patch.object(web.season_gear,"read",
                  side_effect=AssertionError("packaged v167 fallback forbidden")),
               mock.patch.object(web.subprocess,"Popen",
@@ -782,6 +785,10 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(payload["choices"]["trinket"][0]["item_id"],269999)
             self.assertEqual(payload["choices"]["trinket"][0]["name_ko"],
                              "현 시즌 장신구")
+            self.assertEqual(payload["choices"]["trinket"][0]["equipment_limit"],
+                             {"kind":"embellishment","limit_category_id":7,
+                              "equipment_quantity":2})
+            self.assertEqual(limits.call_args.kwargs["item_ids"],{269999})
             self.assertFalse(payload["full_season_completeness_confirmed"])
             self.assertEqual(payload["native_calls_now"],0)
             self.assertEqual(find.call_args.kwargs[

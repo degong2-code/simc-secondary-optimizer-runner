@@ -401,7 +401,8 @@ function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
   const roleLabel=type==="trinket"?trinketLootRoleLabel(item):"";
   const limit=type==="trinket"?item.equipment_limit:null;
   const limitLabel=limit?.kind==="embellishment"?"장식 1개 소모":
-    limit?.kind==="unique_equipped"?"고유 장착 "+limit.equipment_quantity+"개":"";
+    limit?.kind==="unique_equipped"?"동일 그룹 최대 "+limit.equipment_quantity+"개":
+    type==="trinket"&&item.source_crafted_equipment?"장착 제한 미확인":"";
   const details=[roleLabel,limitLabel].filter(Boolean).join(" · ");
   if(details){
     const name=document.createElement("span");name.className="inline-item-name";
@@ -660,8 +661,10 @@ function refreshCombinedEmbellishmentStatus(){
     .filter(Boolean);
   const status=combinedEmbellishmentStatus([...selected.map(id=>byId.get(id)),...variable],added,trinkets);
   const note=$("combined-embellishment-note");
+  const pending=trinkets.some(r=>r.source_crafted_equipment&&!r.equipment_limit);
   if(note)note.textContent="고유 장식 "+status.inherent+"개 · 추가 장식 "+status.added+
-    "개 · 합계 "+status.total+"/"+status.cap+"개 · 추가 가능 "+status.remaining+"개"+
+    "개 · "+(pending?"확인된 합계 ":"합계 ")+status.total+"/"+status.cap+"개"+
+    (pending?" · 선택한 제작 장신구의 장착 제한 미확인":" · 추가 가능 "+status.remaining+"개")+
     (status.reason?" · "+status.reason:"");
   return status;
 }

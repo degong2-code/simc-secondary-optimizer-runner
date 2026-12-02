@@ -2927,22 +2927,33 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             user=user,gear=docs["gear"],
             stage_root=pathlib.Path(originals["catalog"]).resolve().parent.parent,
             pinned=environment_result.get("selected_refresh_binding"))
-    if installed_path is not None:
+    if installed_path is not None and docs["gear"].get("items") and user.get("trinkets"):
         # Enforce exact observed trinket limits before selected profile or
         # DPS work. Do not mutate any installed receipt, gear input or key.
-        from v216_environment_build_coordinator import read_trinket_equipment_limits
-        trinket_ids={r["item_id"] for r in user.get("trinkets",[])}
+        import v216_environment_build_coordinator as owner
+        stage_root=pathlib.Path(originals["catalog"]).resolve().parent.parent
+        trinket_ids={r["item_id"] for r in user["trinkets"]}
         known_trinkets={r["item_id"]:r for r in docs["gear"]["items"]
-                        if r["item_id"] in trinket_ids and r["category"]=="trinket"}
-        # Missing source membership must not imply a non-crafted variant.
+                        if r["item_id"] in trinket_ids and r.get("category")=="trinket"}
+        # A newly admitted trinket uses the same existing A7 source as the
+        # menu, not a guess that it is non-crafted. No discovery or writes.
+        if trinket_ids-set(known_trinkets):
+            refreshed=owner.read_sealed_selectable_gear_generation(
+                stage_root=stage_root,build=docs["gear"]["season_build"])
+            candidate=(refreshed or {}).get("candidate",{})
+            if all(candidate.get(k)==docs["gear"].get(k) for k in
+                   ("season_build","db2_display_season_id","expansion_id")):
+                known_trinkets.update({r["item_id"]:r for r in candidate.get("items",[])
+                    if r["item_id"] in trinket_ids-set(known_trinkets) and
+                       r.get("category")=="trinket"})
         crafted_ids=(trinket_ids-set(known_trinkets))|{
             i for i,r in known_trinkets.items() if
             {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
                 set(r.get("source_kinds",[]))|
                 {e.get("source") for e in r.get("source_evidence",[])})}
-        limits=read_trinket_equipment_limits(
-            stage_root=pathlib.Path(originals["catalog"]).resolve().parent.parent,
-            build=docs["gear"]["season_build"],item_ids=trinket_ids,crafted_ids=crafted_ids)
+        limits=owner.read_trinket_equipment_limits(
+            stage_root=stage_root,build=docs["gear"]["season_build"],
+            item_ids=trinket_ids,crafted_ids=crafted_ids)
         if limits:
             indexed={r["item_id"]:r for r in docs["gear"]["items"]}
             indexed.update({r["item_id"]:r for r in refresh_rows})

@@ -3239,6 +3239,28 @@ class TrinketEquipmentLimitSourceTests(unittest.TestCase):
         result=v216._project_trinket_equipment_limits({11},graph,base,quantity)
         self.assertEqual(result[11]["kind"],"unique_equipped")
 
+    def test_crafted_bonus_only_uses_existing_exact_direct_input_contract(self):
+        graph,base,quantity=self.fixture()
+        base["items"][0]["base_limit_category_id"]=0
+        graph["items"].append({"item_id":11,"potential_links":[{"limit_category_id":7}]})
+        craft={"items":[{"item_id":11,"source_category":"trinket",
+            "reason":"CRAFT_EXACT_LEVEL_AND_OPTION_APPLICABILITY_PENDING",
+            "source_kinds":["crafted_fixed_gear"],"direct_item_effect_record":True,
+            "stat_mode":"FIXED_STAT_SOURCE","simple_item_root_options_observed":True,
+            "limit_source_status":"SINGLE_LIMIT_CATEGORY_SOURCE_OBSERVED",
+            "potential_limit_category_ids":[7],"recipe_root_ids":[101]}],
+            "recipe_root_scopes":[{"tree_id":101,"observed_bonus_types":[4,52]}]}
+        result=v216._project_trinket_equipment_limits(
+            {11},graph,base,quantity,craft,crafted_ids={11})
+        self.assertEqual(result[11]["kind"],"embellishment")
+        craft["recipe_root_scopes"][0]["potential_recipe_limit_category_ids"]=[8]
+        self.assertEqual(v216._project_trinket_equipment_limits(
+            {11},graph,base,quantity,craft,crafted_ids={11}),{})
+        craft["recipe_root_scopes"][0]["potential_recipe_limit_category_ids"]=[]
+        craft["items"][0]["limit_source_status"]="CONDITIONAL_LIMIT_SOURCE"
+        self.assertEqual(v216._project_trinket_equipment_limits(
+            {11},graph,base,quantity,craft,crafted_ids={11}),{})
+
     def test_reuse_real_sealed_compact_parents_and_reject_changed_bytes(self):
         graph,base,quantity=self.fixture()
         build="12.1.5.70961"
