@@ -154,6 +154,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 optionalAuto:{food:true,potion:true},
                 verifiedInstalledBuildFromThisPage:null,
                 simcBuildObservation:null,
+                simcConnectionObservation:null,
                 budgetPreviewDirty:false, seasonOptionRequestEpoch:0,
                 seasonBuildTargetManualOverride:false,
                 userTargetIlevelManualOverride:false,
@@ -4024,6 +4025,17 @@ function buttonState(active=false,ready=false) {
   $("restore-btn").disabled=busy;
   if(typeof updateUserGuide==="function")updateUserGuide(needsEnvironment);
 }
+// A successful connection action is distinct from an entered path and
+// from a season READY receipt. This observation is guide-only.
+function guideSimcConnectionConfirmed(){
+  const seen=state.simcConnectionObservation;
+  return Boolean(seen&&seen.binary===field("binary")&&
+    seen.revision===field("revision")&&seen.static_cache===field("static_cache"));
+}
+function rememberGuideSimcConnection(){
+  state.simcConnectionObservation={binary:field("binary"),
+    revision:field("revision"),static_cache:field("static_cache")};
+}
 // Presentation only: reuse existing admission, recovery and session state.
 // No request, polling timer, extra READY flag or execution policy.
 function updateUserGuide(needsEnvironment){
@@ -4074,20 +4086,32 @@ function updateUserGuide(needsEnvironment){
       row("실행 상태 및 재개 가능 여부 확인","","todo",true);
     }
     label="실행 및 결과 보기";next="results";
+  }else if(currentView==="settings"&&guideSettingsIntent==="simc"&&
+      !guideSimcConnectionConfirmed()){
+    const link=Boolean(field("binary")&&field("revision"));
+    heading=link?"SimC 연결 확인·저장":"1. SimulationCraft 준비";
+    message=link?"선택한 실행파일을 확인·저장하면 다음 단계로 이동할 수 있습니다.":
+      "현재 게임에 맞는 SimC를 자동 확보하거나 기존 실행파일을 연결하세요.";
+    row("SimC 실행파일",link?"선택됨":"확보 필요",link?"done":"todo",true);
+    row("연결 확인·저장","","todo",true);
+    label=link?"연결 확인·저장 위치":"SimC 자동 확보·설치 위치";
+    next=link?"simc-confirm":"simc";
   }else if((currentView==="settings"||currentView==="optimizer")&&
       remediation&&!remediation.hidden&&$("season-build-remedy-title").textContent&&
       (needsEnvironment??optimizerNeedsSeasonPreparation())){
-    heading=$("season-build-remedy-title").textContent;
-    message=$("season-build-remedy-detail").textContent;
-    label=$("season-build-remedy-action").textContent||"문제 해결 보기";
+    // The settings panel retains technical diagnostics. The floating
+    // guide only tells the user what they can actually do next.
+    const actionLabel=$("season-build-remedy-action").textContent;
+    heading="시즌 환경 준비가 필요합니다";
+    message=seasonBuildRemedyAction==="simc"?"현재 시즌과 호환되는 SimC 연결을 확인하세요.":
+      seasonBuildRemedyAction==="credentials"?"시즌 원본 조회에 필요한 인증정보를 확인하세요.":
+      seasonBuildRemedyAction==="optimizer"?"사용할 영약을 선택해 환경을 연결하세요.":
+      seasonBuildRemedyAction==="retry"?"시즌 원본 조회를 다시 시도할 수 있습니다.":
+      "필수 시즌 원본 확인이 끝나지 않아 계산할 수 없습니다. 기존 설정을 유지하고 해결 안내를 확인하세요.";
+    if(guideSimcConnectionConfirmed())row("SimC 연결","확인·저장 완료","done",true);
+    row("시즌 환경","준비 보류","todo",true);
+    label=seasonBuildRemedyAction==="diagnostic"?"문제 해결 보기":actionLabel||"문제 해결 보기";
     next="remedy";tone="error";
-    row("현재 단계의 해결 안내 확인","","todo",true);
-  }else if(currentView==="settings"&&guideSettingsIntent==="simc"){
-    heading="SimulationCraft 관리";
-    message="현재 연결 상태를 확인하고 필요할 때만 업데이트하세요.";
-    row("연결된 버전·경로 확인","","todo",true);
-    row("설치 또는 업데이트가 필요하면 자동 확보·설치","","optional",true);
-    label="SimC 설정 위치";next="simc";
   }else{
     const needs=needsEnvironment??optimizerNeedsSeasonPreparation();
     const link=Boolean(field("binary")&&field("revision"));
@@ -4109,33 +4133,33 @@ function updateUserGuide(needsEnvironment){
       row("설정에서 SimC 자동 확보·설치","","todo",true);
       row("연결 상태 확인","","todo",true);
       label="SimC 설정 열기";next="simc";
-    }else if(currentView==="settings"){
-      heading="시즌 환경 확인·준비";
-      row("목표 아이템레벨 확인",field("ilevel"),"check",true);
-      row(needs?"시즌 환경 확인·설치 실행":"기존 환경 사용 가능",needs?"준비 필요":"현재 선택 기준",needs?"todo":"done",true);
-      label="시즌 환경 준비 위치";next="season";
     }else if(!spec||!race||!level||!field("class-choice")){
       heading="1. 캐릭터 및 목표 설정";
       message="필수 입력을 확인하세요.";
       charRows();label="캐릭터 선택 위치";next="character";
     }else if(needs){
-      heading="1. 캐릭터 및 목표 확인";
-      message="현재 선택이 맞는지 확인하세요.";
+      const confirmed=guideSimcConnectionConfirmed();
+      heading=confirmed?"2. 시즌 환경 준비":"1. 캐릭터 및 목표 확인";
+      message=confirmed?"SimC 연결 확인이 완료되었습니다. 현재 캐릭터·목표에 필요한 시즌 환경을 준비하세요.":
+        "현재 선택이 맞는지 확인하세요.";
+      if(confirmed)row("SimC 연결","확인·저장 완료","done",true);
       charRows();
       row("2. 시즌 환경 준비","준비 필요","todo",true);
       row("장비·소모품 선택","환경 준비 후","optional");
       label="선택 확인 · 시즌 환경 준비";next="prepare";
     }else if(!field("trinket1")||!field("trinket2")||field("trinket1")===field("trinket2")){
       heading="3. 장비 선택";
-      message="서로 다른 장신구 두 개는 필수입니다.";
+      message="시즌 환경이 준비되었습니다. 서로 다른 장신구 두 개를 선택하세요.";
       row("시즌 환경","준비됨","done");
       row("장신구 1",inputLabel("trinket1")||"선택 필요",field("trinket1")?"done":"todo",true);
       row("장신구 2",field("trinket2")===field("trinket1")&&field("trinket2")?"다른 장신구 선택":inputLabel("trinket2")||"선택 필요",field("trinket2")&&field("trinket2")!==field("trinket1")?"done":"todo",true);
       row("특수효과 장비·장식","선택 사항","optional");
       label="장비 선택 위치";next="equipment";
     }else{
-      heading="4. 소모품·전투조건 확인";
-      message=$("start-btn").disabled?"미충족 필수조건을 먼저 해결하세요.":"확인 후 최적 스탯 찾기를 누르세요.";
+      heading=$("start-btn").disabled?"4. 소모품·전투조건 확인":"최적 스탯 찾기 준비 완료";
+      message=$("start-btn").disabled?"미충족 필수조건을 먼저 해결하세요.":"현재 선택의 시즌 환경이 준비되었습니다. 소모품·전투조건 확인 후 최적 스탯 찾기를 누르세요.";
+      if(guideSimcConnectionConfirmed())row("SimC 연결","확인·저장 완료","done",true);
+      row("시즌 환경","준비됨","done",true);
       row("장신구 2개","선택됨","done");
       row("대상 수·전투 시간",field("targets")+"명 · "+field("duration")+"초","check",true);
       row("보석·영약·기름 및 기타 소모품","","check",true);
@@ -4181,13 +4205,20 @@ function followUserGuide(){
   if(next==="prepare"){prepareEquipmentFromStep();return;}
   if(next==="results"){switchView("results");return;}
   if(next==="remedy"){
-    // The label is the actual recovery action, not a second navigation step.
     if($("season-build-remedy").hidden)return;
-    performSeasonBuildRecovery();
+    if(seasonBuildRemedyAction!=="diagnostic"){
+      performSeasonBuildRecovery();return;
+    }
+    // Diagnosis is available in settings, not a mandatory developer task.
+    guideSettingsIntent="season";
+    switchView("settings");
+    $("season-build-remedy").scrollIntoView({block:"center"});
     return;
   }
   const routes={
-    simc:["settings","simc-auto-prepare-btn"],settings:["settings","season-build-running"],
+    simc:["settings","simc-auto-prepare-btn"],
+    "simc-confirm":["settings","simc-connection-confirm-btn"],
+    settings:["settings","season-build-running"],
     season:["settings","season-build-btn"],remedy:["settings","season-build-remedy"],
     character:["optimizer","input-title"],equipment:["optimizer","equipment-title"],
     start:["optimizer","start-btn"],conditions:["optimizer","conditions-title"],
@@ -4196,7 +4227,7 @@ function followUserGuide(){
   if(next==="notice"){$("notice").scrollIntoView({block:"center"});return;}
   if(!routes[next])return;
   const [view,id]=routes[next];
-  if(next==="simc")guideSettingsIntent="simc";
+  if(next==="simc"||next==="simc-confirm")guideSettingsIntent="simc";
   else if(view==="settings")guideSettingsIntent="season";
   switchView(view);
   $(id).scrollIntoView({block:"center"});
@@ -4556,6 +4587,7 @@ function displaySeasonBuildRecovery(plan) {
 }
 function performSeasonBuildRecovery() {
   if(seasonBuildRemedyAction==="simc"){
+    guideSettingsIntent="simc";
     switchView("settings");
     $("simc-auto-prepare-btn").focus();
   }else if(seasonBuildRemedyAction==="credentials"){
@@ -4567,6 +4599,7 @@ function performSeasonBuildRecovery() {
     switchView("optimizer");
     $("season-verified-flask").focus();
   }else if(seasonBuildRemedyAction==="retry"){
+    guideSettingsIntent="season";switchView("settings");
     $("season-build-btn").focus();
     // User explicitly clicks the original build button to retry; no
     // duplicate source/API/Native work is silently started by the hint.
@@ -6726,8 +6759,10 @@ async function refreshSavedSimcConnection() {
 async function confirmSimcConnection() {
   const button=$("simc-connection-confirm-btn");
   const message=$("simc-connection-status");
-  const binary=field("binary"),revision=field("revision").toLowerCase();
+  const binary=field("binary"),rawRevision=field("revision"),
+        revision=rawRevision.toLowerCase();
   const static_cache=field("static_cache");
+  state.simcConnectionObservation=null;
   if(!binary||!$( "binary" ).checkValidity()||
      !revision||!/^(?:[a-f0-9]{7,12}|[a-f0-9]{40})$/.test(revision)){
     message.textContent="실행파일 경로와 정확한 Git revision(7~12 또는 40자리)을 확인해 주세요.";
@@ -6750,10 +6785,15 @@ async function confirmSimcConnection() {
   try{
     const result=await api("/api/v1/simc-connection/confirm",{
       method:"POST",payload:{binary,revision,static_cache}});
+    if(field("binary")!==binary||field("revision")!==rawRevision||
+       field("static_cache")!==static_cache)
+      throw Error("SIMC_CONNECTION_INPUTS_CHANGED");
+    if(result.verified_now!==true||!result.saved)
+      throw Error("SIMC_CONNECTION_CONFIRMATION_NOT_VERIFIED");
     $("revision").value=revision;
     displaySimcConnectionReceipt(result,false);
-    if(result.verified_now===true&&field("binary")===binary&&field("revision")===revision)
-      rememberSelectedSimcBuild(result.saved?.observed_game_build);
+    rememberSelectedSimcBuild(result.saved.observed_game_build);
+    rememberGuideSimcConnection();
     setNotice("SimC 연결 확인·저장 완료 · 시즌 원본 검증은 별도입니다.");
   }catch(err){
     message.textContent="SimC 설정 확인·저장 실패 ("+err.message+
@@ -6815,6 +6855,7 @@ function renderHomeManagedSimc(data){
 }
 function applyManagedSimc(data) {
   if(!data?.active_binary||!data?.installed)return false;
+  state.simcConnectionObservation=null;
   $("binary").value=data.active_binary;
   $("revision").value=managedFullSimcSourceRevision(data)||
     data.installed.revision_short;
@@ -6823,15 +6864,21 @@ function applyManagedSimc(data) {
   rememberSelectedSimcBuild(data.installed.source_game_build||
     (["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED",
       "PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(data.status)?data.game_build:null));
+  const verifiedNow=data.connection_preference_saved===true&&
+    ["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED",
+      "PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(data.status);
+  if(verifiedNow)rememberGuideSimcConnection();
   renderHomeManagedSimc(data);
   $("simc-connection-status").textContent=data.connection_preference_saved===false?
     "관리 SimC 적용 완료 · 선택 저장 실패. 다음 실행 전에 기존 연결을 확인하세요.":
-    "관리 SimC 적용 완료 · 별도 연결 확인·저장은 필요하지 않습니다.";
-  renderSettingsStatusFacts("simc-connection-status-facts","pending",
-    "관리 SimC 경로 선택됨",[
-      {label:"게임 데이터 빌드",value:"현재 CLI 검증 전",tone:"pending"},
+    verifiedNow?"관리 SimC 연결 확인·저장 완료 · 시즌 환경 확인으로 진행하세요.":
+    "관리 SimC 경로 선택됨 · 연결 확인·저장을 실행할 수 있습니다.";
+  renderSettingsStatusFacts("simc-connection-status-facts",verifiedNow?"ok":"pending",
+    verifiedNow?"관리 SimC 연결 확인·저장 완료":"관리 SimC 경로 선택됨",[
+      {label:"게임 데이터 빌드",value:verifiedNow?(data.game_build||data.installed.source_game_build||"확인됨"):"현재 CLI 검증 전",tone:verifiedNow?"ok":"pending"},
       {label:"Git revision 입력값",value:field("revision")}
-    ],"저장된 관리 설치본을 선택했습니다. 현재 CLI 재검증이나 시즌 환경 완료를 의미하지 않습니다.");
+    ],verifiedNow?"호환 SimC 확보·연결 완료. 시즌 환경 준비 상태는 별도로 확인합니다.":
+      "저장된 관리 설치본을 선택했습니다. 현재 CLI 재검증이나 시즌 환경 완료를 의미하지 않습니다.");
   return true;
 }
 function displaySimcUpdater(data) {
@@ -6863,6 +6910,7 @@ async function refreshSimcUpdater(preferManaged=false,savedConnection=null) {
     // Do not silently resurrect it after rollback.
     $("binary").value="";$("revision").value="";
     state.simcBuildObservation=null;
+    state.simcConnectionObservation=null;
     $("simc-connection-status").textContent="관리 SimC가 해제되었습니다. 자동 설치 또는 기존 설치 직접 연결을 이용하세요.";
   } else {
     // Preserve an independently selected executable. Only upgrade a saved
@@ -7137,7 +7185,9 @@ async function rollbackSimcUpdater() {
   }else {
     $("binary").value="";$("revision").value="";
   }
-  if(!result.active_binary)state.simcBuildObservation=null;
+  if(!result.active_binary){
+    state.simcBuildObservation=null;state.simcConnectionObservation=null;
+  }
   $("simc-update-candidate").textContent="복원 완료. 기존 세션과 계산 결과는 그대로 보존됩니다.";
   setNotice("SimC 관리 버전 복원 완료 · 사용자 원본 설치는 유지됩니다.");
 }
@@ -7280,10 +7330,12 @@ function registerHandlers() {
     $(id).addEventListener("input",()=>{
       if(state.lastUserBlocker){clearUserBlocker();buttonState(state.running,state.longrunResultReady);}
       if(id==="binary"||id==="revision")state.simcBuildObservation=null;
+      if(id!=="season-game-build")state.simcConnectionObservation=null;
       if(id!=="season-game-build")
         $("simc-connection-status").textContent=
           "SimC 설정이 변경됐습니다. 저장된 기존 설정은 유지되며 새 값은 확인·저장 전입니다.";
       if(state.session)updateBudgetPreview();
+      updateUserGuide();
     });
   $("simc-connection-confirm-btn").addEventListener("click",
     ()=>withBusy(confirmSimcConnection));

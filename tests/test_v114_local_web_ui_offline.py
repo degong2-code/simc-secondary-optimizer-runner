@@ -161,7 +161,7 @@ assert.equal(node("user-guide").dataset.quiet,"false");
 node("notice").classList.remove("error");updateUserGuide();
 switchView("history");assert.equal(node("user-guide-action").dataset.next,"history");
 guideSettingsIntent="simc";switchView("settings");
-assert.equal(node("user-guide-action").dataset.next,"simc");
+assert.equal(node("user-guide-action").dataset.next,"simc-confirm");
 guideSettingsIntent="season";switchView("optimizer");
 assert.equal(node("user-guide-action").textContent,"선택 확인 · 시즌 환경 준비");
 const spec=field("spec"),level=field("ilevel");
@@ -182,7 +182,7 @@ assert.equal(currentView,"settings");
 updateUserGuide();
 assert.equal(node("user-guide").dataset.tone,"error");
 assert.equal(node("user-guide-action").dataset.next,"remedy");
-assert(node("user-guide-title").textContent.includes("정합성"));
+assert(node("user-guide-title").textContent.includes("시즌 환경"));
 assert.equal(seasonBuildRemedyAction,"diagnostic");
 followUserGuide();assert.equal(node("season-build-remedy").scrolled,true);
 assert.equal(calls,1);
@@ -4099,22 +4099,84 @@ assert.equal(evidence.first_unfinished.stage,"RAID_TIER");
 assert.equal(evidence.first_unfinished.reason,null);
 f.report=data;
 await buildSeasonEnvironment(false,true);
+rememberGuideSimcConnection();
 guideSettingsIntent="simc";switchView("settings");updateUserGuide();
-assert.match(node("user-guide-title").textContent,/활성 레이드와 티어 연계/);
-assert.match(node("user-guide-detail").textContent,/RAID_BONUS_TIER_COHORT_AMBIGUOUS_PENDING/);
-assert.equal(node("user-guide-action").textContent,"첫 원인 진단 영수증 복사");
+assert.match(node("user-guide-title").textContent,/시즌 환경/);
+assert.match(node("user-guide-detail").textContent,/기존 설정을 유지/);
+assert.equal(node("user-guide-action").textContent,"문제 해결 보기");
+assert.match(node("season-build-remedy-title").textContent,/활성 레이드와 티어 연계/);
 let copied=[];
 navigator.clipboard.writeText=async v=>copied.push(v);
 const requests=f.calls.length;
 followUserGuide();await Promise.resolve();
+assert.equal(copied.length,0,"GUIDE_DOES_NOT_FORCE_DEVELOPER_DIAGNOSIS");
+assert.equal(node("season-build-remedy").scrolled,true);
+await copySeasonBuildDiagnostic();
 assert.equal(copied.length,1);
 assert.equal(JSON.parse(copied[0]).tier_source_diagnostic.first_unfinished.stage,"RAID_TIER");
 assert(!copied[0].includes("API_SECRET"));
 assert.equal(f.calls.length,requests);
-switchView("optimizer");assert.match(node("user-guide-title").textContent,/활성 레이드와 티어 연계/);
+switchView("optimizer");assert.match(node("user-guide-title").textContent,/시즌 환경/);
 switchView("home");assert.equal(node("user-guide-title").textContent,"작업 선택");
 displaySeasonBuildRecovery(null);guideSettingsIntent="simc";switchView("settings");
+assert.equal(node("user-guide-action").dataset.next,"prepare");
+""")
+
+    def test_v981_guide_advances_after_actual_connection_and_environment_readiness(self):
+        """Goal-first guidance follows real connection and existing optimizer readiness."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.token="test";state.busy=false;state.running=false;state.session=null;
+node("class-choice").value="hunter";
+node("season-build-remedy").hidden=true;
+node("season-build-running").hidden=true;
+node("filled-result").hidden=true;
+state.seasonGearTargetIlevel=null;
+const savedBinary=field("binary"),savedRevision=field("revision");
+setFields({binary:"",revision:""});
+let calls=[];
+api=async (path,opts)=>{
+ calls.push([path,opts?.method]);
+ assert.equal(path,"/api/v1/simc-connection/confirm");
+ return {verified_now:true,saved:{binary:field("binary"),revision:field("revision"),
+  observed_game_build:f.build,revision_identity:"SIMC_CLI_PRINTED_REVISION_VERIFIED"}};
+};
+guideSettingsIntent="simc";switchView("settings");
 assert.equal(node("user-guide-action").dataset.next,"simc");
+setFields({binary:savedBinary,revision:savedRevision});
+updateUserGuide();
+assert.equal(node("user-guide-action").dataset.next,"simc-confirm");
+followUserGuide();assert.equal(node("simc-connection-confirm-btn").focused,true);
+await confirmSimcConnection();
+assert(guideSimcConnectionConfirmed());
+assert.equal(node("user-guide-action").dataset.next,"prepare");
+assert.match(node("user-guide-detail").textContent,/SimC 연결 확인이 완료/);
+state.seasonGearTargetIlevel=334;
+buttonState();
+assert.equal(optimizerNeedsSeasonPreparation(),false);
+assert.equal(node("user-guide-action").dataset.next,"start");
+assert.match(node("user-guide-title").textContent,/준비 완료/);
+followUserGuide();assert.equal(currentView,"optimizer");
+assert.equal(node("start-btn").focused,true);
+node("trinket2").value="";buttonState();
+assert.equal(node("user-guide-action").dataset.next,"equipment");
+node("trinket2").value="270173";node("revision").value="1234567";
+guideSettingsIntent="simc";switchView("settings");
+assert(!guideSimcConnectionConfirmed());
+assert.equal(node("user-guide-action").dataset.next,"simc-confirm");
+assert.deepEqual(calls,[["/api/v1/simc-connection/confirm","POST"]]);
+// Existing compatible managed action already verified and saved: skip
+// redundant confirmation. Passive status by contrast is not fresh proof.
+const managed={active_binary:"C:/managed/simc.exe",game_build:f.build,
+ installed:{source_game_build:f.build,revision_short:"1234567",filename:"fixture"}};
+applyManagedSimc(managed);updateUserGuide();
+assert.equal(node("user-guide-action").dataset.next,"simc-confirm");
+applyManagedSimc({...managed,status:"ALREADY_COMPATIBLE_MANAGED",connection_preference_saved:true});
+buttonState();
+assert(guideSimcConnectionConfirmed());
+assert.equal(node("user-guide-action").dataset.next,"start");
+assert.equal(calls.length,1);
 """)
 
     def test_v899_ready_scope_uses_exact_selected_fjo_variant(self):

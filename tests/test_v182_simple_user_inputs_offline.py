@@ -292,7 +292,10 @@ function section(start,end,name){
   assert(a>=0&&b>a,"source function boundary "+name);
   // This pure projection now calls a separate UI navigation helper.
   // Keep the diagnostic regression isolated from DOM and navigation logic.
-  return vm.runInNewContext(src.slice(a,b)+"\n"+name,
+  const ta=src.indexOf("function tierSourceFailureEvidence(data) {");
+  const tb=src.indexOf("// A dependent compiler PENDING row",ta);
+  assert(ta>=0&&tb>ta);
+  return vm.runInNewContext(src.slice(ta,tb)+src.slice(a,b)+"\n"+name,
     {seasonBuildRecoveryPlan:()=>null});
 }
 const receipt=section("function compactSeasonBuildReceipt(",
