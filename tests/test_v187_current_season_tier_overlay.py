@@ -455,7 +455,11 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
         row={**original,"category":"special_effect_gear_candidate",
             "season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION",
             "required_options":{"bonus_id":"13846"},
-            "source_evidence":[{"source":"raid_journal"}]}
+            "source_evidence":[{"source":"raid_journal",
+                "season_evidence":"SYNTHETIC_CURRENT_SEASON_TEST",
+                "display_season_id":base["db2_display_season_id"],
+                "journal_encounter_id":1,"journal_instance_id":1,
+                "expansion_id":base["expansion_id"]}]}
         base=product_gear.merge_effect_option_rows(base,[row])
         # The packaged historical tier IDs are the same class/slot in this
         # fixture; the actual installed caller must supply its own.
