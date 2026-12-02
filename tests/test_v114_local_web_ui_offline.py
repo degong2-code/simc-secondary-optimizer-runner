@@ -4119,6 +4119,11 @@ assert.equal(f.calls.length,requests);
 switchView("optimizer");assert.match(node("user-guide-title").textContent,/시즌 환경/);
 switchView("home");assert.equal(node("user-guide-title").textContent,"작업 선택");
 displaySeasonBuildRecovery(null);guideSettingsIntent="simc";switchView("settings");
+// This Build fixture does not select a class; character input precedes
+// environment setup until all ordinary required fields are present.
+assert.equal(node("user-guide-action").dataset.next,"character");
+setFields({"class-choice":"hunter",race:"human"});
+updateUserGuide();
 assert.equal(node("user-guide-action").dataset.next,"prepare");
 """)
 
