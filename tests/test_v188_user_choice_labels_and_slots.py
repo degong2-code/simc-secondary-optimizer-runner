@@ -58,7 +58,7 @@ class ChoiceLabelsAndSlots(unittest.TestCase):
         self.assertIn('function specialAllowedSlots(item,spec=field("spec"))',js)
         self.assertIn("state.seasonGear?.selected_slot_inventory?.[form]",js)
         self.assertIn("function refreshSpecialSlots()",js)
-        self.assertIn("function syncCraftRow(row,restored=false)",js)
+        # Slot-first selection and restoration are verified by the full-app v986 behavior test.
         self.assertIn("options.display_labels",js)
         self.assertIn('const isPrivate=',js)
         self.assertNotIn("showNativeBatch",js)
