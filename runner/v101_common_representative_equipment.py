@@ -408,12 +408,13 @@ def reconcile_current_season_five_tier(key,rows,groups,taken,ilevel,
                                        need,*,tier_map,
                                        season_source_gear=None,
                                        season_source_tier=None,
-                                       _resolved_sources=None):
+                                       _resolved_sources=None,
+                                       selected_refresh_rows=None):
     """Deterministic 4-of-5 layout after user items, not gear-combo search.
 
-    User-selected occupied slots are immutable. Native/catalyzed tier rows
-    count once, crafted and ordinary specials do not. Only unoccupied tier
-    slots can be internally promoted/demoted. Never invent an item ID.
+    Preserve selected effects and options. Fill unoccupied native tier
+    slots first; only a still-short layout may use exact source-supported
+    special-to-tier inheritance. Never invent an item or bonus ID.
     """
     import v143_specialization_contracts as contracts
     import v167_product_season_gear_adapter as product_gear
@@ -424,8 +425,9 @@ def reconcile_current_season_five_tier(key,rows,groups,taken,ilevel,
          "CURRENT_SEASON_FIVE_PHYSICAL_TIER_SLOTS_REQUIRED")
     restored=[]
     tier_count=sum(groups.get(slot)=="tier" for slot in TIER_FIVE)
-    # The user may freely place ONE crafted/non-catalyst special on a tier
-    # position; a second one inside these five makes four tiers impossible.
+    # First preserve every selected row and restore all available native
+    # tier positions. A second occupied position may be resolved by an
+    # exact observed catalyst variant, never by dropping the selected item.
     if tier_count<4:
         for slot in TIER_FIVE:
             if groups.get(slot) is None and slot not in taken:
@@ -435,6 +437,31 @@ def reconcile_current_season_five_tier(key,rows,groups,taken,ilevel,
                             "ilevel":ilevel,"options":options}
                 groups[slot]="tier"
                 restored.append(slot)
+                tier_count+=1
+                if tier_count==4:break
+        if tier_count<4 and season_source_gear is not None and _resolved_sources is not None:
+            # These rows already passed the ordinary selected-item/source
+            # validation (including class, primary, slot and exact options).
+            # Do not scan/fetch any new source when an ordinary 4pc is possible.
+            from v991_selected_catalyst_source import eligible_effect_bonus
+            product,tier=_resolved_sources
+            wanted={rows[slot]["item_id"] for slot in TIER_FIVE
+                    if slot in taken and groups.get(slot)=="special"}
+            indexed={r["item_id"]:r for r in product["items"] if r["item_id"] in wanted}
+            indexed.update({r["item_id"]:r for r in (selected_refresh_rows or [])
+                            if r["item_id"] in wanted})
+            for slot in TIER_FIVE:
+                if slot not in taken or groups.get(slot)!="special":continue
+                old=rows[slot]
+                bonus=eligible_effect_bonus(key=key,slot=slot,source=indexed.get(old["item_id"]),
+                    physical=old,tier=tier,build=product["season_build"],armor_classes=CLASS_ARMOR)
+                if bonus is None:continue
+                # Keep exact selected ilevel, required effect and gem/enchant.
+                # The existing v208/v432 exact static L/G owners see this
+                # final physical variant; no duplicate special item or rating.
+                rows[slot]={**old,"item_id":tier_map[slot],
+                    "options":{**old["options"],"redirected_base_stats":str(old["item_id"])}}
+                groups[slot]="tier"
                 tier_count+=1
                 if tier_count==4:break
         need(tier_count==4,"FOUR_TIER_IMPOSSIBLE_USER_OCCUPIES_TOO_MANY_SLOTS")
@@ -847,7 +874,8 @@ def apply_user_equipment(key,rows,groups,user,ilevel,need,*,
             key,rows,groups,taken,ilevel,need,tier_map=tier_map,
             season_source_gear=season_source_gear,
             season_source_tier=season_source_tier,
-            _resolved_sources=resolved_sources)
+            _resolved_sources=resolved_sources,
+            selected_refresh_rows=selected_refresh_rows)
     else:
         restored=reconcile_four_tier(key,rows,groups,taken,ilevel,need,
                                      fifth_override=fifth_data)

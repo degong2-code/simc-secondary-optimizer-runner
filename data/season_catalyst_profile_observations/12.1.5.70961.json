@@ -1,0 +1,1928 @@
+{
+  "schema": "v991_reviewed_catalyst_profile_observations_v1",
+  "game_build": "12.1.5.70961",
+  "source_repository": "simulationcraft/simc",
+  "source_commit": "6924096820c0b5c9d7bfa9848ea48fe0cd15c7d7",
+  "build_header_source": {
+    "path": "engine/dbc/generated/item_set_bonus.inc",
+    "git_blob_sha": "d73eb758cc5b7059d089620d8adc13bfa2b2e29e"
+  },
+  "season_tag": "MID2",
+  "source_scope": "OFFICIAL_SIMC_GENERATOR_INPUT_OBSERVATIONS_NOT_GAME_VARIANT_ATTESTATION",
+  "sources": [
+    {
+      "character_class": "deathknight",
+      "path": "profiles/generators/MID2/MID2_Generate_Deathknight.simc",
+      "git_blob_sha": "40a7b419553b36b0b9d91823fb78879de76ce6cb",
+      "observations": [
+        {
+          "line": 11,
+          "slot": "head",
+          "origin_id": 268229,
+          "tier_id": 271474,
+          "bonus_ids": [
+            13750
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 66,
+          "slot": "head",
+          "origin_id": 251126,
+          "tier_id": 271474,
+          "bonus_ids": [
+            4786,
+            12854,
+            13692,
+            13698,
+            13750
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 68,
+          "slot": "shoulders",
+          "origin_id": 251138,
+          "tier_id": 271472,
+          "bonus_ids": [
+            4786,
+            12854,
+            13691,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 94,
+          "slot": "head",
+          "origin_id": 268229,
+          "tier_id": 271474,
+          "bonus_ids": [
+            4786,
+            12854,
+            13692,
+            13698,
+            13750
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 96,
+          "slot": "shoulders",
+          "origin_id": 251138,
+          "tier_id": 271472,
+          "bonus_ids": [
+            4786,
+            12854,
+            13691,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 122,
+          "slot": "head",
+          "origin_id": 251126,
+          "tier_id": 271474,
+          "bonus_ids": [
+            40,
+            12854,
+            13335,
+            13692,
+            13696,
+            13698
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 124,
+          "slot": "shoulders",
+          "origin_id": 251138,
+          "tier_id": 271472,
+          "bonus_ids": [
+            40,
+            12854,
+            13335,
+            13694,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 126,
+          "slot": "chest",
+          "origin_id": 268222,
+          "tier_id": 271477,
+          "bonus_ids": [
+            13690,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 130,
+          "slot": "legs",
+          "origin_id": 271878,
+          "tier_id": 271473,
+          "bonus_ids": [
+            40,
+            12854,
+            13335,
+            13693,
+            13698,
+            13708
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 150,
+          "slot": "head",
+          "origin_id": 251126,
+          "tier_id": 271474,
+          "bonus_ids": [
+            40,
+            12854,
+            13335,
+            13692,
+            13696,
+            13698
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 152,
+          "slot": "shoulders",
+          "origin_id": 251138,
+          "tier_id": 271472,
+          "bonus_ids": [
+            40,
+            12854,
+            13335,
+            13694,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 154,
+          "slot": "chest",
+          "origin_id": 268222,
+          "tier_id": 271477,
+          "bonus_ids": [
+            13690,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 158,
+          "slot": "legs",
+          "origin_id": 271878,
+          "tier_id": 271473,
+          "bonus_ids": [
+            40,
+            12854,
+            13335,
+            13693,
+            13698,
+            13708
+          ],
+          "explicit_ilevel": 344
+        }
+      ]
+    },
+    {
+      "character_class": "demonhunter",
+      "path": "profiles/generators/MID2/MID2_Generate_Demonhunter.simc",
+      "git_blob_sha": "fbb8d2596b6e728b74212b25ea1efb875ed0e514",
+      "observations": [
+        {
+          "line": 12,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271537,
+          "bonus_ids": [
+            13668,
+            13847
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 69,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271537,
+          "bonus_ids": [
+            4786,
+            13692,
+            13698,
+            13847,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 73,
+          "slot": "chest",
+          "origin_id": 239048,
+          "tier_id": 271540,
+          "bonus_ids": [
+            4786,
+            13690,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 75,
+          "slot": "hands",
+          "origin_id": 268234,
+          "tier_id": 271538,
+          "bonus_ids": [
+            4786,
+            13691,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 77,
+          "slot": "legs",
+          "origin_id": 268225,
+          "tier_id": 271536,
+          "bonus_ids": [
+            4786,
+            13693,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 97,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271537,
+          "bonus_ids": [
+            13692,
+            13698,
+            13750,
+            13847,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 99,
+          "slot": "shoulders",
+          "origin_id": 268246,
+          "tier_id": 271535,
+          "bonus_ids": [
+            12854,
+            13694,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 105,
+          "slot": "legs",
+          "origin_id": 268225,
+          "tier_id": 271536,
+          "bonus_ids": [
+            13693,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 163,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271537,
+          "bonus_ids": [
+            13668,
+            13847
+          ],
+          "explicit_ilevel": 344
+        }
+      ]
+    },
+    {
+      "character_class": "druid",
+      "path": "profiles/generators/MID2/MID2_Generate_Druid.simc",
+      "git_blob_sha": "99fec56a6c139f0e5cdeedc14a3e677ead965add",
+      "observations": [
+        {
+          "line": 68,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271528,
+          "bonus_ids": [
+            13692,
+            13698,
+            13847,
+            4800,
+            4786,
+            13848
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 70,
+          "slot": "shoulders",
+          "origin_id": 268246,
+          "tier_id": 271526,
+          "bonus_ids": [
+            13694,
+            13697,
+            4800,
+            4786,
+            12854
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 72,
+          "slot": "chest",
+          "origin_id": 268235,
+          "tier_id": 271531,
+          "bonus_ids": [
+            13690,
+            13698,
+            4800,
+            4786,
+            12854
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 74,
+          "slot": "hands",
+          "origin_id": 268234,
+          "tier_id": 271529,
+          "bonus_ids": [
+            13691,
+            13697,
+            4800,
+            4786,
+            12854
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 76,
+          "slot": "legs",
+          "origin_id": 268225,
+          "tier_id": 271527,
+          "bonus_ids": [
+            13693,
+            13698,
+            4800,
+            4786,
+            13848
+          ],
+          "explicit_ilevel": 344
+        }
+      ]
+    },
+    {
+      "character_class": "evoker",
+      "path": "profiles/generators/MID2/MID2_Generate_Evoker.simc",
+      "git_blob_sha": "70dac232a9b7d65a5ca17438471c9ffbcee8645f",
+      "observations": []
+    },
+    {
+      "character_class": "hunter",
+      "path": "profiles/generators/MID2/MID2_Generate_Hunter.simc",
+      "git_blob_sha": "5a1c1ad318087d9b0b9ebb937b3cabd794b50b51",
+      "observations": [
+        {
+          "line": 13,
+          "slot": "shoulders",
+          "origin_id": 268231,
+          "tier_id": 271490,
+          "bonus_ids": [
+            13662
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 15,
+          "slot": "chest",
+          "origin_id": 271876,
+          "tier_id": 271495,
+          "bonus_ids": [
+            13846,
+            13662
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 17,
+          "slot": "hands",
+          "origin_id": 281238,
+          "tier_id": 271493,
+          "bonus_ids": [
+            13662,
+            14049
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 19,
+          "slot": "legs",
+          "origin_id": 268237,
+          "tier_id": 271491,
+          "bonus_ids": [
+            13662
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 40,
+          "slot": "shoulders",
+          "origin_id": 268231,
+          "tier_id": 271490,
+          "bonus_ids": [
+            13662
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 42,
+          "slot": "chest",
+          "origin_id": 271876,
+          "tier_id": 271495,
+          "bonus_ids": [
+            13846,
+            13662
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 44,
+          "slot": "hands",
+          "origin_id": 281238,
+          "tier_id": 271493,
+          "bonus_ids": [
+            13662,
+            14049
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 46,
+          "slot": "legs",
+          "origin_id": 268237,
+          "tier_id": 271491,
+          "bonus_ids": [
+            13662
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 68,
+          "slot": "shoulders",
+          "origin_id": 268231,
+          "tier_id": 271490,
+          "bonus_ids": [
+            13662
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 70,
+          "slot": "chest",
+          "origin_id": 271876,
+          "tier_id": 271495,
+          "bonus_ids": [
+            13846,
+            13662
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 72,
+          "slot": "hands",
+          "origin_id": 281238,
+          "tier_id": 271493,
+          "bonus_ids": [
+            13662,
+            14049
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 74,
+          "slot": "legs",
+          "origin_id": 268237,
+          "tier_id": 271491,
+          "bonus_ids": [
+            13662
+          ],
+          "explicit_ilevel": 344
+        }
+      ]
+    },
+    {
+      "character_class": "mage",
+      "path": "profiles/generators/MID2/MID2_Generate_Mage.simc",
+      "git_blob_sha": "e12f66f042e86fa3e4fc80998b6f66537e7c98e5",
+      "observations": [
+        {
+          "line": 16,
+          "slot": "head",
+          "origin_id": 271874,
+          "tier_id": 271564,
+          "bonus_ids": [
+            13335,
+            13668,
+            13846,
+            13848
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 22,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271565,
+          "bonus_ids": [
+            13335,
+            13848
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 24,
+          "slot": "legs",
+          "origin_id": 281235,
+          "tier_id": 271563,
+          "bonus_ids": [
+            14049,
+            12854,
+            13335
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 50,
+          "slot": "head",
+          "origin_id": 271874,
+          "tier_id": 271564,
+          "bonus_ids": [
+            13335,
+            13668,
+            13846,
+            13848
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 56,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271565,
+          "bonus_ids": [
+            13335,
+            13848
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 58,
+          "slot": "legs",
+          "origin_id": 281235,
+          "tier_id": 271563,
+          "bonus_ids": [
+            14049,
+            12854,
+            13335
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 86,
+          "slot": "shoulders",
+          "origin_id": 268241,
+          "tier_id": 271562,
+          "bonus_ids": [
+            12854,
+            13335
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 88,
+          "slot": "chest",
+          "origin_id": 251147,
+          "tier_id": 271567,
+          "bonus_ids": [
+            12854,
+            13440
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 90,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271565,
+          "bonus_ids": [
+            13848,
+            13335
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 92,
+          "slot": "legs",
+          "origin_id": 268236,
+          "tier_id": 271563,
+          "bonus_ids": [
+            12854,
+            13335
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 120,
+          "slot": "shoulders",
+          "origin_id": 268241,
+          "tier_id": 271562,
+          "bonus_ids": [
+            12854,
+            13335
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 122,
+          "slot": "chest",
+          "origin_id": 251147,
+          "tier_id": 271567,
+          "bonus_ids": [
+            12854,
+            13440
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 124,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271565,
+          "bonus_ids": [
+            13848,
+            13335
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 126,
+          "slot": "legs",
+          "origin_id": 268236,
+          "tier_id": 271563,
+          "bonus_ids": [
+            12854,
+            13335
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 152,
+          "slot": "head",
+          "origin_id": 271874,
+          "tier_id": 271564,
+          "bonus_ids": [
+            13692,
+            13698,
+            13750,
+            13846,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 156,
+          "slot": "chest",
+          "origin_id": 268221,
+          "tier_id": 271567,
+          "bonus_ids": [
+            4786,
+            4800,
+            12854,
+            13690,
+            13698
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 158,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271565,
+          "bonus_ids": [
+            13691,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 160,
+          "slot": "legs",
+          "origin_id": 281235,
+          "tier_id": 271563,
+          "bonus_ids": [
+            4786,
+            4800,
+            12854,
+            13693,
+            13698,
+            14049
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 186,
+          "slot": "head",
+          "origin_id": 271874,
+          "tier_id": 271564,
+          "bonus_ids": [
+            13692,
+            13698,
+            13750,
+            13846,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 190,
+          "slot": "chest",
+          "origin_id": 268221,
+          "tier_id": 271567,
+          "bonus_ids": [
+            4786,
+            4800,
+            12854,
+            13690,
+            13698
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 192,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271565,
+          "bonus_ids": [
+            13691,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 194,
+          "slot": "legs",
+          "origin_id": 281235,
+          "tier_id": 271563,
+          "bonus_ids": [
+            4786,
+            4800,
+            12854,
+            13693,
+            13698,
+            14049
+          ],
+          "explicit_ilevel": null
+        }
+      ]
+    },
+    {
+      "character_class": "monk",
+      "path": "profiles/generators/MID2/MID2_Generate_Monk.simc",
+      "git_blob_sha": "a456ba64b0e149caed88b9f2009ffeac1acb027b",
+      "observations": [
+        {
+          "line": 11,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271519,
+          "bonus_ids": [
+            13848,
+            13847,
+            10835
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 13,
+          "slot": "shoulders",
+          "origin_id": 273774,
+          "tier_id": 271517,
+          "bonus_ids": [
+            13335,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 15,
+          "slot": "chest",
+          "origin_id": 251226,
+          "tier_id": 271522,
+          "bonus_ids": [
+            13335,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 17,
+          "slot": "hands",
+          "origin_id": 193758,
+          "tier_id": 271520,
+          "bonus_ids": [
+            13335,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 19,
+          "slot": "legs",
+          "origin_id": 268225,
+          "tier_id": 271518,
+          "bonus_ids": [
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 38,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271519,
+          "bonus_ids": [
+            13692,
+            13698,
+            13847,
+            13750,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 40,
+          "slot": "shoulders",
+          "origin_id": 251223,
+          "tier_id": 271517,
+          "bonus_ids": [
+            13335,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 46,
+          "slot": "legs",
+          "origin_id": 268225,
+          "tier_id": 271518,
+          "bonus_ids": [
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 67,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271519,
+          "bonus_ids": [
+            13692,
+            13698,
+            13847,
+            13750,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 75,
+          "slot": "legs",
+          "origin_id": 268225,
+          "tier_id": 271518,
+          "bonus_ids": [
+            13848
+          ],
+          "explicit_ilevel": null
+        }
+      ]
+    },
+    {
+      "character_class": "paladin",
+      "path": "profiles/generators/MID2/MID2_Generate_Paladin.simc",
+      "git_blob_sha": "3567cf7fefc91249bb1556b07fd292bc337288ba",
+      "observations": [
+        {
+          "line": 12,
+          "slot": "head",
+          "origin_id": 268229,
+          "tier_id": 271465,
+          "bonus_ids": [
+            13692,
+            13698,
+            13750,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 14,
+          "slot": "shoulders",
+          "origin_id": 251138,
+          "tier_id": 271463,
+          "bonus_ids": [
+            13694,
+            13697,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 16,
+          "slot": "chest",
+          "origin_id": 268222,
+          "tier_id": 271468,
+          "bonus_ids": [
+            13690,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 18,
+          "slot": "hands",
+          "origin_id": 251214,
+          "tier_id": 271466,
+          "bonus_ids": [
+            13691,
+            13697,
+            12854
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 20,
+          "slot": "legs",
+          "origin_id": 271878,
+          "tier_id": 271464,
+          "bonus_ids": [
+            13693,
+            13698,
+            13708,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 41,
+          "slot": "head",
+          "origin_id": 268229,
+          "tier_id": 271465,
+          "bonus_ids": [
+            13692,
+            13698,
+            13750,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 43,
+          "slot": "shoulders",
+          "origin_id": 251138,
+          "tier_id": 271463,
+          "bonus_ids": [
+            13694,
+            13697,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 45,
+          "slot": "chest",
+          "origin_id": 268222,
+          "tier_id": 271468,
+          "bonus_ids": [
+            13690,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 47,
+          "slot": "hands",
+          "origin_id": 251214,
+          "tier_id": 271466,
+          "bonus_ids": [
+            13691,
+            13697,
+            12854
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 49,
+          "slot": "legs",
+          "origin_id": 271878,
+          "tier_id": 271464,
+          "bonus_ids": [
+            13693,
+            13698,
+            13708,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 68,
+          "slot": "head",
+          "origin_id": 268229,
+          "tier_id": 271465,
+          "bonus_ids": [
+            13692,
+            13698,
+            1808
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 76,
+          "slot": "legs",
+          "origin_id": 271878,
+          "tier_id": 271464,
+          "bonus_ids": [
+            13846
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 100,
+          "slot": "chest",
+          "origin_id": 268222,
+          "tier_id": 271468,
+          "bonus_ids": [
+            13690,
+            13698
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 102,
+          "slot": "hands",
+          "origin_id": 251214,
+          "tier_id": 271466,
+          "bonus_ids": [
+            13691,
+            13697
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 104,
+          "slot": "legs",
+          "origin_id": 271878,
+          "tier_id": 271464,
+          "bonus_ids": [
+            13708
+          ],
+          "explicit_ilevel": 344
+        }
+      ]
+    },
+    {
+      "character_class": "priest",
+      "path": "profiles/generators/MID2/MID2_Generate_Priest.simc",
+      "git_blob_sha": "a1ccc728eef5a2d8e26f4dd16ad6bf2edadb2173",
+      "observations": [
+        {
+          "line": 10,
+          "slot": "head",
+          "origin_id": 271874,
+          "tier_id": 271555,
+          "bonus_ids": [
+            13846
+          ],
+          "explicit_ilevel": 344
+        },
+        {
+          "line": 38,
+          "slot": "head",
+          "origin_id": 271874,
+          "tier_id": 271555,
+          "bonus_ids": [
+            13846
+          ],
+          "explicit_ilevel": 344
+        }
+      ]
+    },
+    {
+      "character_class": "rogue",
+      "path": "profiles/generators/MID2/MID2_Generate_Rogue.simc",
+      "git_blob_sha": "1c38fe90351ea3e6f22b539121aba0dc6feb4aa0",
+      "observations": [
+        {
+          "line": 10,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271510,
+          "bonus_ids": [
+            13692,
+            13698,
+            13750,
+            13847,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 12,
+          "slot": "shoulders",
+          "origin_id": 251223,
+          "tier_id": 271508,
+          "bonus_ids": [
+            12854,
+            13694,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 14,
+          "slot": "chest",
+          "origin_id": 268235,
+          "tier_id": 271513,
+          "bonus_ids": [
+            12854,
+            13690,
+            13698
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 16,
+          "slot": "hands",
+          "origin_id": 159312,
+          "tier_id": 271511,
+          "bonus_ids": [
+            12854,
+            13691,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 18,
+          "slot": "legs",
+          "origin_id": 268225,
+          "tier_id": 271509,
+          "bonus_ids": [
+            13693,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 39,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271510,
+          "bonus_ids": [
+            13692,
+            13698,
+            13750,
+            13847,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 41,
+          "slot": "shoulders",
+          "origin_id": 251223,
+          "tier_id": 271508,
+          "bonus_ids": [
+            12854,
+            13694,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 43,
+          "slot": "chest",
+          "origin_id": 268235,
+          "tier_id": 271513,
+          "bonus_ids": [
+            12854,
+            13690,
+            13698
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 45,
+          "slot": "hands",
+          "origin_id": 159312,
+          "tier_id": 271511,
+          "bonus_ids": [
+            12854,
+            13691,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 47,
+          "slot": "legs",
+          "origin_id": 268225,
+          "tier_id": 271509,
+          "bonus_ids": [
+            13693,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 68,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271510,
+          "bonus_ids": [
+            13692,
+            13698,
+            13750,
+            13847,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 70,
+          "slot": "shoulders",
+          "origin_id": 251223,
+          "tier_id": 271508,
+          "bonus_ids": [
+            12854,
+            13694,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 72,
+          "slot": "chest",
+          "origin_id": 251226,
+          "tier_id": 271513,
+          "bonus_ids": [
+            12854,
+            13690,
+            13698
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 74,
+          "slot": "hands",
+          "origin_id": 251124,
+          "tier_id": 271511,
+          "bonus_ids": [
+            12854,
+            13691,
+            13697
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 76,
+          "slot": "legs",
+          "origin_id": 159313,
+          "tier_id": 271509,
+          "bonus_ids": [
+            12854,
+            13693,
+            13698
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 97,
+          "slot": "head",
+          "origin_id": 271875,
+          "tier_id": 271510,
+          "bonus_ids": [
+            13692,
+            13698,
+            13750,
+            13847,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 105,
+          "slot": "legs",
+          "origin_id": 268225,
+          "tier_id": 271509,
+          "bonus_ids": [
+            13693,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        }
+      ]
+    },
+    {
+      "character_class": "shaman",
+      "path": "profiles/generators/MID2/MID2_Generate_Shaman.simc",
+      "git_blob_sha": "bfbe66883ead0b7bc4bf3e02ffa16ea960f5b61e",
+      "observations": [
+        {
+          "line": 13,
+          "slot": "head",
+          "origin_id": 251220,
+          "tier_id": 271483,
+          "bonus_ids": [
+            12854,
+            13692,
+            13698,
+            13750
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 15,
+          "slot": "shoulders",
+          "origin_id": 268231,
+          "tier_id": 271481,
+          "bonus_ids": [
+            13694,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 17,
+          "slot": "chest",
+          "origin_id": 271876,
+          "tier_id": 271486,
+          "bonus_ids": [
+            13690,
+            13698,
+            13846,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 19,
+          "slot": "hands",
+          "origin_id": 268238,
+          "tier_id": 271484,
+          "bonus_ids": [
+            13691,
+            13697,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 21,
+          "slot": "legs",
+          "origin_id": 268237,
+          "tier_id": 271482,
+          "bonus_ids": [
+            13693,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 42,
+          "slot": "head",
+          "origin_id": 251220,
+          "tier_id": 271483,
+          "bonus_ids": [
+            12854,
+            13692,
+            13698,
+            13750
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 44,
+          "slot": "shoulders",
+          "origin_id": 268231,
+          "tier_id": 271481,
+          "bonus_ids": [
+            13694,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 46,
+          "slot": "chest",
+          "origin_id": 271876,
+          "tier_id": 271486,
+          "bonus_ids": [
+            13690,
+            13698,
+            13846,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 48,
+          "slot": "hands",
+          "origin_id": 268238,
+          "tier_id": 271484,
+          "bonus_ids": [
+            13691,
+            13697,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 50,
+          "slot": "legs",
+          "origin_id": 268237,
+          "tier_id": 271482,
+          "bonus_ids": [
+            13693,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 75,
+          "slot": "shoulders",
+          "origin_id": 268231,
+          "tier_id": 271481,
+          "bonus_ids": [
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 77,
+          "slot": "chest",
+          "origin_id": 271876,
+          "tier_id": 271486,
+          "bonus_ids": [
+            13662,
+            13846,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 79,
+          "slot": "hands",
+          "origin_id": 281238,
+          "tier_id": 271484,
+          "bonus_ids": [
+            12854,
+            13691,
+            13697,
+            14049
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 81,
+          "slot": "legs",
+          "origin_id": 268237,
+          "tier_id": 271482,
+          "bonus_ids": [
+            13662,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 106,
+          "slot": "shoulders",
+          "origin_id": 268231,
+          "tier_id": 271481,
+          "bonus_ids": [
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 108,
+          "slot": "chest",
+          "origin_id": 271876,
+          "tier_id": 271486,
+          "bonus_ids": [
+            13662,
+            13846,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 110,
+          "slot": "hands",
+          "origin_id": 281238,
+          "tier_id": 271484,
+          "bonus_ids": [
+            12854,
+            13691,
+            13697,
+            14049
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 112,
+          "slot": "legs",
+          "origin_id": 268237,
+          "tier_id": 271482,
+          "bonus_ids": [
+            13662,
+            13848
+          ],
+          "explicit_ilevel": null
+        }
+      ]
+    },
+    {
+      "character_class": "warlock",
+      "path": "profiles/generators/MID2/MID2_Generate_Warlock.simc",
+      "git_blob_sha": "20b32154f6ee3acca3a83399e542c83e972c7119",
+      "observations": [
+        {
+          "line": 15,
+          "slot": "shoulders",
+          "origin_id": 239031,
+          "tier_id": 271544,
+          "bonus_ids": [
+            13694,
+            13697
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 17,
+          "slot": "chest",
+          "origin_id": 251139,
+          "tier_id": 271549,
+          "bonus_ids": [
+            13690,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 19,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271547,
+          "bonus_ids": [
+            13691,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 21,
+          "slot": "legs",
+          "origin_id": 251160,
+          "tier_id": 271545,
+          "bonus_ids": [
+            13693,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 46,
+          "slot": "shoulders",
+          "origin_id": 239031,
+          "tier_id": 271544,
+          "bonus_ids": [
+            13694,
+            13697
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 48,
+          "slot": "chest",
+          "origin_id": 251139,
+          "tier_id": 271549,
+          "bonus_ids": [
+            13690,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 50,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271547,
+          "bonus_ids": [
+            13691,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 52,
+          "slot": "legs",
+          "origin_id": 251160,
+          "tier_id": 271545,
+          "bonus_ids": [
+            13693,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 77,
+          "slot": "shoulders",
+          "origin_id": 239031,
+          "tier_id": 271544,
+          "bonus_ids": [
+            13694,
+            13697
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 79,
+          "slot": "chest",
+          "origin_id": 268221,
+          "tier_id": 271549,
+          "bonus_ids": [
+            13690,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 81,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271547,
+          "bonus_ids": [
+            13691,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 83,
+          "slot": "legs",
+          "origin_id": 159234,
+          "tier_id": 271545,
+          "bonus_ids": [
+            13693,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 107,
+          "slot": "shoulders",
+          "origin_id": 239031,
+          "tier_id": 271544,
+          "bonus_ids": [
+            13694,
+            13697
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 109,
+          "slot": "chest",
+          "origin_id": 268221,
+          "tier_id": 271549,
+          "bonus_ids": [
+            13690,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 111,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271547,
+          "bonus_ids": [
+            13691,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 113,
+          "slot": "legs",
+          "origin_id": 159234,
+          "tier_id": 271545,
+          "bonus_ids": [
+            13693,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 137,
+          "slot": "shoulders",
+          "origin_id": 239031,
+          "tier_id": 271544,
+          "bonus_ids": [
+            13694,
+            13697
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 139,
+          "slot": "chest",
+          "origin_id": 268221,
+          "tier_id": 271549,
+          "bonus_ids": [
+            13690,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 141,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271547,
+          "bonus_ids": [
+            13691,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 143,
+          "slot": "legs",
+          "origin_id": 273786,
+          "tier_id": 271545,
+          "bonus_ids": [
+            13693,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 166,
+          "slot": "shoulders",
+          "origin_id": 239031,
+          "tier_id": 271544,
+          "bonus_ids": [
+            13694,
+            13697
+          ],
+          "explicit_ilevel": 334
+        },
+        {
+          "line": 168,
+          "slot": "chest",
+          "origin_id": 268221,
+          "tier_id": 271549,
+          "bonus_ids": [
+            13690,
+            13698,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 170,
+          "slot": "hands",
+          "origin_id": 268243,
+          "tier_id": 271547,
+          "bonus_ids": [
+            13691,
+            13697,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 172,
+          "slot": "legs",
+          "origin_id": 273786,
+          "tier_id": 271545,
+          "bonus_ids": [
+            13693,
+            13698,
+            13848
+          ],
+          "explicit_ilevel": null
+        }
+      ]
+    },
+    {
+      "character_class": "warrior",
+      "path": "profiles/generators/MID2/MID2_Generate_Warrior.simc",
+      "git_blob_sha": "f24c7f69ac6e848949a30807bf7b5a9f92dd42d5",
+      "observations": [
+        {
+          "line": 14,
+          "slot": "chest",
+          "origin_id": 268222,
+          "tier_id": 271459,
+          "bonus_ids": [
+            13335,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 42,
+          "slot": "chest",
+          "origin_id": 268222,
+          "tier_id": 271459,
+          "bonus_ids": [
+            13335,
+            13848
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 44,
+          "slot": "hands",
+          "origin_id": 159413,
+          "tier_id": 271457,
+          "bonus_ids": [
+            13335,
+            12854
+          ],
+          "explicit_ilevel": null
+        },
+        {
+          "line": 75,
+          "slot": "legs",
+          "origin_id": 271878,
+          "tier_id": 271455,
+          "bonus_ids": [
+            13693,
+            13698,
+            13846,
+            13848
+          ],
+          "explicit_ilevel": null
+        }
+      ]
+    }
+  ]
+}

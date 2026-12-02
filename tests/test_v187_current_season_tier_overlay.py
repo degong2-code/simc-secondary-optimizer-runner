@@ -443,6 +443,79 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
         self.assertEqual(rows["head"]["options"]["gem_id"],diamond)
         self.assert_four(rows,groups)
 
+    def test_v991_automatic_catalyst_uses_only_needed_exact_source_and_keeps_effect(self):
+        import v167_product_season_gear_adapter as product_gear
+        from v991_selected_catalyst_source import reviewed_observations
+        base=copy.deepcopy(product_gear.read())
+        tier=copy.deepcopy(season.load_tier())
+        base["season_build"]=tier["retail_build"]="12.1.5.70961"
+        # Use real reviewed upstream redirect witness, but synthetic
+        # current source overlay in this offline test; not real PC admission.
+        original=next(r for r in base["items"] if r["item_id"]==271874)
+        row={**original,"category":"special_effect_gear_candidate",
+            "season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION",
+            "required_options":{"bonus_id":"13846"},
+            "source_evidence":[{"source":"raid_journal"}]}
+        base=product_gear.merge_effect_option_rows(base,[row])
+        # The packaged historical tier IDs are the same class/slot in this
+        # fixture; the actual installed caller must supply its own.
+        self.assertTrue(any(x[:4]==("mage","head",271874,self.map["head"])
+                            and 13846 in x[4] for x in reviewed_observations("12.1.5.70961")))
+        require=lambda valid,why:self.fail(why) if not valid else None
+        for with_conflict in (False,True):
+            u,rows,groups=self.setup_rows()
+            u["special_items"]=[{"slot":"head","item_id":271874,"options":{}}]
+            if with_conflict:
+                u["embellishments"]=[{"slot":"shoulders","item_id":239650,
+                    "options":{"crafted_stats":"32/36","embellishment":"arcanoweave_lining"}}]
+            before=copy.deepcopy(u)
+            original_gems=rows["head"]["options"].get("gem_id")
+            restored,catalyst=common.apply_user_equipment(("mage","frost"),rows,groups,u,334,require,
+                tier_override=self.map,fifth_override=("chest",self.map["chest"],159257),
+                flexible_current_tier=True,season_source_gear=base,season_source_tier=tier)
+            self.assert_four(rows,groups)
+            self.assertEqual(u,before)
+            self.assertEqual(rows["head"]["options"]["bonus_id"],"13846")
+            self.assertEqual(rows["head"]["options"].get("gem_id"),original_gems)
+            if with_conflict:
+                self.assertEqual(rows["head"]["item_id"],self.map["head"])
+                self.assertEqual(rows["head"]["options"]["redirected_base_stats"],"271874")
+                self.assertEqual(catalyst,[{"slot":"head","tier_item_id":self.map["head"],
+                                            "source_item_id":271874}])
+                equipment,_=common.physical_gear_groups(rows,groups,catalyst)
+                self.assertEqual(equipment["catalyst_special_tier_slots"],["head"])
+                self.assertEqual(equipment["special"],[])
+                self.assertEqual(groups["shoulders"],"crafted")
+            else:
+                self.assertEqual(rows["head"]["item_id"],271874)
+                self.assertEqual(catalyst,[])
+
+    def test_v991_source_parser_and_effect_mismatch_stay_unconverted(self):
+        import v991_selected_catalyst_source as catalyst
+        line="head=,id=271564,bonus_id=13846/13848,redirected_base_stats=271874,ilevel=344"
+        parsed=catalyst.parse_generator_observations(line)
+        self.assertEqual(parsed,[{"line":1,"slot":"head","origin_id":271874,
+            "tier_id":271564,"bonus_ids":[13846,13848],"explicit_ilevel":344}])
+        self.assertEqual(catalyst.parse_generator_observations(line+",id=5"),[])
+        tier=copy.deepcopy(season.load_tier());tier["retail_build"]="12.1.5.70961"
+        source={"item_id":271874,"category":"special_effect_gear_candidate",
+            "season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION","class_id":4,
+            "item_set_id":0,"source_kinds":["raid_journal"],
+            "source_evidence":[{"source":"raid_journal"}],"required_options":{"bonus_id":"13846"}}
+        physical={"item_id":271874,"options":{"bonus_id":"13846"}}
+        args=dict(key=("mage","frost"),slot="head",source=source,physical=physical,
+            tier=tier,build="12.1.5.70961",armor_classes=common.CLASS_ARMOR)
+        self.assertEqual(catalyst.eligible_effect_bonus(**args),"13846")
+        self.assertIsNone(catalyst.eligible_effect_bonus(**{**args,"slot":"chest"}))
+        self.assertIsNone(catalyst.eligible_effect_bonus(**{**args,
+            "physical":{**physical,"options":{"bonus_id":"13847"}}}))
+        self.assertIsNone(catalyst.eligible_effect_bonus(**{**args,
+            "source":{**source,"source_kinds":["crafted_fixed_gear"]}}))
+        self.assertIsNone(catalyst.eligible_effect_bonus(**{**args,
+            "tier":{**tier,"retail_build":"12.1.5.79999"},"build":"12.1.5.79999"}))
+        self.assertIsNone(catalyst.eligible_effect_bonus(**{**args,
+            "observations":(("warrior","head",271874,271456,frozenset({13846})),)}))
+
     def test_two_crafted_inside_five_are_explicitly_impossible(self):
         for slots in (("head","shoulders"),("head","chest"),
                       ("hands","legs")):

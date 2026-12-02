@@ -5967,8 +5967,12 @@ function renderResultContext(doc){
     ["옴니움 장서",p.omnium_talents]
   ]);
   section("실제 장비 입력 (보석·마부·장식 옵션 포함)",
-    [["티어 구성",doc.configured_tier_pieces?.map(t=>(slotNames[t.slot]||t.slot)+
-       " #"+t.item_id).join(" · ")??null],
+    [["티어 구성",doc.configured_tier_pieces?.map(t=>{
+       const line=doc.equipment?.[t.slot];
+       const original=typeof line==="string"?line.match(/(?:^|,)redirected_base_stats=([1-9][0-9]*)(?:,|$)/):null;
+       return (slotNames[t.slot]||t.slot)+" #"+t.item_id+
+         (original?" (촉매 변환 · 원본 #"+original[1]+")":"");
+     }).join(" · ")??null],
      ...Object.entries(doc.equipment).map(([k,v])=>[
        k==="trinket1"?"장신구 1":k==="trinket2"?"장신구 2":slotNames[k]||k,v])]);
   const r=doc.user_result,best=r.observed_first_choice;
