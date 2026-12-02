@@ -3911,6 +3911,76 @@ assert.equal(posts[0][1].payload.continuous,true);
 assert.equal(state.session,"a".repeat(20));
 """)
 
+    def test_v978_simc_build_transition_preserves_history_and_user_intent(self):
+        """Actual managed selection and optimizer routing; only source reads are mocked."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.token="test";state.session="a".repeat(20);
+const oldGear=state.seasonGear,newBuild="12.1.5.70962";
+const managed=build=>({active_binary:"C:/managed/simc.exe",
+ installed:{source_game_build:build,revision_short:"1234567",filename:"simc-fixture"}});
+const reads=[];
+api=async path=>{reads.push(path);throw Error("UNEXPECTED_HTTP");};
+applyManagedSimc(managed(f.build));
+assert.equal(optimizerNeedsSeasonPreparation(),false,"SAME_BUILD_NO_REBUILD");
+assert.equal(state.seasonGear,oldGear);
+assert.equal(buildRequest().revision,"1234567");
+assert.deepEqual(reads,[]);
+assert.equal(state.session,"a".repeat(20));
+// Simulate a retained exact old variant and historical game-build pin.
+setFields({"season-selected-flask-id":241324,"season-verified-flask":241324,
+ "season-verified-budget":f.sha,"season-existing-special-gem-id":12345,
+ "season-target-socket-count":6,"optimizer-oil-main-id":243734,
+ "season-oil-main-id":243734,final_T:3300});
+node("manual-t-mode").checked=true;
+oilUseIntent=true;node("oil_main").checked=true;
+applyManagedSimc(managed(newBuild));
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,334),false);
+assert.equal(state.seasonGear,oldGear,"INSTALL_DOES_NOT_DELETE_OLD_CATALOG");
+assert.equal(field("season-game-build"),f.build);
+assert.equal(field("season-selected-flask-id"),"241324");
+assert.throws(()=>buildRequest(),/SimC 게임 빌드가 다릅니다/);
+buttonState();
+assert.equal(node("start-btn").disabled,false,"TRANSITION_ACTION_AVAILABLE");
+assert.match(node("optimizer-submit-note").textContent,/현재 시즌으로 전환/);
+let builds=[];
+const realBuild=buildSeasonEnvironment;
+window.confirm=()=>false;
+assert.equal(await prepareSeasonBeforeOptimizerStart(true),true);
+assert.deepEqual(builds,[]);assert.equal(field("season-game-build"),f.build);
+await assert.rejects(realBuild(false),/SimC 게임 빌드가 다릅니다/);
+assert.deepEqual(reads,[]);
+window.confirm=()=>true;
+buildSeasonEnvironment=async(variant,entry)=>{
+ builds.push([variant,entry,field("season-game-build"),field("season-selected-flask-id"),
+  field("season-existing-special-gem-id"),field("optimizer-oil-main-id")]);
+ assert.equal(state.seasonGearTargetIlevel,null);
+ assert.equal(field("season-target-socket-count"),"6");
+ assert.equal(field("final_T"),"3300");assert.equal(oilUseIntent,true);
+ assert.equal(field("trinket1"),"270175");assert.equal(state.session,"a".repeat(20));
+ return {web_environment_scope:{game_build:newBuild,environment_ready:true,environment_installed:true}};
+};
+assert.equal(await prepareSeasonBeforeOptimizerStart(true),true,"TRANSITION_NEVER_STARTS_DPS");
+assert.deepEqual(builds,[[false,true,"","","",""]]);
+assert.equal(currentView,"optimizer");
+assert.equal(state.seasonGear,oldGear);
+assert.equal(state.verifiedExistingBudget,null);
+assert.equal(state.verifiedInstalledBuildFromThisPage,null);
+assert.equal(node("oil_main").checked,false);
+assert.deepEqual(reads,[]);
+// An observation cannot constrain a different manually selected identity.
+node("binary").value="C:/manual/other.exe";
+assert.equal(selectedSimcBuildMismatch(f.build),false);
+node("binary").value=managed(newBuild).active_binary;
+assert.equal(selectedSimcBuildMismatch(f.build),true);
+// No repeated rebuild of an already checked different implicit Live build.
+state.verifiedInstalledBuildFromThisPage=f.build;
+await assert.rejects(prepareSeasonBeforeOptimizerStart(true),/SimC 자동 확보/);
+assert.equal(builds.length,1);
+""")
+
     def test_v899_ready_scope_uses_exact_selected_fjo_variant(self):
         """Full production preparation dispatch with exact synthetic F/J/O variant receipts."""
         from tests.webui_behavior import run_web_behavior

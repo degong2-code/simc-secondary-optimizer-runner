@@ -153,6 +153,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 busy:false, options:null, defaultOptionalChoices:null,
                 optionalAuto:{food:true,potion:true},
                 verifiedInstalledBuildFromThisPage:null,
+                simcBuildObservation:null,
                 budgetPreviewDirty:false, seasonOptionRequestEpoch:0,
                 seasonBuildTargetManualOverride:false,
                 userTargetIlevelManualOverride:false,
@@ -3115,6 +3116,7 @@ function selectedGear(nodeId, group) {
   return result;
 }
 function verifiedInstalledGearScopeMatchesRun(build,ilevel) {
+  if(state.simcBuildObservation&&selectedSimcBuildMismatch(build))return false;
   const gear=state.seasonGear;
   // Current API binds the actual installed G reference to this exact SHA.
   // Fury manual T is authoritative and does not require either auto-G track.
@@ -3131,6 +3133,63 @@ function verifiedInstalledGearScopeMatchesRun(build,ilevel) {
     gear.source_scope==="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES" &&
     gear.season_build===build && state.seasonGearTargetIlevel===ilevel &&
     /^[a-f0-9]{64}$/.test(gear.installed_manifest_sha256||"");
+}
+
+// A known embedded build is only evidence for these exact selected inputs.
+// It is not a new Retail discovery, environment READY or history authority.
+function selectedSimcBuildMismatch(build) {
+  const seen=state.simcBuildObservation;
+  return Boolean(seen&&/^\d+(?:\.\d+){3}$/.test(build||"")&&
+    seen.binary===field("binary")&&seen.revision===field("revision")&&
+    seen.build!==build);
+}
+function rememberSelectedSimcBuild(build){
+  const binary=field("binary"),revision=field("revision");
+  if(!binary||!revision||!/^\d+(?:\.\d+){3}$/.test(build||"")){
+    state.simcBuildObservation=null;
+    if(state.session)updateBudgetPreview();
+    return;
+  }
+  const old=state.simcBuildObservation;
+  if(old?.binary!==binary||old?.revision!==revision||old?.build!==build)
+    state.simcBuildObservation={binary,revision,build,transitionAttempted:false};
+  if(state.session)updateBudgetPreview();
+}
+// Only an explicit new-calculation action may change old seasonal intent.
+// Saved sessions and physical installed sources are never modified.
+function switchToCurrentSeasonForNewRun(build){
+  const seen=state.simcBuildObservation;
+  if(!selectedSimcBuildMismatch(build))return false;
+  if(!field("season-game-build")&&seen.transitionAttempted)
+    throw Error("현재 시즌 환경과 선택한 SimC 게임 빌드가 다릅니다. SimC 자동 확보·설치를 먼저 실행하세요.");
+  if(!window.confirm("선택한 SimC 게임 빌드("+seen.build+")와 환경("+build+
+    ")가 다릅니다. 현재 KR 시즌 자동 준비로 전환할까요? 이전 영약·특수보석·기름 품목 및 환경 선택만 해제하고 새 목록에서 다시 선택합니다. "+
+    "캐릭터·목표 ilvl·수동 T·전체 소켓 수·기름 사용 여부와 기존 계산 기록은 유지합니다."))return false;
+  seen.transitionAttempted=true;
+  for(const id of ["season-game-build","season-selected-flask-id",
+      "season-verified-flask","season-verified-budget","season-existing-special-gem-id",
+      "optimizer-oil-loadout","optimizer-oil-main-id","optimizer-oil-off-id",
+      "season-oil-main-id","season-oil-off-id","oil-preparation-main","oil-preparation-off"])
+    $(id).value="";
+  $("oil_main").checked=false;$("oil_off").checked=false;
+  state.oilSelectionTouched=true;
+  state.verifiedInstalledBuildFromThisPage=null;
+  state.flaskPreparationBuildFromThisPage=null;
+  state.lastVerifiedSeasonTarget=null;
+  state.seasonGearTargetIlevel=null;
+  state.verifiedExistingBudget=null;
+  state.seasonOptionRequestEpoch++;
+  renderSeasonOptionCatalog(null);
+  renderInstalledOilLoadouts(null);
+  renderInstalledFlaskChoices(null);
+  renderVerifiedGemChoices();
+  updateSeasonSocketBreakdown();
+  updateBudgetPreview();
+  clearUserBlocker();
+  displaySeasonBuildRecovery(null);
+  $("optimizer-environment-state").textContent="현재 시즌 환경 준비 필요 · 이전 자료 보존";
+  setNotice("현재 시즌 환경 준비로 전환했습니다. 새 영약·특수보석·기름 목록을 확인하세요.");
+  return true;
 }
 
 function verifiedExistingBudgetScopeMatchesRun() {
@@ -3394,6 +3453,24 @@ function prepareEquipmentFromStep() {
 }
 async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
   if(!optimizerNeedsSeasonPreparation())return false;
+  const existingBuild=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+  if(state.simcBuildObservation&&selectedSimcBuildMismatch(existingBuild)){
+    if(!switchToCurrentSeasonForNewRun(existingBuild))return true;
+    // Build common sources first, without old F/J/O IDs. Do not run DPS
+    // on this click even if the new base is ready: retained socket count,
+    // trinkets, optional effects and manual T need the normal user review.
+    guideSettingsIntent="season";
+    switchView("settings");
+    const transitioned=await buildSeasonEnvironment(false,true);
+    if(transitioned?.web_environment_scope?.environment_ready===true&&
+       transitioned?.web_environment_scope?.environment_installed===true){
+      if(selectedSimcBuildMismatch(transitioned.web_environment_scope.game_build))
+        throw Error("현재 시즌 환경과 선택한 SimC 게임 빌드가 다릅니다. SimC 자동 확보·설치를 먼저 실행하세요.");
+      switchView("optimizer");
+      setNotice("시즌 환경 준비 완료 · 새 장비·영약·보석·기름 선택을 확인하세요.");
+    }
+    return true;
+  }
   if(selectedInstalledEnvironmentConflict()){
     state.seasonGearTargetIlevel=null;
     throw Error("같은 조건의 환경 데이터가 여러 개이거나 영약 원본이 서로 다릅니다. 내부 정합성 확인이 필요합니다. 새 계산은 시작하지 않았습니다.");
@@ -3436,6 +3513,9 @@ function buildRequest() {
     $("simc-auto-prepare-btn").focus();
     throw Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다.");
   }
+  if(state.simcBuildObservation&&selectedSimcBuildMismatch(
+      field("season-game-build")||state.verifiedInstalledBuildFromThisPage))
+    throw Error("선택한 시즌 환경과 SimC 게임 빌드가 다릅니다. 최적 스탯 찾기에서 현재 시즌으로 전환하거나 호환 SimC를 연결하세요.");
   if(!field("trinket1")||!field("trinket2")){
     switchView("optimizer");
     openEquipmentPicker($(!field("trinket1")?"trinket1":"trinket2"));
@@ -3872,7 +3952,11 @@ function buttonState(active=false,ready=false) {
   const oilPending=!needsEnvironment &&
     typeof oilUseIntent==="boolean"&&oilUseIntent &&
     typeof selectedFullVerifiedOil==="function"&&!selectedFullVerifiedOil();
-  const oilIssue=selectedOilInputIssue();
+  // Old physical oil choices must not disable the preparation-only
+  // transition action. The new-run guard still blocks actual calculation.
+  const changingSeason=state.simcBuildObservation&&selectedSimcBuildMismatch(
+    field("season-game-build")||state.verifiedInstalledBuildFromThisPage);
+  const oilIssue=changingSeason?"":selectedOilInputIssue();
   const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
     refreshCombinedEmbellishmentStatus():null;
   const reason=busy?"다른 요청 처리 중입니다.":
@@ -3880,6 +3964,7 @@ function buttonState(active=false,ready=false) {
     !state.token?"로컬 서버 연결을 확인하고 다시 시작하세요.":
     !validTargetIlevel()?"목표 아이템레벨을 1~1000의 정수로 입력하세요.":
     oilIssue?oilIssue:
+    changingSeason?"선택한 SimC와 이전 시즌 환경이 다릅니다. 최적 스탯 찾기에서 현재 시즌으로 전환하세요.":
     needsEnvironment?
       "계산에 필요한 시즌 환경을 자동으로 준비합니다. 장신구를 아직 선택하지 않았다면 목록을 먼저 불러옵니다.":
     !field("spec")?"직업과 전문화를 선택하세요.":
@@ -4928,6 +5013,8 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     if(oilIssue)throw Error(oilIssue);
   }
   const supplied_build=field("season-game-build");
+  if(state.simcBuildObservation&&selectedSimcBuildMismatch(supplied_build))
+    throw Error("선택한 시즌 환경과 SimC 게임 빌드가 다릅니다. 최적 스탯 찾기에서 현재 시즌으로 전환하거나 호환 SimC를 연결하세요.");
   if(supplied_build&&!/^\d+(?:\.\d+){3}$/.test(supplied_build))
     throw Error("게임 빌드는 네 개의 숫자 그룹 형식이어야 합니다.");
   const game_build=supplied_build||null;
@@ -6592,6 +6679,8 @@ async function confirmSimcConnection() {
       method:"POST",payload:{binary,revision,static_cache}});
     $("revision").value=revision;
     displaySimcConnectionReceipt(result,false);
+    if(result.verified_now===true&&field("binary")===binary&&field("revision")===revision)
+      rememberSelectedSimcBuild(result.saved?.observed_game_build);
     setNotice("SimC 연결 확인·저장 완료 · 시즌 원본 검증은 별도입니다.");
   }catch(err){
     message.textContent="SimC 설정 확인·저장 실패 ("+err.message+
@@ -6648,13 +6737,19 @@ function renderHomeManagedSimc(data){
     installed.activated_at_utc.slice(0,10)+" (UTC 설치/업데이트)":"업데이트 날짜 미기록";
   home.textContent="SimC "+installed.filename+" · "+date;
   const game=document.getElementById("home-game-info");
-  if(game&&installed.source_game_build)game.textContent="SimC 원본 게임 빌드 "+installed.source_game_build;
+  if(game)game.textContent=installed.source_game_build?
+    "SimC 원본 게임 빌드 "+installed.source_game_build:"SimC 게임 빌드 확인 전";
 }
 function applyManagedSimc(data) {
   if(!data?.active_binary||!data?.installed)return false;
   $("binary").value=data.active_binary;
   $("revision").value=managedFullSimcSourceRevision(data)||
     data.installed.revision_short;
+  // v977's official and existing self-built receipts are bound to the
+  // exact installed binary. No remote check or new CLI call here.
+  rememberSelectedSimcBuild(data.installed.source_game_build||
+    (["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED",
+      "PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(data.status)?data.game_build:null));
   renderHomeManagedSimc(data);
   $("simc-connection-status").textContent=data.connection_preference_saved===false?
     "관리 SimC 적용 완료 · 선택 저장 실패. 다음 실행 전에 기존 연결을 확인하세요.":
@@ -6694,6 +6789,7 @@ async function refreshSimcUpdater(preferManaged=false,savedConnection=null) {
     // The only saved connection was the now-deactivated managed binary.
     // Do not silently resurrect it after rollback.
     $("binary").value="";$("revision").value="";
+    state.simcBuildObservation=null;
     $("simc-connection-status").textContent="관리 SimC가 해제되었습니다. 자동 설치 또는 기존 설치 직접 연결을 이용하세요.";
   } else {
     // Preserve an independently selected executable. Only upgrade a saved
@@ -6968,6 +7064,7 @@ async function rollbackSimcUpdater() {
   }else {
     $("binary").value="";$("revision").value="";
   }
+  if(!result.active_binary)state.simcBuildObservation=null;
   $("simc-update-candidate").textContent="복원 완료. 기존 세션과 계산 결과는 그대로 보존됩니다.";
   setNotice("SimC 관리 버전 복원 완료 · 사용자 원본 설치는 유지됩니다.");
 }
@@ -7109,6 +7206,7 @@ function registerHandlers() {
   for(const id of ["binary","revision","static_cache","season-game-build"])
     $(id).addEventListener("input",()=>{
       if(state.lastUserBlocker){clearUserBlocker();buttonState(state.running,state.longrunResultReady);}
+      if(id==="binary"||id==="revision")state.simcBuildObservation=null;
       if(id!=="season-game-build")
         $("simc-connection-status").textContent=
           "SimC 설정이 변경됐습니다. 저장된 기존 설정은 유지되며 새 값은 확인·저장 전입니다.";
