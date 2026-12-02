@@ -4717,13 +4717,19 @@ function displaySeasonEnvironmentFacts(data,forUserVariant=false){
     scope.game_build:"원본 확인 대기";
   const level=Number.isSafeInteger(scope.target_ilevel)?
     String(scope.target_ilevel):"확인 대기";
-  const numeric=ready&&["G","J","F","O","T"].every(k=>
-    Number.isSafeInteger(data?.[k])&&data[k]>=0);
+  // The verified budget contract carries O as a four-rating vector,
+  // including an explicit all-zero vector for no oil.
+  const oilKeys=["crit_rating","haste_rating","mastery_rating","versatility_rating"];
+  const oil=data?.O;
+  const rating=value=>Number.isSafeInteger(value)&&value>=0;
+  const oilTotal=oilKeys.every(k=>rating(oil?.[k]))?
+    oilKeys.reduce((sum,k)=>sum+oil[k],0):null;
+  const numeric=ready&&["G","J","F","T"].every(k=>rating(data?.[k]))&&rating(oilTotal);
   const items=[
     {label:"게임 데이터 빌드",value:build},
     {label:"목표 아이템레벨",value:level},
     {label:"G/J/F/O 예산",value:numeric?
-      "G "+data.G+" · J "+data.J+" · F "+data.F+" · O "+data.O:
+      "G "+data.G+" · J "+data.J+" · F "+data.F+" · O "+oilTotal:
       "정식 확인 대기",tone:numeric?"ok":"pending"},
     {label:"최종 2차 스탯 총량 T",value:numeric?
       data.T.toLocaleString("ko-KR")+" rating":"정식 확인 대기",

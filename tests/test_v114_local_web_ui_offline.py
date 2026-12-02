@@ -2322,6 +2322,41 @@ assert.match(node("season-build-summary").textContent,/보류/);
 assert.equal(f.calls.length,1);
 """)
 
+    def test_v984_verified_season_budget_vector_renders_actual_values(self):
+        """Render the verified budget, including zero or positive oil vector."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const scope={game_build:"12.1.5.70961",target_ilevel:334,
+  environment_ready:true,environment_installed:true};
+const zero={crit_rating:0,haste_rating:0,mastery_rating:0,versatility_rating:0};
+const base={web_environment_scope:scope,G:2850,J:92,F:165,B:3107,T:3107,O:zero};
+const root=node("season-environment-status-facts");
+function values(){return root.children[1].children.map(row=>row.children[1]);}
+displaySeasonEnvironmentFacts(base);
+assert.equal(root.dataset.state,"ok");
+assert.equal(values()[2].textContent,"G 2850 · J 92 · F 165 · O 0");
+assert.equal(values()[3].textContent,"3,107 rating");
+assert.equal(values()[2].dataset.state,"ok");
+displaySeasonEnvironmentFacts({...base,T:3139,
+ O:{...zero,crit_rating:16,haste_rating:16}});
+assert.equal(values()[2].textContent,"G 2850 · J 92 · F 165 · O 32");
+assert.equal(values()[3].textContent,"3,139 rating");
+for(const report of [
+ {...base,O:null},
+ {...base,O:0},
+ {...base,O:{crit_rating:0,haste_rating:0,mastery_rating:0}},
+ {...base,O:{...zero,crit_rating:-1}},
+ {...base,O:{...zero,haste_rating:"0"}},
+ {...base,web_environment_scope:{...scope,environment_ready:false}},
+ {...base,web_environment_scope:{...scope,environment_installed:false}}
+]){
+ displaySeasonEnvironmentFacts(report);
+ assert.equal(values()[2].textContent,"정식 확인 대기");
+ assert.equal(values()[3].textContent,"정식 확인 대기");
+ assert.equal(values()[2].dataset.state,"pending");
+}
+""")
+
     def test_v350_approved_common_season_vs_individual_inputs_separation(self):
         """Keep actual common and individual build payloads distinct."""
         page=self.client.get("/").text
