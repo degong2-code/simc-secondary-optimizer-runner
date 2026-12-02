@@ -319,7 +319,7 @@ class AuthenticatedScopeTransition(unittest.TestCase):
         first=self.env._db2_first_tier_stage(**self.args,linked=self.auth)
         again=self.env._db2_first_tier_stage(**self.args,linked=self.auth)
         self.assertEqual(first["candidate_set_count"],13)
-        self.assertEqual(Path(first["candidate_path"]).parent,self.root/"source")
+        self.assertTrue(Path(first["candidate_path"]).parent.samefile(self.root/"source"))
         self.assertEqual(again["source_stage"]["status"],"REUSED_VERIFIED")
         self.assertEqual(self.calls,list(tierdb.TABLES))
         self.assertFalse(list((self.root/"source").glob("season-tier-scope-*")))
