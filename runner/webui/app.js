@@ -4074,6 +4074,14 @@ function updateUserGuide(needsEnvironment){
       row("실행 상태 및 재개 가능 여부 확인","","todo",true);
     }
     label="실행 및 결과 보기";next="results";
+  }else if((currentView==="settings"||currentView==="optimizer")&&
+      remediation&&!remediation.hidden&&$("season-build-remedy-title").textContent&&
+      (needsEnvironment??optimizerNeedsSeasonPreparation())){
+    heading=$("season-build-remedy-title").textContent;
+    message=$("season-build-remedy-detail").textContent;
+    label=$("season-build-remedy-action").textContent||"문제 해결 보기";
+    next="remedy";tone="error";
+    row("현재 단계의 해결 안내 확인","","todo",true);
   }else if(currentView==="settings"&&guideSettingsIntent==="simc"){
     heading="SimulationCraft 관리";
     message="현재 연결 상태를 확인하고 필요할 때만 업데이트하세요.";
@@ -4091,13 +4099,7 @@ function updateUserGuide(needsEnvironment){
       row("목표 아이템레벨 확인",level?field("ilevel"):"입력 필요",level?"check":"todo",true);
       row("특성 코드","선택 사항 · 비우면 대표 특성","optional");
     };
-    if(needs&&remediation&&!remediation.hidden&&$("season-build-remedy-title").textContent){
-      heading=$("season-build-remedy-title").textContent;
-      message="기존 자료를 유지하세요.";
-      row("설정 화면의 해결 방법 확인","","todo",true);
-      row("필요한 경우 진단 영수증 복사","","todo",true);
-      label="문제 해결 보기";next="remedy";tone="error";
-    }else if(hasError){
+    if(hasError){
       heading="현재 요청을 완료하지 못했습니다";
       message="오류와 다음 조치를 확인하세요.";
       row("오류 안내 확인","","todo",true);
@@ -4178,6 +4180,12 @@ function followUserGuide(){
   const next=$("user-guide-action").dataset.next;
   if(next==="prepare"){prepareEquipmentFromStep();return;}
   if(next==="results"){switchView("results");return;}
+  if(next==="remedy"){
+    // The label is the actual recovery action, not a second navigation step.
+    if($("season-build-remedy").hidden)return;
+    performSeasonBuildRecovery();
+    return;
+  }
   const routes={
     simc:["settings","simc-auto-prepare-btn"],settings:["settings","season-build-running"],
     season:["settings","season-build-btn"],remedy:["settings","season-build-remedy"],
@@ -4355,6 +4363,7 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
     compiler_status:cleanCode(source.status||progress.source_compilation_status),
     compiler_missing:codes(source.missing??progress.source_compilation_missing),
     compiler_missing_existing_producers:compilerMissingOwners,
+    tier_source_diagnostic:tierSourceFailureEvidence(data),
     default_G_native_skipped_missing_compiler_inputs:codes(
       progress.default_G_native_skipped_missing_compiler_inputs),
     core_numeric_owner_present:gJFO,
@@ -4387,6 +4396,37 @@ async function copySeasonBuildDiagnostic() {
 }
 
 // Only existing v216/v229 source evidence decides the root cause.
+function tierSourceFailureEvidence(data) {
+  // Every row is an existing source producer result, not a new verification.
+  // PENDING is also part of legitimate *candidate success* enum names.
+  // Compare explicit statuses, never guess failure from the suffix.
+  const compiler=data?.source_compilation;
+  if(!Array.isArray(compiler?.missing)||!compiler.missing.includes("TIER_V168"))
+    return null;
+  const safe=x=>typeof x==="string"&&/^[A-Z][A-Z0-9_]{0,119}$/.test(x)?x:null;
+  const chain=[
+    ["DB2_TIER","DB2 티어 후보 확인","fresh_tier",
+      "DB2_CLASS_TIER_CANDIDATES_SEASON_PENDING"],
+    ["RAID_TIER","활성 레이드와 티어 연계","fresh_tier_raid_bonus_corroboration",
+      "UNIQUE_RAID_BONUS_CORRELATED_TIER_COHORT_SEASON_PENDING"],
+    ["PHYSICAL_TIER","13직업 티어 장비 구성","fresh_tier_simc_candidate_bridge",
+      "OBSERVED_CURRENT_RAID_CORRELATED_65_PIECE_TIER_CANDIDATE"],
+    ["SIMC_TIER","SimC 세트 효과 원본 일치","fresh_tier_first_party_simc_options",
+      "EXACT_13_CLASS_SIMC_SET_OPTIONS_MATCHED_SEASON_PENDING"],
+    ["TIER_REUSE","검증된 티어 원본 연결","fresh_tier_selected_from_existing_evidence",
+      "EXISTING_ACTIVE_RAID_SIMC_EXACT_TIER_SOURCE_REUSED"],
+    ["COMPILER_TIER","대표 티어 컴파일 원본 생성","fresh_compiler_tier_source",
+      "V251_DB2_SIMC_EXACT_13_CLASS_PHYSICAL_TIER_SEASON_PENDING"]
+  ].map(([stage,label,key,success])=>{
+    const result=data?.[key],status=safe(result?.status);
+    return {stage,label,status,reason:safe(result?.reason),
+      candidate_stage_complete:status===null?null:status===success};
+  });
+  // An unreported earlier stage cannot prove a later pending row is first.
+  const first=chain.find(row=>row.candidate_stage_complete!==true)||null;
+  return {first_unfinished:first,stages:chain};
+}
+
 // A dependent compiler PENDING row is not an instruction to install 8 files.
 function seasonBuildRecoveryPlan(data,errorCode=null) {
   const safe=x=>typeof x==="string"&&/^[A-Z][A-Z0-9_]{0,119}$/.test(x)?x:null;
@@ -4476,6 +4516,18 @@ function seasonBuildRecoveryPlan(data,errorCode=null) {
     detail:"최적화 화면에서 사용할 영약을 선택하세요. 동일한 조건의 원본 충돌은 "+
       "내부 정합성 확인이 필요하며 임의의 값을 적용하지 않습니다.",
     action:"optimizer",button:"영약 선택 화면 열기"};
+  const tierIssue=tierSourceFailureEvidence(data)?.first_unfinished;
+  if(tierIssue)return {
+    kind:"source",
+    title:"대표 티어 원본 준비 보류 · "+tierIssue.label,
+    detail:(tierIssue.status?
+      "최초 미완료 단계: "+tierIssue.label+". "+
+      "상태: "+tierIssue.status+(tierIssue.reason?" · 원인 코드: "+tierIssue.reason:"")+". ":
+      "이 단계의 구체적인 원인은 서버 응답에 기록되지 않았습니다. ")+
+      "이 때문에 G/J/F/O와 DPS 계산이 진행되지 않았습니다. 기존 자료를 유지하고 첫 원인 진단 영수증을 복사해 전달하세요. "+
+      "SimC 재설치나 캐시 삭제를 먼저 할 필요는 없습니다.",
+    action:"diagnostic",button:"첫 원인 진단 영수증 복사"
+  };
   const absent=Array.isArray(compiler.missing)?compiler.missing:[];
   if(absent.length)return {
     kind:"source",title:"시즌 원본 입력 "+absent.length+"종이 아직 확보되지 않았습니다.",
@@ -4519,6 +4571,8 @@ function performSeasonBuildRecovery() {
     // User explicitly clicks the original build button to retry; no
     // duplicate source/API/Native work is silently started by the hint.
   }else{
+    switchView("settings");
+    $("season-build-remedy").scrollIntoView({block:"center"});
     copySeasonBuildDiagnostic();
   }
 }

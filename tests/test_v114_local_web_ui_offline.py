@@ -327,7 +327,10 @@ const raw=fs.readFileSync(process.argv[1],'utf8');
 const start=raw.indexOf('function compactSeasonBuildReceipt(data,forUserVariant=false) {');
 const end=raw.indexOf('\nasync function copySeasonBuildDiagnostic()',start);
 assert(start>=0&&end>start,'diagnostic function missing');
-const compact=Function('seasonBuildRecoveryPlan',raw.slice(start,end)+
+const tierStart=raw.indexOf("function tierSourceFailureEvidence(data) {");
+const tierEnd=raw.indexOf("// A dependent compiler PENDING row",tierStart);
+assert(tierStart>=0&&tierEnd>tierStart);
+const compact=Function('seasonBuildRecoveryPlan',raw.slice(tierStart,tierEnd)+raw.slice(start,end)+
   '\nreturn compactSeasonBuildReceipt;')(()=>null);
 const first={
  automatic_installed_layout_resolution:{
@@ -4045,6 +4048,73 @@ assert.equal(field("ilevel"),"342");
 assert.equal(field("final_T"),"3300");
 assert.equal(field("season-target-socket-count"),"6");
 assert.equal(state.session,"a".repeat(20));
+""")
+
+    def test_v980_tier_failure_receipt_and_guide_use_same_first_source_stage(self):
+        """Reproduce V979 user PENDING and each actual tier producer boundary."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+state.token="test";state.running=false;state.busy=false;
+state.seasonGearTargetIlevel=null;
+const report={...f.pending,
+ season_discovery:{status:"AUTHENTICATED_SOURCE_DISCOVERED_SEASON_JOIN_PENDING"},
+ season_join:{status:"DB2_WCL_CANDIDATES_JOINED_SEASON_CONDITIONS_PENDING"},
+ source_compilation:{status:"COLLECTED_COMPILER_INPUTS_PENDING",missing:["TIER_V168"]},
+ fresh_pinned_first_party_simc_source:{status:"SIMC_PINNED_SET_SOURCE_RECEIPT_READY"}};
+const keys=["fresh_tier","fresh_tier_raid_bonus_corroboration",
+ "fresh_tier_simc_candidate_bridge","fresh_tier_first_party_simc_options",
+ "fresh_tier_selected_from_existing_evidence","fresh_compiler_tier_source"];
+const stages=["DB2_TIER","RAID_TIER","PHYSICAL_TIER","SIMC_TIER","TIER_REUSE","COMPILER_TIER"];
+const good=["DB2_CLASS_TIER_CANDIDATES_SEASON_PENDING",
+ "UNIQUE_RAID_BONUS_CORRELATED_TIER_COHORT_SEASON_PENDING",
+ "OBSERVED_CURRENT_RAID_CORRELATED_65_PIECE_TIER_CANDIDATE",
+ "EXACT_13_CLASS_SIMC_SET_OPTIONS_MATCHED_SEASON_PENDING",
+ "EXISTING_ACTIVE_RAID_SIMC_EXACT_TIER_SOURCE_REUSED",
+ "V251_DB2_SIMC_EXACT_13_CLASS_PHYSICAL_TIER_SEASON_PENDING"];
+const bad=["TIER_DB2_STRUCTURAL_CANDIDATES_PENDING","RAID_BONUS_TIER_COHORT_AMBIGUOUS_PENDING",
+ "TIER_SIMC_PHYSICAL_CANDIDATE_PENDING","FIRST_PARTY_SIMC_EXACT_OPTION_PENDING",
+ "TIER_EXISTING_SOURCE_REUSE_PENDING","COMPILER_TIER_PHYSICAL_SOURCE_PENDING"];
+for(let i=0;i<keys.length;i++){
+ const data={...report};
+ keys.forEach((key,j)=>data[key]={status:j<i?good[j]:bad[j],
+   ...(j===i?{reason:"TEST_SOURCE_FAILURE"}:j>i?{reason:"DEPENDENT_PENDING"}:{}),
+   candidate_path:"C:/private/secret.json"});
+ const e=JSON.parse(compactSeasonBuildReceipt(data));
+ assert.equal(e.tier_source_diagnostic.first_unfinished.stage,stages[i]);
+ assert.equal(e.tier_source_diagnostic.first_unfinished.reason,"TEST_SOURCE_FAILURE");
+ assert.equal(e.environment_ready,false);
+ assert(!JSON.stringify(e).includes("private"));
+ assert.match(seasonBuildRecoveryPlan(data).detail,/TEST_SOURCE_FAILURE/);
+}
+const missing=JSON.parse(compactSeasonBuildReceipt(report));
+assert.equal(missing.tier_source_diagnostic.first_unfinished.status,null);
+assert.equal(missing.tier_source_diagnostic.first_unfinished.reason,null);
+assert(!seasonBuildRecoveryPlan(report).detail.includes("원인 코드:"));
+const data={...report,fresh_tier:{status:good[0]},
+ fresh_tier_raid_bonus_corroboration:{status:bad[1],
+  reason:"C:/private/API_SECRET"}};
+const evidence=tierSourceFailureEvidence(data);
+assert.equal(evidence.first_unfinished.stage,"RAID_TIER");
+assert.equal(evidence.first_unfinished.reason,null);
+f.report=data;
+await buildSeasonEnvironment(false,true);
+guideSettingsIntent="simc";switchView("settings");updateUserGuide();
+assert.match(node("user-guide-title").textContent,/활성 레이드와 티어 연계/);
+assert.match(node("user-guide-detail").textContent,/RAID_BONUS_TIER_COHORT_AMBIGUOUS_PENDING/);
+assert.equal(node("user-guide-action").textContent,"첫 원인 진단 영수증 복사");
+let copied=[];
+navigator.clipboard.writeText=async v=>copied.push(v);
+const requests=f.calls.length;
+followUserGuide();await Promise.resolve();
+assert.equal(copied.length,1);
+assert.equal(JSON.parse(copied[0]).tier_source_diagnostic.first_unfinished.stage,"RAID_TIER");
+assert(!copied[0].includes("API_SECRET"));
+assert.equal(f.calls.length,requests);
+switchView("optimizer");assert.match(node("user-guide-title").textContent,/활성 레이드와 티어 연계/);
+switchView("home");assert.equal(node("user-guide-title").textContent,"작업 선택");
+displaySeasonBuildRecovery(null);guideSettingsIntent="simc";switchView("settings");
+assert.equal(node("user-guide-action").dataset.next,"simc");
 """)
 
     def test_v899_ready_scope_uses_exact_selected_fjo_variant(self):

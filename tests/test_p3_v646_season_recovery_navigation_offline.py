@@ -59,7 +59,7 @@ class SeasonRecovery(unittest.TestCase):
 const assert=require('assert');
 const fs=require('fs');
 const raw=fs.readFileSync(process.argv[1],'utf8');
-const a=raw.indexOf('function seasonBuildRecoveryPlan(data,errorCode=null) {');
+const a=raw.indexOf('function tierSourceFailureEvidence(data) {');
 const b=raw.indexOf('\nfunction diagnoseSeasonBuildEvidence(data) {',a);
 assert(a>=0&&b>a);
 const source=raw.slice(a,b);
