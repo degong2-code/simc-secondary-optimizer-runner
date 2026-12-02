@@ -480,6 +480,28 @@ def _reviewed_quality_family_components(game_build, simc_revision, rows, evidenc
     return None
 
 
+def highest_same_scope_potion(rows, *, with_replacements=False):
+    """User decision 2026-12-02: choose highest proven same-effect potion.
+
+    Quality selection is product policy, not a claim of DPS dominance.
+    Call only after exact source effect and use-scope equivalence.
+    """
+    if (type(rows) is not list or len(rows)<2 or
+            any(row.get("kind")!="potion" for row in rows)):
+        return None
+    ranks=[row["crafting_quality"] for row in rows]
+    ids=[row["physical_item_id"] for row in rows]
+    if (any(type(rank) is not int or rank<1 for rank in ranks) or
+            len(set(ranks))!=len(ranks) or len(set(ids))!=len(ids) or
+            len({(row["effect_identity"],row["use_condition_identity"])
+                 for row in rows})!=1):
+        return None
+    winner=max(rows,key=lambda row:row["crafting_quality"])
+    if with_replacements:
+        return [winner],[(row,winner) for row in rows if row!=winner]
+    return [winner]
+
+
 def signed_quality_family_winners(rows, components, *, with_replacements=False):
     """Compare complete, direction-normalized signed component maps.
 
@@ -509,6 +531,10 @@ def signed_quality_family_winners(rows, components, *, with_replacements=False):
             keys=set(values)
         elif set(values)!=keys:
             return None
+    # Preserve complete historical evidence validation. Potion policy now
+    # chooses the highest rank even when a corresponding penalty increases.
+    if all(row.get("kind")=="potion" for row in rows):
+        return highest_same_scope_potion(rows,with_replacements=with_replacements)
     def dominates(other, row):
         return (other["crafting_quality"] > row["crafting_quality"] and
                 all(components[str(other["physical_item_id"])][key] >=
@@ -558,9 +584,13 @@ def source_quality_family_winners(game_build, simc_revision, rows, evidence, *,
         return None
     family=matches[0]
     if (family.get("effect_and_use_scope_verified") is not True or
-            family.get("signed_component_coverage_complete") is not True or
             type(family.get("source_evidence_sha256")) is not str or
             not HEX64.fullmatch(family["source_evidence_sha256"])):
+        return None
+    if family.get("potion_rank_scope_verified") is True:
+        # Exact structural scope evidence; no fabricated signed numbers.
+        return highest_same_scope_potion(rows,with_replacements=with_replacements)
+    if family.get("signed_component_coverage_complete") is not True:
         return None
     return signed_quality_family_winners(rows,family.get("signed_components"),
                                          with_replacements=with_replacements)
@@ -613,7 +643,153 @@ def reviewed_as_source_quality_evidence(game_build,simc_revision,rows,metadata,
 
 
 
-# Direct generic potion stat auras only. These are static source values,
+def pending_potion_rank_families(rows,metadata,known):
+    """Only exact same-driver families with the same full SimC item scope."""
+    groups={}
+    scopes=metadata.get("consumable_quality_physical_scopes") or {}
+    known_rows=[f["rows"] for f in (known or {}).get("families",[])]
+    for row in rows:
+        rank=row["crafting_quality"]
+        suffix="_"+str(rank)
+        token=row["simc_input_token"]
+        if row["kind"]!="potion" or not 1<=rank<=9 or not token.endswith(suffix):
+            continue
+        key=(row["effect_identity"],row["use_condition_identity"],token[:-len(suffix)])
+        groups.setdefault(key,[]).append(row)
+    result=[]
+    for (effect,use,stem),group in groups.items():
+        ordered=sorted(group,key=lambda row:row["physical_item_id"])
+        signatures=[scopes.get(str(row["physical_item_id"])) for row in group]
+        if (len(group)<2 or ordered in known_rows or
+                use!="wago_on_use_0" or
+                re.fullmatch(r"simc:(?:consumables::[a-zA-Z0-9_]+|reviewed_apl_input):spell:[1-9][0-9]*",effect) is None or
+                highest_same_scope_potion(group) is None or
+                any(type(x) is not str or not HEX64.fullmatch(x) for x in signatures) or
+                len(set(signatures))!=1):
+            continue
+        result.append(ordered)
+    return result
+
+
+def potion_rank_scope_families(groups,metadata,relation_bytes,effect_bytes):
+    """Exact full Wago ItemEffect row equality, not a spell scaling model.
+
+    All linked effects must be known: restrict to a single on-use effect
+    per physical item, with the same full effect fields (except record ID).
+    Reuse the already verified SimC physical-use signature. Different
+    cooldown, charges, requirements or extra effects remain unresolved.
+    """
+    import v280_consumable_item_use_spell_source as bridge
+    wanted={r["physical_item_id"] for g in groups for r in g}
+    if not wanted:
+        return []
+    links={iid:set() for iid in wanted}
+    for row in bridge._rows(relation_bytes,("ItemID","ItemEffectID"),"RELATION"):
+        iid=bridge._id(row["ItemID"],"RELATION_ITEM_ID")
+        if iid in links:
+            eid=bridge._id(row["ItemEffectID"],"RELATION_EFFECT_ID",zero=True)
+            if eid:links[iid].add(eid)
+    eids={eid for values in links.values() for eid in values}
+    effects={}
+    for row in bridge._rows(effect_bytes,("ID","SpellID","TriggerType"),"EFFECT"):
+        eid=bridge._id(row["ID"],"EFFECT_ID")
+        if eid not in eids:continue
+        need(eid not in effects,"V988_DUPLICATE_ITEM_EFFECT_ID")
+        effects[eid]=row
+    result=[]
+    for group in groups:
+        ids=[r["physical_item_id"] for r in group]
+        if any(len(links[i])!=1 for i in ids):
+            continue
+        records=[effects.get(next(iter(links[i]))) for i in ids]
+        spell=group[0]["effect_identity"].rsplit(":",1)[1]
+        if any(rec is None or rec.get("SpellID")!=spell or
+               rec.get("TriggerType")!="0" or None in rec or
+               any(type(value) is not str or value=="" for value in rec.values())
+               for rec in records):
+            continue
+        signatures=[{k:v for k,v in rec.items() if k!="ID"} for rec in records]
+        if any(sig!=signatures[0] for sig in signatures[1:]):
+            continue
+        # Require actual complete condition/cooldown fields, not a CSV
+        # containing only the three fields of the compact spell join.
+        if not {"Charges","CoolDownMSec","CategoryCoolDownMSec",
+                "SpellCategoryID","ChrSpecializationID"}<=set(signatures[0]):
+            continue
+        result.append({"rows":group,"effect_and_use_scope_verified":True,
+            "potion_rank_scope_verified":True,
+            "physical_scope_sha256":metadata["consumable_quality_physical_scopes"][str(ids[0])],
+            "item_effect_signature_sha256":stage_engine.digest(
+                stage_engine.canonical(signatures[0]).encode("utf8"))})
+    return result
+
+
+def _sealed_original_bytes(root,summary,key,path):
+    """Read one parent-owned artifact, verifying its original seal and hash."""
+    import v280_consumable_item_use_spell_source as bridge
+    need(summary.get("status") in bridge.STAGED,"V988_PARENT_SOURCE_PENDING")
+    paths,receipt_path=stage_engine._safe_paths(
+        root,summary["stage_id"],summary["output_paths"])
+    receipt=stage_engine._read_receipt(receipt_path)
+    relative,owned=paths[key]
+    need(receipt.get("status")=="COMPLETE" and
+         receipt.get("stage_id")==summary["stage_id"] and
+         receipt.get("stage_version")==summary["stage_version"] and
+         receipt.get("input_fingerprint")==summary["input_fingerprint"] and
+         receipt.get("receipt_sha256")==summary["receipt_sha256"] and
+         receipt.get("output_paths")==summary["output_paths"] and
+         owned.resolve()==pathlib.Path(path).resolve() and
+         owned.is_file() and not owned.is_symlink() and
+         0<owned.stat().st_size<=bridge.MAX_EFFECT_BYTES,
+         "V988_PARENT_SOURCE_IDENTITY_DRIFT")
+    raw=owned.read_bytes()
+    need(receipt["outputs"][key]=={"path":relative,"size":len(raw),
+         "sha256":stage_engine.digest(raw)},"V988_PARENT_SOURCE_BYTES_DRIFT")
+    return raw
+
+
+def collect_potion_rank_scope(*,stage_root,game_build,simc_revision,rows,
+                              metadata,known,collected):
+    """Reuse parent Wago bytes only on an unresolved, source-comparable family."""
+    groups=pending_potion_rank_families(rows,metadata,known)
+    status={"network_calls":0,"new_families":0}
+    if not groups:
+        return known,{**status,"status":"NO_UNRESOLVED_POTION_SCOPE_FAMILY"}
+    original=(collected.get("fresh_consumable_item_spell_source") or {}).get("source_stage")
+    gear=collected.get("fresh_ordinary_gear")
+    if not original or not gear:
+        return known,{**status,"status":"POTION_SCOPE_PARENT_SOURCE_UNAVAILABLE"}
+    try:
+        import v280_consumable_item_use_spell_source as bridge
+        root=pathlib.Path(stage_root).resolve()
+        relation_stage,key,path=bridge.item_effect_relation_owner(root,game_build,gear)
+        relation=_sealed_original_bytes(root,relation_stage,key,path)
+        effect=_sealed_original_bytes(root,original,"item_effect",
+            root/original["output_paths"]["item_effect"])
+        found=potion_rank_scope_families(groups,metadata,relation,effect)
+        proof_scope={"game_build":game_build,"simc_revision":simc_revision,
+            "wago_relation_receipt":relation_stage["receipt_sha256"],
+            "wago_effect_receipt":original["receipt_sha256"],
+            "simc_item_source_receipt":metadata["source_receipt_sha256"],
+            "simc_item_data_sha256":metadata["source_sha256"]}
+        for family in found:
+            family["source_evidence_sha256"]=stage_engine.digest(
+                stage_engine.canonical({**proof_scope,**family}).encode("utf8"))
+        combined=known
+        if found:
+            combined={"schema":QUALITY_EVIDENCE_SCHEMA,"game_build":game_build,
+                "simc_revision":simc_revision,"item_data_sha256":metadata["source_sha256"],
+                "item_source_receipt_sha256":metadata["source_receipt_sha256"],
+                "families":[*(known or {}).get("families",[]),*found]}
+        return combined,{**status,"status":"POTION_RANK_SCOPE_PROJECTED",
+                         "new_families":len(found),"candidate_families":len(groups)}
+    except (ValueError,TypeError,KeyError,AttributeError,OSError) as exc:
+        return known,{**status,"status":"POTION_RANK_SCOPE_PENDING",
+                      "reason":str(exc)[:200],
+                      "retry_on_next_build":isinstance(exc,OSError)}
+
+
+# Historical direct generic potion stat auras only. These are static source values,
 # not a recreation of custom proc/APL/effect behavior.
 _QUALITY_DIRECT_POTION=re.compile(r"simc:reviewed_apl_input:spell:([1-9][0-9]*)\Z")
 _QUALITY_RATING_MASK=0x00000700|0x000e0000|0x02000000|0x70000000
@@ -1336,12 +1512,12 @@ def _fresh_v680_source_owned_food_potion_uncached(*,collected,compilation,defaul
         source_quality=reviewed_as_source_quality_evidence(
             build,revision,rows,metadata,quality_evidence)
         quality_status=None
-        # Actual ordinary auto Build only: no new downloads for source-only
-        # diagnostics or synthetic callers. Reuse the existing v680 cache.
-        if default_observation is not None:
-            source_quality,quality_status=collect_direct_quality_source(
-                stage_root=stage_root,game_build=build,simc_revision=revision,
-                rows=rows,metadata=metadata,known=source_quality)
+        # User now requires highest quality for the SAME potion effect.
+        # Existing parent Wago data + full exact SimC item scope can prove
+        # this without downloading or calculating four numerical tables.
+        source_quality,quality_status=collect_potion_rank_scope(
+            stage_root=stage_root,game_build=build,simc_revision=revision,
+            rows=rows,metadata=metadata,known=source_quality,collected=collected)
         if compatibility_status is not None:
             quality_status={**(quality_status or {}),
                 "reviewed_live_revision_compatibility":compatibility_status,

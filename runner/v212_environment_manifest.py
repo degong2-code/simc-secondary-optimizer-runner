@@ -577,9 +577,10 @@ def project_fresh_optional_consumables(*,game_build,simc_revision,source=None):
     bridge. In particular a normalized item NAME is not an input token.
     An exact physical source row is not a numerical quality comparison.
     Retain independently named physical choices; withhold unresolved
-    same-name rank families until the source establishes numerical
-    dominance over the complete comparable use scope. Do not infer this
-    from crafting rank, spell/handler identity or item level alone.
+    same-name rank families until exact comparable effect and use scope
+    are established. User policy selects the highest quality potion even
+    when a corresponding penalty increases; food retains the existing
+    numerical comparison. Never infer scope from name/rank/handler alone.
     """
     need(type(game_build) is str and type(simc_revision) is str,
          "OPTIONAL_SOURCE_SEASON_IDENTITY_REQUIRED")
@@ -633,10 +634,10 @@ def project_fresh_optional_consumables(*,game_build,simc_revision,source=None):
         # Source-owned numerical evidence, with exact row/scope matching.
         # Old projections remain readable through the exact legacy adapter.
         # Never fall back to rank-only if current evidence is insufficient.
-        # Preserve proven dominance for automatic SimC default intent.
+        # Preserve source-backed quality selection for automatic defaults.
+        # The legacy dominated_default_token_replacements field also carries
+        # the user-approved highest-same-effect potion replacement policy.
         # Do not rewrite explicit user selections or historical sessions.
-        # A unique surviving noninferior rank may replace that exact
-        # excluded default, even when other incomparable survivors remain.
         replacement_candidates=[]
         for key,rows in groups.items():
             if len(rows)==1:

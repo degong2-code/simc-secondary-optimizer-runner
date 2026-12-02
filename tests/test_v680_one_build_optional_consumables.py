@@ -82,7 +82,7 @@ class OneBuildOptionalChoices(unittest.TestCase):
         self.assertEqual(built["source_receipt_sha256"],SHA)
         self.assertTrue(built["optional_items_do_not_block_base"])
 
-    def test_v782_reviewed_numeric_quality_projects_dominance_and_tradeoff(self):
+    def test_v988_reviewed_potion_quality_selects_highest_including_penalty(self):
         rev="9933ffb946fb55b1fa66657b848f519ac19006e1"
         source_sha="52bdeaeaf67992680f9b873c77181fe96f14f862a1e4a944b4b272c0f3fe0588"
         families=[
@@ -113,7 +113,7 @@ class OneBuildOptionalChoices(unittest.TestCase):
             return manifest.project_fresh_optional_consumables(
                 game_build=BUILD,simc_revision=revision,source=s)["categories"]["potion"]
         self.assertEqual([r["item_id"] for r in project(source)["options"]],
-                         [241288,241289,241308,271887])
+                         [241288,241308,271887])
         self.assertNotIn("quality_comparison_pending_item_ids",project(source))
         # Actual v216 new evidence adapter, using the same historical source.
         generic=fresh_build.optional_source_join.reviewed_as_source_quality_evidence(
@@ -223,8 +223,9 @@ class OneBuildOptionalChoices(unittest.TestCase):
             manifest.verify_fresh_optional_consumables(bad,game_build=BUILD,simc_revision=REV)
         family["signed_components"]["102"]["penalty"]=-3
         tradeoff=project()
-        self.assertNotIn("dominated_default_token_replacements",tradeoff["categories"]["potion"])
-        self.assertEqual(defaults(tradeoff),{"mage/fire":{"potion":"future_potion_1"}})
+        self.assertEqual(tradeoff["categories"]["potion"]["dominated_default_token_replacements"],
+                         {"future_potion_1":"future_potion_2"})
+        self.assertEqual(defaults(tradeoff),{"mage/fire":{"potion":"future_potion_2"}})
         family["signed_components"]["102"]["penalty"]=-2
         source["parser_first_match_item_ids"]["102"]=999
         source["parser_shadowed_item_ids"]=[102]
@@ -243,8 +244,8 @@ class OneBuildOptionalChoices(unittest.TestCase):
         self.assertEqual(pending["categories"]["potion"]["quality_comparison_pending_item_ids"],[101,102])
 
     def test_multirank_default_replacement_is_unique_for_each_excluded_rank(self):
-        # Three qualities: rank 2 improves rank 1 without a worse penalty;
-        # rank 3 has a tradeoff and is not a safe automatic substitute.
+        # Three proven same-scope potion ranks: highest wins despite a
+        # larger corresponding penalty; exact parser guards still apply.
         rows=[exact_row("potion",100+i,"future_potion_"+str(i),i,"spell:101")
               for i in (1,2,3)]
         family={"rows":rows,"effect_and_use_scope_verified":True,
@@ -278,25 +279,17 @@ class OneBuildOptionalChoices(unittest.TestCase):
                      "installed_optional_consumables":installed},approved)
         result=project()
         group=result["categories"]["potion"]
-        self.assertEqual([r["item_id"] for r in group["options"]],[102,103])
+        self.assertEqual([r["item_id"] for r in group["options"]],[103])
         self.assertEqual(group["dominated_default_token_replacements"],
-                         {"future_potion_1":"future_potion_2"})
-        self.assertEqual(defaults(result),{"mage/fire":{"potion":"future_potion_2"}})
-        # Both survivors can now replace rank 1; neither is universally
-        # superior, so do not choose one arbitrarily.
+                         {"future_potion_1":"future_potion_3","future_potion_2":"future_potion_3"})
+        self.assertEqual(defaults(result),{"mage/fire":{"potion":"future_potion_3"}})
         family["signed_components"]["101"]["penalty"]=-4
+        self.assertEqual(defaults(project()),{"mage/fire":{"potion":"future_potion_3"}})
+        # A shadowed highest-quality token cannot authorize a fallback.
+        source["parser_first_match_item_ids"]["103"]=999
+        source["parser_shadowed_item_ids"]=[103]
         result=project()
-        self.assertEqual([r["item_id"] for r in result["categories"]["potion"]["options"]],
-                         [102,103])
-        self.assertNotIn("dominated_default_token_replacements",result["categories"]["potion"])
-        self.assertEqual(defaults(result),{})
-        # The unique proven winner must actually be selectable by its
-        # exact physical token; a parser shadow is not a fallback license.
-        family["signed_components"]["101"]["penalty"]=-2
-        source["parser_first_match_item_ids"]["102"]=999
-        source["parser_shadowed_item_ids"]=[102]
-        result=project()
-        self.assertEqual([r["item_id"] for r in result["categories"]["potion"]["options"]],[103])
+        self.assertEqual(result["categories"]["potion"]["options"],[])
         self.assertEqual(defaults(result),{})
         self.assertNotIn("dominated_default_token_replacements",result["categories"]["potion"])
 
