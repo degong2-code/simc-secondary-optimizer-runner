@@ -954,8 +954,10 @@ drawInlineEquipment();
 const children=node("equipment-special-grid").children;
 // The fake DOM children array is host-owned; Array.from creates a VM-local array.
 assert.deepEqual(Array.from(children.filter(x=>x.dataset.itemId),x=>Number(x.dataset.itemId)),[104,105,103,102,101]);
-assert.deepEqual(Array.from(children.filter(x=>x.className==="equipment-subgroup-heading"),x=>x.textContent),
+assert.deepEqual(Array.from(children.filter(x=>x.className==="equipment-group-marker"),x=>x.textContent),
  ["고유 장식","머리","가슴","반지","무기"]);
+assert.deepEqual(Array.from(children,x=>x.dataset.itemId||x.textContent),
+ ["고유 장식","104","머리","105","가슴","103","반지","102","무기","101"]);
 node("equipment-special-search").value="C";
 drawInlineEquipment();
 assert.deepEqual(Array.from(node("equipment-special-grid").children.filter(x=>x.dataset.itemId),x=>Number(x.dataset.itemId)),[103]);
@@ -3523,6 +3525,7 @@ const $=id=>nodes[id];
 let redraw=0,requests=0,stale=false,mode="trinket",specialSlots=0,mediaRefresh=0;
 const refreshOfficialEquipmentIcons=async current=>{assert.strictEqual(state.seasonGear,current);mediaRefresh++};
 let roleStatus="TRINKET_LOOT_SPEC_SOURCE_OBSERVED",roleMetadata,embOptions,craftRedraw=0;
+let acquisitionMetadata;
 let bonusStatus="POTENTIAL_BONUS_EFFECT_LINKS_OBSERVED",overlayPending=false,compatibilityCorrection=false;
 let sourceRetryPending;
 const refreshCraftChoices=()=>{craftRedraw++};
@@ -3550,6 +3553,7 @@ const fetch=async(url,opts)=>{
     bonus_effect_source_status:bonusStatus,special_generation_verified:true,
     bonus_effect_overlay_pending:overlayPending,equipment_source_retry_pending:sourceRetryPending,
     loot_spec_source_status:roleStatus,trinket_loot_spec_metadata:roleMetadata,
+    equipment_acquisition_categories:acquisitionMetadata,
     native_calls_now:0,budget_rebuilt:false,
     new_trinkets:compatibilityCorrection?[{
       item_id:100,name:"Original",inventory_type:12,compatible_dps_specs:["warrior/fury"],
@@ -3568,7 +3572,13 @@ const api=load("async function api(","function markSession(");
 const mergeTrinketRoleMetadata=load("function mergeTrinketRoleMetadata(",
   "// Official details arrive");
 const trinketLootRoleLabel=load("function trinketLootRoleLabel(",
-  "function explicitlyNonDpsTrinket(");
+  "// Source categories describe acquisition");
+const acquisitionCategories=(()=>{
+  const i=raw.indexOf("const acquisitionOrder=");
+  const j=raw.indexOf("function acquisitionLabel(",i);
+  assert(i>=0&&j>i);
+  return eval("(()=>{"+raw.slice(i,j)+";return acquisitionCategories;})()");
+})();
 const refresh=load("async function refreshExistingSeasonTrinkets(",
                    "const explicitEquipmentUpdates=new WeakMap()");
 (async()=>{
@@ -3659,12 +3669,16 @@ const refresh=load("async function refreshExistingSeasonTrinkets(",
   mode="none";roleStatus="TRINKET_LOOT_SPEC_SOURCE_OBSERVED";
   roleMetadata={"100":role,"101":{source:role.source,
     status:"NO_EXPLICIT_OVERRIDE_UNKNOWN",roles:[]},"999":role};
+  acquisitionMetadata={"100":["crafted","raid","unknown"],"999":["delve"]};
   await refresh(pending,334);
   assert.strictEqual(requests,2);
   assert.strictEqual(redraw,2);
   assert.deepStrictEqual(pending.choices.trinket.map(x=>x.item_id),[100,101]);
   assert.strictEqual(trinketLootRoleLabel(pending.choices.trinket[0]),"획득: 딜러·힐러");
   assert.strictEqual(trinketLootRoleLabel(pending.choices.trinket[1]),"");
+  assert.deepStrictEqual(pending.choices.trinket[0].acquisition_categories,["raid","crafted"]);
+  assert.strictEqual(pending.choices.trinket[1].acquisition_categories,undefined);
+  acquisitionMetadata=undefined;
   assert.strictEqual(pending.loot_spec_source_status,roleStatus);
   assert.strictEqual(state.verifiedExistingBudget,budget);
   assert.strictEqual(budget.T,3107);

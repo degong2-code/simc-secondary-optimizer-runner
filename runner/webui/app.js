@@ -453,6 +453,11 @@ function groupSpecialEquipment(items){
   return order.filter(key=>groups.has(key)).map(key=>({
     key,label:labels[key]||slotNames[key],items:groups.get(key)}));
 }
+function appendEquipmentGroupMarker(parent,label){
+  const marker=document.createElement("span");
+  marker.className="equipment-group-marker";marker.textContent=label;
+  parent.appendChild(marker);
+}
 function drawInlineEquipment(){
   if(equipmentPreviewActive)closeEquipmentPreview(equipmentPreviewActive.card);
   const trinketGrid=$("equipment-trinket-grid");
@@ -473,11 +478,7 @@ function drawInlineEquipment(){
   const tGroups=groupTrinketAcquisition(tFiltered);
   const showAcquisition=tGroups.some(g=>g.key!=="unknown");
   for(const group of tGroups){
-    if(showAcquisition){
-      const marker=document.createElement("span");
-      marker.className="equipment-acquisition-marker";marker.textContent=group.label;
-      trinketGrid.appendChild(marker);
-    }
+    if(showAcquisition)appendEquipmentGroupMarker(trinketGrid,group.label);
     for(const item of group.items){
     const id=String(item.item_id);
     const used1=field("trinket1")===id,used2=field("trinket2")===id;
@@ -523,9 +524,7 @@ function drawInlineEquipment(){
   if(!sFiltered.length)blank(specialGrid,state.seasonGear?
     "검색 결과가 없습니다.":"시즌 특수효과 장비 목록이 없습니다.");
   for(const group of groupSpecialEquipment(sFiltered)){
-    const heading=document.createElement("h4");
-    heading.className="equipment-subgroup-heading";heading.textContent=group.label;
-    specialGrid.appendChild(heading);
+    appendEquipmentGroupMarker(specialGrid,group.label);
     for(const item of group.items){
     const id=String(item.item_id),selected=selectedIds.has(id);
     const valid=specialAllowedSlots(item);

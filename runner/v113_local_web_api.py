@@ -5337,11 +5337,18 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 jobs.root/"_fresh_season_sources"/("wago_"+game_build),game_build)
             # Existing GET and refresh use the same projection. Carry only
             # already-visible IDs, retaining all observed categories.
-            result["equipment_acquisition_categories"]={
-                str(r["item_id"]):r["acquisition_categories"]
-                for role in ("trinket","special_effect_gear_candidate")
-                for r in base["choices"][role]+[
-                    x for x in rows[role] if x["item_id"] in (new_ids if role=="trinket" else special_ids)]}
+            result["equipment_acquisition_categories"]={}
+            for role in ("trinket","special_effect_gear_candidate"):
+                current={r["item_id"]:r for r in rows[role]}
+                admitted=new_ids if role=="trinket" else special_ids
+                for r in base["choices"][role]+[x for x in rows[role] if x["item_id"] in admitted]:
+                    categories=set(r["acquisition_categories"])
+                    same=current.get(r["item_id"])
+                    if same is not None and all(r.get(k)==same.get(k) for k in
+                            ("inventory_type","class_id","subclass_id")):
+                        categories.update(same["acquisition_categories"])
+                    result["equipment_acquisition_categories"][str(r["item_id"])]=[
+                        key for key in ("raid","mplus","delve","crafted") if key in categories]
             result["trinket_equipment_limits"]={str(r["item_id"]):r.get("equipment_limit")
                 for r in enriched["choices"]["trinket"]}
             if role_review["status"]=="TRINKET_LOOT_SPEC_SOURCE_OBSERVED":
