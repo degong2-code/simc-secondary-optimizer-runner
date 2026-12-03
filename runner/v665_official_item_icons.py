@@ -8,6 +8,10 @@ Uses the user's existing local Blizzard credentials; no browser token exposure.
 from __future__ import annotations
 
 import re
+import json
+import os
+import pathlib
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
@@ -81,6 +85,12 @@ def collect_display(item_ids,credentials,cache,*,token_loader=None,reader=None):
             "display_only":True,"cached":not missing}
 
 def _collect_validated(ids,credentials,*,token_loader=None,reader=None):
+    return _collect_requests([(str(i),i,media_url(i)) for i in ids],
+                             credentials,token_loader=token_loader,reader=reader)
+
+def _collect_requests(requests,credentials,*,token_loader=None,reader=None):
+    """Only server-derived, exact IDs and fixed official endpoints enter here."""
+    ids=requests
     expected=("BLIZZARD_CLIENT_ID","BLIZZARD_CLIENT_SECRET")
     if not isinstance(credentials,dict) or not all(
             type(credentials.get(k)) is str and credentials[k] for k in expected):
@@ -98,22 +108,123 @@ def _collect_validated(ids,credentials,*,token_loader=None,reader=None):
         return {"schema":SCHEMA,"status":"MEDIA_PROVIDER_UNAVAILABLE",
                 "icons":{},"requested":len(ids),"network_calls_now":1,
                 "native_calls":0,"display_only":True}
-    def one(item_id):
+    def one(request):
+        key,item_id,url=request
         try:
-            document=fetch(media_url(item_id),headers={
-                "Authorization":"Bearer "+token})
-            return item_id,verified_icon_url(item_id,document)
+            document=fetch(url,headers={"Authorization":"Bearer "+token})
+            return key,verified_icon_url(item_id,document)
         except Exception:
-            return item_id,None
+            return key,None
     with ThreadPoolExecutor(max_workers=4) as pool:
         results=list(pool.map(one,ids))
-    icons={str(i):url for i,url in results if url is not None}
+    icons={key:url for key,url in results if url is not None}
     return {"schema":SCHEMA,
             "status":"COMPLETE" if len(icons)==len(ids) else "PARTIAL",
             "icons":icons,"requested":len(ids),
             "network_calls_now":1+len(ids),
             "native_calls":0,"display_only":True}
 
+
+# Optional, persistent display metadata only. The exact installed source
+# determines the request worklist; this cache never admits a gameplay option.
+MEDIA_CACHE_SCHEMA="v1002_official_media_urls_v1"
+MEDIA_KEY=re.compile(r"(?:class:|spec:)?[1-9][0-9]{0,8}\\Z")
+MAX_CACHE_ENTRIES=8192
+MAX_CACHE_BYTES=3_500_000
+
+def _cache_path(root,build):
+    need(type(build) is str and re.fullmatch(r"\\d+(?:\\.\\d+){3}",build),
+         "MEDIA_CACHE_BUILD_INVALID")
+    return (pathlib.Path(root).resolve()/"_fresh_season_sources"/
+            ("wago_"+build)/"localization"/"v1002_official_media_urls.json")
+
+def _safe_cache_values(rows):
+    if type(rows) is not dict or len(rows)>MAX_CACHE_ENTRIES:return {}
+    out={}
+    for key,url in rows.items():
+        if type(key) is not str or not MEDIA_KEY.fullmatch(key):continue
+        try:
+            i=int(key.rsplit(":",1)[-1])
+            out[key]=verified_icon_url(i,{"id":i,"assets":[{"key":"icon","value":url}]})
+        except (IconBlocked,ValueError,TypeError):continue
+    return out
+
+def read_media_cache(root,build):
+    try:
+        path=_cache_path(root,build)
+        if not path.is_file() or path.is_symlink() or not 0<path.stat().st_size<=MAX_CACHE_BYTES:
+            return {}
+        doc=json.loads(path.read_text(encoding="utf8"))
+        if doc.get("schema")!=MEDIA_CACHE_SCHEMA or doc.get("game_build")!=build:return {}
+        return _safe_cache_values(doc.get("icons"))
+    except (OSError,ValueError,TypeError,AttributeError,IconBlocked):return {}
+
+def store_media_cache(root,build,cache):
+    """Atomic best-effort persistence of successful official URL observations."""
+    temp=None
+    try:
+        path=_cache_path(root,build)
+        if path.is_symlink():return False
+        rows=_safe_cache_values(cache)
+        if not rows or len(rows)!=len(cache):return False
+        raw=(json.dumps({"schema":MEDIA_CACHE_SCHEMA,"game_build":build,
+                         "icons":rows},sort_keys=True,separators=(",",":"))+"\\n").encode("utf8")
+        if len(raw)>MAX_CACHE_BYTES:return False
+        path.parent.mkdir(parents=True,exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="wb",dir=path.parent,
+                                         prefix=".media-",delete=False) as handle:
+            temp=pathlib.Path(handle.name)
+            handle.write(raw)
+        os.replace(temp,path)
+        return True
+    except (OSError,ValueError,TypeError,IconBlocked):return False
+    finally:
+        if temp is not None:
+            try:temp.unlink(missing_ok=True)
+            except OSError:pass
+
+def collect_menu_media(gear_ids,choice_ids,terms,credentials,cache,*,
+                       token_loader=None,reader=None):
+    """One bounded request batch for exact menu IDs and verified playable IDs.
+
+    Class/spec ID namespaces are independent of item IDs. Race media is not
+    supplied by the playable-race API; do not invent file names or substitute
+    unrelated character icons. Prioritize compact choice rows and playable
+    icons before the potentially much larger gear list.
+    """
+    gear=set(gear_ids);choices=set(choice_ids)
+    ids=gear|choices
+    need(len(ids)<=MAX_VISIBLE_ITEMS and all(type(i) is int and
+         1<=i<=999999999 for i in ids),"ICON_VISIBLE_IDS_INVALID")
+    requests={str(i):(str(i),i,media_url(i)) for i in sorted(choices)}
+    terms=terms if type(terms) is dict else {}
+    names=terms.get("names") or {}
+    playable={}
+    for kind,endpoint in (("class","playable-class"),("spec","playable-specialization")):
+        for token,row in names.get(kind,{}).items():
+            i=row["id"]
+            need(type(i) is int and 1<=i<=999999999,"PLAYABLE_MEDIA_ID_INVALID")
+            key=kind+":"+str(i)
+            playable.setdefault(kind,{})[token]=key
+            requests[key]=(key,i,"https://kr.api.blizzard.com/data/wow/media/"+endpoint+"/"+str(i)+SUFFIX)
+    for i in sorted(gear):
+        requests.setdefault(str(i),(str(i),i,media_url(i)))
+    missing=[v for k,v in requests.items() if k not in cache]
+    query=missing[:MAX_NEW_MEDIA_PER_REQUEST]
+    fresh=(_collect_requests(query,credentials,token_loader=token_loader,reader=reader)
+           if query else {"icons":{},"network_calls_now":0,"status":"COMPLETE"})
+    cache.update(fresh["icons"])
+    count=sum(key in cache for key in requests)
+    status=("COMPLETE" if count==len(requests) else
+            fresh["status"] if count==0 and fresh["status"] in
+              ("CREDENTIALS_NOT_CONFIGURED","MEDIA_PROVIDER_UNAVAILABLE") else "PARTIAL")
+    return {"schema":SCHEMA,"status":status,"display_only":True,"native_calls":0,
+            "icons":{str(i):cache[str(i)] for i in sorted(gear) if str(i) in cache},
+            "choice_icons":{str(i):cache[str(i)] for i in sorted(choices) if str(i) in cache},
+            "playable_icons":{kind:{token:cache[key] for token,key in rows.items() if key in cache}
+                              for kind,rows in playable.items()},
+            "requested":len(requests),"pending":len(requests)-count,
+            "network_calls_now":fresh["network_calls_now"],"cached":not missing}
 
 # Optional item detail uses the existing official item endpoint and local
 # credentials. It is an API base preview, not target-ilvl scaled evidence.

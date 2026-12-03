@@ -100,6 +100,40 @@ class ItemIcons(unittest.TestCase):
         self.assertEqual(first["network_calls_now"],161)
         self.assertEqual(len(cache),160)
 
+    def test_menu_media_namespaces_and_persistent_cache(self):
+        import tempfile
+        terms={"names":{"class":{"mage":{"id":8}},
+                        "spec":{"mage/frost":{"id":64}},
+                        "race":{"human":{"ids":[1]}}}}
+        cache={}
+        def read(url,headers=None):
+            self.calls.append(url)
+            i=int(url.split("/")[-1].split("?")[0])
+            return {"id":i,"assets":[{"key":"icon","value":self.url}]}
+        first=icons.collect_menu_media([8,19],[64,22],terms,self.cred,cache,
+            token_loader=lambda *args:"temporary",reader=read)
+        self.assertEqual(first["status"],"COMPLETE")
+        self.assertEqual(set(first["icons"]),{"8","19"})
+        self.assertEqual(set(first["choice_icons"]),{"64","22"})
+        self.assertEqual(first["playable_icons"],{"class":{"mage":self.url},
+                         "spec":{"mage/frost":self.url}})
+        self.assertEqual(first["network_calls_now"],7)
+        self.assertEqual(len(set(self.calls)),6)
+        self.assertTrue(any("/playable-class/8?" in s for s in self.calls))
+        self.assertTrue(any("/playable-specialization/64?" in s for s in self.calls))
+        self.assertFalse(any("/playable-race/" in s for s in self.calls))
+        with tempfile.TemporaryDirectory() as td:
+            build="12.1.7.71263"
+            self.assertTrue(icons.store_media_cache(td,build,cache))
+            reopened=icons.read_media_cache(td,build)
+            self.assertEqual(reopened,cache)
+            self.assertEqual(icons.read_media_cache(td,"12.1.7.71264"),{})
+            second=icons.collect_menu_media([8,19],[64,22],terms,{},reopened)
+            self.assertEqual(second["network_calls_now"],0)
+            self.assertEqual(second["playable_icons"],first["playable_icons"])
+            self.assertEqual(len(self.calls),6)
+            self.assertNotIn("temporary",str(reopened))
+
     def test_v985_official_item_preview_id_and_cache(self):
         iid=270175;cache={}
         payload={"id":iid,"name":"테스트 장신구","preview_item":{

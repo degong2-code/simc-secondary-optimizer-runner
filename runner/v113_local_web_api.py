@@ -5425,7 +5425,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     @app.get("/api/v1/season-item-icons")
     def installed_season_item_icons(game_build: str,
                                     target_ilevel: int,
-                                    installed_manifest_sha256: str):
+                                    installed_manifest_sha256: str,
+                                    include_choices: bool = False):
         """Display-only official media for exact installed candidate IDs.
 
         This endpoint uses an already verified season/gear scope and local
@@ -5458,15 +5459,57 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     "status":"MEDIA_SOURCE_SIZE_OUT_OF_SCOPE",
                     "icons":{},"requested":len(ids),"network_calls_now":0,
                     "native_calls":0,"display_only":True}
+        choice_ids=set()
+        terms=None
+        if include_choices:
+            # Use the same exact server projections as the actual menus,
+            # never client-supplied arbitrary media IDs or guessed enchant IDs.
+            try:
+                options=season_option_catalog(game_build,target_ilevel,installed_manifest_sha256)
+                if (options.get("source_scope")=="VERIFIED_INSTALLED_V212_OPTION_CATALOG"
+                        and options.get("installed_manifest_sha256")==installed_manifest_sha256):
+                    optional=options.get("installed_optional_consumable_choices") or {}
+                    if optional.get("installed_manifest_sha256")==installed_manifest_sha256:
+                        choice_ids.update(row["item_id"] for row in optional.get("items",[])
+                                          if type(row.get("item_id")) is int)
+                    registration=options.get("verified_installed_enchant_registrations") or {}
+                    if registration.get("installed_manifest_sha256")==installed_manifest_sha256:
+                        choice_ids.update(row["physical_scroll_item_id"]
+                            for row in registration.get("items",[])
+                            if type(row.get("physical_scroll_item_id")) is int)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                pass
+            try:
+                choice_ids.update(official_ko_env.preparation_display_roles(
+                    jobs.installed_oil_loadouts(target_ilevel,game_build),game_build,target_ilevel))
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                pass
+            choice_ids.update(row["material_item_id"] for row in
+                              (gear.get("embellishments") or {}).values()
+                              if type(row.get("material_item_id")) is int)
+            choice_ids.update(row["item_id"] for row in visible.get("selectable_stat_craft",[])
+                              if type(row.get("item_id")) is int and
+                              (row.get("inherent_crafted_input") or {}).get("basis")==
+                                  "SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")
+            terms=official_playable_terms.read(jobs.root,game_build)
         with jobs.equipment_icon_lock:
-            # The season is the static presentation owner, not the numeric
-            # install SHA or target ilvl. Keep only successful per-item URLs.
-            cache=jobs.equipment_icon_cache.setdefault(game_build,{})
+            # Persist only successful optional media observations, not the
+            # numeric install SHA or SimC version. Reopen without refetching.
+            if game_build not in jobs.equipment_icon_cache:
+                jobs.equipment_icon_cache[game_build]=official_item_icons.read_media_cache(
+                    jobs.root,game_build)
+            cache=jobs.equipment_icon_cache[game_build]
             try:
                 credentials=jobs.source_credential_store.load()
             except (local_source_keys.CredentialBlocked,OSError):
                 credentials=None
-            doc=official_item_icons.collect_display(ids,credentials,cache)
+            if include_choices and len(set(ids)|choice_ids)<=official_item_icons.MAX_VISIBLE_ITEMS:
+                prior_count=len(cache)
+                doc=official_item_icons.collect_menu_media(ids,choice_ids,terms,credentials,cache)
+                if len(cache)>prior_count:
+                    official_item_icons.store_media_cache(jobs.root,game_build,cache)
+            else:
+                doc=official_item_icons.collect_display(ids,credentials,cache)
         # Names are independent of media availability and include already
         # admitted refreshed gear. Use the original v335 store and lock.
         display=official_ko_env.read_display(jobs.root,game_build,ids)

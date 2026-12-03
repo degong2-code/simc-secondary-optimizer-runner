@@ -158,7 +158,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 budgetPreviewDirty:false, seasonOptionRequestEpoch:0,
                 seasonBuildTargetManualOverride:false,
                 userTargetIlevelManualOverride:false,
-                equipmentIconUrls:new Map(),equipmentIconScope:"",
+                equipmentIconUrls:new Map(),choicePlayableIcons:{class:{},spec:{}},equipmentIconScope:"",
                 equipmentIconEpoch:0,
                 autoSeasonTargetEnabled:true, lastVerifiedSeasonTarget:null,
                 pollTimer:null, pollBusy:false, pollEpoch:0,
@@ -916,8 +916,9 @@ function enhanceSelect(select){
       const gearItem=select.id==="trinket1"||select.id==="trinket2"||
         (select.dataset.field==="item_id"&&select.closest(".gear-row")?.dataset.group==="special-rows");
       const itemId=Number(opt.dataset.choiceItemId||(gearItem?opt.value:0));
-      const icon=Number.isSafeInteger(itemId)&&itemId>0?
-        state.equipmentIconUrls?.get(itemId):null;
+      const kind=select.id==="class-choice"?"class":select.id==="spec"?"spec":null;
+      const icon=kind?state.choicePlayableIcons?.[kind]?.[opt.value]:
+        Number.isSafeInteger(itemId)&&itemId>0?state.equipmentIconUrls?.get(itemId):null;
       if(icon){
         const img=document.createElement("img"),label=document.createElement("span");
         img.className="choice-result-icon";img.alt="";img.src=icon;
@@ -1112,16 +1113,19 @@ async function refreshOfficialEquipmentIcons(gear){
     state.equipmentIconEpoch++;
     state.equipmentIconScope="";
     state.equipmentIconUrls.clear();
+    state.choicePlayableIcons={class:{},spec:{}};
     return;
   }
   if(scope===state.equipmentIconScope)return;
   const epoch=++state.equipmentIconEpoch;
   state.equipmentIconScope=scope;
   state.equipmentIconUrls.clear();
+  state.choicePlayableIcons={class:{},spec:{}};
   const params=new URLSearchParams({
     game_build:gear.season_build,
     target_ilevel:targetLevel,
-    installed_manifest_sha256:gear.installed_manifest_sha256
+    installed_manifest_sha256:gear.installed_manifest_sha256,
+    include_choices:"true"
   });
   try{
     const data=await api("/api/v1/season-item-icons?"+params.toString());
@@ -1142,6 +1146,18 @@ async function refreshOfficialEquipmentIcons(gear){
       if(Number.isSafeInteger(id)&&legalIds.has(id)&&typeof src==="string"&&
          /^https:\/\/render\.worldofwarcraft\.com\/[a-z]{2}\/icons\/(?:18|36|56|64|128)\/[a-z0-9_/-]+\.(?:jpg|png|webp)$/.test(src))
         state.equipmentIconUrls.set(id,src);
+    }
+    const safeIcon=src=>typeof src==="string"&&
+      /^https:\/\/render\.worldofwarcraft\.com\/[a-z]{2}\/icons\/(?:18|36|56|64|128)\/[a-z0-9_/-]+\.(?:jpg|png|webp)$/.test(src);
+    for(const [raw,src] of Object.entries(data.choice_icons||{})){
+      const id=Number(raw);
+      if(Number.isSafeInteger(id)&&id>0&&id<=999999999&&safeIcon(src))
+        state.equipmentIconUrls.set(id,src);
+    }
+    for(const [kind,keys] of [["class",new Set(state.defaults.map(x=>x.class))],
+                              ["spec",new Set(state.defaults.map(x=>x.class+"/"+x.spec))]]){
+      for(const [token,src] of Object.entries(data.playable_icons?.[kind]||{}))
+        if(keys.has(token)&&safeIcon(src))state.choicePlayableIcons[kind][token]=src;
     }
     // Apply only names for the exact same displayed gear ItemIDs. Do not
     // rebuild selectors, clear selected slots, or invalidate installed T.
@@ -1649,8 +1665,9 @@ function syncCraftRow(row,preserveSelection=true,matrix=null) {
       (details.effect||""):(official||details.effect||"");
     const opt=option(token,name);
     opt.dataset.choiceDetail=typeof effect==="string"&&!/^경매장에서 거래할 수 있습니다[.!]?\s*$/.test(effect.trim())?effect:"";
-    if(Number.isSafeInteger(details.material_item_id)&&details.material_item_id>0)
-      opt.dataset.choiceItemId=String(details.material_item_id);
+    const materialId=details.material_item_id||(details.inherent?details.item_ids?.[0]:null);
+    if(Number.isSafeInteger(materialId)&&materialId>0)
+      opt.dataset.choiceItemId=String(materialId);
     kind.appendChild(opt);
   }
   if(options.some(([token])=>token===previousKind))kind.value=previousKind;
@@ -6760,8 +6777,14 @@ function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors) {
       state.installedE0Ids.add(item.enchant_id);
       const certified=rows.find(row=>row.enchant_id===item.enchant_id);
       const label=enchantVisibleLabel(certified,sourceNamed.get(item.enchant_id));
-      selector.appendChild(option(String(item.enchant_id),label));
-      second.appendChild(option(String(item.enchant_id),label));
+      for(const target of [selector,second]){
+        const opt=option(String(item.enchant_id),label);
+        if(Number.isSafeInteger(certified.physical_scroll_item_id))
+          opt.dataset.choiceItemId=String(certified.physical_scroll_item_id);
+        const source=sourceNamed.get(item.enchant_id);
+        opt.dataset.choiceDetail=source?.effect_description||"";
+        target.appendChild(opt);
+      }
     }
     // Only signed installed v212 E0. v098 must still match actual
     // representative item and SimC input before running.
@@ -6795,7 +6818,11 @@ function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors) {
         const directId=directSlotSelectors[slot];
         if(directId) {
           const widget=$(directId);
-          widget.appendChild(option(key,Elabel));
+          const opt=option(key,Elabel);
+          if(Number.isSafeInteger(item.physical_scroll_item_id))
+            opt.dataset.choiceItemId=String(item.physical_scroll_item_id);
+          opt.dataset.choiceDetail=sourceNamed.get(item.enchant_id)?.effect_description||"";
+          widget.appendChild(opt);
           widget.disabled=false;
         }
       }
