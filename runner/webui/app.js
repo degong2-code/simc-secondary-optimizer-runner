@@ -826,6 +826,35 @@ function option(value,label) {
 // An accessible searchable listbox is presentation-only.
 const searchChoices=new Map();
 function syncSearchChoices(){for(const x of searchChoices.values())x.sync();}
+// Display-only detail from the same verified option; no hover requests.
+function attachChoiceDetails(control,read){
+  const open=()=>{
+    const info=read();
+    if(!info?.name||!document.body||typeof control.getBoundingClientRect!=="function")return;
+    if(!equipmentPreviewPanel){
+      equipmentPreviewPanel=document.createElement("div");
+      equipmentPreviewPanel.className="equipment-preview-tooltip";
+      equipmentPreviewPanel.setAttribute("role","tooltip");
+      document.body.appendChild(equipmentPreviewPanel);
+    }
+    equipmentPreviewActive={card:control};
+    const panel=equipmentPreviewPanel,head=document.createElement("strong");
+    head.textContent=info.name;
+    const rows=[head];
+    if(info.detail){
+      const detail=document.createElement("div");detail.textContent=info.detail;rows.push(detail);
+    }
+    panel.replaceChildren(...rows);panel.hidden=false;
+    const rect=control.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;
+    const x=rect.right+8+w<=window.innerWidth?rect.right+8:rect.left-w-8;
+    panel.style.left=Math.max(8,Math.min(x,window.innerWidth-w-8))+"px";
+    panel.style.top=Math.max(8,Math.min(rect.top,window.innerHeight-h-8))+"px";
+  };
+  control.addEventListener("pointerenter",open);
+  control.addEventListener("focus",open);
+  control.addEventListener("pointerleave",()=>closeEquipmentPreview(control));
+  control.addEventListener("blur",()=>closeEquipmentPreview(control));
+}
 function enhanceSelect(select){
   if(!select||searchChoices.has(select))return;
   const box=document.createElement("div");box.className="choice-picker";
@@ -857,13 +886,14 @@ function enhanceSelect(select){
   const sync=()=>{
     if(!shown){const selected=select.selectedOptions?.[0];
       input.value=selected?.value?selected.textContent:"";
-      // A single-line search input may elide a long saved item name.
-      // Keep the complete source label available without changing its ID.
-      input.title=selected?.textContent||"";}
+      // Details belong to the original option, not the editable text.
+      input.removeAttribute("title");}
     input.disabled=select.disabled;
     if(!select.validity||select.validity.valid)input.removeAttribute("aria-invalid");
   };
   function close(){
+    if(equipmentPreviewActive?.card&&box.contains(equipmentPreviewActive.card))
+      closeEquipmentPreview(equipmentPreviewActive.card);
     shown=false;menu.hidden=true;
     input.setAttribute("aria-expanded","false");sync();
   }
@@ -872,6 +902,8 @@ function enhanceSelect(select){
     close();input.focus();
   }
   function draw(query){
+    if(equipmentPreviewActive?.card&&menu.contains(equipmentPreviewActive.card))
+      closeEquipmentPreview(equipmentPreviewActive.card);
     menu.replaceChildren();
     const q=norm(query);
     const matches=Array.from(select.options).filter(opt=>
@@ -881,8 +913,19 @@ function enhanceSelect(select){
     for(const [i,opt] of visible.entries()){
       const b=document.createElement("button");b.type="button";
       b.className="choice-result";b.textContent=opt.textContent;
-      // CSS intentionally shows one line; hovering exposes the full label.
-      b.title=opt.textContent;
+      const gearItem=select.id==="trinket1"||select.id==="trinket2"||
+        (select.dataset.field==="item_id"&&select.closest(".gear-row")?.dataset.group==="special-rows");
+      const itemId=Number(opt.dataset.choiceItemId||(gearItem?opt.value:0));
+      const icon=Number.isSafeInteger(itemId)&&itemId>0?
+        state.equipmentIconUrls?.get(itemId):null;
+      if(icon){
+        const img=document.createElement("img"),label=document.createElement("span");
+        img.className="choice-result-icon";img.alt="";img.src=icon;
+        img.addEventListener("error",()=>{img.hidden=true;});
+        label.className="choice-result-name";label.textContent=opt.textContent;
+        b.classList.add("has-icon");b.replaceChildren(img,label);
+      }
+      attachChoiceDetails(b,()=>({name:opt.textContent,detail:opt.dataset.choiceDetail||""}));
       b.setAttribute("role","option");
       b.setAttribute("aria-selected",String(opt.value===select.value));
       if(i===index)b.classList.add("choice-active");
@@ -901,7 +944,12 @@ function enhanceSelect(select){
     shown=true;menu.hidden=false;index=0;
     input.setAttribute("aria-expanded","true");draw(query);
   };
-  input.addEventListener("focus",()=>{input.select();open();});
+  attachChoiceDetails(input,()=>{
+    if(shown)return null;
+    const opt=select.selectedOptions?.[0];
+    return opt?.value?{name:opt.textContent,detail:opt.dataset.choiceDetail||""}:null;
+  });
+  input.addEventListener("focus",()=>{closeEquipmentPreview(input);input.select();open();});
   input.addEventListener("input",()=>open(input.value));
   input.addEventListener("keydown",e=>{
     if(e.key==="Escape"){e.preventDefault();close();input.blur();}
@@ -933,11 +981,17 @@ function enhanceSelect(select){
 }
 function initializeSearchChoices(){
   for(const id of ["class-choice","spec","trinket1","trinket2","food","potion",
-    "diamond","omnium","optimizer-oil-loadout",
+    "diamond","omnium","optimizer-oil-loadout","season-verified-flask",
+    "season-verified-special-gem","oil-preparation-main","oil-preparation-off","augmentation",
+    "season_enchant_finger1","season_enchant_finger2",
+    "env-enchant-weapon","env-enchant-offhand","env-enchant-chest","env-enchant-legs",
+    "env-enchant-helm","env-enchant-shoulders","env-enchant-back","env-enchant-boots",
+    "env-enchant-waist","env-enchant-hands","env-enchant-wrists","env-enchant-neck",
     "dk_rune_main","dk_rune_off"])
     enhanceSelect($(id));
   for(const row of document.querySelectorAll(".gear-row")){
-    const fields=row.dataset.group==="special-rows"?["item_id"]:[];
+    const fields=row.dataset.group==="special-rows"?["item_id"]:
+      row.dataset.group==="crafted-rows"?["embellishment"]:[];
     for(const key of fields)enhanceSelect(
       row.querySelector('select[data-field="'+key+'"]'));
   }
@@ -1590,8 +1644,14 @@ function syncCraftRow(row,preserveSelection=true,matrix=null) {
   for(const [token,details] of options){
     // Official name belongs to the exact material, not the SimC token.
     const name=details.official_name_ko||details.name;
-    const effect=details.official_effect_ko||details.effect;
-    kind.appendChild(option(token,name+(effect?" ("+effect+")":"")));
+    const official=details.official_effect_ko||"";
+    const effect=/^경매장에서 거래할 수 있습니다[.!]?\s*$/.test(official.trim())?
+      (details.effect||""):(official||details.effect||"");
+    const opt=option(token,name);
+    opt.dataset.choiceDetail=typeof effect==="string"&&!/^경매장에서 거래할 수 있습니다[.!]?\s*$/.test(effect.trim())?effect:"";
+    if(Number.isSafeInteger(details.material_item_id)&&details.material_item_id>0)
+      opt.dataset.choiceItemId=String(details.material_item_id);
+    kind.appendChild(opt);
   }
   if(options.some(([token])=>token===previousKind))kind.value=previousKind;
   else if(previousKind&&preserveSelection){
@@ -2097,9 +2157,11 @@ function renderInstalledFlaskChoices(data) {
   const counts=new Map();
   for(const {name} of choices.values())counts.set(name,(counts.get(name)||0)+1);
   for(const [id,{name,quality,effect}] of [...choices].sort((a,b)=>
-    a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0]))
-    selector.appendChild(option(id,name+(counts.get(name)>1?" · 품질 "+quality:"")+
-      (effect?" ("+effect+")":"")));
+    a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
+    const opt=option(id,name+(counts.get(name)>1?" · 품질 "+quality:""));
+    opt.dataset.choiceDetail=effect;opt.dataset.choiceItemId=String(id);
+    selector.appendChild(opt);
+  }
   if(prior&&!choices.has(Number(prior))){
     const unavailable=option(prior,"현재 영약 (목록 확인 필요)");
     unavailable.disabled=true;selector.appendChild(unavailable);
@@ -2353,8 +2415,10 @@ function renderOilPreparationChoices(data) {
     for(const [itemId,row] of [...choices].sort((a,b)=>a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
       // Distinct physical ranks are not collapsed by their translated name.
       const label=row.name+(counts.get(row.name)>1&&Number.isSafeInteger(row.quality)?
-        " · 품질 "+row.quality:"")+(row.effect?" ("+row.effect+")":"");
-      node.appendChild(option(itemId,label));
+        " · 품질 "+row.quality:"");
+      const opt=option(itemId,label);
+      opt.dataset.choiceDetail=row.effect;opt.dataset.choiceItemId=String(itemId);
+      node.appendChild(opt);
     }
     if(prior&&!choices.has(Number(prior))){
       const pending=option(prior,"현재 선택 (목록 확인 필요)");
@@ -2710,16 +2774,19 @@ function renderVerifiedGemChoices(){
       const id=row.physical_item_id,name=row.official_name_ko||row.source_name;
       if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&name.trim()&&
          row.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&row.user_selectable===false)
-        names.set(id,name+(row.official_effect_ko?" ("+row.official_effect_ko+")":""));
+        names.set(id,{name,effect:row.official_effect_ko||""});
     }
   for(const row of matchingInstalledGemVariants({allowPendingOil:true})){
     const id=row.special_gem_id,name=row.official_name_ko;
     if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&name.trim())
-      names.set(id,name+(row.official_effect_ko?" ("+row.official_effect_ko+")":""));
+      names.set(id,{name,effect:row.official_effect_ko||""});
   }
   selector.replaceChildren(option("none","특수보석 미사용"));
-  for(const [id,name] of [...names].sort((a,b)=>a[1].localeCompare(b[1],"ko-KR")||a[0]-b[0]))
-    selector.appendChild(option("gem:"+id,name));
+  for(const [id,row] of [...names].sort((a,b)=>a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
+    const opt=option("gem:"+id,row.name);
+    opt.dataset.choiceDetail=row.effect;opt.dataset.choiceItemId=String(id);
+    selector.appendChild(opt);
+  }
   if(special&&!names.has(Number(special))){
     const prior=option("gem:"+special,"현재 선택 (목록 확인 필요)");
     prior.disabled=true;selector.appendChild(prior);
@@ -6486,6 +6553,7 @@ function syncInstalledOptionalConsumables(catalog){
            item.official_name_ko.trim()===item.official_name_ko&&
            item.official_name_ko.length>0&&item.official_name_ko.length<=200?
            item.official_name_ko:item.label),
+        itemId:item.item_id,
         effect:typeof item.official_effect_ko==="string"&&
           item.official_effect_ko.length<=600?item.official_effect_ko:""}));
     const labelCounts=new Map();
@@ -6495,7 +6563,7 @@ function syncInstalledOptionalConsumables(catalog){
     // Add quality only when names collide; a sole verified rank stays simple.
     const names=new Map(displayRows.map(row=>[row.token,row.label+
       (labelCounts.get(row.label)>1&&Number.isSafeInteger(row.quality)&&row.quality>0?
-        " · 품질 "+row.quality:"")+(row.effect?" ("+row.effect+")":"")]));
+        " · 품질 "+row.quality:"")]));
     const node=$(name),previously=field(name);
     const prior=node.selectedOptions?.[0];
     const explicit=state.optionalAuto?.[name]!==true;
@@ -6504,6 +6572,13 @@ function syncInstalledOptionalConsumables(catalog){
        token==="source_default"?(name==="augmentation"?
          "미사용 (이번 시즌 기본)":"미사용"):
        (names.get(token)||token.replace(/_/g," ")));
+    for(const opt of node.options){
+      const row=displayRows.find(r=>r.token===opt.value);
+      if(!row)continue;
+      opt.dataset.choiceDetail=row.effect;
+      if(Number.isSafeInteger(row.itemId)&&row.itemId>0)
+        opt.dataset.choiceItemId=String(row.itemId);
+    }
     // Environment rebinding deliberately clears approval before the new
     // catalogue arrives. Do not turn that transient gap into an explicit
     // "off" choice. Keep unapproved intent display-only, never in `next`.

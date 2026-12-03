@@ -1705,19 +1705,15 @@ body{background:#24252B;color:var(--ink)}
   min-width:0;width:100%!important;max-width:100%;
   text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box;
 }
-/* Search option names are always one line. Full option text is available
-   as each button's native title and accessible text, not truncated data. */
+/* Search option names occupy one line; full source detail stays in the
+   shared tooltip, not in the list row. */
 #optimizer-form .choice-results .choice-result{
   display:block;width:100%;min-width:0;max-width:100%;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   box-sizing:border-box;line-height:1.5;
 }
 #optimizer-form .conditions-panel .env-input-grid > .env-grid-cell .choice-results{
-  width:max(100%, min(290px, calc(100vw - 32px)));
-  max-width:calc(100vw - 32px);min-width:0;
-}
-#optimizer-form .conditions-panel .env-input-grid > .env-grid-cell:nth-child(2n) .choice-results{
-  left:auto;right:0;
+  left:0;right:0;width:100%;max-width:100%;min-width:0;box-sizing:border-box;
 }
 @media(max-width:880px){
   #optimizer-form .conditions-panel .env-input-grid > .env-grid-cell:nth-child(n+5):nth-child(-n+8){
@@ -1840,7 +1836,12 @@ body{background:#24252B;color:var(--ink)}
 #optimizer-form .fixed-gear-panel .equipment-inline-status,
 #optimizer-form .fixed-gear-panel #season-gear-note,
 #optimizer-form .fixed-gear-panel .equipment-inline-empty{font-size:12px;line-height:1.5;color:#C8C3BC}
-#optimizer-form .choice-results .choice-result{font-size:13px;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+#optimizer-form .choice-results{left:0;right:0;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+#optimizer-form .choice-results .choice-result{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
+#optimizer-form .choice-results .choice-result.has-icon{display:flex;align-items:center;gap:6px}
+.choice-result-icon{display:block;flex:0 0 18px;width:18px;height:18px;object-fit:contain;border:0;border-radius:0}
+.choice-result-icon[hidden]{display:none}
+.choice-result-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #optimizer-form .choice-result[aria-selected=true]{background:#443827;color:#FFE4AC;font-weight:750}
 #optimizer-form .submit-panel{flex-wrap:wrap;gap:8px}
 #optimizer-form .submit-panel #start-btn{font-size:14px;min-height:42px}

@@ -2060,11 +2060,14 @@ syncInstalledOptionalConsumables({
  installed_manifest_sha256:f.sha,source_default_simc_token:"disabled",
  food:["source_default","food_a","food_b"],potion:["source_default"],
  augmentation:["source_default"],items:[
- {kind:"food",simc_token:"food_a",official_name_ko:"확인 음식",label:"Food A"},
+ {kind:"food",simc_token:"food_a",official_name_ko:"확인 음식",label:"Food A",
+  item_id:270001,official_effect_ko:"체력 98, 가장 높은 보조 능력치 65 증가"},
  {kind:"food",simc_token:"food_b",label:"Food B"}]}
 });
 const options=Array.from(node("food").options);
 assert.equal(options.find(o=>o.value==="food_a").textContent,"확인 음식");
+assert.equal(options.find(o=>o.value==="food_a").dataset.choiceDetail,"체력 98, 가장 높은 보조 능력치 65 증가");
+assert.equal(options.find(o=>o.value==="food_a").dataset.choiceItemId,"270001");
 assert.equal(options.find(o=>o.value==="food_b").textContent,"Food B");
 """)
 
