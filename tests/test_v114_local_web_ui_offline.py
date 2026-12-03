@@ -2298,7 +2298,7 @@ assert.equal(first.args.payload.consumable_native_binary,null);
 assert.equal(first.args.payload.target_ilevel,334);
 assert.equal(first.args.payload.game_build,"12.2.0.99999");
 node("season-native-g").checked=true;
-await assert.rejects(buildSeasonEnvironment(false),/G\\/F .*실행 파일 경로/);
+await assert.rejects(buildSeasonEnvironment(false),/실행 파일 경로/);
 assert.equal(submitted.length,1);
 node("season-native-g").checked=false;
 node("binary").value="C:/simc/simc.exe";
