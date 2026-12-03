@@ -2150,6 +2150,44 @@ assert.equal(cleanChoiceEffect("대장기술을 보유한 플레이어가 제작
 assert.equal(cleanChoiceEffect("유연성 증가. $@spelldesc437127"),"유연성 증가. · 일부 상세 효과 원본 미확인");
 """)
 
+    def test_v1008_choice_names_and_same_build_partial_media_preserve_identity(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture(),gear=state.seasonGear;
+const url="https://render.worldofwarcraft.com/us/icons/56/inv_misc_bag_11.jpg";
+const select=node("season-verified-special-gem");
+const a=option("gem:270001","English gem");a.dataset.choiceItemId="270001";
+a.dataset.choiceBaseName="English gem";
+select.replaceChildren(a);select.value=a.value;
+const enchant=option("chest:123","Old enchant · 치명 +16");
+enchant.dataset.choiceItemId="270002";enchant.dataset.choiceBaseName="Old enchant";
+enchant.dataset.choiceNameKind="enchant";enchant.dataset.choiceSuffix=" · 치명 +16";
+const ench=node("env-enchant-chest");ench.replaceChildren(enchant);ench.value=enchant.value;
+searchChoices.set(select,{sync:()=>syncChoiceDisplayNames(select)});
+searchChoices.set(ench,{sync:()=>syncChoiceDisplayNames(ench)});
+drawInlineEquipment=()=>{};
+let response={schema:"v665_official_blizzard_item_media_icons_v1",status:"PARTIAL",
+ icons:{"270175":url},choice_icons:{"270001":url},choice_names_ko:{"270001":"한국어 보석","270002":"가슴보호구 마법부여 - 징표"},choice_details:{"270001":"확인 효과"}};
+api=async()=>response;
+await refreshOfficialEquipmentIcons(gear);
+assert.equal(a.textContent,"한국어 보석");
+assert.equal(enchant.textContent,"징표 · 치명 +16");
+assert.equal(select.value,"gem:270001");assert.equal(ench.value,"chest:123");
+assert.equal(state.equipmentIconUrls.get(270175),url);
+response={...response,icons:{},choice_icons:{},choice_names_ko:{},choice_details:{"270001":""}};
+await refreshOfficialEquipmentIcons(gear);
+assert.equal(a.textContent,"한국어 보석");
+assert.equal(state.equipmentIconUrls.get(270175),url);
+assert.equal(state.choiceItemDetails.get(270001),"확인 효과");
+api=async()=>{throw Error("offline");};
+await refreshOfficialEquipmentIcons(gear);
+assert.equal(state.equipmentIconUrls.get(270175),url);
+await refreshOfficialEquipmentIcons(null);
+assert.equal(a.textContent,"English gem");
+assert.equal(state.equipmentIconUrls.size,0);
+assert.equal(state.choiceItemNames.size,0);
+""")
+
     def test_official_item_names_bound_to_current_ids(self):
         response=self.client.get("/api/v1/season-gear",headers=self.head)
         self.assertEqual(response.status_code,200)

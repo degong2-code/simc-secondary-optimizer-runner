@@ -159,7 +159,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 seasonBuildTargetManualOverride:false,
                 userTargetIlevelManualOverride:false,
                 equipmentIconUrls:new Map(),choicePlayableIcons:{class:{},spec:{}},
-                choiceItemDetails:new Map(),equipmentIconScope:"",
+                choiceItemDetails:new Map(),choiceItemNames:new Map(),equipmentDisplayBuild:"",equipmentIconScope:"",
                 equipmentIconEpoch:0,
                 autoSeasonTargetEnabled:true, lastVerifiedSeasonTarget:null,
                 pollTimer:null, pollBusy:false, pollEpoch:0,
@@ -894,6 +894,29 @@ function option(value,label) {
 // An accessible searchable listbox is presentation-only.
 const searchChoices=new Map();
 function syncSearchChoices(){for(const x of searchChoices.values())x.sync();}
+function choiceDisplayBase(opt){
+  const original=opt.dataset?.choiceBaseName;
+  if(original===undefined)return null;
+  const name=state.choiceItemNames.get(Number(opt.dataset.choiceItemId));
+  return name?(opt.dataset.choiceNameKind==="enchant"?
+    enchantSourceName({official_name_ko:name}):name):original;
+}
+function syncChoiceDisplayNames(select){
+  const counts=new Map(),bases=new Map();
+  for(const opt of select.options){
+    if(opt.dataset?.historic==="true")continue;
+    const base=choiceDisplayBase(opt);
+    if(base===null)continue;
+    bases.set(opt,base);counts.set(base,(counts.get(base)||0)+1);
+  }
+  for(const [opt,base] of bases){
+    const suffix=opt.dataset.choiceSuffix||"";
+    const quality=Number(opt.dataset.choiceQuality);
+    const label=base+suffix+(!suffix&&counts.get(base)>1&&
+      Number.isSafeInteger(quality)&&quality>0?" · 품질 "+quality:"");
+    if(opt.textContent!==label)opt.textContent=label;
+  }
+}
 // Drop non-effect source boilerplate and unresolved spell references only
 // from presentation. Original receipts and SimC inputs remain unchanged.
 function cleanChoiceEffect(value){
@@ -988,6 +1011,7 @@ function enhanceSelect(select){
     return detail?{name:opt.textContent,detail}:null;
   };
   const sync=()=>{
+    syncChoiceDisplayNames(select);
     const selected=select.selectedOptions?.[0],src=iconFor(selected)||"";
     if(src!==selectedSrc){
       selectedSrc=src;
@@ -1218,18 +1242,23 @@ async function refreshOfficialEquipmentIcons(gear){
   if(!scope) {
     state.equipmentIconEpoch++;
     state.equipmentIconScope="";
+    state.equipmentDisplayBuild="";
     state.equipmentIconUrls.clear();
     state.choicePlayableIcons={class:{},spec:{}};
-    state.choiceItemDetails?.clear();
+    state.choiceItemDetails.clear();state.choiceItemNames.clear();
     syncSearchChoices();
     return;
   }
   if(scope===state.equipmentIconScope)return;
   const epoch=++state.equipmentIconEpoch;
   state.equipmentIconScope=scope;
-  state.equipmentIconUrls.clear();
-  state.choicePlayableIcons={class:{},spec:{}};
-  state.choiceItemDetails?.clear();
+  if(state.equipmentDisplayBuild!==gear.season_build){
+    state.equipmentDisplayBuild=gear.season_build;
+    state.equipmentIconUrls.clear();
+    state.choicePlayableIcons={class:{},spec:{}};
+    state.choiceItemDetails.clear();state.choiceItemNames.clear();
+    syncSearchChoices();
+  }
   const params=new URLSearchParams({
     game_build:gear.season_build,
     target_ilevel:targetLevel,
@@ -1245,7 +1274,9 @@ async function refreshOfficialEquipmentIcons(gear){
     if(data?.schema!=="v665_official_blizzard_item_media_icons_v1"||
        !["COMPLETE","PARTIAL","CREDENTIALS_NOT_CONFIGURED",
          "MEDIA_PROVIDER_UNAVAILABLE"].includes(data.status)||
-       !data.icons||typeof data.icons!=="object")return;
+       !data.icons||typeof data.icons!=="object"){
+      state.equipmentIconScope="";return;
+    }
     // Retry only on a later explicit rebind, not a polling loop.
     if(data.status!=="COMPLETE"||
        Object.keys(data.names_ko||{}).length<legalIds.size)
@@ -1263,9 +1294,15 @@ async function refreshOfficialEquipmentIcons(gear){
       if(Number.isSafeInteger(id)&&id>0&&id<=999999999&&safeIcon(src))
         state.equipmentIconUrls.set(id,src);
     }
+    for(const [raw,name] of Object.entries(data.choice_names_ko||{})){
+      const id=Number(raw);
+      if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&
+         name.trim()===name&&name.length>0&&name.length<=200)
+        state.choiceItemNames.set(id,name);
+    }
     for(const [raw,detail] of Object.entries(data.choice_details||{})){
       const id=Number(raw);
-      if(Number.isSafeInteger(id)&&id>0&&typeof detail==="string"&&detail.length<=1200)
+      if(Number.isSafeInteger(id)&&id>0&&typeof detail==="string"&&detail.trim()&&detail.length<=1200)
         state.choiceItemDetails.set(id,detail);
     }
     for(const [kind,keys] of [["class",new Set(state.defaults.map(x=>x.class))],
@@ -1280,12 +1317,14 @@ async function refreshOfficialEquipmentIcons(gear){
       const id=Number(raw);
       if(legalIds.has(id))rememberEquipmentPreview(gear.season_build,id,preview);
     }
+    let namesChanged=false;
     for(const role of ["trinket","special_effect_gear_candidate"]){
       for(const item of state.seasonGear?.choices?.[role]||[]){
         const name=names[String(item.item_id)];
         if(legalIds.has(item.item_id)&&typeof name==="string"&&
-           name.trim()===name&&name.length>0&&name.length<=200)
-          item.name_ko=name;
+           name.trim()===name&&name.length>0&&name.length<=200&&item.name_ko!==name){
+          item.name_ko=name;namesChanged=true;
+        }
       }
     }
     const selectors=[$("trinket1"),$("trinket2"),
@@ -1299,6 +1338,7 @@ async function refreshOfficialEquipmentIcons(gear){
           option.textContent=name;
       }
     }
+    if(namesChanged)equipmentChoicesByCatalog.delete(state.seasonGear);
     syncSearchChoices();
     drawInlineEquipment();
   }catch{
@@ -1442,21 +1482,37 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
     const unresolved=data.supplementary_delve_unresolved_count;
     const coverageNote=Number.isSafeInteger(unresolved)&&unresolved>0
       ?" · 구렁 미확인 "+unresolved+"종":"";
+    let officialNamesChanged=false;
     if(data.official_equipment_display){
       // Metadata is bound to the exact refreshed server scope above. It is
       // available before the separate media request completes.
       for(const item of [...(gear.choices.trinket||[]),
           ...(gear.choices.special_effect_gear_candidate||[]),...added,...specialAdded]){
         const display=data.official_equipment_display[String(item.item_id)];
-        if(typeof display?.official_name_ko==="string")item.name_ko=display.official_name_ko;
+        const name=display?.official_name_ko;
+        if(typeof name==="string"&&name.trim()===name&&name.length>0&&name.length<=200&&item.name_ko!==name){
+          item.name_ko=name;officialNamesChanged=true;
+        }
         if(rememberEquipmentPreview(gear.season_build,item.item_id,display?.official_item_preview))
           item.official_item_preview=display.official_item_preview;
+      }
+      if(officialNamesChanged){
+        equipmentChoicesByCatalog.delete(gear);
+        const selectors=[$("trinket1"),$("trinket2"),
+          ...Array.from($("special-rows")?.querySelectorAll('select[data-field="item_id"]')||[])];
+        for(const select of selectors)for(const opt of select?.options||[]){
+          if(opt.dataset?.historic==="true")continue;
+          const itemName=data.official_equipment_display[opt.value]?.official_name_ko;
+          if(typeof itemName==="string"&&itemName.trim()===itemName&&itemName.length>0&&itemName.length<=200)
+            opt.textContent=itemName;
+        }
+        syncSearchChoices();
       }
       state.equipmentIconScope="";
       if(!added.length&&!specialAdded.length)void refreshOfficialEquipmentIcons(gear);
     }
     if(!added.length&&!specialAdded.length){
-      if(rolesChanged||limitsChanged||acquisitionChanged||corrections.size)refreshEquipmentSelectionUI();
+      if(rolesChanged||limitsChanged||acquisitionChanged||corrections.size||officialNamesChanged)refreshEquipmentSelectionUI();
       if(coverageNote) $("season-gear-note").textContent=
         "기존 예산·목록 유지"+coverageNote+" · 시즌 전체 목록 완전성 미확인";
       return data;
@@ -1805,6 +1861,7 @@ function syncCraftRow(row,preserveSelection=true,matrix=null) {
     const effect=/^경매장에서 거래할 수 있습니다[.!]?\s*$/.test(official.trim())?
       (details.effect||""):(official||details.effect||"");
     const opt=option(token,name);
+    opt.dataset.choiceBaseName=name;
     opt.dataset.choiceDetail=typeof effect==="string"?effect:"";
     opt.dataset.choiceFallbackDetail=typeof details.effect==="string"?details.effect:"";
     const materialId=details.material_item_id||(details.inherent?details.item_ids?.[0]:null);
@@ -2318,6 +2375,7 @@ function renderInstalledFlaskChoices(data) {
   for(const [id,{name,quality,effect}] of [...choices].sort((a,b)=>
     a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
     const opt=option(id,name+(counts.get(name)>1?" · 품질 "+quality:""));
+    opt.dataset.choiceBaseName=name;opt.dataset.choiceQuality=String(quality);
     opt.dataset.choiceDetail=effect;opt.dataset.choiceItemId=String(id);
     selector.appendChild(opt);
   }
@@ -2576,6 +2634,7 @@ function renderOilPreparationChoices(data) {
       const label=row.name+(counts.get(row.name)>1&&Number.isSafeInteger(row.quality)?
         " · 품질 "+row.quality:"");
       const opt=option(itemId,label);
+      opt.dataset.choiceBaseName=row.name;opt.dataset.choiceQuality=String(row.quality??"");
       opt.dataset.choiceDetail=row.effect;opt.dataset.choiceItemId=String(itemId);
       node.appendChild(opt);
     }
@@ -2943,6 +3002,7 @@ function renderVerifiedGemChoices(){
   selector.replaceChildren(option("none","특수보석 미사용"));
   for(const [id,row] of [...names].sort((a,b)=>a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
     const opt=option("gem:"+id,row.name);
+    opt.dataset.choiceBaseName=row.name;
     opt.dataset.choiceDetail=row.effect;opt.dataset.choiceItemId=String(id);
     selector.appendChild(opt);
   }
@@ -6775,6 +6835,7 @@ function syncInstalledOptionalConsumables(catalog){
     for(const opt of node.options){
       const row=displayRows.find(r=>r.token===opt.value);
       if(!row)continue;
+      opt.dataset.choiceBaseName=row.label;opt.dataset.choiceQuality=String(row.quality??"");
       opt.dataset.choiceDetail=row.effect;
       if(Number.isSafeInteger(row.itemId)&&row.itemId>0)
         opt.dataset.choiceItemId=String(row.itemId);
@@ -6947,6 +7008,8 @@ function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors) {
       const label=enchantVisibleLabel(certified,sourceNamed.get(item.enchant_id));
       for(const target of [selector,second]){
         const opt=option(String(item.enchant_id),label);
+        opt.dataset.choiceBaseName=enchantSourceName(certified);opt.dataset.choiceNameKind="enchant";
+        opt.dataset.choiceSuffix=label.slice(opt.dataset.choiceBaseName.length);
         if(Number.isSafeInteger(certified.physical_scroll_item_id))
           opt.dataset.choiceItemId=String(certified.physical_scroll_item_id);
         const source=sourceNamed.get(item.enchant_id);
@@ -6988,6 +7051,8 @@ function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors) {
         if(directId) {
           const widget=$(directId);
           const opt=option(key,Elabel);
+          opt.dataset.choiceBaseName=enchantSourceName(item);opt.dataset.choiceNameKind="enchant";
+          opt.dataset.choiceSuffix=Elabel.slice(opt.dataset.choiceBaseName.length);
           if(Number.isSafeInteger(item.physical_scroll_item_id))
             opt.dataset.choiceItemId=String(item.physical_scroll_item_id);
           opt.dataset.choiceDetail=item.official_effect_ko||sourceNamed.get(item.enchant_id)?.effect_description||"";

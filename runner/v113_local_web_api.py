@@ -5497,12 +5497,17 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     ("trinket","special_effect_gear_candidate")
                     for x in visible.get(kind,[])
                     if type(x) is dict and type(x.get("item_id")) is int})
-        if not ids or len(ids)>official_item_icons.MAX_VISIBLE_ITEMS:
+        if (not ids and not include_choices) or len(ids)>official_item_icons.MAX_VISIBLE_ITEMS:
             return {"schema":official_item_icons.SCHEMA,
                     "status":"MEDIA_SOURCE_SIZE_OUT_OF_SCOPE",
                     "icons":{},"requested":len(ids),"network_calls_now":0,
                     "native_calls":0,"display_only":True}
         choice_ids=set()
+        choice_roles={}
+        def add_choice(item_id,role):
+            if type(item_id) is int and 0<item_id<=999999999:
+                choice_ids.add(item_id)
+                choice_roles.setdefault(item_id,set()).add(role)
         enchant_ids=set()
         terms=None
         locale_network=0
@@ -5516,28 +5521,29 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         and options.get("installed_manifest_sha256")==installed_manifest_sha256):
                     optional=options.get("installed_optional_consumable_choices") or {}
                     if optional.get("installed_manifest_sha256")==installed_manifest_sha256:
-                        choice_ids.update(row["item_id"] for row in optional.get("items",[])
-                                          if type(row.get("item_id")) is int)
+                        for row in optional.get("items",[]):
+                            if row.get("kind") in ("food","potion","augmentation"):
+                                add_choice(row.get("item_id"),row["kind"])
                     registration=options.get("verified_installed_enchant_registrations") or {}
                     if registration.get("installed_manifest_sha256")==installed_manifest_sha256:
                         enchant_ids.update(row["physical_scroll_item_id"]
                             for row in registration.get("items",[])
                             if type(row.get("physical_scroll_item_id")) is int)
-                        choice_ids.update(enchant_ids)
+                        for i in enchant_ids:add_choice(i,"verified_enchant")
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 pass
             try:
-                choice_ids.update(official_ko_env.preparation_display_roles(
-                    jobs.installed_oil_loadouts(target_ilevel,game_build),game_build,target_ilevel))
+                for i,roles in official_ko_env.preparation_display_roles(
+                    jobs.installed_oil_loadouts(target_ilevel,game_build),game_build,target_ilevel).items():
+                    for role in roles:add_choice(i,role)
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 pass
-            choice_ids.update(row["material_item_id"] for row in
-                              (gear.get("embellishments") or {}).values()
-                              if type(row.get("material_item_id")) is int)
-            choice_ids.update(row["item_id"] for row in visible.get("selectable_stat_craft",[])
-                              if type(row.get("item_id")) is int and
-                              (row.get("inherent_crafted_input") or {}).get("basis")==
-                                  "SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")
+            for row in (gear.get("embellishments") or {}).values():
+                add_choice(row.get("material_item_id"),"embellishment_material")
+            for row in visible.get("selectable_stat_craft",[]):
+                if (row.get("inherent_crafted_input") or {}).get("basis")==\
+                        "SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL":
+                    add_choice(row.get("item_id"),"selectable_stat_craft")
             terms=official_playable_terms.read(jobs.root,game_build)
         try:
             credentials=jobs.source_credential_store.load()
@@ -5553,10 +5559,15 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             jobs.root,game_build,credentials=credentials)
                         terms_network=outcome.get("network_calls_now",0)
                         terms=official_playable_terms.read(jobs.root,game_build)
-                    if enchant_ids:
-                        known=official_ko_env.read_display(jobs.root,game_build,enchant_ids)
-                        missing={i:["verified_enchant"] for i in enchant_ids
-                                 if not official_ko_env.DETAIL_FIELDS<=set(known.get(i,{}))}
+                    if choice_ids and len(choice_ids)<=official_ko_env.MAX_IDS:
+                        known=official_ko_env.read_display(jobs.root,game_build,choice_ids)
+                        missing={i:sorted(choice_roles[i]) for i in sorted(choice_ids)
+                                 if i not in known or
+                                 (official_ko_env.DETAIL_ROLES.intersection(choice_roles[i]) and
+                                  not official_ko_env.DETAIL_FIELDS<=set(known[i]))}
+                        # Bounded missing-only optional presentation work; the next
+                        # explicit refresh can fill remaining observations.
+                        missing=dict(list(missing.items())[:official_ko_env.MAX_FETCH])
                         if missing:
                             outcome=official_ko_env._build_for_roles(jobs.root,game_build,
                                 missing,credentials=credentials)
@@ -5575,13 +5586,18 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 doc=official_item_icons.collect_menu_media(ids,choice_ids,terms,credentials,cache)
                 if len(cache)>prior_count:
                     official_item_icons.store_media_cache(jobs.root,game_build,cache)
-            else:
+            elif ids:
                 doc=official_item_icons.collect_display(ids,credentials,cache)
+            else:
+                doc={"schema":official_item_icons.SCHEMA,"status":"PARTIAL","icons":{},
+                     "requested":len(choice_ids),"pending":len(choice_ids),
+                     "network_calls_now":0,"native_calls":0,"display_only":True}
         # Names are independent of media availability and include already
         # admitted refreshed gear. Use the original v335 store and lock.
         display=official_ko_env.read_display(jobs.root,game_build,ids)
         choice_display=official_ko_env.read_display(jobs.root,game_build,choice_ids) if choice_ids else {}
         return {**doc,"names_ko":{str(i):row["official_name_ko"] for i,row in display.items()},
+                "choice_names_ko":{str(i):row["official_name_ko"] for i,row in choice_display.items()},
                 "choice_details":{str(i):row["official_effect_ko"] for i,row in choice_display.items()
                                   if row.get("official_effect_ko")},
                 "item_previews":{str(i):row[official_ko_env.PREVIEW_FIELD]
