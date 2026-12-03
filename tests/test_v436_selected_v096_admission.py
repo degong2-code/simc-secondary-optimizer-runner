@@ -144,6 +144,43 @@ class SelectedV436Receipt(unittest.TestCase):
             "selected_static_cache_path"],self.cache)
         self.assertFalse((self.folder/"V094_RESULT.json").exists())
 
+    def test_joint_replay_propagates_signed_e_and_requires_exact_profile(self):
+        # The v098 replayer remains the authority; exercise the real v436
+        # admission boundary with its synthetic recomputed proof.
+        line=next(x for x in self.profile.splitlines() if x.startswith("head="))
+        fields=line.split("=",1)[1].split(",")
+        item_id=int(next(x[3:] for x in fields if x.startswith("id=")))
+        self.assertFalse(any(x.startswith(("enchant=","enchant_id=")) for x in fields))
+        profile=self.profile.replace(line,line+",enchant_id=90001",1)
+        digest=hashlib.sha256(profile.encode("utf8")).hexdigest()
+        self.cfg["source"]["profile_sha256"]=digest
+        self.args["profile"]=profile
+        self.computed.update(profile_simc=profile,source_profile_sha256=digest)
+        self.user["selected_season_enchants"]={"head":90001}
+        E={s:30 if s=="haste_rating" else 0 for s in scenario.STATS}
+        signed={"identity_sha256":"1"*64,"selected":[{
+            "slot":"head","item_id":item_id,"enchant_id":90001,
+            "selected_identity_sha256":"2"*64,
+            "chmv_budget_receipt_sha256":"3"*64}]}
+        self.computed["budget_preflight"].update(
+            selected_signed_enchants=signed,fixed_E=E)
+        self.computed["v096_selected_source_only_preflight"]["fixed_E"]=E
+        self.receipt.write_bytes((canonical(self.replay)+"\n").encode("utf8"))
+        self.season["selected_replay_sha256"]=hashlib.sha256(
+            self.receipt.read_bytes()).hexdigest()
+        result,_,_=self.invoke()
+        self.assertEqual(result["signed_installed_E"],E)
+        self.assertEqual(result["signed_installed_E_identity_sha256"],"1"*64)
+        self.assertEqual(result["joint_signed_enchants"]["choice"],{"head":90001})
+        # A missing exact ID cannot be accepted even if other replay fields match.
+        signed["selected"][0]["item_id"]+=1
+        with self.assertRaisesRegex(entry.EntryBlocked,"FINAL_PROFILE_TOKEN_DRIFT"):
+            self.invoke()
+        signed["selected"][0]["item_id"]-=1
+        self.computed["budget_preflight"].pop("selected_signed_enchants")
+        with self.assertRaisesRegex(entry.EntryBlocked,"REPLAY_PROOF_REQUIRED"):
+            self.invoke()
+
     def test_modified_replay_bytes_rejected_before_rebuilding(self):
         self.receipt.write_bytes(self.receipt.read_bytes()+b"\n")
         with self.assertRaisesRegex(entry.EntryBlocked,"REPLAY_BYTES_SHA_CHANGED"):

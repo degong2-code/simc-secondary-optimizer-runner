@@ -194,6 +194,47 @@ class V098SelectedCompositionWiring(unittest.TestCase):
         self.addCleanup(self.fx.dir.cleanup)
         self.user=self.fx.fx.user
 
+    def test_joint_auto_and_manual_e_reach_serializer_without_double_increment(self):
+        fx=self.fx.fx
+        signed=fx.signed_joint()
+        self.fx.cfg["equipment"]=bootstrap.common.physical_gear_groups(
+            fx.after,fx.groups,[])[0]
+        original={"v216_numeric_preview":{"calculation":{
+            "game_build":"12.1.5.70783","target_ilevel":334,
+            "source_catalog_manifest_sha256":"b"*64,
+            "source_catalog_artifact_sha256":"c"*64,
+            "base_B":3107,"final_T":3107,"J":92,"F":165,"fixed_O":vec()}}}
+        for manual,pre_E,total in [(None,3162,3192),(3200,3200,3200)]:
+            fx.user["target"]["final_T"]=manual
+            composed={"profile_simc":self.fx.profile,
+                "source_profile_sha256":self.fx.cfg["source"]["profile_sha256"],
+                "scenario":self.fx.cfg,
+                "v096_typed_input_unadmitted":{"scenario_digest":"d"*64}}
+            with (
+                mock.patch.object(installed,"read_json",return_value=(fx.doc,None)),
+                mock.patch.object(installed,"verify_fresh_installed_environment",return_value=True),
+                mock.patch.object(bootstrap,"season_profile_source_only",return_value=composed) as serializer,
+                mock.patch.object(bootstrap.entry,"preflight_selected_fresh_source_only",
+                    return_value={"base_B":total,"lower_B":vec(),
+                                  "upper_B":{k:total for k in STATS}}) as owner
+            ):
+                out=bootstrap._selected_season_profile_budget_preflight(
+                    user=fx.user,profile=self.fx.profile,cfg=self.fx.cfg,
+                    rows=fx.after,groups=fx.groups,catalyst=[],
+                    baseline_rows=fx.base,candidate=self.fx.candidate,
+                    class_tier_five=fx.tier,original_v191_link=fx.link,
+                    installed_path=self.fx.install_file,cache_path=self.fx.cache_file,
+                    season_profile_inputs=original,weapon_layout="single_two_hand",
+                    fillers=[],selected_enchant_budget=signed)
+            args=serializer.call_args.kwargs
+            calc=args["season_profile_inputs"]["v216_numeric_preview"]["calculation"]
+            self.assertEqual(calc["base_B"],pre_E)
+            self.assertEqual(calc["final_T"],pre_E)
+            self.assertEqual(args["signed_installed_E"],vec(haste_rating=30))
+            self.assertEqual(owner.call_args.kwargs["selected"]["budget_preflight"]["base_B"],total)
+            self.assertEqual(out["budget_preflight"]["final_T"],total)
+            self.assertEqual(original["v216_numeric_preview"]["calculation"]["base_B"],3107)
+
     def test_rebased_v222_budget_reaches_existing_season_serializer(self):
         # The same user that swaps crafted head restores fifth chest tier.
         proof=self.fx.preflight()
