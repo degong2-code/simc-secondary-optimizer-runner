@@ -2069,14 +2069,16 @@ html:has(.user-guide[data-quiet="true"]) .shell{padding-bottom:32px}
   #optimizer-form .profile-embellishments #crafted-rows .gear-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
-/* Group headings use the existing card grid; no nested grid or card changes. */
-
-/* Both equipment lists share the card flow: a small inline divider, not a full-width row. */
-#optimizer-form .gear-section .equipment-group-marker{
- display:flex;align-items:center;justify-content:center;align-self:stretch;
- grid-column:auto;min-width:0;padding:2px 5px;color:#D6AA53;font-size:12px;font-weight:650;
- border-inline-end:1px solid #76604B;overflow-wrap:anywhere
+/* Both equipment lists: keep the first card and its narrow group marker
+   in one grid cell. Other cards retain the existing responsive grid. */
+#optimizer-form .gear-section .equipment-group-first{
+ display:flex;align-items:stretch;gap:4px;min-width:0
 }
-@media(max-width:420px){
- #optimizer-form .gear-section .equipment-group-marker{justify-content:flex-start;border-inline-end:0;border-bottom:1px solid #514A40}
+#optimizer-form .gear-section .equipment-group-first>.inline-item{
+ flex:1 1 0;min-width:0
+}
+#optimizer-form .gear-section .equipment-group-marker{
+ display:flex;flex:0 0 auto;align-items:center;max-width:40%;
+ padding:2px 5px 2px 0;color:#D6AA53;font-size:12px;font-weight:650;
+ border-inline-end:1px solid #76604B;overflow-wrap:anywhere
 }

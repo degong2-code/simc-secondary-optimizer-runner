@@ -916,9 +916,13 @@ gear.choices.trinket=[
 setFields({trinket1:"1",trinket2:""});
 drawInlineEquipment();
 const grid=node("equipment-trinket-grid");
-const sequence=()=>Array.from(grid.children,x=>x.dataset.itemId||x.textContent);
+const flat=()=>Array.from(grid.children).flatMap(x=>x.className==="equipment-group-first"?Array.from(x.children):[x]);
+const sequence=()=>flat().map(x=>x.dataset.itemId||x.textContent);
+assert.equal(grid.children.length,6);
+assert.equal(grid.children[0].className,"equipment-group-first");
+assert.deepEqual(Array.from(grid.children[0].children,x=>x.dataset.itemId||x.textContent),["레이드","1"]);
 assert.deepEqual(sequence(),["레이드","1","6","쐐기","2","구렁","3","제작","4","미확인","5"]);
-const card=grid.children.find(x=>x.dataset.itemId==="1");
+const card=flat().find(x=>x.dataset.itemId==="1");
 assert.equal(card.getAttribute("aria-pressed"),"true");
 assert.equal(acquisitionLabel(gear.choices.trinket[0]),"레이드 · 제작");
 assert.match(card.getAttribute("aria-label"),/레이드 · 제작/);
@@ -951,7 +955,10 @@ assert.deepEqual(groupSpecialEquipment(items).map(g=>[g.label,g.items.map(x=>x.i
 assert.deepEqual(groupSpecialEquipment(items.filter(x=>x.item_id!==104)).map(g=>g.key),
  ["head","chest","finger","weapon"]);
 drawInlineEquipment();
-const children=node("equipment-special-grid").children;
+const raw=Array.from(node("equipment-special-grid").children);
+assert.equal(raw.length,5);
+assert(raw.every(x=>x.className==="equipment-group-first"&&x.children.length===2));
+const children=raw.flatMap(x=>Array.from(x.children));
 // The fake DOM children array is host-owned; Array.from creates a VM-local array.
 assert.deepEqual(Array.from(children.filter(x=>x.dataset.itemId),x=>Number(x.dataset.itemId)),[104,105,103,102,101]);
 assert.deepEqual(Array.from(children.filter(x=>x.className==="equipment-group-marker"),x=>x.textContent),
@@ -960,7 +967,10 @@ assert.deepEqual(Array.from(children,x=>x.dataset.itemId||x.textContent),
  ["고유 장식","104","머리","105","가슴","103","반지","102","무기","101"]);
 node("equipment-special-search").value="C";
 drawInlineEquipment();
-assert.deepEqual(Array.from(node("equipment-special-grid").children.filter(x=>x.dataset.itemId),x=>Number(x.dataset.itemId)),[103]);
+const only=Array.from(node("equipment-special-grid").children);
+assert.equal(only.length,1);
+assert.equal(only[0].children[0].textContent,"가슴");
+assert.equal(Number(only[0].children[1].dataset.itemId),103);
 assert.equal(gear.choices.special_effect_gear_candidate.length,5);
 """)
 
@@ -979,11 +989,14 @@ const card=inlineEquipmentCard(item,{type:"trinket",selected:false,disabled:fals
 card.isConnected=true;card.getBoundingClientRect=()=>({right:200,top:100});
 let calls=0;api=async()=>{calls++;throw Error("UNEXPECTED_HOVER_HTTP");};
 equipmentPreviewCache.set("12.1.5.70961:"+item.item_id,
- {item_id:item.item_id,name:"공식 아이템",preview_ilevel:219,lines:["치명타 +100","사용 효과"]});
+ {item_id:item.item_id,name:"공식 아이템",preview_ilevel:219,lines:["영웅","획득 시 귀속","아이템 레벨 219","치명타 +100","사용 효과","고유 장착: 1개"]});
 card.listeners.pointerenter[0]();
 assert.equal(equipmentPreviewPanel.hidden,false);
 assert(equipmentPreviewPanel.children.some(x=>x.textContent==="사용 효과"));
-assert(equipmentPreviewPanel.children.some(x=>x.textContent.includes("선택 ilvl")));
+assert(equipmentPreviewPanel.children.some(x=>x.textContent==="공식 원본 ilvl 219 · 선택 ilvl 334"));
+assert(equipmentPreviewPanel.children.some(x=>x.textContent.includes("목표 레벨 수치 미확인")));
+assert(!equipmentPreviewPanel.children.some(x=>["영웅","획득 시 귀속","아이템 레벨 219"].includes(x.textContent)));
+assert(equipmentPreviewPanel.children.some(x=>x.textContent==="고유 장착: 1개"));
 assert(!card.title);
 card.listeners.pointerleave[0]();
 assert.equal(equipmentPreviewPanel.hidden,true);

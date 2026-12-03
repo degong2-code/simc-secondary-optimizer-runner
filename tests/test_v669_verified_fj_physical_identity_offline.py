@@ -480,7 +480,7 @@ class ConsumableDropdownLayoutRegression(unittest.TestCase):
         self.assertLess(after.index('id="augmentation-toggle"'),after.index('env-grid-cell env-omnium'))
         self.assertEqual(segment.count('id="season-verified-budget-group"'),1)
 
-    def test_v674_consumables_are_readable_and_options_never_wrap(self):
+    def test_v674_consumables_keep_input_grid_and_readable_expanded_options(self):
         css=(ROOT/"runner/webui/styles.css").read_text(encoding="utf8")
         js=(ROOT/"runner/webui/app.js").read_text(encoding="utf8")
         section=css.split("/* v674: scoped consumable layout.",1)[1]
@@ -491,7 +491,12 @@ class ConsumableDropdownLayoutRegression(unittest.TestCase):
         self.assertIn("overflow-wrap:anywhere;white-space:normal",section)
         self.assertIn("max-width:100%",section)
         self.assertIn(".choice-results .choice-result",section)
-        self.assertIn("white-space:nowrap;overflow:hidden;text-overflow:ellipsis",section)
+        # Latest approved policy: input stays compact; expanded menu may wrap.
+        # These are actual CSS layout contracts, not substitute runtime checks.
+        self.assertIn("width:max-content;min-width:min(100%,calc(100vw - 16px))",css)
+        self.assertIn("max-width:calc(100vw - 16px)",css)
+        self.assertIn("white-space:normal;overflow-wrap:anywhere",section)
+        self.assertNotIn("white-space:nowrap;overflow:hidden;text-overflow:ellipsis",section)
         self.assertIn("@media(max-width:880px)",section)
         self.assertIn("@media(max-width:540px)",section)
         # The full description must remain available through the actual

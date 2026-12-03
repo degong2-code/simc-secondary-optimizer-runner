@@ -347,6 +347,27 @@ function closeEquipmentPreview(card){
   equipmentPreviewActive=null;
   if(equipmentPreviewPanel)equipmentPreviewPanel.hidden=true;
 }
+// Only remove unambiguous standalone display boilerplate. Old cached
+// previews are untyped; never infer an effect's target-level scaling.
+function equipmentPreviewLines(preview){
+  const metadata=new Set(["일반","고급","희귀","영웅","전설","유물","계승품",
+    "획득 시 귀속","착용 시 귀속","사용 시 귀속","계정 귀속","전투부대 귀속",
+    "장신구","머리","목","어깨","등","가슴","손목","손","허리","다리","발","반지",
+    "Poor","Common","Uncommon","Rare","Epic","Legendary","Artifact","Heirloom",
+    "Binds when picked up","Binds when equipped","Binds when used","Trinket"]);
+  return [...new Set((Array.isArray(preview?.lines)?preview.lines:[]).slice(0,32)
+    .filter(text=>typeof text==="string").map(text=>text.trim().slice(0,1200))
+    .filter(text=>text&&text!==preview.name&&!metadata.has(text)&&
+      !/^(?:아이템 레벨|Item Level)\s*\d+$/i.test(text))
+    .map(cleanChoiceEffect).filter(Boolean))];
+}
+function positionEquipmentTooltip(panel,control){
+  const rect=control.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;
+  const right=rect.right+8,left=rect.left-w-8;
+  const x=right+w<=window.innerWidth?right:Number.isFinite(left)&&left>=8?left:right;
+  panel.style.left=Math.max(8,Math.min(x,window.innerWidth-w-8))+"px";
+  panel.style.top=Math.max(8,Math.min(rect.top,window.innerHeight-h-8))+"px";
+}
 function attachEquipmentPreview(card,item,type){
   function open(){
     if(!document.body||typeof card.getBoundingClientRect!=="function")return;
@@ -368,17 +389,16 @@ function attachEquipmentPreview(card,item,type){
         if(!text)return;
         const node=document.createElement("div");node.className=kind;node.textContent=text;rows.push(node);
       }
-      line(type==="trinket"?trinketLootRoleLabel(item):"", "equipment-preview-meta");
       if(preview){
-        if(Number.isSafeInteger(preview.preview_ilevel))line("원본 아이템 레벨 "+preview.preview_ilevel,"equipment-preview-meta");
-        for(const text of Array.isArray(preview.lines)?preview.lines.slice(0,32):[])
-          if(typeof text==="string")line(text.slice(0,1200));
-        line("Blizzard 공식 원본 미리보기 · 선택 ilvl의 계산 수치와 다를 수 있음","equipment-preview-meta");
+        const original=Number.isSafeInteger(preview.preview_ilevel)?String(preview.preview_ilevel):"미확인";
+        line("공식 원본 ilvl "+original+" · 선택 ilvl "+scope.level,"equipment-preview-meta");
+        line("아래 수치는 원본 참고값 · 목표 레벨 수치 미확인","equipment-preview-meta");
+        const details=equipmentPreviewLines(preview);
+        for(const text of details)line(text);
+        if(!details.length)line("상세 효과 설명 미확인","equipment-preview-meta");
       }else line("상세 원본 미확인 · 환경 선택지 갱신 시 확보","equipment-preview-meta");
       panel.replaceChildren(...rows);panel.hidden=false;
-      const rect=card.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;
-      panel.style.left=Math.max(8,Math.min(rect.right+8,window.innerWidth-w-8)) + "px";
-      panel.style.top=Math.max(8,Math.min(rect.top,window.innerHeight-h-8)) + "px";
+      positionEquipmentTooltip(panel,card);
     };
     const saved=item.official_item_preview;
     render(scope?(equipmentPreviewCache.get(scope.key)||
@@ -465,10 +485,14 @@ function groupSpecialEquipment(items){
   return order.filter(key=>groups.has(key)).map(key=>({
     key,label:labels[key]||slotNames[key],items:groups.get(key)}));
 }
-function appendEquipmentGroupMarker(parent,label){
-  const marker=document.createElement("span");
+function appendGroupedEquipmentCard(parent,card,label=""){
+  if(!label){parent.appendChild(card);return;}
+  // One grid cell contains both the narrow marker and its first card.
+  // They cannot wrap independently or leave a marker stranded at row end.
+  const pair=document.createElement("div"),marker=document.createElement("span");
+  pair.className="equipment-group-first";
   marker.className="equipment-group-marker";marker.textContent=label;
-  parent.appendChild(marker);
+  pair.append(marker,card);parent.appendChild(pair);
 }
 function drawInlineEquipment(){
   if(equipmentPreviewActive)closeEquipmentPreview(equipmentPreviewActive.card);
@@ -490,7 +514,7 @@ function drawInlineEquipment(){
   const tGroups=groupTrinketAcquisition(tFiltered);
   const showAcquisition=tGroups.some(g=>g.key!=="unknown");
   for(const group of tGroups){
-    if(showAcquisition)appendEquipmentGroupMarker(trinketGrid,group.label);
+    let first=showAcquisition;
     for(const item of group.items){
     const id=String(item.item_id);
     const used1=field("trinket1")===id,used2=field("trinket2")===id;
@@ -511,7 +535,7 @@ function drawInlineEquipment(){
       }});
     if(used1)b.dataset.slot="1";
     if(used2)b.dataset.slot="2";
-    trinketGrid.appendChild(b);
+    appendGroupedEquipmentCard(trinketGrid,b,first?group.label:"");first=false;
     }
   }
   $("equipment-trinket-status").textContent=state.seasonGear?
@@ -536,7 +560,7 @@ function drawInlineEquipment(){
   if(!sFiltered.length)blank(specialGrid,state.seasonGear?
     "검색 결과가 없습니다.":"시즌 특수효과 장비 목록이 없습니다.");
   for(const group of groupSpecialEquipment(sFiltered)){
-    appendEquipmentGroupMarker(specialGrid,group.label);
+    let first=true;
     for(const item of group.items){
     const id=String(item.item_id),selected=selectedIds.has(id);
     const valid=specialAllowedSlots(item);
@@ -562,7 +586,7 @@ function drawInlineEquipment(){
         refreshSpecialSlots();refreshEquipmentSelectionUI();
         buttonState(state.running,state.longrunResultReady);
       }});
-    specialGrid.appendChild(b);
+    appendGroupedEquipmentCard(specialGrid,b,first?group.label:"");first=false;
     }
   }
   const complete=state.seasonGear?.full_season_completeness_confirmed===true;
@@ -971,10 +995,7 @@ function attachChoiceDetails(control,read){
       note.textContent=info.notice;rows.push(note);
     }
     panel.replaceChildren(...rows);panel.hidden=false;
-    const rect=control.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;
-    const x=rect.right+8+w<=window.innerWidth?rect.right+8:rect.left-w-8;
-    panel.style.left=Math.max(8,Math.min(x,window.innerWidth-w-8))+"px";
-    panel.style.top=Math.max(8,Math.min(rect.top,window.innerHeight-h-8))+"px";
+    positionEquipmentTooltip(panel,control);
   };
   control.addEventListener("pointerenter",open);
   control.addEventListener("focus",open);
