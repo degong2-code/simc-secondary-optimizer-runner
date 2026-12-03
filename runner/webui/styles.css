@@ -2075,3 +2075,13 @@ html:has(.user-guide[data-quiet="true"]) .shell{padding-bottom:32px}
 /* Group headings use the existing card grid; no nested grid or card changes. */
 #optimizer-form .equipment-subgroup-heading{grid-column:1/-1;margin:7px 0 1px;padding:0 0 4px;font-size:12px;font-weight:650;color:#D6AA53;border-bottom:1px solid #514A40}
 #optimizer-form .equipment-subgroup-heading:first-child{margin-top:0}
+
+/* Acquisition sections share the card flow: a small inline divider, not a full-width row. */
+#optimizer-form .gear-section .equipment-acquisition-marker{
+ display:flex;align-items:center;justify-content:center;align-self:stretch;
+ grid-column:auto;min-width:0;padding:2px 5px;color:#D6AA53;font-size:12px;font-weight:650;
+ border-inline-end:1px solid #76604B;overflow-wrap:anywhere
+}
+@media(max-width:420px){
+ #optimizer-form .gear-section .equipment-acquisition-marker{justify-content:flex-start;border-inline-end:0;border-bottom:1px solid #514A40}
+}

@@ -114,6 +114,14 @@ def _project_user_equipment_compatibility(public, source_rows):
                 else None)
             mask=raw.get("allowed_class_mask")
             row["source_allowed_class_mask"]=mask if type(mask) is int else None
+            # Display-only projection of the already installed source; no new
+            # acquisition collection, approval or numeric budget dependency.
+            source_kinds=raw.get("source_kinds")
+            kinds={k for k in source_kinds if type(k) is str} if type(source_kinds) is list else set()
+            categories=(("raid",{"raid_journal"}),("mplus",{"mplus_journal"}),
+                        ("delve",{"localbots_delve_pool"}),
+                        ("crafted",{"crafted_fixed_gear","selectable_stat_craft"}))
+            row["acquisition_categories"]=[key for key,origins in categories if kinds&origins]
             if role=="trinket":
                 row["source_crafted_equipment"]=bool(
                     {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
@@ -5327,6 +5335,13 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             enriched=_annotate_current_trinket_roles(
                 {"choices":{"trinket":union}},
                 jobs.root/"_fresh_season_sources"/("wago_"+game_build),game_build)
+            # Existing GET and refresh use the same projection. Carry only
+            # already-visible IDs, retaining all observed categories.
+            result["equipment_acquisition_categories"]={
+                str(r["item_id"]):r["acquisition_categories"]
+                for role in ("trinket","special_effect_gear_candidate")
+                for r in base["choices"][role]+[
+                    x for x in rows[role] if x["item_id"] in (new_ids if role=="trinket" else special_ids)]}
             result["trinket_equipment_limits"]={str(r["item_id"]):r.get("equipment_limit")
                 for r in enriched["choices"]["trinket"]}
             if role_review["status"]=="TRINKET_LOOT_SPEC_SOURCE_OBSERVED":

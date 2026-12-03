@@ -900,6 +900,39 @@ drawInlineEquipment();
 assert.deepEqual(Array.from(node("equipment-trinket-grid").children,x=>Number(x.dataset.itemId)).sort((a,b)=>a-b),[1,4,6,7]);
 """)
 
+    def test_v1004_acquisition_card_flow_and_labels(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+const gear=state.seasonGear,base={compatible_dps_specs:[field("spec")]};
+gear.choices.trinket=[
+ {...base,item_id:1,name:"A",acquisition_categories:["crafted","raid"],loot_spec_metadata:{source:"SAME_BUILD_DB2_EXPLICIT_LOOT_SPEC_OVERRIDE",status:"EXPLICIT_DPS_ROLE_ONLY",roles:["DPS"],unknown_spec_ids:[]}},
+ {...base,item_id:2,name:"B",acquisition_categories:["mplus"]},
+ {...base,item_id:3,name:"C",acquisition_categories:["delve"]},
+ {...base,item_id:4,name:"D",acquisition_categories:["crafted"]},
+ {...base,item_id:5,name:"E",acquisition_categories:["unverified"]},
+ {...base,item_id:6,name:"F",acquisition_categories:["raid"]}
+];
+setFields({trinket1:"1",trinket2:""});
+drawInlineEquipment();
+const grid=node("equipment-trinket-grid");
+const sequence=()=>Array.from(grid.children,x=>x.dataset.itemId||x.textContent);
+assert.deepEqual(sequence(),["레이드","1","6","쐐기","2","구렁","3","제작","4","미확인","5"]);
+const card=grid.children.find(x=>x.dataset.itemId==="1");
+assert.equal(card.getAttribute("aria-pressed"),"true");
+assert.equal(acquisitionLabel(gear.choices.trinket[0]),"레이드 · 제작");
+assert.match(card.getAttribute("aria-label"),/레이드 · 제작/);
+const details=card.children[1].children[1];
+assert.equal(details.textContent,"레이드 · 제작");
+node("equipment-trinket-search").value="B";
+drawInlineEquipment();assert.deepEqual(sequence(),["쐐기","2"]);
+assert.equal(gear.choices.trinket.length,6);
+const special=inlineEquipmentCard({item_id:7,name:"Special",acquisition_categories:["delve"]},
+ {type:"special",selected:false,disabled:false,onSelect:()=>{}});
+assert.equal(special.children[1].children[1].textContent,"구렁");
+assert.equal(acquisitionLabel({acquisition_categories:["unverified"]}),"");
+""")
+
     def test_v1003_special_cards_group_existing_eligible_ids_without_duplication(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
@@ -3735,8 +3768,18 @@ const refresh=load("async function refreshExistingSeasonTrinkets(",
                     for group in ("trinket","special_effect_gear_candidate")},
                 "weapon_forms":{k:v["weapon_form"] for k,v in contracts.CONTRACTS.items()},
                 "selected_slot_inventory":contracts.public_selected_slot_inventory()}
+        rows[0]["source_kinds"]=["raid_journal","mplus_journal"]
+        rows[6]["source_kinds"]=["crafted_fixed_gear","selectable_stat_craft"]
+        rows[7]["source_kinds"]=["localbots_delve_pool","unverified"]
+        rows[8]["source_kinds"]=["unverified"]
         original=copy.deepcopy(rows)
         result=api._project_user_equipment_compatibility(public,rows)
+        acquisition={x["item_id"]:x["acquisition_categories"]
+                     for group in result["choices"].values() for x in group}
+        self.assertEqual(acquisition[1],["raid","mplus"])
+        self.assertEqual(acquisition[7],["crafted"])
+        self.assertEqual(acquisition[8],["delve"])
+        self.assertEqual(acquisition[9],[])
         self.assertEqual(rows,original)
         self.assertIs(result,public)
         all_specs=set(contracts.CONTRACTS)

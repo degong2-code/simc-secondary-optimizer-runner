@@ -268,6 +268,24 @@ function trinketLootRoleLabel(item){
   return "획득: "+["DPS","TANK","HEALER"].filter(role=>meta.roles.includes(role))
     .map(role=>labels[role]).join("·");
 }
+// Source categories describe acquisition, never eligibility or DPS.
+const acquisitionOrder=["raid","mplus","delve","crafted","world","other"];
+const acquisitionLabels={raid:"레이드",mplus:"쐐기",delve:"구렁",crafted:"제작",world:"월드",other:"기타",unknown:"미확인"};
+function acquisitionCategories(item){
+  const raw=item?.acquisition_categories;
+  return Array.isArray(raw)?acquisitionOrder.filter(key=>raw.includes(key)):[];
+}
+function acquisitionLabel(item){return acquisitionCategories(item).map(key=>acquisitionLabels[key]).join(" · ");}
+function groupTrinketAcquisition(items){
+  const groups=new Map();
+  for(const item of items){
+    const key=acquisitionCategories(item)[0]||"unknown";
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(item);
+  }
+  return [...acquisitionOrder,"unknown"].filter(key=>groups.has(key))
+    .map(key=>({key,label:acquisitionLabels[key],items:groups.get(key)}));
+}
 function explicitlyNonDpsTrinket(item){
   const m=item?.loot_spec_metadata;
   return m?.source==="SAME_BUILD_DB2_EXPLICIT_LOOT_SPEC_OVERRIDE"&&
@@ -387,7 +405,8 @@ function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
   const limitLabel=limit?.kind==="embellishment"?"장식 1개 소모":
     limit?.kind==="unique_equipped"?"동일 그룹 최대 "+limit.equipment_quantity+"개":
     type==="trinket"&&item.source_crafted_equipment?"장착 제한 미확인":"";
-  const details=[roleLabel,limitLabel].filter(Boolean).join(" · ");
+  const sourceLabel=acquisitionLabel(item);
+  const details=[sourceLabel,limitLabel].filter(Boolean).join(" · ");
   if(details){
     const name=document.createElement("span");name.className="inline-item-name";
     name.textContent=itemName;
@@ -398,7 +417,7 @@ function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
   const mark=document.createElement("span");mark.className="inline-item-mark";
   mark.textContent=selected?"✓":"";
   b.append(icon,text,mark);
-  b.setAttribute("aria-label",itemName+(roleLabel?" · "+roleLabel+" (획득 전문화 정보, DPS 판정 아님)":"")+
+  b.setAttribute("aria-label",itemName+(sourceLabel?" · "+sourceLabel:"")+(roleLabel?" · "+roleLabel+" (획득 전문화 정보, DPS 판정 아님)":"")+
     (limitLabel?" · "+limitLabel:"")+
     (type==="trinket"&&selected&&explicitlyNonDpsTrinket(item)?" · 기존 선택 (딜러 획득 제외 대상)":"")+
     (reason?" · "+reason:""));
@@ -451,7 +470,15 @@ function drawInlineEquipment(){
   trinketGrid.replaceChildren();
   if(!tFiltered.length)blank(trinketGrid,state.seasonGear?
     "검색 결과가 없습니다.":"시즌 장신구 목록을 불러오지 못했습니다.");
-  for(const item of tFiltered){
+  const tGroups=groupTrinketAcquisition(tFiltered);
+  const showAcquisition=tGroups.some(g=>g.key!=="unknown");
+  for(const group of tGroups){
+    if(showAcquisition){
+      const marker=document.createElement("span");
+      marker.className="equipment-acquisition-marker";marker.textContent=group.label;
+      trinketGrid.appendChild(marker);
+    }
+    for(const item of group.items){
     const id=String(item.item_id);
     const used1=field("trinket1")===id,used2=field("trinket2")===id;
     const selected=used1||used2;
@@ -472,6 +499,7 @@ function drawInlineEquipment(){
     if(used1)b.dataset.slot="1";
     if(used2)b.dataset.slot="2";
     trinketGrid.appendChild(b);
+    }
   }
   $("equipment-trinket-status").textContent=state.seasonGear?
     "장신구 "+(["trinket1","trinket2"].filter(id=>
@@ -1377,6 +1405,18 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
     gear.loot_spec_source_status=data.loot_spec_source_status;
     const rolesChanged=mergeTrinketRoleMetadata(
       [...(gear.choices.trinket||[]),...added],data.trinket_loot_spec_metadata);
+    let acquisitionChanged=false;
+    const acquisition=data.equipment_acquisition_categories;
+    if(acquisition&&typeof acquisition==="object"){
+      for(const item of [...(gear.choices.trinket||[]),...(gear.choices.special_effect_gear_candidate||[]),...added,...specialAdded]){
+        const next=acquisition[String(item.item_id)];
+        if(!Array.isArray(next))continue;
+        const categories=acquisitionCategories({acquisition_categories:next});
+        if(JSON.stringify(acquisitionCategories(item))!==JSON.stringify(categories)){
+          item.acquisition_categories=categories;acquisitionChanged=true;
+        }
+      }
+    }
     let limitsChanged=false;
     if(data.trinket_equipment_limits&&typeof data.trinket_equipment_limits==="object"){
       for(const row of [...(gear.choices.trinket||[]),...added]){
@@ -1407,7 +1447,7 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
       if(!added.length&&!specialAdded.length)void refreshOfficialEquipmentIcons(gear);
     }
     if(!added.length&&!specialAdded.length){
-      if(rolesChanged||limitsChanged||corrections.size)refreshEquipmentSelectionUI();
+      if(rolesChanged||limitsChanged||acquisitionChanged||corrections.size)refreshEquipmentSelectionUI();
       if(coverageNote) $("season-gear-note").textContent=
         "기존 예산·목록 유지"+coverageNote+" · 시즌 전체 목록 완전성 미확인";
       return data;
