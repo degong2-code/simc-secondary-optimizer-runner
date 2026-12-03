@@ -1844,6 +1844,7 @@ function installSeasonGearHints(catalog,{preserveSelection=false}={}) {
   state.verifiedExistingBudget=null;
   state.seasonGear=catalog?.status==="CURRENT_SEASON_CANDIDATE_SELECTION_ONLY"
     ? catalog : null;
+  if(typeof syncOffhandEnchantAvailability==="function")syncOffhandEnchantAvailability();
   const equipmentRefreshNote=$("equipment-refresh-status");
   if(equipmentRefreshNote)equipmentRefreshNote.textContent="";
   refreshCraftChoices();
@@ -2101,6 +2102,7 @@ function fillDefault(item) {
       "env-enchant-hands","env-enchant-waist","env-enchant-legs",
       "env-enchant-boots","env-enchant-weapon","env-enchant-offhand"])
     $(id).value="";
+  syncOffhandEnchantAvailability();
   // Reset optional slots on specialization changes, including hidden extra rows.
   fillGearRows("special-rows",[]);
   fillGearRows("crafted-rows",[]);
@@ -3215,6 +3217,29 @@ function runeCompatibility() {
   // Preserve an unresolved off-hand intent for clearing/rechecking only.
   off.disabled=!isDK||(!dual&&!off.value)||(!sourceReady&&!off.value);
 }
+// The existing representative weapon form, not the class name, owns
+// whether the second hand can accept a permanent weapon enchant.
+// Keep historical intent clearable, never authorize a nonweapon offhand.
+function syncOffhandEnchantAvailability(){
+  const node=$("env-enchant-offhand"),mirror=$("season_enchant_other");
+  if(!node)return;
+  const form=state.seasonGear?.weapon_forms?.[field("spec")];
+  const dual=form==="dual_one_hand"||form==="dual_two_hand";
+  const applicable=dual;
+  const approved=state.installedOtherE0Choices;
+  const update=opt=>{
+    if(!opt.value||!opt.value.startsWith("off_hand:"))return;
+    opt.disabled=!applicable||opt.dataset?.historic==="true"||!approved?.has(opt.value);
+  };
+  for(const opt of Array.from(node.options))update(opt);
+  if(mirror)for(const opt of Array.from(mirror.options))update(opt);
+  const available=Array.from(node.options).some(o=>o.value&&!o.disabled);
+  const empty=Array.from(node.options).find(o=>!o.value);
+  if(empty)empty.textContent=available?"마법부여 미사용":node.value?"선택 해제":
+    form&&!dual?"마법부여 불가":"마법부여 확인 필요";
+  node.disabled=!available&&!node.value;
+  if(mirror?.value?.startsWith("off_hand:")&&!available)mirror.value="";
+}
 function craftSlot(item) {
   if(item.slot_hint)return item.slot_hint;
   if(item.inventory_type===11)return "finger1";
@@ -3629,6 +3654,7 @@ function fillSessionInputs(payload) {
   }
   otherNode.value=active.length===1&&Array.from(otherNode.options).some(o=>
     o.value===active[0]&&!o.disabled)?active[0]:"";
+  if(typeof syncOffhandEnchantAvailability==="function")syncOffhandEnchantAvailability();
   // Historical execution identity belongs to the sealed server session.
   // Restore game inputs only; the current connection settings belong to
   // new calculations, never to read-only history or the resume endpoint.
@@ -4248,6 +4274,10 @@ function buildRequest() {
       throw Object.assign(Error("ENCHANT_ONE_PER_PHYSICAL_SLOT_REQUIRED"),{localInputSlot:match[1]});
     chosen[match[1]]=eid;
   }
+  const enchantWeaponForm=state.seasonGear?.weapon_forms?.[spec];
+  if(chosen.off_hand&&enchantWeaponForm!=="dual_one_hand"&&enchantWeaponForm!=="dual_two_hand")
+    throw Object.assign(Error("USER_OFFHAND_ENCHANT_NOT_APPLICABLE"),
+      {localInputCode:"USER_OFFHAND_ENCHANT_NOT_APPLICABLE",localInputSlot:"off_hand"});
   if(historicalSingle && Object.keys(chosen).length!==1)
     throw Object.assign(Error("과거 단일 마부 증거는 다른 부위와 동시 적용할 수 없습니다. 검증된 시즌 마부를 선택해 주세요."),
       {localInputCode:"USER_HISTORICAL_ENCHANT_SCOPE_CONFLICT"});
@@ -4415,6 +4445,7 @@ function describeUserBlocker(err,context) {
     UNVERIFIED_ENCHANT_SELECTION_BLOCKED:["영구 마부","현재 설치본의 해당 부위에서 승인되지 않은 마부 선택입니다."],
     ENCHANT_ONE_PER_PHYSICAL_SLOT_REQUIRED:["영구 마부","동일한 장비 부위에 서로 다른 마부가 선택되었습니다."],
     USER_HISTORICAL_ENCHANT_SCOPE_CONFLICT:["영구 마부","기존 단일 마부 검증 범위를 벗어난 동시 적용입니다."],
+    USER_OFFHAND_ENCHANT_NOT_APPLICABLE:["보조무기 마부","현재 대표 무기 구성에는 마법부여 가능한 두 번째 무기가 없습니다."],
     USER_WEAPON_ENCHANT_RUNEFORGE_CONFLICT:["무기 마부·룬벼리기","같은 무기에 일반 마부와 룬벼리기를 동시에 선택했습니다."]
   };
   const code=Object.hasOwn(localChecks,err?.localInputCode)?err.localInputCode:
@@ -4457,6 +4488,10 @@ function describeUserBlocker(err,context) {
     step="조회 중 입력 변경";
     problem="검증 요청 도중 입력이 바뀌어 이전 응답을 적용하지 않았습니다.";
     next="현재 조건으로 다시 한 번 검증·준비하세요.";
+  }else if(code==="SELECTED_GEAR_AND_PERMANENT_ENCHANT_RUNTIME_BINDING_PENDING"){
+    step="선택 장비·장식과 영구 마부 동시 적용";
+    problem="현재 프로그램의 선택 장비 실행 경로에 영구 마부 예산·프로필 연결이 미구현 상태입니다. 사용자 입력이나 게임의 장착 제한 문제가 아닙니다.";
+    next="선택은 유지됩니다. 프로그램의 동시 적용 경로 개선이 필요하며, 시즌 환경 재구축으로 해결되지 않습니다.";
   }else if(code==="FOUR_TIER_CONVERSION_EVIDENCE_PENDING"){
     step="특수효과 장비·티어 4세트";
     problem="선택 장비의 특수효과를 유지하는 정확한 티어 변환 근거를 확인하지 못했습니다. 게임 내 변환이 불가능하다고 확정한 것은 아닙니다.";
@@ -7135,6 +7170,7 @@ function renderSeasonOptionCatalog(catalog) {
     if(empty)empty.textContent=options.some(o=>o.value&&!o.disabled&&o.dataset?.historic!=="true")?
       "마법부여 미사용":node.value?"선택 해제":"마법부여 확인 필요";
   }
+  if(typeof syncOffhandEnchantAvailability==="function")syncOffhandEnchantAvailability();
   const active=Object.values(directSlotSelectors).map(id=>$(id).value).filter(Boolean);
   const mirror=$("season_enchant_other");
   // Only mirror a single currently offered slot. An unapproved visible

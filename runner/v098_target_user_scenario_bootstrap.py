@@ -1505,6 +1505,12 @@ def build(user,folder,binary,revision,static_cache_path=None,
          and season_physical_one_spec_candidate is not None
          and season_original_source_paths is not None),
          "B8_SELECTED_INTERNAL_CACHE_ONLY_WITH_VERIFIED_V232_INSTALL")
+    # This combination is ordinary product intent, not an invalid game
+    # loadout. Keep the unsupported joint accounting path explicit until
+    # selected G/L + signed E + replay admission share the same proof.
+    need(not (season_profile_inputs is not None and selected_season_items
+              and SEASON_ENCHANT_FIELD in user),
+         "SELECTED_GEAR_AND_PERMANENT_ENCHANT_RUNTIME_BINDING_PENDING")
     need(season_profile_inputs is None or
          (type(season_profile_inputs) is dict and current_season_product
           and not source_first_stage and not pure_stage

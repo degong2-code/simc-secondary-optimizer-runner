@@ -2093,3 +2093,12 @@ html:has(.user-guide[data-quiet="true"]) .shell{padding-bottom:32px}
 
 #season-build-checklist-panel[hidden]{display:none}
 #season-build-checklist-panel>.hint{margin:6px 0 0}
+
+/* V1016: keep accessible state text; decorative status glyphs use the
+   same evidence state, not the phase order. No invented completion. */
+.season-build-checklist li>span:first-child{display:flex;align-items:center;gap:7px;min-width:0}
+.season-build-checklist li>span:first-child::before{content:"○";display:inline-flex;align-items:center;justify-content:center;flex:0 0 14px;width:14px;height:14px;color:#A39E97;font-size:14px;font-weight:700;line-height:1}
+.season-build-checklist li:is([data-status=VERIFIED],[data-status=REUSED])>span:first-child::before{content:"✓";border-radius:50%;background:#8CBAA4;color:#202925;font-size:11px}
+.season-build-checklist li[data-status=ACTIVE]>span:first-child::before{content:"◌";color:#E8B34B}
+.season-build-checklist li:is([data-status=PARTIAL],[data-status=OBSERVED],[data-status=PENDING])>span:first-child::before{content:"◐";color:#D6AA53}
+.season-build-checklist li[data-status=NOT_REQUIRED]>span:first-child::before{content:"–";color:#A39E97}

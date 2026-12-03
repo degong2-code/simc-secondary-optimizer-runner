@@ -4850,8 +4850,16 @@ function exercise(raw,document,$,assert){
  // Wrong hand remains selected but cannot be submitted even though ID is in the union.
  R(catalog('c'.repeat(64),[ring,boots,chest],[rune(3370,['main_hand']),rune(3371,['main_hand'])]));assert.strictEqual($('dk_rune_off').value,'3371');assert(state.dkRuneIds.has(3371));assert.throws(app.collect,/룬만/);choose('dk_rune_off','');assert(app.collect().runeforge_by_hand.main_hand===3370);
  R(B);choose('dk_rune_off','3371');state.seasonGear=null;R(null);app.runeCompatibility();assert.strictEqual($('dk_rune_off').value,'3371');R(B);assert.throws(app.collect,/룬만/);state.seasonGear={weapon_forms:{[spec]:'dual_one_hand'}};R(B);assert.strictEqual(app.collect().runeforge_by_hand.off_hand,3371);
- // Known incompatible form follows existing reset policy.
+ // Known incompatible form follows existing rune reset policy.
+ choose('env-enchant-offhand','off_hand:91236');
  state.seasonGear.weapon_forms[spec]='two_hand';R(B);assert.strictEqual($('dk_rune_off').value,'');assert($('dk_rune_off').disabled);
+ assert.strictEqual($('env-enchant-offhand').value,'off_hand:91236');
+ assert($('env-enchant-offhand').selectedOptions[0].disabled);
+ assert.throws(app.collect,/UNVERIFIED_ENCHANT/);
+ choose('env-enchant-offhand','');R(B);assert($('env-enchant-offhand').disabled);
+ assert.strictEqual($('env-enchant-offhand').options[0].textContent,'마법부여 불가');
+ state.seasonGear.weapon_forms[spec]='dual_one_hand';R(B);assert(!$('env-enchant-offhand').disabled);
+ state.seasonGear.weapon_forms[spec]='two_hand';R(B);
  choose('dk_rune_main','');R(null);assert.throws(app.collect,/UNVERIFIED_ENCHANT/);for(const id of Object.keys(values).filter(x=>!x.startsWith('dk_')))choose(id,'');assert.deepStrictEqual(app.collect(),{});
  // Hidden mirror cannot create a second slot. Legacy-only intent migrates to actual visible slot.
  R(A);choose('season_enchant_other','feet:91234');R(null);assert.strictEqual($('env-enchant-boots').value,'feet:91234');assert.strictEqual($('season_enchant_other').value,'');assert.throws(app.collect,/UNVERIFIED_ENCHANT/);R(B);assert.strictEqual($('season_enchant_other').value,'feet:91234');assert.deepStrictEqual(app.collect().enchant_choices,{feet:91234});choose('env-enchant-chest','chest:91235');R(B);assert.strictEqual($('season_enchant_other').value,'');assert.deepStrictEqual(app.collect().enchant_choices,{chest:91235,feet:91234});
