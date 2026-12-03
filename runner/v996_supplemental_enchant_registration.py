@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Publish exact existing v583/v584 supplemental armor enchants.
+
+The original v212 budget/catalog stays immutable. Existing v607 crafting
+quality policy and v584 known-static-E classification are reused. No
+new Native, raw DB2 fetch, spell execution or independent effect engine.
+"""
+from __future__ import annotations
+import json
+import pathlib
+import re
+
+import v217_stage_execution_engine as stages
+import v212_environment_manifest as manifests
+
+VERSION="v996-supplemental-armor-enchant-v1"
+MAX_BYTES=1_000_000
+STATS=("crit_rating","haste_rating","mastery_rating","versatility_rating")
+def need(ok,code):
+    if not ok:raise ValueError(code)
+
+def _contract(root,doc):
+    sha=doc["manifest_sha256"]
+    need(manifests.valid_sha(sha),"SUPPLEMENTAL_ENCHANT_INSTALL_SHA")
+    sid="supplemental-enchant-install-"+sha
+    return dict(root=pathlib.Path(root),stage_id=sid,stage_version=VERSION,
+                inputs={"installed_manifest_sha256":sha},
+                outputs={"registry":"source/"+sid+".json"})
+
+def _physical(root,ref):
+    sid=ref["stage_id"];rel=ref["relative_path"]
+    need(re.fullmatch(r"fresh-v583-enchant-join-[a-f0-9]{20}",sid) and
+         rel=="source/v583_permanent_join_"+sid.rsplit("-",1)[1]+".json",
+         "SUPPLEMENTAL_ENCHANT_PHYSICAL_PATH")
+    paths,stamp_path=stages._safe_paths(root,sid,{"candidate":rel})
+    stamp=stages._read_receipt(stamp_path)
+    path=paths["candidate"][1]
+    need(stamp.get("status")=="COMPLETE" and stamp.get("stage_id")==sid and
+         stamp.get("stage_version")=="v583-source-only-join-v1" and
+         stamp.get("receipt_sha256")==ref["receipt_sha256"] and
+         stamp.get("output_paths")=={"candidate":rel} and
+         0<path.stat().st_size<=25_000_000,"SUPPLEMENTAL_ENCHANT_PHYSICAL_SEAL")
+    raw=path.read_bytes()
+    need(stamp["outputs"]["candidate"]=={"path":rel,"size":len(raw),
+           "sha256":stages.digest(raw)},"SUPPLEMENTAL_ENCHANT_PHYSICAL_DRIFT")
+    return json.loads(raw)
+
+def project(doc,physical,source_ref):
+    """Only complete physical same-crafting families, exact armor masks and E0."""
+    from v216_environment_build_coordinator import (
+        _v607_sealed_highest_crafting_quality,
+        _v216_reuse_sealed_v584_selected_supplemental)
+    build=doc["game_build"];rev=doc["simc_revision"]
+    supplement=physical.get("supplemental_gear_effects_source_only") or {}
+    need(physical.get("game_build")==build and physical.get("simc_revision")==rev and
+         physical.get("status")=="PERMANENT_ENCHANT_EXACT_WAGO_SIMC_SOURCE_ONLY" and
+         physical.get("source_only") is True and
+         physical.get("automatic_ui_promotion") is False and
+         supplement.get("game_build")==build and supplement.get("simc_revision")==rev and
+         supplement.get("status")=="SUPPLEMENTAL_DPS_ENCHANT_EFFECTS_CLASSIFIED_UNADMITTED",
+         "SUPPLEMENTAL_ENCHANT_SOURCE_PENDING")
+    # The v584 comparator has already checked the COMPLETE pinned SimC
+    # rank family. The v607 helper will also require every physical rank.
+    raw_rows=[r for x in physical.get("additional_enchants_unadmitted",[])
+              for r in x.get("simc_source_rows",[])]
+    original={"game_build":build,"simc_revision":rev,
+              "enchants":{"permanent":{"source_records":raw_rows}}}
+    known_nonchmv={"PRIMARY_ATTRIBUTE","PRIMARY_ATTRIBUTE_HYBRID",
+                  "NON_CHMV_STAT","TERTIARY_RATING","NON_CHMV_RESISTANCE"}
+    candidates=[];pending=[]
+    registered={r["enchant_id"] for r in doc["published_verified_options"]}
+    for row in supplement["rows"]:
+        eid=row["enchant_id"]
+        if eid in registered:continue
+        linked=_v216_reuse_sealed_v584_selected_supplemental(physical,eid,rev)
+        slot=row.get("source_slot",{})
+        masks=row.get("source_class_and_masks",{})
+        rank=row.get("raw_rank_component_evidence") or {}
+        if (linked is None or slot.get("status")!="SOURCE_MASK_RESOLVED" or
+            masks.get("item_class")!=4 or
+            row.get("static_E_source_status")!="NO_STATIC_CHMV_COMPONENT_IN_SIMC_DBC" or
+            row.get("static_chmv_present") is not False or row.get("unknown_components")!=[] or
+            not all(c.get("category") in known_nonchmv for c in row["static_components"]) or
+            not (row["static_components"] or row["spell_effects"])):
+            pending.append(eid);continue
+        exact=linked["simc_rank_rows"][0]
+        family=[r for r in raw_rows if all(r.get(k)==exact[k] for k in
+            ("simc_token","item_class","inventory_type_mask","item_subclass_mask"))]
+        # All ranks must be present; v584 raw-rank roster is independent of
+        # physical link coverage. Do not accept a partially observed family.
+        actual=sorted((r["enchant_id"],r["quality_rank"]) for r in family)
+        observed=sorted((r["enchant_id"],r["quality_rank"])
+                        for r in rank.get("by_source_rank",[]))
+        if (not actual or actual!=observed or
+                rank.get("source_same_scaling_and_use_conditions") is not True):
+            pending.append(eid);continue
+        candidates.append({"enchant_id":eid,"token":exact["simc_token"],
+            "quality_rank":exact["quality_rank"],"inventory_type_mask":exact["inventory_type_mask"],
+            "slot":slot["slot_group"]})
+    catalog={"game_build":build,"simc_revision":rev,
+             "v196_enchant_source":{"rows":candidates}}
+    display={}
+    # v584's pinned-source comparison and the original v583 receipt own
+    # the full supplemental rank roster; use the existing v607 comparator.
+    quality=_v607_sealed_highest_crafting_quality(catalog=catalog,
+        original_v191=original,physical_v583=physical,
+        v191_sha=source_ref["receipt_sha256"],v583_sha=source_ref["receipt_sha256"],
+        display_item_ids=display,include_supplemental=True)
+    rows=[]
+    for row in candidates:
+        eid=row["enchant_id"]
+        if eid not in quality:pending.append(eid);continue
+        identity={"game_build":build,"simc_revision":rev,"enchant_id":eid,
+            "source":source_ref,"quality":quality[eid],"slot":row["slot"],
+            "physical_scroll_item_id":display[eid],"static_E":dict.fromkeys(STATS,0),
+            "input_field":"enchant_id="+str(eid)}
+        rows.append({"enchant_id":eid,"slot":row["slot"],"simc_token":row["token"],
+            "highest_verified_quality_rank":row["quality_rank"],
+            "quality_source_sha256":quality[eid]["quality_source_sha256"],
+            "verified_fixed_E":dict.fromkeys(STATS,0),
+            "chmv_budget_receipt_sha256":stages.digest(stages.canonical(identity).encode("utf8")),
+            "ui_selectable":True})
+    return {"schema":VERSION,"installed_manifest_sha256":doc["manifest_sha256"],
+        "game_build":build,"simc_revision":rev,"physical_source":source_ref,
+        "rows":sorted(rows,key=lambda r:r["enchant_id"]),
+        "scroll_item_ids":{str(r["enchant_id"]):display[r["enchant_id"]] for r in rows},
+        "pending_ids":sorted(set(pending))}
+
+def read(root,doc):
+    contract=_contract(root,doc);path=contract["root"]/contract["outputs"]["registry"]
+    if not path.exists():return None
+    need(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=MAX_BYTES,
+         "SUPPLEMENTAL_ENCHANT_ATTACHMENT_SIZE")
+    stages.verify_stage(**contract)
+    raw=path.read_bytes();registry=json.loads(raw)
+    need(registry.get("schema")==VERSION and
+         registry.get("installed_manifest_sha256")==doc["manifest_sha256"] and
+         registry.get("game_build")==doc["game_build"] and registry.get("simc_revision")==doc["simc_revision"],
+         "SUPPLEMENTAL_ENCHANT_ATTACHMENT_SCOPE")
+    # Recheck compact source-owner receipt identity, not raw DB2 on reads.
+    ref=registry["physical_source"]
+    sid=ref["stage_id"];rel=ref["relative_path"]
+    need(re.fullmatch(r"fresh-v583-enchant-join-[a-f0-9]{20}",sid) and
+         rel=="source/v583_permanent_join_"+sid.rsplit("-",1)[1]+".json",
+         "SUPPLEMENTAL_ENCHANT_ATTACHMENT_SOURCE_PATH")
+    stamp=stages._read_receipt(contract["root"]/".stage_receipts"/(sid+".json"))
+    need(stamp.get("status")=="COMPLETE" and stamp.get("receipt_sha256")==ref["receipt_sha256"] and
+         stamp.get("output_paths")=={"candidate":rel},"SUPPLEMENTAL_ENCHANT_ATTACHMENT_SOURCE_DRIFT")
+    rows=registry["rows"]
+    need(type(rows) is list and len({r["enchant_id"] for r in rows})==len(rows) and
+         all(r["ui_selectable"] is True and r["verified_fixed_E"]==dict.fromkeys(STATS,0) and
+             manifests.valid_sha(r["chmv_budget_receipt_sha256"]) and
+             manifests.valid_sha(r["quality_source_sha256"]) for r in rows) and
+         set(registry["scroll_item_ids"])=={str(r["enchant_id"]) for r in rows},
+         "SUPPLEMENTAL_ENCHANT_ATTACHMENT_ROWS")
+    return {"registry":registry,"registry_sha256":stages.digest(raw),
+            "rows":rows,"supplemental":True}
+
+def optional_read(root,doc):
+    try:return read(root,doc)
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):return None
+
+def refresh(root,doc,source):
+    try:
+        manifests.verify_fresh_installed_environment(doc)
+        contract=_contract(root,doc)
+        old=read(root,doc)
+        if old is not None:
+            return {"status":"SUPPLEMENTAL_ENCHANTS_REUSED","registered":len(old["rows"]),
+                    "native_calls":0,"network_calls":0}
+        root=contract["root"]
+        stage=(source or {}).get("source_stage")
+        if not stage:
+            # Existing partial install's recovered registration owns its
+            # exact physical source. Do not scan arbitrary recent files.
+            recovered=manifests.read_recovered_enchant_registration(root,doc)
+            need(recovered is not None,"SUPPLEMENTAL_ENCHANT_SOURCE_PENDING")
+            ref=recovered["registry"]["physical_source"]
+        else:
+            ref={"stage_id":stage["stage_id"],"relative_path":stage["output_paths"]["candidate"],
+                 "receipt_sha256":stage["receipt_sha256"]}
+        physical=_physical(root,ref)
+        registry=project(doc,physical,ref)
+        need(bool(registry["rows"]),"SUPPLEMENTAL_ENCHANT_NO_EXACT_OPTIONS")
+        raw=(stages.canonical(registry)+"\n").encode("utf8")
+        need(len(raw)<=MAX_BYTES,"SUPPLEMENTAL_ENCHANT_ATTACHMENT_SIZE")
+        dest=root/contract["outputs"]["registry"]
+        stages.execute_stage(**contract,execute=lambda:stages._atomic_write(dest,raw),
+            validate=lambda files:files["registry"].read_bytes()==raw)
+        return {"status":"SUPPLEMENTAL_ENCHANTS_REGISTERED","registered":len(registry["rows"]),
+                "pending_ids":registry["pending_ids"],"native_calls":0,"network_calls":0}
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
+        return {"status":"SUPPLEMENTAL_ENCHANTS_PENDING","reason":str(exc).split(":",1)[0][:150],
+                "registered":0,"native_calls":0,"network_calls":0}
+
+def refresh_snapshot(sessions_root,build,digest,snapshot):
+    try:
+        root=pathlib.Path(sessions_root)/"_fresh_season_sources"/("wago_"+build)
+        path=root/"fresh_source"/("v212_installed_"+digest[:20]+".json")
+        if not path.is_file() or path.is_symlink():return {}
+        doc,_=manifests.read_json(path)
+        need(doc["manifest_sha256"]==digest and doc["game_build"]==build,
+             "SUPPLEMENTAL_ENCHANT_INSTALL_DRIFT")
+        return refresh(root,doc,(snapshot or {}).get("fresh_permanent_enchant_item_source"))
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):return {}

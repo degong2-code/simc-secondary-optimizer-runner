@@ -2928,9 +2928,10 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                         "source_stage":{"stage_id":physical["stage_id"],
                             "receipt_sha256":physical["receipt_sha256"],
                             "output_paths":{"candidate":physical["relative_path"]}}}}
-                from v241_fresh_source_stage_adapter import generation_paths
-                selected_compilation={**compilation,"source_catalog_path":str(
-                    root/generation_paths(False)["v213"][1])}
+                if recovered.get("supplemental") is not True:
+                    from v241_fresh_source_stage_adapter import generation_paths
+                    selected_compilation={**compilation,"source_catalog_path":str(
+                        root/generation_paths(False)["v213"][1])}
             return source_owner._fresh_first_sealed_representative_enchant_mask_preview(
                 collected=selected_environment,compilation=selected_compilation,
                 selected_user_item={"slot":slot,"item_id":item_id},

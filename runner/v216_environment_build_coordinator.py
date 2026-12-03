@@ -2140,7 +2140,8 @@ def _reuse_v277_G_in_preprofile(*, catalog, target_ilevel, native_G,
 
 def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
                                           physical_v583, v191_sha, v583_sha,
-                                          display_item_ids=None):
+                                          display_item_ids=None,
+                                          include_supplemental=False):
     """Exact same-crafting-family top rank; never spell strength or DPS proof.
 
     Both caller-supplied documents MUST first be authenticated against their
@@ -2180,7 +2181,7 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
         # Do not veto every valid user enchant due to unrelated source IDs.
         if type(row) is not dict or type(row.get("simc_token")) is not str:
             return {}
-        if (not row["simc_token"].startswith("enchant_")
+        if ((not include_supplemental and not row["simc_token"].startswith("enchant_"))
                 or row.get("item_class") not in (2,4)):
             continue
         if (type(row.get("enchant_id")) is not int or
@@ -2199,7 +2200,11 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
     links={}
     ambiguous_link_ids=set()
     physical_families={}
-    for match in physical_v583["matches"]:
+    matches=list(physical_v583["matches"])
+    if include_supplemental:
+        matches.extend({**r,"simc_rank_rows":r.get("simc_source_rows",[])}
+                       for r in physical_v583.get("additional_enchants_unadmitted",[]))
+    for match in matches:
         if type(match) is not dict:
             return {}
         eid=match.get("enchant_id")

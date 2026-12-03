@@ -416,6 +416,49 @@ class OneBuildOptionalChoices(unittest.TestCase):
                          {"food":"disabled","potion":"disabled",
                           "augmentation":"disabled"})
 
+    def test_v996_supplemental_armor_exact_family_and_budget(self):
+        import v996_supplemental_enchant_registration as extra
+        masks={"item_class":4,"inventory_type_mask":128,"item_subclass_mask":30}
+        token="synthetic_armor_kit"
+        ranks=[{"enchant_id":100+n,"quality_rank":n,"simc_token":token,**masks}
+               for n in (1,2)]
+        links=[{"enchant_id":r["enchant_id"],"scope":"DPS_EQUIPMENT_PERMANENT_CANDIDATE_UNADMITTED",
+                "simc_source_rows":[r],"physical_items":[{
+                    "item_id":200+r["quality_rank"],"expansion_id":11,
+                    "crafting_data_id":500,"quality_rank_wago":12+r["quality_rank"],
+                    "wago_quality_row_id":300+r["quality_rank"],
+                    "exact_join":"WAGO_301_CRAFTDATA_QUALITY_TO_SIMC_ID"}]} for r in ranks]
+        row={"enchant_id":102,"simc_token":token,"quality_rank_simc":2,
+             "source_class_and_masks":masks,"source_slot":{"slot_group":"legs","status":"SOURCE_MASK_RESOLVED"},
+             "physical_item_ids":[202],"static_E_source_status":"NO_STATIC_CHMV_COMPONENT_IN_SIMC_DBC",
+             "static_chmv_present":False,"unknown_components":[],
+             "static_components":[{"category":"PRIMARY_ATTRIBUTE"}],"spell_effects":[],
+             "selection_status":"SUPPLEMENTAL_SOURCE_ONLY_NOT_USER_PUBLISHED","ui_selectable":False,
+             "raw_rank_component_evidence":{"source_same_scaling_and_use_conditions":True,
+                 "by_source_rank":[{"enchant_id":r["enchant_id"],"quality_rank":r["quality_rank"]} for r in ranks]}}
+        physical={"game_build":BUILD,"simc_revision":REV,"expansion_id":11,
+                  "status":"PERMANENT_ENCHANT_EXACT_WAGO_SIMC_SOURCE_ONLY",
+                  "source_only":True,"automatic_ui_promotion":False,"matches":[],
+                  "additional_enchants_unadmitted":links,
+                  "supplemental_gear_effects_source_only":{
+                      "status":"SUPPLEMENTAL_DPS_ENCHANT_EFFECTS_CLASSIFIED_UNADMITTED",
+                      "game_build":BUILD,"simc_revision":REV,"source_only":True,"ui_selectable":False,
+                      "candidate_count":1,"rows":[row]}}
+        doc={"game_build":BUILD,"simc_revision":REV,"manifest_sha256":"c"*64,
+             "published_verified_options":[]}
+        ref={"receipt_sha256":SHA}
+        result=extra.project(doc,physical,ref)
+        self.assertEqual([r["enchant_id"] for r in result["rows"]],[102])
+        self.assertEqual(result["rows"][0]["slot"],"legs")
+        self.assertEqual(result["rows"][0]["verified_fixed_E"],dict.fromkeys(extra.STATS,0))
+        self.assertEqual(result["scroll_item_ids"],{"102":202})
+        incomplete=copy.deepcopy(physical)
+        incomplete["additional_enchants_unadmitted"].pop(0)
+        self.assertEqual(extra.project(doc,incomplete,ref)["rows"],[])
+        unknown=copy.deepcopy(physical)
+        unknown["supplemental_gear_effects_source_only"]["rows"][0]["unknown_components"]=[{}]
+        self.assertEqual(extra.project(doc,unknown,ref)["rows"],[])
+
     def test_v995_existing_install_refresh_shared_by_menu_and_runtime(self):
         import v995_optional_consumable_refresh as refresh
         import v217_stage_execution_engine as stage

@@ -2211,6 +2211,7 @@ class LocalJobs:
                     optional_emb={}
                     optional_enchants={}
                     optional_consumables={}
+                    supplemental_enchants={}
                     if type(digest) is str:
                         notify("WAIT_SOURCE_LOCK")
                         with self.season_source_lock:
@@ -2231,6 +2232,9 @@ class LocalJobs:
                                        if (snapshot is not None and
                                            auto_initial_core_build and
                                            auto_initial_core_simc_binary is not None) else {}))
+                        if snapshot is not None:
+                            from v996_supplemental_enchant_registration import refresh_snapshot
+                            supplemental_enchants=refresh_snapshot(self.root,game_build,digest,snapshot)
                     optional_native=optional_enchants.get("native_calls",0)
                     total_network=(version_network_calls+optional_emb.get("network_calls",0)
                                    +optional_enchants.get("network_calls",0)
@@ -2242,6 +2246,7 @@ class LocalJobs:
                        if resolution is not None else {}),
                     "verified_v113_profile_source_restored":snapshot is not None,
                     **({"optional_consumable_refresh":optional_consumables} if optional_consumables else {}),
+                    **({"supplemental_enchant_refresh":supplemental_enchants} if supplemental_enchants else {}),
                     **({"optional_embellishment_refresh":optional_emb} if optional_emb else {}),
                     **({"optional_permanent_enchant_refresh":optional_enchants} if optional_enchants else {}),
                     "network_calls":total_network,
@@ -2376,6 +2381,12 @@ class LocalJobs:
             self.remember_verified_fresh_environment(
                 observed,required_reference_G_track=reference_G_track)
             self.persist_verified_fresh_profile()
+            from v996_supplemental_enchant_registration import refresh_snapshot
+            digest=self._verified_fresh_profile_result["source_compilation"][
+                "verified_environment_install"]["manifest_sha256"]
+            supplemental=refresh_snapshot(self.root,game_build,digest,
+                                            self._verified_fresh_profile_result)
+            if supplemental:observed={**observed,"supplemental_enchant_refresh":supplemental}
         return self._with_verified_ko_localization(
             game_build,target_ilevel,{**observed,
             **({"automatic_installed_layout_resolution":automatic_layout_rebuild}
@@ -4616,6 +4627,11 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             # recovered choices; JS already reads that list.
                     except (OSError,ValueError,TypeError,KeyError,AttributeError):
                         pass
+                    from v996_supplemental_enchant_registration import optional_read
+                    additional=optional_read(source_path.parent.parent,doc)
+                    if additional is not None:
+                        confirmed=confirmed+additional["rows"]
+                        scroll_ids.update({int(k):v for k,v in additional["registry"]["scroll_item_ids"].items()})
                     scroll_names=(official_ko_env.read_names(jobs.root,game_build,
                                     set(scroll_ids.values())) if scroll_ids else {})
                     registered={"status":(

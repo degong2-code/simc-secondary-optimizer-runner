@@ -642,6 +642,10 @@ def build_for_environment(root,game_build,result,*,target_ilevel,credentials=Non
         embellishments=embellishment_source.effective_installed_options(path,doc)
     except (OSError,ValueError,KeyError,TypeError):
         embellishments={}
+    from v996_supplemental_enchant_registration import optional_read
+    additional=optional_read(path.parent.parent,doc)
+    if additional is not None:
+        scroll_ids.update({int(k):v for k,v in additional["registry"]["scroll_item_ids"].items()})
     from v995_optional_consumable_refresh import effective_registry
     return build_from_verified_install(root,doc,physical,catalog=catalog,
         optional_registry=effective_registry(path,doc),
