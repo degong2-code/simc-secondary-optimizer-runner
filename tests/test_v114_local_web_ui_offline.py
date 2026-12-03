@@ -871,9 +871,9 @@ drawInlineEquipment();
 assert.deepEqual(Array.from(node("equipment-trinket-grid").children,x=>Number(x.dataset.itemId)).sort((a,b)=>a-b),[1,4,6,7]);
 """)
 
-    def test_v985_item_preview_hover_and_cached_scope(self):
+    def test_v994_item_preview_hover_uses_only_preloaded_cache(self):
         from tests.webui_behavior import run_web_behavior
-        run_web_behavior(self, r"""
+        run_web_behavior(self,r"""
 setupOptimizerRequestFixture();
 state.seasonGear.source_scope="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES";
 state.seasonGear.season_build="12.1.5.70961";
@@ -884,27 +884,23 @@ window.innerWidth=1400;window.innerHeight=900;
 const item=state.seasonGear.choices.trinket[0];
 const card=inlineEquipmentCard(item,{type:"trinket",selected:false,disabled:false,onSelect:()=>{}});
 card.isConnected=true;card.getBoundingClientRect=()=>({right:200,top:100});
-let calls=0;
-api=async path=>{
- calls++;
- assert.match(path,/season-item-preview/);
- assert(path.includes("item_id="+item.item_id));
- return {schema:"v985_official_item_preview_v1",status:"COMPLETE",item_id:item.item_id,
- preview:{item_id:item.item_id,name:"공식 아이템",preview_ilevel:219,lines:["치명타 +100","사용 효과"]}};
-};
+let calls=0;api=async()=>{calls++;throw Error("UNEXPECTED_HOVER_HTTP");};
+equipmentPreviewCache.set("12.1.5.70961:"+item.item_id,
+ {item_id:item.item_id,name:"공식 아이템",preview_ilevel:219,lines:["치명타 +100","사용 효과"]});
 card.listeners.pointerenter[0]();
 assert.equal(equipmentPreviewPanel.hidden,false);
-await new Promise(r=>setTimeout(r,300));
-assert.equal(calls,1);
 assert(equipmentPreviewPanel.children.some(x=>x.textContent==="사용 효과"));
 assert(equipmentPreviewPanel.children.some(x=>x.textContent.includes("선택 ilvl")));
+assert(!card.title);
 card.listeners.pointerleave[0]();
 assert.equal(equipmentPreviewPanel.hidden,true);
 card.listeners.focus[0]();
-assert.equal(calls,1);
 assert(equipmentPreviewPanel.children.some(x=>x.textContent==="치명타 +100"));
 card.listeners.blur[0]();
-assert.equal(equipmentPreviewPanel.hidden,true);
+equipmentPreviewCache.clear();
+card.listeners.pointerenter[0]();
+assert(equipmentPreviewPanel.children.some(x=>x.textContent.includes("환경 선택지 갱신")));
+assert.equal(calls,0);
 """)
 
     def test_v841_historic_trinkets_replaced_in_distinct_slots(self):

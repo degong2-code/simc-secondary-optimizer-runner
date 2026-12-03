@@ -26,6 +26,9 @@ BUILD=re.compile(r"\d+(?:\.\d+){3}\Z")
 MAX_IDS=2048
 MAX_FETCH=128
 MAX_FILE=900_000
+MAX_DISPLAY_CACHE_FILE=8_000_000
+PREVIEW_ROLES=frozenset(("trinket","special_effect_gear_candidate"))
+PREVIEW_FIELD="official_item_preview"
 ROLES=frozenset((
     "trinket","special_effect_gear_candidate","selectable_stat_craft",
     "flask","ordinary_gem","special_gem","weapon_oil",
@@ -60,8 +63,19 @@ def _path(root,build):
             "localization"/"v335_official_ko_KR.json")
 
 def _validate_row(row,allowed=None):
-    need(type(row) is dict and set(row) in (NAME_FIELDS,NAME_FIELDS|DETAIL_FIELDS),
+    need(type(row) is dict and NAME_FIELDS<=set(row) and
+         set(row)<=(NAME_FIELDS|DETAIL_FIELDS|{PREVIEW_FIELD}) and
+         (not DETAIL_FIELDS.intersection(row) or DETAIL_FIELDS<=set(row)),
          "ROW_FIELDS")
+    if PREVIEW_FIELD in row:
+        preview=row[PREVIEW_FIELD]
+        need(type(preview) is dict and set(preview)=={"item_id","name","lines","preview_ilevel"}
+             and preview["item_id"]==row["item_id"] and preview["name"]==row["name_ko"]
+             and type(preview["lines"]) is list and len(preview["lines"])<=32
+             and all(type(v) is str and 0<len(v)<=1200 for v in preview["lines"])
+             and (preview["preview_ilevel"] is None or
+                  type(preview["preview_ilevel"]) is int and preview["preview_ilevel"]>=0),
+             "ROW_OFFICIAL_PREVIEW_INVALID")
     if DETAIL_FIELDS<=set(row):
         need(type(row["official_effect_ko"]) is str and
              len(row["official_effect_ko"])<=600 and
@@ -87,7 +101,7 @@ def _read(root,build):
     path=_path(root,build)
     if not path.exists():return None
     need(path.is_file() and not path.is_symlink() and
-         0<path.stat().st_size<=MAX_FILE,"CACHE_FILE_INVALID")
+         0<path.stat().st_size<=MAX_DISPLAY_CACHE_FILE,"CACHE_FILE_INVALID")
     try:doc=json.loads(path.read_text(encoding="utf8"))
     except (OSError,ValueError) as exc:
         raise LocalizationBlocked("CACHE_JSON_INVALID") from exc
@@ -129,7 +143,8 @@ def read_display(root,build,ids):
         doc=_read(root,build)
         if doc is None:return {}
         return {r["item_id"]:{"official_name_ko":r["name_ko"],
-                    **({k:r[k] for k in DETAIL_FIELDS} if DETAIL_FIELDS<=set(r) else {})}
+                    **({k:r[k] for k in DETAIL_FIELDS} if DETAIL_FIELDS<=set(r) else {}),
+                    **({PREVIEW_FIELD:r[PREVIEW_FIELD]} if PREVIEW_FIELD in r else {})}
                 for r in doc["items"] if r["item_id"] in allowed}
     except (LocalizationBlocked,OSError,TypeError,ValueError):
         return {}
@@ -334,9 +349,9 @@ def _static_build():
     except (gear.GearBlocked,OSError,ValueError,KeyError):
         return None
 
-def _fetch_ids(ids,*,token=None,credentials=None,detail_ids=()):
+def _fetch_ids(ids,*,token=None,credentials=None,detail_ids=(),preview_ids=()):
     """No automatic auth call when the worklist is already fully cached."""
-    need(len(ids)<=MAX_FETCH,"FETCH_LIMIT")
+    need(len(ids)<=MAX_IDS,"FETCH_LIMIT")
     if not ids:return [],[],0
     if not token:
         token=os.environ.get("BLIZZARD_ACCESS_TOKEN")
@@ -360,6 +375,12 @@ def _fetch_ids(ids,*,token=None,credentials=None,detail_ids=()):
                 headers={"Authorization":"Bearer "+token})
             row=official.row_from_api(i,doc)
             if i in detail_ids:row.update(official_description(doc))
+            if i in preview_ids:
+                from v665_official_item_icons import verified_item_preview,IconBlocked
+                try:
+                    row[PREVIEW_FIELD]=verified_item_preview(i,doc)
+                except IconBlocked:
+                    pass  # A missing optional preview never discards a valid name.
             _validate_row(row,{i})
             return row,None
         except Exception as exc:
@@ -382,7 +403,7 @@ def _store(root,build,rows,requested,roles):
           "items":sorted(rows,key=lambda r:r["item_id"])}
     payload={**body,"manifest_sha256":sha(canonical(body).encode("utf8"))}
     data=(json.dumps(payload,indent=2,ensure_ascii=False,sort_keys=True)+"\n").encode("utf8")
-    need(len(data)<=MAX_FILE,"CACHE_SIZE_EXCEEDED")
+    need(len(data)<=MAX_DISPLAY_CACHE_FILE,"CACHE_SIZE_EXCEEDED")
     path.parent.mkdir(parents=True,exist_ok=True)
     if path.exists() and path.read_bytes()==data:return False
     with tempfile.NamedTemporaryFile(mode="wb",dir=path.parent,
@@ -426,6 +447,10 @@ def build_for_verified_gear(root,game_build,catalog,*,credentials=None):
             i=row["item_id"]
             need(type(i) is int and 0<i<=999999999,"SOURCE_ITEM_ID_INVALID")
             roles.setdefault(i,set()).add(role)
+    for row in (catalog.get("embellishments") or {}).values():
+        i=row["material_item_id"]
+        need(type(i) is int and 0<i<=999999999,"SOURCE_ITEM_ID_INVALID")
+        roles.setdefault(i,set()).add("embellishment_material")
     need(len(roles)<=MAX_IDS,"LOCALIZATION_WORKLIST_TOO_LARGE")
     return _build_for_roles(root,game_build,
         {i:sorted(v) for i,v in sorted(roles.items())},credentials=credentials)
@@ -440,14 +465,18 @@ def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None
         old.setdefault(r["item_id"],r)
     prior_names=set(old)
     detail_ids={i for i in chosen if DETAIL_ROLES.intersection(roles[i])}
+    preview_ids={i for i in chosen if PREVIEW_ROLES.intersection(roles[i])}
     missing_names=chosen-prior_names
     missing_details={i for i in detail_ids if not DETAIL_FIELDS<=set(old.get(i,{}))}
+    missing_previews={i for i in preview_ids if PREVIEW_FIELD not in old.get(i,{})}
     priority=DETAIL_ROLES|{"verified_enchant"}
-    ordered=sorted(missing_names|missing_details,key=lambda i:(
+    ordered=sorted(missing_names|missing_details|missing_previews,key=lambda i:(
         not bool(priority.intersection(roles[i])),i not in missing_names,i))
-    query=ordered[:MAX_FETCH] if allow_network else []
+    # The already bounded visible source roster is the worklist, not a
+    # 128-item truncation that requires users to rebuild repeatedly.
+    query=ordered if allow_network else []
     collected,errors,network_calls=(
-        _fetch_ids(query,detail_ids=detail_ids,
+        _fetch_ids(query,detail_ids=detail_ids,preview_ids=preview_ids,
                    **({"credentials":credentials} if credentials is not None else {}))
         if query else ([],[],0))
     new_names=0
@@ -461,6 +490,11 @@ def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None
         if existing is None:new_names+=1
         if DETAIL_FIELDS<=set(row) and not DETAIL_FIELDS<=set(existing or {}):
             new_details+=1
+        # Keep previously acquired display fields if a later partial API
+        # response cannot replace them. Never mix response hashes.
+        if existing and not set(existing)<=set(row):
+            errors.append({"item_id":i,"code":"EXISTING_OFFICIAL_FIELDS_PRESERVED"})
+            continue
         old[i]=row
     if chosen or old:
         _store(root,game_build,list(old.values()),chosen,roles)
@@ -481,6 +515,8 @@ def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None
                 DETAIL_FIELDS<=set(old.get(i,{})) for i in detail_ids),
             "pending_official_description_observations":sum(
                 not DETAIL_FIELDS<=set(old.get(i,{})) for i in detail_ids),
+            "official_item_previews":sum(PREVIEW_FIELD in old.get(i,{}) for i in preview_ids),
+            "pending_official_item_previews":sum(PREVIEW_FIELD not in old.get(i,{}) for i in preview_ids),
             "network_calls_now":network_calls,"native_calls_now":0,
             "source_only_names_not_item_approval":True,
             "errors":errors[:MAX_FETCH]}

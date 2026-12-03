@@ -64,6 +64,29 @@ class EnvironmentKoTests(unittest.TestCase):
             not_reused=loc.read_names(self.root,"12.1.5.70999",{280001})
             self.assertEqual(not_reused,{})
 
+    def test_v994_one_item_response_builds_persistent_preview_and_name(self):
+        build="12.1.5.70783"
+        roles={280001:["trinket"],280002:["special_effect_gear_candidate"]}
+        legacy=v332.row_from_api(280001,{"id":280001,"name":"공식 테스트 이름 280001"})
+        loc._store(self.root,build,[legacy],{280001},roles)
+        def get(url,*,headers=None):
+            doc=self.fake_get(url,headers=headers)
+            doc["preview_item"]={"level":{"value":219},
+                "spells":[{"description":"사용 효과"}]}
+            return doc
+        with (mock.patch.dict("os.environ",{"BLIZZARD_ACCESS_TOKEN":"unit-token"}),
+              mock.patch.object(loc.blizzard,"request_json",side_effect=get) as read):
+            first=loc._build_for_roles(self.root,build,roles)
+            self.assertEqual(first["official_item_previews"],2)
+            self.assertEqual(first["network_calls_now"],2)
+            display=loc.read_display(self.root,build,set(roles))
+            self.assertEqual(display[280001]["official_item_preview"]["lines"],["사용 효과"])
+            self.assertEqual(display[280002]["official_item_preview"]["preview_ilevel"],219)
+            second=loc._build_for_roles(self.root,build,roles)
+            self.assertEqual(second["network_calls_now"],0)
+            self.assertEqual(read.call_count,2)
+            self.assertEqual(loc.read_display(self.root,"12.1.5.79999",set(roles)),{})
+
     def test_gems_oils_and_user_published_only_not_raw_candidates(self):
         selected=install()
         selected["official_O_physical_source"]={

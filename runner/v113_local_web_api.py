@@ -1255,8 +1255,6 @@ class LocalJobs:
         self.locale_cache_lock = threading.Lock()
         self.equipment_icon_lock = threading.Lock()
         self.equipment_icon_cache = {}
-        self.equipment_detail_lock = threading.Lock()
-        self.equipment_detail_cache = {}
         self.season_gear_refresh_cache = {}
         self._verified_fresh_profile_result = None
         self._current_fresh_game_build = None
@@ -5252,6 +5250,29 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 result["reason"]=code
             else:
                 result["reason"]="SEASON_GEAR_REFRESH_SOURCE_UNAVAILABLE"
+        # User-requested incremental equipment refresh is also the
+        # migration path for name-only caches from previous releases.
+        try:
+            with jobs.locale_cache_lock:
+                credentials=jobs.source_credential_store.load()
+                display_scope={**base,"choices":{**base["choices"],
+                    "trinket":base["choices"]["trinket"]+result["new_trinkets"],
+                    "special_effect_gear_candidate":base["choices"]["special_effect_gear_candidate"]+
+                        result["new_special_items"]},
+                    "embellishments":result.get("embellishments",base.get("embellishments",{}))}
+                display_result=official_ko_env.build_for_verified_gear(
+                    jobs.root,game_build,display_scope,credentials=credentials)
+                result["network_calls_now"]+=display_result["network_calls_now"]
+                result["official_display_refresh"]=display_result
+                materials=result.get("embellishments")
+                if materials is not None:
+                    names=official_ko_env.read_display(jobs.root,game_build,
+                        {row["material_item_id"] for row in materials.values()})
+                    result["embellishments"]={token:{**row,**names.get(row["material_item_id"],{})}
+                                              for token,row in materials.items()}
+        except (local_source_keys.CredentialBlocked,official_ko_env.LocalizationBlocked,
+                OSError,ValueError,TypeError,KeyError,AttributeError):
+            pass
         return result
 
     @app.get("/api/v1/season-item-icons")
@@ -5301,21 +5322,11 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             doc=official_item_icons.collect_display(ids,credentials,cache)
         # Names are independent of media availability and include already
         # admitted refreshed gear. Use the original v335 store and lock.
-        names=official_ko_env.read_names(jobs.root,game_build,ids)
-        if len(names)<len(ids) and credentials:
-            try:
-                with jobs.locale_cache_lock:
-                    localization=official_ko_env.build_for_verified_gear(
-                        jobs.root,game_build,gear,credentials=credentials)
-                    names=official_ko_env.read_names(jobs.root,game_build,ids)
-                doc={**doc,"localization_network_calls_now":
-                     localization.get("network_calls_now",0)}
-            except (official_ko_env.LocalizationBlocked,OSError,ValueError,
-                    TypeError,KeyError):
-                pass
-        return {**doc,"names_ko":{str(i):name for i,name in names.items()},
-                "localization_network_calls_now":
-                    doc.get("localization_network_calls_now",0)}
+        display=official_ko_env.read_display(jobs.root,game_build,ids)
+        return {**doc,"names_ko":{str(i):row["official_name_ko"] for i,row in display.items()},
+                "item_previews":{str(i):row[official_ko_env.PREVIEW_FIELD]
+                                 for i,row in display.items() if official_ko_env.PREVIEW_FIELD in row},
+                "localization_network_calls_now":0}
 
     @app.get("/api/v1/season-item-preview")
     def installed_season_item_preview(game_build: str, target_ilevel: int,
@@ -5334,13 +5345,12 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     ("trinket","special_effect_gear_candidate")
                     for row in gear.get("choices",{}).get(kind,[]))):
             raise HTTPException(404,detail={"code":"ITEM_PREVIEW_NOT_IN_VERIFIED_CATALOG"})
-        with jobs.equipment_detail_lock:
-            cache=jobs.equipment_detail_cache.setdefault(game_build,{})
-            try:
-                credentials=jobs.source_credential_store.load()
-            except (local_source_keys.CredentialBlocked,OSError):
-                credentials=None
-            return official_item_icons.collect_item_preview(item_id,credentials,cache)
+        row=official_ko_env.read_display(jobs.root,game_build,{item_id}).get(item_id,{})
+        preview=row.get(official_ko_env.PREVIEW_FIELD)
+        return {"schema":official_item_icons.DETAIL_SCHEMA,"item_id":item_id,
+                "status":"COMPLETE" if preview is not None else "DETAIL_CACHE_PENDING",
+                **({"preview":preview} if preview is not None else {}),
+                "display_only":True,"native_calls":0,"network_calls_now":0}
 
     @app.get("/api/v1/native-batches")
     def native_batches():

@@ -298,10 +298,10 @@ function mergeTrinketRoleMetadata(items,metadata){
   }
   return changed;
 }
-// One optional hover/focus preview, fetched only for a deliberately hovered
-// item. The display cache never authorizes a loadout or an ilvl scaling value.
+// Official details arrive with the existing equipment presentation batch.
+// Hover/focus never performs an API request.
 const equipmentPreviewCache=new Map();
-let equipmentPreviewActive=null,equipmentPreviewTimer=null,equipmentPreviewPanel=null;
+let equipmentPreviewActive=null,equipmentPreviewPanel=null;
 function equipmentPreviewScope(item){
   const gear=state.seasonGear,level=String(field("ilevel"));
   if(gear?.source_scope!=="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"||
@@ -314,13 +314,12 @@ function equipmentPreviewScope(item){
 }
 function closeEquipmentPreview(card){
   if(equipmentPreviewActive?.card!==card)return;
-  clearTimeout(equipmentPreviewTimer);equipmentPreviewActive=null;
+  equipmentPreviewActive=null;
   if(equipmentPreviewPanel)equipmentPreviewPanel.hidden=true;
 }
 function attachEquipmentPreview(card,item,type){
   function open(){
     if(!document.body||typeof card.getBoundingClientRect!=="function")return;
-    clearTimeout(equipmentPreviewTimer);
     if(!equipmentPreviewPanel){
       equipmentPreviewPanel=document.createElement("div");
       equipmentPreviewPanel.className="equipment-preview-tooltip";
@@ -330,7 +329,7 @@ function attachEquipmentPreview(card,item,type){
     const scope=equipmentPreviewScope(item),active={card,item,scope};
     equipmentPreviewActive=active;
     const panel=equipmentPreviewPanel;
-    const render=(preview,loading=false)=>{
+    const render=(preview)=>{
       if(equipmentPreviewActive!==active||!card.isConnected)return;
       const head=document.createElement("strong");
       head.textContent=preview?.name||item.name_ko||item.name||"아이템 #"+item.item_id;
@@ -345,30 +344,13 @@ function attachEquipmentPreview(card,item,type){
         for(const text of Array.isArray(preview.lines)?preview.lines.slice(0,32):[])
           if(typeof text==="string")line(text.slice(0,1200));
         line("Blizzard 공식 원본 미리보기 · 선택 ilvl의 계산 수치와 다를 수 있음","equipment-preview-meta");
-      }else line(loading?"아이템 정보 확인 중…":"상세 원본 미확인 · ItemID "+item.item_id,"equipment-preview-meta");
+      }else line("상세 원본 미확인 · 환경 선택지 갱신 시 확보","equipment-preview-meta");
       panel.replaceChildren(...rows);panel.hidden=false;
       const rect=card.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;
       panel.style.left=Math.max(8,Math.min(rect.right+8,window.innerWidth-w-8)) + "px";
       panel.style.top=Math.max(8,Math.min(rect.top,window.innerHeight-h-8)) + "px";
     };
-    if(scope&&equipmentPreviewCache.has(scope.key)){render(equipmentPreviewCache.get(scope.key));return;}
-    render(null,Boolean(scope));
-    if(!scope)return;
-    equipmentPreviewTimer=setTimeout(async()=>{
-      if(equipmentPreviewActive!==active)return;
-      let preview=null;
-      try{
-        const report=await api("/api/v1/season-item-preview?"+scope.params.toString());
-        if(report?.schema==="v985_official_item_preview_v1"&&report.status==="COMPLETE"&&
-           report.item_id===item.item_id&&report.preview?.item_id===item.item_id&&
-           typeof report.preview.name==="string"&&Array.isArray(report.preview.lines)){
-          preview=report.preview;
-          if(equipmentPreviewCache.size<2048)equipmentPreviewCache.set(scope.key,preview);
-        }
-      }catch{}
-      if(state.seasonGear===scope.gear&&String(field("ilevel"))===scope.level)render(preview);
-      else closeEquipmentPreview(card);
-    },250);
+    render(scope?equipmentPreviewCache.get(scope.key):null);
   }
   card.addEventListener("pointerenter",open);
   card.addEventListener("focus",open);
@@ -414,10 +396,10 @@ function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
   const mark=document.createElement("span");mark.className="inline-item-mark";
   mark.textContent=selected?"✓":"";
   b.append(icon,text,mark);
-  b.title=itemName+(roleLabel?" · "+roleLabel+" (획득 전문화 정보, DPS 판정 아님)":"")+
+  b.setAttribute("aria-label",itemName+(roleLabel?" · "+roleLabel+" (획득 전문화 정보, DPS 판정 아님)":"")+
     (limitLabel?" · "+limitLabel:"")+
     (type==="trinket"&&selected&&explicitlyNonDpsTrinket(item)?" · 기존 선택 (딜러 획득 제외 대상)":"")+
-    (reason?" · "+reason:"");
+    (reason?" · "+reason:""));
   attachEquipmentPreview(b,item,type);
   b.addEventListener("click",()=>{closeEquipmentPreview(b);onSelect();});
   return b;
@@ -1109,6 +1091,12 @@ async function refreshOfficialEquipmentIcons(gear){
     // Apply only names for the exact same displayed gear ItemIDs. Do not
     // rebuild selectors, clear selected slots, or invalidate installed T.
     const names=data.names_ko||{};
+    for(const [raw,preview] of Object.entries(data.item_previews||{})){
+      const id=Number(raw);
+      if(legalIds.has(id)&&preview?.item_id===id&&typeof preview.name==="string"&&
+         Array.isArray(preview.lines)&&equipmentPreviewCache.size<2048)
+        equipmentPreviewCache.set(gear.season_build+":"+id,preview);
+    }
     for(const role of ["trinket","special_effect_gear_candidate"]){
       for(const item of state.seasonGear?.choices?.[role]||[]){
         const name=names[String(item.item_id)];
@@ -1258,6 +1246,11 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
     const unresolved=data.supplementary_delve_unresolved_count;
     const coverageNote=Number.isSafeInteger(unresolved)&&unresolved>0
       ?" · 구렁 미확인 "+unresolved+"종":"";
+    if(data.official_display_refresh){
+      // Same ID list may now have newly acquired presentation fields.
+      state.equipmentIconScope="";
+      if(!added.length&&!specialAdded.length)void refreshOfficialEquipmentIcons(gear);
+    }
     if(!added.length&&!specialAdded.length){
       if(rolesChanged||limitsChanged||corrections.size)refreshEquipmentSelectionUI();
       if(coverageNote) $("season-gear-note").textContent=
