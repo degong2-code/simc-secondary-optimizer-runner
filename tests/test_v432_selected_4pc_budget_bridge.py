@@ -154,6 +154,29 @@ class B8BudgetPreflight(unittest.TestCase):
         with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,"FIXED_MINIMA"):
             self.run_bridge(selected_enchant_budget=signed)
 
+    def test_same_slot_special_L_and_signed_E_are_distinct_fixed_components(self):
+        self.groups["head"]="special"
+        self.after["head"]={"slot":"head","item_id":290111,"ilevel":334,
+                            "options":{"gem_id":"240983"}}
+        self.user["embellishments"]=[]
+        self.user["special_items"]=[{"slot":"head","item_id":290111,"options":{}}]
+        self.add(self.after["head"],vec(crit_rating=50,mastery_rating=75))
+        baseline=self.run_bridge()
+        signed=self.signed_joint()
+        out=self.run_bridge(selected_enchant_budget=signed)
+        self.assertEqual(out["fixed_L_in_G_once"],vec(crit_rating=50,mastery_rating=75))
+        self.assertEqual(out["fixed_E"],vec(haste_rating=30))
+        self.assertEqual(out["G_projected_reference_not_native_exact"],2885)
+        self.assertEqual(out["base_B"],baseline["base_B"]+30)
+        self.assertEqual(out["final_T"],3172)
+        self.assertEqual(out["missing_exact_native_variants"],[])
+        # Combined L+E floor, not just either alone.
+        self.user["target"]["final_T"]=411
+        with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,"FIXED_MINIMA"):
+            self.run_bridge(selected_enchant_budget=signed)
+        self.user["target"]["final_T"]=412
+        self.assertEqual(self.run_bridge(selected_enchant_budget=signed)["final_T"],412)
+
     def test_joint_signed_e_missing_mismatched_and_sum_rejected(self):
         signed=self.signed_joint()
         with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,"PROVENANCE_REQUIRED"):

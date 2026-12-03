@@ -2998,7 +2998,14 @@ class LocalWebAPIOffline(unittest.TestCase):
                   return_value={"environment_result":runtime}),
               mock.patch.object(jobs,"restore_verified_fresh_profile",
                   return_value=runtime) as restore,
-              mock.patch.object(web.environment_build,"refresh_existing_embellishments",return_value={}),
+              mock.patch.object(web.environment_build,"refresh_existing_embellishments",
+                  side_effect=AssertionError("EXACT_VARIANT_MUST_NOT_REFRESH_EMBELLISHMENTS")) as emb,
+              mock.patch.object(web.environment_build,"refresh_existing_permanent_enchant_source",
+                  side_effect=AssertionError("EXACT_VARIANT_MUST_NOT_REFRESH_ENCHANTS")) as ench,
+              mock.patch("v995_optional_consumable_refresh.refresh_for_snapshot",
+                  side_effect=AssertionError("EXACT_VARIANT_MUST_NOT_REFRESH_CONSUMABLES")) as cons,
+              mock.patch("v996_supplemental_enchant_registration.refresh_snapshot",
+                  side_effect=AssertionError("EXACT_VARIANT_MUST_NOT_REFRESH_SUPPLEMENTAL_ENCHANTS")) as supplemental,
               mock.patch.object(jobs,"_with_verified_ko_localization",
                   side_effect=lambda _b,_l,result,**kw:result),
               mock.patch.object(web.environment_build,"build_environment",
@@ -3007,6 +3014,9 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(hit.status_code,200,hit.text)
             self.assertEqual(hit.json()["installed_manifest_sha256"],a)
             self.assertTrue(hit.json()["web_environment_scope"]["selected_variant_reused"])
+            self.assertTrue(hit.json()["web_environment_scope"]["selected_profile_reused_without_optional_refresh"])
+            for work in (emb,ench,cons,supplemental):
+                work.assert_not_called()
             self.assertEqual(hit.json()["web_environment_scope"]["native_calls"],0)
             self.assertEqual(inspected,[a,a])
             self.assertEqual(restore.call_args.kwargs["selected_oil_item_ids_by_hand"],oils)

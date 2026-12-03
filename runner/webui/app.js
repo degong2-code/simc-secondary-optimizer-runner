@@ -6217,6 +6217,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
            (priorTrinkets[1]&&!field("trinket2")))
           updateBudgetPreview();
         if(installedScope.reused_verified_installed_season===true &&
+           installedScope.selected_profile_reused_without_optional_refresh!==true &&
            typeof refreshExistingSeasonTrinkets==="function")
           void refreshExistingSeasonTrinkets(gear,level,!report.optional_embellishment_refresh);
       }catch(error){

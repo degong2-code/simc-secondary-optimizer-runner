@@ -2255,14 +2255,16 @@ class LocalJobs:
                         not has_profile and not auto_initial_core_build):
                     evidence("CHECK_EXISTING","REUSED")
                     evidence("RECONCILE_BUDGET","REUSED")
-                    # Normal explicit Build reuse may extend only optional
-                    # source choices. The original installed SHA/profile/GJFO
-                    # stay unchanged, and normal GET/restore remains read-only.
+                    # An exact selected-user layout with its sealed runtime
+                    # profile is preparation, not a common-season update.
+                    # Keep optional maintenance on the ordinary explicit Build
+                    # and the dedicated equipment/option recovery paths.
+                    selected_profile_reuse=selected_reuse and snapshot is not None
                     optional_emb={}
                     optional_enchants={}
                     optional_consumables={}
                     supplemental_enchants={}
-                    if type(digest) is str:
+                    if type(digest) is str and not selected_profile_reuse:
                         notify("WAIT_SOURCE_LOCK")
                         with self.season_source_lock:
                             notify("UPDATE_EXISTING_OPTIONS")
@@ -2322,7 +2324,8 @@ class LocalJobs:
                     "native_calls":optional_native,"network_calls":total_network,
                     "dps_optimization_started":False,
                     "reused_verified_installed_season":True,
-                    **({"selected_variant_reused":True}
+                    **({"selected_variant_reused":True,
+                        "selected_profile_reused_without_optional_refresh":selected_profile_reuse}
                        if selected_reuse else {}),
                     "auto_initial_core_build_requested":
                         auto_initial_core_build,
