@@ -653,6 +653,93 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
         self.assertEqual(u,before)
         self.assertEqual(loader.call_count,1)
 
+    def test_v993_explicit_special_redirect_shares_effect_preservation_rule(self):
+        import v167_product_season_gear_adapter as product_gear
+        base=copy.deepcopy(product_gear.read())
+        tier=copy.deepcopy(season.load_tier())
+        base["season_build"]=tier["retail_build"]="12.1.5.79999"
+        original=next(r for r in base["items"] if r["item_id"]==271874)
+        row={**original,"category":"special_effect_gear_candidate",
+             "season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION",
+             "required_options":{"bonus_id":"13846"},
+             "source_evidence":[{"source":"raid_journal",
+                "season_evidence":"SYNTHETIC_CURRENT_SEASON_TEST",
+                "display_season_id":base["db2_display_season_id"],
+                "journal_encounter_id":1,"journal_instance_id":1,
+                "expansion_id":base["expansion_id"]}]}
+        base=product_gear.merge_effect_option_rows(base,[row])
+        direct=copy.deepcopy(base)
+        d=next(r for r in direct["items"] if r["item_id"]==271874)
+        d.pop("required_options")
+        d.pop("season_list_basis")
+        require=lambda valid,why:self.fail(why) if not valid else None
+        witness=(("mage","head",271874,self.map["head"],frozenset({13846})),)
+        for gear,observations,extra,expected,calls in (
+            (base,witness,{},None,1),
+            (base,(),{},"FOUR_TIER_CONVERSION_EVIDENCE_PENDING",1),
+            (base,witness,{"bonus_id":"13847"},"SELECTED_EFFECT_BONUS_OPTION_CONFLICT",0),
+            (direct,witness,{},"FOUR_TIER_CONVERSION_EVIDENCE_PENDING",0),
+            (direct,witness,{"bonus_id":"13846"},"FOUR_TIER_CONVERSION_EVIDENCE_PENDING",0)):
+            with self.subTest(expected=expected,extra=extra,kind=gear is direct):
+                u,rows,groups=self.setup_rows()
+                u["special_items"]=[{"slot":"head","item_id":self.map["head"],
+                    "ilevel":344,"options":{"redirected_base_stats":"271874",**extra}}]
+                before=copy.deepcopy(u)
+                original_gems=rows["head"]["options"].get("gem_id")
+                loader=mock.Mock(return_value=observations)
+                def apply():
+                    return common.apply_user_equipment(
+                        ("mage","frost"),rows,groups,u,334,require,tier_override=self.map,
+                        fifth_override=("chest",self.map["chest"],159257),
+                        flexible_current_tier=True,season_source_gear=gear,
+                        season_source_tier=tier,catalyst_observation_loader=loader)
+                if expected:
+                    with self.assertRaisesRegex(AssertionError,expected):apply()
+                else:
+                    _,origins=apply()
+                    self.assert_four(rows,groups)
+                    self.assertEqual(rows["head"]["options"]["bonus_id"],"13846")
+                    self.assertEqual(rows["head"]["options"].get("gem_id"),original_gems)
+                    self.assertEqual(rows["head"]["ilevel"],344)
+                    self.assertEqual(origins,[{"slot":"head","tier_item_id":self.map["head"],
+                                               "source_item_id":271874}])
+                self.assertEqual(u,before)
+                self.assertEqual(loader.call_count,calls)
+        # Unconverted direct-effect equipment remains selectable; no
+        # independent effect certification or source fetch is introduced.
+        u,rows,groups=self.setup_rows()
+        u["special_items"]=[{"slot":"head","item_id":271874,"options":{}}]
+        loader=mock.Mock(side_effect=AssertionError("UNNECESSARY_SOURCE_READ"))
+        _,origins=common.apply_user_equipment(
+            ("mage","frost"),rows,groups,u,334,require,tier_override=self.map,
+            fifth_override=("chest",self.map["chest"],159257),
+            flexible_current_tier=True,season_source_gear=direct,
+            season_source_tier=tier,catalyst_observation_loader=loader)
+        self.assert_four(rows,groups)
+        self.assertEqual(rows["head"]["item_id"],271874)
+        self.assertEqual(origins,[])
+        loader.assert_not_called()
+
+    def test_v993_packaged_source_not_reused_after_same_build_tier_map_change(self):
+        import v991_selected_catalyst_source as cat
+        build="12.1.5.70961"
+        tier=copy.deepcopy(season.load_tier());tier["retail_build"]=build
+        with tempfile.TemporaryDirectory() as tmp:
+            args=dict(root=pathlib.Path(tmp),tier=tier,build=build,revision="a"*40,
+                      seed_directory=None)
+            result=cat.collect_for_build(**args)
+            self.assertEqual(result["status"],"PACKAGED_SAME_BUILD_OBSERVATIONS_REUSED")
+            # Same-build does not guarantee same active set. Do not let
+            # stale packaged observations suppress fresh collection.
+            changed=copy.deepcopy(tier)
+            changed["classes"]["mage"]["pieces"]["head"]+=999999
+            with mock.patch.object(cat,"_seed_set_source",
+                    side_effect=ValueError("NEW_SOURCE_REQUIRED")) as fetch:
+                result=cat.collect_for_build(**{**args,"tier":changed})
+            self.assertEqual(result["status"],"OPTIONAL_CATALYST_SOURCE_PENDING")
+            self.assertIn("NEW_SOURCE_REQUIRED",result["reason"])
+            fetch.assert_called_once()
+
     def test_two_crafted_inside_five_are_explicitly_impossible(self):
         for slots in (("head","shoulders"),("head","chest"),
                       ("hands","legs")):

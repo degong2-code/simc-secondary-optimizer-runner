@@ -108,7 +108,8 @@ def _document_observations(doc,build,revision=None):
         return None
 
 
-def eligible_effect_bonus(*,key,slot,source,physical,tier,build,armor_classes,observations=None):
+def eligible_effect_bonus(*,key,slot,source,physical,tier,build,armor_classes,
+                          observations=None,observation_loader=None):
     """Only preserve an exact, already admitted effect bonus.
 
     A same-armor class witness suffices for the class-specific output
@@ -139,12 +140,19 @@ def eligible_effect_bonus(*,key,slot,source,physical,tier,build,armor_classes,ob
     classes=tier.get("classes",{})
     # The active class's tier ID remains authoritative, never a generator's
     # other-class ID. Cross-class evidence is limited to the same armor type.
-    for witness,wslot,origin,output,bonuses in (
-            reviewed_observations(build) if observations is None else observations):
-        if (wslot==slot and origin==source["item_id"] and int(token) in bonuses
-                and armor_classes.get(witness)==armor_classes[cls] and
-                classes.get(witness,{}).get("pieces",{}).get(slot)==output):
-            return token
+    def matched(rows):
+        return any(wslot==slot and origin==source["item_id"] and int(token) in bonuses
+                   and armor_classes.get(witness)==armor_classes[cls] and
+                   classes.get(witness,{}).get("pieces",{}).get(slot)==output
+                   for witness,wslot,origin,output,bonuses in rows)
+    if matched(reviewed_observations(build) if observations is None else observations):
+        return token
+    # A direct/unknown effect or malformed option never requests the
+    # dynamic observation stage. Both explicit and automatic redirects
+    # reach this same source rule.
+    if (observations is None and observation_loader is not None and
+            matched(observation_loader())):
+        return token
     return None
 
 
@@ -270,7 +278,14 @@ def collect_for_build(*,root,tier,build,revision,seed_directory,transport=None):
     """Optional Environment Build source; never a requirement for BASE READY."""
     import v229_simc_only_source_seed as seed
     import v217_stage_execution_engine as stage
-    if reviewed_observations(build):
+    packaged=reviewed_observations(build)
+    # A build number alone is not a season identity. At least all observed
+    # class/slot output IDs must still belong to the active verified map.
+    # A changed active map may require newly collected evidence even when
+    # the build number stayed the same.
+    if (packaged and tier.get("retail_build")==build and
+            all(tier.get("classes",{}).get(cls,{}).get("pieces",{}).get(slot)==output
+                for cls,slot,_,output,_ in packaged)):
         return {"status":"PACKAGED_SAME_BUILD_OBSERVATIONS_REUSED",
                 "network_calls":0,"native_calls":0}
     calls=0

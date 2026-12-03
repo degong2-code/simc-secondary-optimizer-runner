@@ -451,17 +451,13 @@ def reconcile_current_season_five_tier(key,rows,groups,taken,ilevel,
             indexed={r["item_id"]:r for r in product["items"] if r["item_id"] in wanted}
             indexed.update({r["item_id"]:r for r in (selected_refresh_rows or [])
                             if r["item_id"] in wanted})
-            dynamic=None
             for slot in TIER_FIVE:
                 if slot not in taken or groups.get(slot)!="special":continue
                 old=rows[slot]
                 args=dict(key=key,slot=slot,source=indexed.get(old["item_id"]),
                     physical=old,tier=tier,build=product["season_build"],armor_classes=CLASS_ARMOR)
-                bonus=eligible_effect_bonus(**args)
-                if bonus is None and catalyst_observation_loader is not None:
-                    if dynamic is None:
-                        dynamic=catalyst_observation_loader()
-                    bonus=eligible_effect_bonus(**args,observations=dynamic)
+                bonus=eligible_effect_bonus(**args,
+                    observation_loader=catalyst_observation_loader)
                 if bonus is None:continue
                 # Keep exact selected ilevel, required effect and gem/enchant.
                 # The existing v208/v432 exact static L/G owners see this
@@ -620,7 +616,8 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
                                            season_source_tier=None,
                                            selected_refresh_rows=None,
                                            _resolved_sources=None,
-                                           installed_embellishments=None):
+                                           installed_embellishments=None,
+                                           catalyst_observation_loader=None):
     """Source catalog item/slot consistency; not proc/effect certification."""
     if not user["special_items"] and not user["embellishments"]:
         return {}
@@ -717,6 +714,25 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
                 need(type(origin_codes) is list and
                      any(code in expected_primary for code in origin_codes),
                      "CURRENT_SEASON_CATALYST_SOURCE_PRIMARY_MISMATCH:"+slot)
+                if origin["category"]=="special_effect_gear_candidate":
+                    # SimC redirect_item_id copies base stat allocation,
+                    # not ItemID-owned direct effects. An explicit redirect
+                    # must not bypass the same exact effect-option source
+                    # rule used by the automatic four-piece fallback.
+                    from v991_selected_catalyst_source import eligible_effect_bonus
+                    required=product_gear.required_effect_options(origin)
+                    physical_options={k:v for k,v in options.items()
+                                      if k!="redirected_base_stats"}
+                    if "bonus_id" in required:
+                        existing=physical_options.get("bonus_id")
+                        need(existing is None or existing==required["bonus_id"],
+                             "SELECTED_EFFECT_BONUS_OPTION_CONFLICT")
+                        physical_options["bonus_id"]=required["bonus_id"]
+                    bonus=eligible_effect_bonus(key=key,slot=slot,source=origin,
+                        physical={"item_id":origin_id,"options":physical_options},
+                        tier=tier,build=db["season_build"],armor_classes=CLASS_ARMOR,
+                        observation_loader=catalyst_observation_loader)
+                    need(bonus is not None,"FOUR_TIER_CONVERSION_EVIDENCE_PENDING")
                 continue
             row=indexed.get(item_id)
             expected="special_effect_gear_candidate" if group=="special" else "selectable_stat_craft"
@@ -798,6 +814,11 @@ def apply_user_equipment(key,rows,groups,user,ilevel,need,*,
                 else fifth_override)
     required_by_id={}
     resolved_sources=None
+    if catalyst_observation_loader is not None:
+        # One profile construction shares the same read-only evidence
+        # snapshot across explicit and automatic conversions.
+        from functools import lru_cache
+        catalyst_observation_loader=lru_cache(maxsize=1)(catalyst_observation_loader)
     if flexible_current_tier:
         if user["special_items"] or user["embellishments"]:
             resolved_sources=_selected_current_season_sources(
@@ -808,7 +829,8 @@ def apply_user_equipment(key,rows,groups,user,ilevel,need,*,
             season_source_tier=season_source_tier,
             selected_refresh_rows=selected_refresh_rows,
             _resolved_sources=resolved_sources,
-            installed_embellishments=installed_embellishments)
+            installed_embellishments=installed_embellishments,
+            catalyst_observation_loader=catalyst_observation_loader)
     taken=set()
     for group,selection in (("trinkets",user["trinkets"]),
                             ("special",user["special_items"]),
