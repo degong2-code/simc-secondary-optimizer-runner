@@ -4493,8 +4493,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 return simc_prefs.confirm(binary=entry["binary"],revision=entry["revision"],
                     static_cache=entry["static_cache"],managed=managed,
                     expected_game_build=live_build,expected_binary_sha256=entry["binary_sha256"])
-            result=simc_one_click.prepare_one_click(updater,saved_connection=saved,
-                                                   confirm_saved=confirm_saved)
+            result=simc_one_click.prepare_one_click(updater,
+                **({"saved_connection":saved,"confirm_saved":confirm_saved}
+                   if (saved or {}).get("saved") else {}))
             if result.get("status") in ("ALREADY_COMPATIBLE_MANAGED",
                     "OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED"):
                 return remember_managed_selection(result)

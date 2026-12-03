@@ -129,6 +129,31 @@ class SimCConnectionPrefs(unittest.TestCase):
                 run=lambda *a,**kw:self.fail("changed bytes must not execute"))
         self.assertEqual(self.store.path.read_bytes(),before)
 
+    def test_auto_route_reuses_verified_saved_binary_without_downloading(self):
+        app=web.create_app(root=self.root/"runs",token="v645-token",
+                           update_root=self.root/"managed",update_platform="win32")
+        store=prefs.LocalSimCConnectionPrefs(self.root)
+        first=store.confirm(binary=str(self.exe),revision="9933ffb",
+                             run=lambda *a,**kw:self._run())
+        client=TestClient(app,base_url="http://127.0.0.1:8765")
+        h={"x-simc-local-token":"v645-token","origin":"http://127.0.0.1:8765"}
+        live={"status":"LIVE_RETAIL_BUILD_SOURCE_OBSERVED","region":"KR",
+              "game_build":"12.1.5.70961"}
+        with mock.patch.object(web.retail_build_source,"discover",return_value=live), \
+             mock.patch.object(prefs.subprocess,"run",return_value=self._run()) as cli, \
+             mock.patch.object(app.state.simc_updates,"check_for_retail_compatibility",
+                               side_effect=AssertionError("NO_EXTERNAL_ACQUISITION")):
+            got=client.post("/api/v1/simc-updates/prepare-auto",json={},headers=h)
+        self.assertEqual(got.status_code,200,got.text)
+        doc=got.json()
+        self.assertEqual(doc["status"],"ALREADY_COMPATIBLE_SAVED_CONNECTION")
+        self.assertEqual(doc["connection"]["saved"]["binary_sha256"],
+                         first["saved"]["binary_sha256"])
+        self.assertEqual(doc["game_build"],live["game_build"])
+        self.assertEqual(doc["native_dps_calls_now"],0)
+        cli.assert_called_once()
+        self.assertEqual(store.status()["saved"],first["saved"])
+
     def test_auto_route_does_not_select_old_binary_on_failed_provision(self):
         app=web.create_app(root=self.root/"runs",token="v645-token",
                            update_root=self.root/"managed",update_platform="win32")
