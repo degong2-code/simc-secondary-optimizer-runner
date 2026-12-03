@@ -886,6 +886,7 @@ function enhanceSelect(select){
   const sync=()=>{
     if(!shown){const selected=select.selectedOptions?.[0];
       input.value=selected?.value?selected.textContent:"";
+      input.placeholder=selected?.textContent||"이름으로 검색";
       // Details belong to the original option, not the editable text.
       input.removeAttribute("title");}
     input.disabled=select.disabled;

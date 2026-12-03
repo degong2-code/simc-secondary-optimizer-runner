@@ -128,12 +128,12 @@ def _collect_requests(requests,credentials,*,token_loader=None,reader=None):
 # Optional, persistent display metadata only. The exact installed source
 # determines the request worklist; this cache never admits a gameplay option.
 MEDIA_CACHE_SCHEMA="v1002_official_media_urls_v1"
-MEDIA_KEY=re.compile(r"(?:class:|spec:)?[1-9][0-9]{0,8}\\Z")
+MEDIA_KEY=re.compile(r"(?:class:|spec:)?[1-9][0-9]{0,8}\Z")
 MAX_CACHE_ENTRIES=8192
 MAX_CACHE_BYTES=3_500_000
 
 def _cache_path(root,build):
-    need(type(build) is str and re.fullmatch(r"\\d+(?:\\.\\d+){3}",build),
+    need(type(build) is str and re.fullmatch(r"\d+(?:\.\d+){3}",build),
          "MEDIA_CACHE_BUILD_INVALID")
     return (pathlib.Path(root).resolve()/"_fresh_season_sources"/
             ("wago_"+build)/"localization"/"v1002_official_media_urls.json")
@@ -168,7 +168,7 @@ def store_media_cache(root,build,cache):
         rows=_safe_cache_values(cache)
         if not rows or len(rows)!=len(cache):return False
         raw=(json.dumps({"schema":MEDIA_CACHE_SCHEMA,"game_build":build,
-                         "icons":rows},sort_keys=True,separators=(",",":"))+"\\n").encode("utf8")
+                         "icons":rows},sort_keys=True,separators=(",",":"))+"\n").encode("utf8")
         if len(raw)>MAX_CACHE_BYTES:return False
         path.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile(mode="wb",dir=path.parent,

@@ -84,17 +84,20 @@ now=4000;tick();
 assert.equal(calls.length,1);
 assert.equal(calls[0],"/api/v1/environment/season-build-progress?request_id="+stop.progressId);
 now=9000;tick();assert.equal(calls.length,1);
-resolve({phase:"BUILD_ENVIRONMENT"});await flush();
-assert.match(node("season-build-elapsed").textContent,/시즌 원본 수집·컴파일·예산 검증/);
+resolve({phase:"WAGO_SOURCE"});await flush();
+assert.match(node("season-build-elapsed").textContent,/Wago 장비·아이템·던전 DB2 원본 확인 및 수집/);
 assert(!node("season-build-elapsed").textContent.includes("%"));
 tick();assert.equal(calls.length,2);
+resolve({phase:"VERIFY_J"});await flush();
+assert.match(node("season-build-elapsed").textContent,/보석 품질·소켓·예산 J 확인/);
+now=14000;tick();assert.equal(calls.length,3);
 stop();stop();
 assert.equal(clears,1);
 const previous=node("season-build-elapsed").textContent;
 resolve({phase:"FINALIZE_ENVIRONMENT"});await flush();
 assert.equal(node("season-build-elapsed").textContent,previous);
 assert.equal(node("season-build-running").hidden,true);
-now=20000;tick();assert.equal(calls.length,2);
+now=20000;tick();assert.equal(calls.length,3);
 """)
 
     def test_workspace_automatic_restart_waits_for_exact_new_workspace(self):
@@ -1977,6 +1980,53 @@ assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION
         self.assertIn("fieldWrap.className=\"gear-choice-field\"",js)
         self.assertIn("gearLabel.before(fieldWrap);fieldWrap.append(gearLabel,box)",js)
         self.assertIn('textContent="평가 "+n+"회 · 최대 "+limit+"회"',js)
+
+    def test_v1002_actual_choice_picker_uses_verified_small_icons_and_keeps_ids(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const create=document.createElement;
+document.body=node("choice-body");
+document.createElement=tag=>{
+  const el=create(tag);
+  el.closest=()=>null;el.contains=child=>el.children.includes(child);
+  el.after=next=>{el.picker=next;};
+  el.select=()=>{};el.blur=()=>{};
+  el.dispatchEvent=event=>{for(const listener of el.listeners[event.type]||[])listener(event);};
+  Object.defineProperty(el,"selectedOptions",{get:()=>el.options.filter(o=>o.value===el.value)});
+  return el;
+};
+document.addEventListener=()=>{};
+globalThis.MutationObserver=class{observe(){}};
+globalThis.Event=class{constructor(type){this.type=type;}};
+const url="https://render.worldofwarcraft.com/us/icons/56/inv_misc_bag_11.jpg";
+state.choicePlayableIcons={class:{mage:url},spec:{}};
+state.equipmentIconUrls=new Map([[270001,url]]);
+const select=document.createElement("select");select.id="potion";
+const a=option("token_1","확인 물약");a.dataset.choiceItemId="270001";a.dataset.choiceDetail="정확한 원본 효과";
+const b=option("token_2","아이콘 미확인");
+select.replaceChildren(a,b);select.value="token_1";
+let selected=0;select.addEventListener("change",()=>selected++);
+enhanceSelect(select);
+const [input,menu]=select.picker.children;
+input.listeners.focus.slice(-1)[0]();
+assert.equal(input.getAttribute("role"),"combobox");
+assert.equal(menu.children.length,2);
+const first=menu.children[0];
+assert.equal(first.children[0].src,url);
+assert.equal(first.children[0].className,"choice-result-icon");
+assert.equal(first.children[1].textContent,"확인 물약");
+assert.equal(menu.children[1].children.length,0);
+menu.children[1].listeners.click[0]();
+assert.equal(select.value,"token_2");
+assert.equal(selected,1);
+assert.equal(menu.hidden,true);
+const cls=document.createElement("select");cls.id="class-choice";
+cls.replaceChildren(option("mage","마법사"));cls.value="mage";
+enhanceSelect(cls);
+cls.picker.children[0].listeners.focus.slice(-1)[0]();
+assert.equal(cls.picker.children[1].children[0].children[0].src,url);
+assert.equal(cls.value,"mage");
+""")
 
     def test_official_item_names_bound_to_current_ids(self):
         response=self.client.get("/api/v1/season-gear",headers=self.head)
