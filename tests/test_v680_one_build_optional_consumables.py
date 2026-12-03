@@ -447,14 +447,40 @@ class OneBuildOptionalChoices(unittest.TestCase):
         doc={"game_build":BUILD,"simc_revision":REV,"manifest_sha256":"c"*64,
              "published_verified_options":[]}
         ref={"receipt_sha256":SHA}
+        physical["additional_dps_gear_highest_source_rank_candidate_ids"]=[102]
         result=extra.project(doc,physical,ref)
         self.assertEqual([r["enchant_id"] for r in result["rows"]],[102])
         self.assertEqual(result["rows"][0]["slot"],"legs")
         self.assertEqual(result["rows"][0]["verified_fixed_E"],dict.fromkeys(extra.STATS,0))
         self.assertEqual(result["scroll_item_ids"],{"102":202})
+        diagnostic=extra.project(doc,physical,ref,include_diagnostic=True)
+        self.assertEqual(diagnostic["rows"],result["rows"])
+        self.assertEqual(diagnostic["physical_leg_candidates"],[
+            {"enchant_id":101,"source_bucket":"SUPPLEMENTAL_SOURCE",
+             "status":"NOT_IN_HIGHEST_SOURCE_ROSTER","source_quality_ranks":[1],
+             "physical_item_ids":[201]},
+            {"enchant_id":102,"source_bucket":"SUPPLEMENTAL_SOURCE",
+             "status":"PROJECTED_REGISTERABLE","source_quality_ranks":[2],
+             "physical_item_ids":[202]}])
+        # A physically linked high candidate absent from classification must
+        # not be confused with an intentionally omitted lower source rank.
+        omitted=copy.deepcopy(physical)
+        omitted["supplemental_gear_effects_source_only"].update(rows=[],candidate_count=0)
+        trace=extra.project(doc,omitted,ref,include_diagnostic=True)
+        self.assertEqual(trace["rows"],[])
+        self.assertEqual(trace["physical_leg_candidates"][1]["status"],
+                         "HIGHEST_SOURCE_NOT_CLASSIFIED")
+        legacy=copy.deepcopy(physical)
+        legacy.pop("additional_dps_gear_highest_source_rank_candidate_ids")
+        self.assertEqual(extra.project(doc,legacy,ref,include_diagnostic=True)
+                         ["physical_leg_candidates"][0]["status"],
+                         "HIGHEST_SOURCE_ROSTER_UNAVAILABLE")
         incomplete=copy.deepcopy(physical)
         incomplete["additional_enchants_unadmitted"].pop(0)
         self.assertEqual(extra.project(doc,incomplete,ref)["rows"],[])
+        self.assertEqual(extra.project(doc,incomplete,ref,include_diagnostic=True)
+                         ["physical_leg_candidates"][0]["status"],
+                         "RANK_ROSTER_SCOPE_OR_SOURCE_DIRECTION_UNPROVEN")
         unknown=copy.deepcopy(physical)
         unknown["supplemental_gear_effects_source_only"]["rows"][0]["unknown_components"]=[{}]
         self.assertEqual(extra.project(doc,unknown,ref)["rows"],[])
@@ -486,6 +512,12 @@ class OneBuildOptionalChoices(unittest.TestCase):
                 self.assertTrue(selected["supplemental"])
                 self.assertEqual(selected["rows"][0]["verified_fixed_E"],dict.fromkeys(extra.STATS,0))
                 self.assertEqual(extra.refresh(root,doc,source_ref)["status"],"SUPPLEMENTAL_ENCHANTS_REUSED")
+                observed=extra.diagnose(root,doc)
+                self.assertEqual(observed["status"],"SOURCE_DIAGNOSTIC_COMPLETE")
+                self.assertEqual(observed["published_supplemental_leg_ids"],[102])
+                self.assertEqual(observed["physical_leg_candidates"],diagnostic["physical_leg_candidates"])
+                self.assertEqual(observed["native_calls"],0)
+                self.assertEqual(observed["network_calls"],0)
                 self.assertEqual(path.read_bytes(),original)
                 registry_path=next(root.glob("source/supplemental-enchant-install-*.json"))
                 registry_path.write_text("{}",encoding="utf8")

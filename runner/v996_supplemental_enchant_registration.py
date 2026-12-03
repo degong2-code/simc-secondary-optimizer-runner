@@ -45,6 +45,42 @@ def _physical(root,ref):
            "sha256":stages.digest(raw)},"SUPPLEMENTAL_ENCHANT_PHYSICAL_DRIFT")
     return json.loads(raw)
 
+def _family_key(row):
+    return tuple(row.get(k) for k in (
+        "simc_token","item_class","inventory_type_mask","item_subclass_mask"))
+
+def _physical_leg_trace(physical,classified,registered,projected,rejections):
+    """Trace the sealed physical source before highest-rank classification.
+
+    An omitted lower rank is not a missing game item or a new approval.
+    No source names, arbitrary paths, or new external reads are needed.
+    """
+    highest=physical.get("additional_dps_gear_highest_source_rank_candidate_ids")
+    highest=set(highest) if isinstance(highest,list) else None
+    classified_ids={row["enchant_id"] for row in classified}
+    output=[]
+    for bucket,field in (("BASE_SOURCE","matches"),("SUPPLEMENTAL_SOURCE","additional_enchants_unadmitted")):
+        for match in physical.get(field,[]):
+            eid=match.get("enchant_id")
+            rows=match.get("simc_rank_rows" if field=="matches" else "simc_source_rows",[])
+            leg_rows=[row for row in rows if row.get("item_class")==4
+                      and type(row.get("inventory_type_mask")) is int
+                      and row["inventory_type_mask"]&128]
+            if type(eid) is not int or not leg_rows:continue
+            if eid in registered:status="BASE_REGISTERED"
+            elif eid in projected:status="PROJECTED_REGISTERABLE"
+            elif eid in classified_ids:status=rejections.get(eid,"CLASSIFIED_NOT_PROJECTED")
+            elif bucket=="BASE_SOURCE":status="BASE_SOURCE_NOT_REGISTERED"
+            elif highest is None:status="HIGHEST_SOURCE_ROSTER_UNAVAILABLE"
+            elif eid not in highest:status="NOT_IN_HIGHEST_SOURCE_ROSTER"
+            else:status="HIGHEST_SOURCE_NOT_CLASSIFIED"
+            output.append({"enchant_id":eid,"source_bucket":bucket,"status":status,
+                "source_quality_ranks":sorted({row["quality_rank"] for row in leg_rows
+                                               if type(row.get("quality_rank")) is int}),
+                "physical_item_ids":sorted({row["item_id"] for row in match.get("physical_items",[])
+                                            if type(row.get("item_id")) is int and row["item_id"]>0})})
+    return sorted(output,key=lambda row:(row["enchant_id"],row["source_bucket"]))
+
 def project(doc,physical,source_ref,*,include_diagnostic=False):
     """Only complete physical same-crafting families, exact armor masks and E0."""
     from v216_environment_build_coordinator import (
@@ -67,6 +103,11 @@ def project(doc,physical,source_ref,*,include_diagnostic=False):
               for r in x.get("simc_source_rows",[])]
     original={"game_build":build,"simc_revision":rev,
               "enchants":{"permanent":{"source_records":raw_rows}}}
+    # One family index for the whole projection, not a full raw-rank scan
+    # per classified enchant. Preserve duplicate rows for ambiguity checks.
+    families={}
+    for raw in raw_rows:
+        families.setdefault(_family_key(raw),[]).append(raw)
     known_nonchmv={"PRIMARY_ATTRIBUTE","PRIMARY_ATTRIBUTE_HYBRID",
                   "NON_CHMV_STAT","TERTIARY_RATING","NON_CHMV_RESISTANCE"}
     candidates=[];pending=[];rejections={}
@@ -94,8 +135,7 @@ def project(doc,physical,source_ref,*,include_diagnostic=False):
                 {ARMOR_ENCHANT_SLOTS[v] for v in mask_slots}!={slot.get("slot_group")} or
                 any(r.get("item_effect_trigger_type",0)!=0 for r in linked["physical_items"])):
             reject(eid,"PHYSICAL_SLOT_OR_USE_CONDITIONS_UNPROVEN");continue
-        family=[r for r in raw_rows if all(r.get(k)==exact[k] for k in
-            ("simc_token","item_class","inventory_type_mask","item_subclass_mask"))]
+        family=families.get(_family_key(exact),[])
         # All ranks must be present; v584 raw-rank roster is independent of
         # physical link coverage. Do not accept a partially observed family.
         # v607 user-approved 2026-11-19 permanent-enchant rank convention:
@@ -147,6 +187,9 @@ def project(doc,physical,source_ref,*,include_diagnostic=False):
              if r.get("source_slot",{}).get("slot_group")=="legs" or
                 (r.get("source_class_and_masks",{}).get("item_class")==4 and
                  r.get("source_class_and_masks",{}).get("inventory_type_mask",0)&128)]}
+           if include_diagnostic else {}),
+        **({"physical_leg_candidates":_physical_leg_trace(physical,supplement["rows"],
+                registered,{r["enchant_id"] for r in rows},rejections)}
            if include_diagnostic else {})}
 
 def read(root,doc):
@@ -226,7 +269,8 @@ def diagnose(root,doc,source=None,*,existing=None):
         return {**result,"status":"SOURCE_DIAGNOSTIC_COMPLETE",
                 "projected_leg_ids":sorted(r["enchant_id"] for r in projected["rows"]
                                            if r.get("slot")=="legs"),
-                "leg_candidates":projected["leg_candidates"]}
+                "leg_candidates":projected["leg_candidates"],
+                "physical_leg_candidates":projected["physical_leg_candidates"]}
     except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
         reason=str(exc).split(":",1)[0]
         return {**result,"status":"SOURCE_DIAGNOSTIC_PENDING",

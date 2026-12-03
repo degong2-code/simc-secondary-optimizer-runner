@@ -77,11 +77,14 @@ refreshOfficialEquipmentIcons=async()=>{};
 installSeasonGearHints(gear);
 const status=()=>node("equipment-special-status").textContent;
 assert.match(status(),/현재 전문화 후보 19종.*시즌 전체 목록 완성 확인 전/);
-assert.equal(node("equipment-special-grid").children.filter(x=>x.dataset.itemId).length,19);
+const renderedIds=()=>Array.from(node("equipment-special-grid").children)
+ .flatMap(x=>x.className==="equipment-group-first"?Array.from(x.children):[x])
+ .filter(x=>x.dataset.itemId).map(x=>Number(x.dataset.itemId)).sort((a,b)=>a-b);
+assert.deepEqual(renderedIds(),Array.from({length:19},(_,i)=>1000+i));
 assert.match(node("season-gear-note").textContent,/19종.*시즌 전체 목록의 완전성은 아직 확인되지 않았습니다/);
 node("equipment-special-search").value="1001";drawInlineEquipment();
 assert.match(status(),/19종 중 검색 결과 1종/);
-assert.equal(node("equipment-special-grid").children.filter(x=>x.dataset.itemId).length,1);
+assert.deepEqual(renderedIds(),[1001]);
 gear.full_season_completeness_confirmed=true;drawInlineEquipment();
 assert.match(status(),/시즌 목록 확인됨/);
 installSeasonGearHints(null);assert.match(status(),/후보 검증·설치 필요/);
