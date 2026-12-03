@@ -822,8 +822,8 @@ function click(id){
 }
 activeTrinketSlot="trinket2";
 drawInlineEquipment();
-assert.match(cards().find(b=>b.dataset.itemId==="270175").title,/장신구 1.*해제/);
-assert.match(cards().find(b=>b.dataset.itemId==="270173").title,/장신구 2.*해제/);
+assert.match(cards().find(b=>b.dataset.itemId==="270175").getAttribute("aria-label"),/장신구 1.*해제/);
+assert.match(cards().find(b=>b.dataset.itemId==="270173").getAttribute("aria-label"),/장신구 2.*해제/);
 click(270175);
 assert.equal(node("trinket1").value,"");
 assert.equal(node("trinket2").value,"270173");
@@ -859,7 +859,7 @@ setFields({trinket1:"2",trinket2:""});
 const ids=()=>eligibleEquipment(group).map(x=>x.item_id).sort((a,b)=>a-b);
 assert.deepEqual(ids(),[1,2,4,5,6,7]);
 drawInlineEquipment();
-assert.match(node("equipment-trinket-grid").children.find(b=>b.dataset.itemId==="2").title,/기존 선택/);
+assert.match(node("equipment-trinket-grid").children.find(b=>b.dataset.itemId==="2").getAttribute("aria-label"),/기존 선택/);
 node("trinket1").value="";
 assert.deepEqual(ids(),[1,4,5,6,7]);
 // Same list identity, asynchronously merged source metadata: must not
@@ -3435,7 +3435,7 @@ const fetch=async(url,opts)=>{
 };
 const api=load("async function api(","function markSession(");
 const mergeTrinketRoleMetadata=load("function mergeTrinketRoleMetadata(",
-  "// One optional hover/focus preview");
+  "// Official details arrive");
 const trinketLootRoleLabel=load("function trinketLootRoleLabel(",
   "function explicitlyNonDpsTrinket(");
 const refresh=load("async function refreshExistingSeasonTrinkets(",

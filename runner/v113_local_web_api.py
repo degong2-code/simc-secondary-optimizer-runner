@@ -1798,8 +1798,30 @@ class LocalJobs:
         # Reuse v216's exact Environment Build result. The web adapter must
         # never re-fetch these names or create a parallel source of truth.
         already=outcome.get("official_ko_localization")
-        if type(already) is dict and already.get("schema")==official_ko_env.SCHEMA:
-            return outcome
+        has_localization=(type(already) is dict and already.get("schema")==official_ko_env.SCHEMA)
+        # The same user-facing F/J/O choice projection includes preparation-only
+        # items omitted from a single installed manifest. It is read-only.
+        prep_roles={}
+        if (outcome.get("environment_ready") is True and
+                outcome.get("environment_installed") is True and
+                type(outcome.get("installed_manifest_sha256")) is str):
+            try:
+                prep_roles=official_ko_env.preparation_display_roles(
+                    self.installed_oil_loadouts(target_ilevel,game_build),
+                    game_build,target_ilevel)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                pass
+        if has_localization:
+            if not prep_roles:return outcome
+            try:
+                with self.locale_cache_lock:
+                    credentials=self.source_credential_store.load()
+                    additional=official_ko_env._build_for_roles(
+                        self.root,game_build,prep_roles,credentials=credentials)
+                return {**outcome,"official_preparation_localization":additional}
+            except (local_source_keys.CredentialBlocked,official_ko_env.LocalizationBlocked,
+                    OSError,ValueError,TypeError,KeyError):
+                return outcome
         # Verified v212 installed-season reuse has no fresh v216 invocation.
         try:
             # Serializes same-process incremental label cache updates and
@@ -1823,6 +1845,7 @@ class LocalJobs:
                 localization=official_ko_env.build_for_environment(
                     self.root,game_build,localization_source,
                     target_ilevel=target_ilevel,
+                    **({"preparation_roles":prep_roles} if prep_roles else {}),
                     **({"credentials":credentials} if credentials else {}))
         except (official_ko_env.LocalizationBlocked,
                 environment_manifest.EnvironmentBlocked,
@@ -4916,6 +4939,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         source,installed_manifest_sha256=installed_manifest_sha256,
                         official_names=names),
                     (row for group in groups.values() for row in group))
+                for role in ("trinket","special_effect_gear_candidate"):
+                    for row in base["choices"][role]:
+                        preview=display.get(row["item_id"],{}).get(official_ko_env.PREVIEW_FIELD)
+                        if preview is not None:row[official_ko_env.PREVIEW_FIELD]=preview
                 if emb is not None:
                     # Presentation copy only; never rename the sealed SimC effect.
                     base["embellishments"]={token:{**row,
@@ -4950,8 +4977,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     old_special_ids={r["item_id"] for r in base["choices"]["special_effect_gear_candidate"]}
                     special_ids=_refreshed_special_ids(refreshed,old_ids,
                         existing_special_ids=old_special_ids)
-                    new_names=official_ko_env.read_names(jobs.root,game_build,
+                    new_display=official_ko_env.read_display(jobs.root,game_build,
                                                          additions|special_ids)
+                    new_names={i:r["official_name_ko"] for i,r in new_display.items()}
                     rows=_project_user_equipment_compatibility(
                         season_gear.public_options(candidate,official_names=new_names),
                         candidate["items"])["choices"]
@@ -4959,6 +4987,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         ("trinket",additions,"refreshed_trinket_count"),
                         ("special_effect_gear_candidate",special_ids,"refreshed_special_count")):
                         new=[r for r in rows[role] if r["item_id"] in ids]
+                        for row in new:
+                            preview=new_display.get(row["item_id"],{}).get(official_ko_env.PREVIEW_FIELD)
+                            if preview is not None:row[official_ko_env.PREVIEW_FIELD]=preview
                         base["choices"][role]=sorted(
                             base["choices"][role]+new,
                             key=lambda r:(r["name"].casefold(),r["item_id"]))
@@ -5264,12 +5295,16 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     jobs.root,game_build,display_scope,credentials=credentials)
                 result["network_calls_now"]+=display_result["network_calls_now"]
                 result["official_display_refresh"]=display_result
-                materials=result.get("embellishments")
-                if materials is not None:
-                    names=official_ko_env.read_display(jobs.root,game_build,
-                        {row["material_item_id"] for row in materials.values()})
-                    result["embellishments"]={token:{**row,**names.get(row["material_item_id"],{})}
+                materials=display_scope["embellishments"] or {}
+                visible_ids={row["item_id"] for role in ("trinket","special_effect_gear_candidate")
+                             for row in display_scope["choices"][role]}
+                display=official_ko_env.read_display(jobs.root,game_build,visible_ids|
+                    {row["material_item_id"] for row in materials.values()})
+                result["official_equipment_display"]={str(i):display[i] for i in visible_ids if i in display}
+                if materials:
+                    result["embellishments"]={token:{**row,**display.get(row["material_item_id"],{})}
                                               for token,row in materials.items()}
+                    result.setdefault("embellishment_source_status","EMBELLISHMENT_INSTALLED_OPTIONS_REUSED")
         except (local_source_keys.CredentialBlocked,official_ko_env.LocalizationBlocked,
                 OSError,ValueError,TypeError,KeyError,AttributeError):
             pass

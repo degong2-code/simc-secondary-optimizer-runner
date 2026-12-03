@@ -32,7 +32,8 @@ class EnvironmentKoTests(unittest.TestCase):
         item_id=int(url.split("/data/wow/item/")[1].split("?")[0])
         self.assertTrue(headers["Authorization"].startswith("Bearer "))
         self.assertIn("locale=ko_KR",url)
-        return {"id":item_id,"name":"공식 테스트 이름 "+str(item_id)}
+        return {"id":item_id,"name":"공식 테스트 이름 "+str(item_id),
+                "preview_item":{"level":{"value":219},"spells":[{"description":"사용 효과"}]}}
 
     def test_incremental_reuses_prior_same_build_only_and_does_not_fetch_again(self):
         build="12.1.5.70783"
@@ -86,6 +87,24 @@ class EnvironmentKoTests(unittest.TestCase):
             self.assertEqual(second["network_calls_now"],0)
             self.assertEqual(read.call_count,2)
             self.assertEqual(loc.read_display(self.root,"12.1.5.79999",set(roles)),{})
+
+    def test_v994_preparation_menu_exact_display_roles(self):
+        build="12.1.5.70961"
+        def row(i,**extra):
+            return {"physical_item_id":i,"status":"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+                    "user_selectable":False,**extra}
+        menu={"schema":"v113_verified_installed_oil_loadouts_v1","game_build":build,
+              "target_ilevel":334,"flask_preparation_source":{"items":[row(1)]},
+              "gem_preparation_source":{"items":[row(2),row(9,status="PENDING")]},
+              "oil_preparation_source":{"items":[row(3),row(10,user_selectable=True)]},
+              "verified_flasks":[{"physical_item_id":4}],
+              "verified_gem_installs":[{"special_gem_id":5}],
+              "items":[{"selected_oil_item_ids_by_hand":{"main_hand":6}}]}
+        roles=loc.preparation_display_roles(menu,build,334)
+        self.assertEqual(roles,{1:["flask"],2:["special_gem"],3:["weapon_oil"],
+                                4:["flask"],5:["special_gem"],6:["weapon_oil"]})
+        with self.assertRaises(loc.LocalizationBlocked):
+            loc.preparation_display_roles(menu,build,335)
 
     def test_gems_oils_and_user_published_only_not_raw_candidates(self):
         selected=install()
@@ -183,17 +202,18 @@ class EnvironmentKoTests(unittest.TestCase):
             first=loc.build_from_verified_install(self.root,install(build,299001))
             self.assertEqual(first["network_calls_now"],1)
             added=loc.build_for_verified_gear(self.root,build,catalog)
-            self.assertEqual(added["network_calls_now"],1)
+            self.assertEqual(added["network_calls_now"],2)
             self.assertEqual(added["verified_names"],2)
+            self.assertEqual(added["official_item_previews"],2)
             again=loc.build_for_verified_gear(self.root,build,catalog)
             self.assertEqual(again["network_calls_now"],0)
-            self.assertEqual(get.call_count,2)
+            self.assertEqual(get.call_count,3)
             self.assertEqual(set(loc.read_names(self.root,build,{299001,299002})),
                              {299001,299002})
             with self.assertRaises(loc.LocalizationBlocked):
                 loc.build_for_verified_gear(self.root,build,{**catalog,
                     "source_scope":"HISTORICAL_BROWSING_ONLY"})
-            self.assertEqual(get.call_count,2)
+            self.assertEqual(get.call_count,3)
 
     def test_same_response_description_and_legacy_name_backfill(self):
         build="12.1.5.70961"

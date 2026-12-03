@@ -420,12 +420,16 @@ def _store(root,build,rows,requested,roles):
 
 def build_from_verified_install(root,installed,physical_layout=None,
                                 *,catalog=None,allow_network=True,credentials=None,
-                                enchant_scroll_ids=None,embellishments=None):
+                                enchant_scroll_ids=None,embellishments=None,
+                                preparation_roles=None):
     """Automatic Environment Build stage: never another item-admission gate."""
     game_build=installed["game_build"]
     roles=verified_environment_items(installed,physical_layout,catalog=catalog,
                                      enchant_scroll_ids=enchant_scroll_ids,
                                      embellishments=embellishments)
+    for i,extra in (preparation_roles or {}).items():
+        roles[i]=sorted(set(roles.get(i,[]))|set(extra))
+    need(len(roles)<=MAX_IDS,"LOCALIZATION_WORKLIST_TOO_LARGE")
     return _build_for_roles(root,game_build,roles,allow_network=allow_network,
                             credentials=credentials)
 
@@ -455,6 +459,39 @@ def build_for_verified_gear(root,game_build,catalog,*,credentials=None):
     return _build_for_roles(root,game_build,
         {i:sorted(v) for i,v in sorted(roles.items())},credentials=credentials)
 
+def preparation_display_roles(data,game_build,target_ilevel):
+    """Exact server-owned menu, including preparation-only consumables.
+    
+    No runtime approval from this display worklist. The caller is the
+    existing read-only installed_oil_loadouts projection, never a request body.
+    """
+    need(type(data) is dict and data.get("schema")==
+         "v113_verified_installed_oil_loadouts_v1" and
+         data.get("game_build")==game_build and
+         data.get("target_ilevel")==target_ilevel,
+         "CONSUMABLE_DISPLAY_SCOPE_INVALID")
+    roles={}
+    def add(role,i):
+        if type(i) is int and 0<i<=999999999:
+            roles.setdefault(i,set()).add(role)
+    for key,role in (("flask_preparation_source","flask"),
+                     ("gem_preparation_source","special_gem"),
+                     ("oil_preparation_source","weapon_oil")):
+        for row in (data.get(key) or {}).get("items",[]):
+            if (row.get("status")=="SOURCE_IDENTIFIED_PREPARATION_ONLY" and
+                    row.get("user_selectable") is False):
+                add(role,row.get("physical_item_id"))
+    for row in data.get("verified_flasks",[]):
+        add("flask",row.get("physical_item_id"))
+    for row in data.get("verified_gem_installs",[]):
+        add("special_gem",row.get("special_gem_id"))
+    for row in data.get("items",[]):
+        for i in row.get("selected_oil_item_ids_by_hand",{}).values():
+            add("weapon_oil",i)
+    need(len(roles)<=MAX_IDS,"LOCALIZATION_WORKLIST_TOO_LARGE")
+    return {i:sorted(v) for i,v in sorted(roles.items())}
+
+
 def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None):
     chosen=set(roles)
     cached=_read(root,game_build)
@@ -476,7 +513,10 @@ def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None
     # 128-item truncation that requires users to rebuild repeatedly.
     query=ordered if allow_network else []
     collected,errors,network_calls=(
-        _fetch_ids(query,detail_ids=detail_ids,preview_ids=preview_ids,
+        _fetch_ids(query,detail_ids=detail_ids|{i for i in query
+                       if DETAIL_FIELDS<=set(old.get(i,{}))},
+                   preview_ids=preview_ids|{i for i in query
+                       if PREVIEW_FIELD in old.get(i,{})},
                    **({"credentials":credentials} if credentials is not None else {}))
         if query else ([],[],0))
     new_names=0
@@ -539,7 +579,8 @@ def cache_status(root,build):
                 "game_build":build,"verified_item_names":0,
                 "native_calls_now":0,"network_calls_now":0}
 
-def build_for_environment(root,game_build,result,*,target_ilevel,credentials=None):
+def build_for_environment(root,game_build,result,*,target_ilevel,credentials=None,
+                          preparation_roles=None):
     """v113 bridge for an already verified v212 installation or reuse.
 
     Verifies the existing original v212 receipt again only to obtain its
@@ -601,4 +642,5 @@ def build_for_environment(root,game_build,result,*,target_ilevel,credentials=Non
         embellishments={}
     return build_from_verified_install(root,doc,physical,catalog=catalog,
         enchant_scroll_ids=scroll_ids,embellishments=embellishments,
+        preparation_roles=preparation_roles,
         **({"credentials":credentials} if credentials is not None else {}))

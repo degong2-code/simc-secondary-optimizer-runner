@@ -350,7 +350,8 @@ function attachEquipmentPreview(card,item,type){
       panel.style.left=Math.max(8,Math.min(rect.right+8,window.innerWidth-w-8)) + "px";
       panel.style.top=Math.max(8,Math.min(rect.top,window.innerHeight-h-8)) + "px";
     };
-    render(scope?equipmentPreviewCache.get(scope.key):null);
+    const saved=item.official_item_preview;
+    render(scope?(saved?.item_id===item.item_id?saved:equipmentPreviewCache.get(scope.key)):null);
   }
   card.addEventListener("pointerenter",open);
   card.addEventListener("focus",open);
@@ -1246,8 +1247,16 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
     const unresolved=data.supplementary_delve_unresolved_count;
     const coverageNote=Number.isSafeInteger(unresolved)&&unresolved>0
       ?" · 구렁 미확인 "+unresolved+"종":"";
-    if(data.official_display_refresh){
-      // Same ID list may now have newly acquired presentation fields.
+    if(data.official_equipment_display){
+      // Metadata is bound to the exact refreshed server scope above. It is
+      // available before the separate media request completes.
+      for(const item of [...(gear.choices.trinket||[]),
+          ...(gear.choices.special_effect_gear_candidate||[]),...added,...specialAdded]){
+        const display=data.official_equipment_display[String(item.item_id)];
+        if(typeof display?.official_name_ko==="string")item.name_ko=display.official_name_ko;
+        if(display?.official_item_preview?.item_id===item.item_id)
+          item.official_item_preview=display.official_item_preview;
+      }
       state.equipmentIconScope="";
       if(!added.length&&!specialAdded.length)void refreshOfficialEquipmentIcons(gear);
     }
