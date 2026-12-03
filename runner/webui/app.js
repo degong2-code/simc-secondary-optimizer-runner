@@ -320,6 +320,17 @@ function mergeTrinketRoleMetadata(items,metadata){
 // Official details arrive with the existing equipment presentation batch.
 // Hover/focus never performs an API request.
 const equipmentPreviewCache=new Map();
+function rememberEquipmentPreview(build,id,preview){
+  if(!/^\d+(?:\.\d+){3}$/.test(build||"")||!Number.isSafeInteger(id)||
+     preview?.item_id!==id||typeof preview.name!=="string"||!Array.isArray(preview.lines))return false;
+  const key=build+":"+id;
+  // Replace an existing observation even at capacity; evict only on a new key.
+  equipmentPreviewCache.delete(key);
+  if(equipmentPreviewCache.size>=2048)
+    equipmentPreviewCache.delete(equipmentPreviewCache.keys().next().value);
+  equipmentPreviewCache.set(key,preview);
+  return true;
+}
 let equipmentPreviewActive=null,equipmentPreviewPanel=null;
 function equipmentPreviewScope(item){
   const gear=state.seasonGear,level=String(field("ilevel"));
@@ -370,7 +381,8 @@ function attachEquipmentPreview(card,item,type){
       panel.style.top=Math.max(8,Math.min(rect.top,window.innerHeight-h-8)) + "px";
     };
     const saved=item.official_item_preview;
-    render(scope?(saved?.item_id===item.item_id?saved:equipmentPreviewCache.get(scope.key)):null);
+    render(scope?(equipmentPreviewCache.get(scope.key)||
+      (saved?.item_id===item.item_id?saved:null)):null);
   }
   card.addEventListener("pointerenter",open);
   card.addEventListener("focus",open);
@@ -1266,9 +1278,7 @@ async function refreshOfficialEquipmentIcons(gear){
     const names=data.names_ko||{};
     for(const [raw,preview] of Object.entries(data.item_previews||{})){
       const id=Number(raw);
-      if(legalIds.has(id)&&preview?.item_id===id&&typeof preview.name==="string"&&
-         Array.isArray(preview.lines)&&equipmentPreviewCache.size<2048)
-        equipmentPreviewCache.set(gear.season_build+":"+id,preview);
+      if(legalIds.has(id))rememberEquipmentPreview(gear.season_build,id,preview);
     }
     for(const role of ["trinket","special_effect_gear_candidate"]){
       for(const item of state.seasonGear?.choices?.[role]||[]){
@@ -1439,7 +1449,7 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
           ...(gear.choices.special_effect_gear_candidate||[]),...added,...specialAdded]){
         const display=data.official_equipment_display[String(item.item_id)];
         if(typeof display?.official_name_ko==="string")item.name_ko=display.official_name_ko;
-        if(display?.official_item_preview?.item_id===item.item_id)
+        if(rememberEquipmentPreview(gear.season_build,item.item_id,display?.official_item_preview))
           item.official_item_preview=display.official_item_preview;
       }
       state.equipmentIconScope="";
@@ -6654,7 +6664,7 @@ function refreshExactEnchantAvailability() {
 function enchantSourceName(row){
   const token=row?.simc_token;
   if(typeof row?.official_name_ko==="string"&&row.official_name_ko.trim())
-    return row.official_name_ko.trim().replace(/^(?:(?:무기|주무기|보조무기|반지|가슴|다리|머리|어깨|등|망토|발|장화|허리|손|장갑|손목|목)\s*)?마법부여\s*[-–—:]\s*/u,"");
+    return row.official_name_ko.trim().replace(/^(?:(?:무기|주무기|보조무기|반지|가슴보호구|가슴|다리보호구|다리|투구|머리보호구|머리|어깨보호구|어깨|등|망토|발|장화|허리|손|장갑|손목보호구|손목|목)\s*)?마법부여\s*[-–—:]\s*/u,"");
   if(typeof token!=="string"||!/^enchant_[a-z0-9_]+__[a-z0-9_]+$/.test(token))
     return "이름 미확인";
   const words=token.split("__")[1].split("_");

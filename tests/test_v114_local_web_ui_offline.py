@@ -996,6 +996,45 @@ assert(equipmentPreviewPanel.children.some(x=>x.textContent.includes("환경 선
 assert.equal(calls,0);
 """)
 
+    def test_v1007_preview_replaces_stale_item_observation_and_updates_at_capacity(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+document.body=document.createElement("body");
+window.innerWidth=1400;window.innerHeight=900;
+const item=state.seasonGear.choices.trinket[0];
+const old={item_id:item.item_id,name:"기존 이름",lines:["기존 효과"]};
+const fresh={item_id:item.item_id,name:"새 이름",lines:["새 효과"]};
+item.official_item_preview=old;
+rememberEquipmentPreview(f.build,item.item_id,old);
+for(let i=1;i<2048;i++)rememberEquipmentPreview(f.build,i,{item_id:i,name:"fixture",lines:[]});
+assert.equal(equipmentPreviewCache.size,2048);
+assert.equal(rememberEquipmentPreview(f.build,item.item_id,fresh),true);
+assert.equal(equipmentPreviewCache.size,2048);
+const card=inlineEquipmentCard(item,{type:"trinket",selected:false,disabled:false,onSelect:()=>{}});
+card.isConnected=true;card.getBoundingClientRect=()=>({right:200,top:100});
+api=async()=>{throw Error("UNEXPECTED_HTTP");};
+card.listeners.pointerenter[0]();
+assert(equipmentPreviewPanel.children.some(x=>x.textContent==="새 효과"));
+assert(!equipmentPreviewPanel.children.some(x=>x.textContent==="기존 효과"));
+assert.equal(rememberEquipmentPreview(f.build,999999,{item_id:1,name:"wrong",lines:[]}),false);
+assert.equal(rememberEquipmentPreview(f.build,999999,{item_id:999999,name:"new",lines:[]}),true);
+assert.equal(equipmentPreviewCache.size,2048);
+assert.equal(equipmentPreviewCache.has(f.build+":1"),false);
+""")
+
+    def test_v1007_enchant_display_prefix_preserves_effect_name(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+for(const prefix of ["무기","주무기","반지","가슴보호구","투구","어깨보호구","다리보호구","손목보호구","장화"]){
+  const row={official_name_ko:prefix+" 마법부여 - 고유 효과"};
+  assert.equal(enchantSourceName(row),"고유 효과");
+  assert.equal(row.official_name_ko,prefix+" 마법부여 - 고유 효과");
+}
+assert.equal(enchantSourceName({official_name_ko:"숲 사냥꾼의 방어구 강화도구"}),"숲 사냥꾼의 방어구 강화도구");
+assert.equal(enchantSourceName({official_name_ko:"태양불꽃 비단 마법실타래"}),"태양불꽃 비단 마법실타래");
+""")
+
     def test_v841_historic_trinkets_replaced_in_distinct_slots(self):
         """Actual rendered card actions replace both stale selections independently."""
         from tests.webui_behavior import run_web_behavior
