@@ -91,7 +91,10 @@ respond=()=>reply("COMPLETE",{"1":url,"2":url,"9":url},
 await refreshOfficialEquipmentIcons(gear);
 assert.equal(calls,3,"same SHA new visible IDs refresh");
 assert.equal(first.options[1].textContent,"새 공식 이름");
-assert.deepEqual([...state.equipmentIconUrls.keys()],[1,2]);
+assert.deepEqual([...state.equipmentIconUrls.keys()].sort((a,b)=>a-b),[1,2,22]);
+assert.equal(state.equipmentIconUrls.get(22),url,"same-build choice survives partial roster");
+assert.equal(state.equipmentIconUrls.has(9),false);
+assert.equal(state.equipmentIconUrls.has(23),false);
 assert.equal(first.value,"1");
 gear.choices.trinket.push({item_id:3,name:"Three"});
 respond=()=>{node("ilevel").value="335";return reply("COMPLETE",{"3":url},{"3":"오래된 응답"});};
@@ -99,6 +102,9 @@ await refreshOfficialEquipmentIcons(gear);
 assert.equal(gear.choices.trinket[2].name_ko,undefined);
 assert.equal(state.equipmentIconUrls.has(3),false);
 assert.equal(draws,3);
+await refreshOfficialEquipmentIcons(null);
+assert.equal(state.equipmentIconUrls.size,0);
+assert.equal(state.choicePlayableIcons.class.mage,undefined);
 """)
 
     def test_actual_node_enchant_comparison_is_exact_and_effect_safe(self):

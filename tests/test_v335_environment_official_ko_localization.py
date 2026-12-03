@@ -254,6 +254,34 @@ class EnvironmentKoTests(unittest.TestCase):
         self.assertEqual(loc.official_description({"description":"공식 제작 설명"}),
             {"official_effect_ko":"공식 제작 설명","official_effect_source":"ITEM_DESCRIPTION"})
 
+    def test_v1009_incomplete_effect_recovery_preserves_original_and_no_default_repeat(self):
+        build="12.1.5.70961"
+        item=280001
+        roles={item:["flask"]}
+        def response(description):
+            return {"id":item,"name":"공식 이름","description":description}
+        def collect(description,**kw):
+            with (mock.patch.dict("os.environ",{"BLIZZARD_ACCESS_TOKEN":"fixture-token"}),
+                  mock.patch.object(loc.blizzard,"request_json",return_value=response(description)) as fetch):
+                result=loc._build_for_roles(self.root,build,roles,**kw)
+                return result,fetch.call_count
+        first,n=collect("Increases haste.")
+        self.assertEqual(n,1)
+        self.assertEqual(first["effect_display_status_counts"]["KOREAN_UNCONFIRMED"],1)
+        original=loc.read_display(self.root,build,{item})[item]
+        self.assertEqual(original["official_effect_ko"],"Increases haste.")
+        self.assertEqual(collect("가속 증가")[1],0)
+        self.assertEqual(collect("$@spelldesc123",retry_incomplete_ids={item})[1],1)
+        self.assertEqual(loc.read_display(self.root,build,{item})[item],original)
+        improved,n=collect("가속 증가",retry_incomplete_ids={item})
+        self.assertEqual(n,1)
+        self.assertEqual(improved["effect_display_status_counts"]["KOREAN_TEXT_AVAILABLE"],1)
+        self.assertEqual(loc.read_display(self.root,build,{item})[item]["official_effect_ko"],"가속 증가")
+        self.assertEqual(collect("",retry_incomplete_ids={item})[1],0)
+        for text,status in [("","EMPTY"),("가속 $@spelldesc123","UNRESOLVED_REFERENCE"),
+                            ("경매장에서 거래할 수 있습니다.","BOILERPLATE_ONLY")]:
+            self.assertEqual(loc.effect_display_status(loc.official_description({"description":text})),status)
+
     def test_same_build_name_conflict_does_not_overwrite_original(self):
         doc=install()
         build=doc["game_build"]

@@ -100,6 +100,26 @@ class ItemIcons(unittest.TestCase):
         self.assertEqual(first["network_calls_now"],161)
         self.assertEqual(len(cache),160)
 
+    def test_v1009_menu_media_balances_gear_and_choices_with_same_cap(self):
+        cache={}
+        gear=list(range(1,201))
+        choices=list(range(201,401))
+        first=icons.collect_menu_media(gear,choices,{},self.cred,cache,
+            token_loader=lambda *args:"token",reader=self.fake_media)
+        self.assertEqual(first["network_calls_now"],161)
+        self.assertEqual(len(first["icons"]),80)
+        self.assertEqual(len(first["choice_icons"]),80)
+        self.assertEqual(first["pending"],240)
+        old=set(cache)
+        self.calls.clear()
+        second=icons.collect_menu_media(gear,choices,{},self.cred,cache,
+            token_loader=lambda *args:"token",reader=self.fake_media)
+        self.assertEqual(second["network_calls_now"],161)
+        self.assertEqual(len(second["icons"]),160)
+        self.assertEqual(len(second["choice_icons"]),160)
+        self.assertTrue(old<=set(cache))
+        self.assertEqual(len(cache),320)
+
     def test_menu_media_namespaces_and_persistent_cache(self):
         import tempfile
         terms={"names":{"class":{"mage":{"id":8}},

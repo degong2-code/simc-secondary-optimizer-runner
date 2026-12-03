@@ -153,6 +153,24 @@ def read_names(root,build,ids):
     """Compatibility name projection; same existing cache, no network."""
     return {i:r["official_name_ko"] for i,r in read_display(root,build,ids).items()}
 
+def effect_display_status(row):
+    """Conservative display classification, not a mechanic or language proof.
+
+    Keep original source rows intact, including negative observations.
+    A Hangul-bearing complete-looking description is a usable candidate,
+    not proof of correct target-ilvl effect values.
+    """
+    if not DETAIL_FIELDS<=set(row):return "NOT_OBSERVED"
+    text=row.get("official_effect_ko","")
+    if not text.strip():return "EMPTY"
+    if re.search(r"\$@|\$(?:s|d|t|m|o|a|b|h|u)\d+",text,re.I):
+        return "UNRESOLVED_REFERENCE"
+    if not re.search(r"[가-힣]",text):return "KOREAN_UNCONFIRMED"
+    rest=re.sub(r"경매장에서 거래할 수 있습니다[.!]?","",text).strip()
+    if not rest:return "BOILERPLATE_ONLY"
+    return "KOREAN_TEXT_AVAILABLE"
+
+
 def official_description(document):
     """Retain complete compact official text; never parse or scale effects."""
     def localized(value):
@@ -494,7 +512,8 @@ def preparation_display_roles(data,game_build,target_ilevel):
     return {i:sorted(v) for i,v in sorted(roles.items())}
 
 
-def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None):
+def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None,
+                     retry_incomplete_ids=()):
     chosen=set(roles)
     cached=_read(root,game_build)
     old={r["item_id"]:r for r in cached["items"]} if cached else {}
@@ -506,7 +525,9 @@ def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None
     detail_ids={i for i in chosen if DETAIL_ROLES.intersection(roles[i])}
     preview_ids={i for i in chosen if PREVIEW_ROLES.intersection(roles[i])}
     missing_names=chosen-prior_names
-    missing_details={i for i in detail_ids if not DETAIL_FIELDS<=set(old.get(i,{}))}
+    retry=set(retry_incomplete_ids)&detail_ids
+    missing_details={i for i in detail_ids if not DETAIL_FIELDS<=set(old.get(i,{})) or
+                     (i in retry and effect_display_status(old.get(i,{}))!="KOREAN_TEXT_AVAILABLE")}
     missing_previews={i for i in preview_ids if PREVIEW_FIELD not in old.get(i,{})}
     priority=DETAIL_ROLES|{"verified_enchant"}
     ordered=sorted(missing_names|missing_details|missing_previews,key=lambda i:(
@@ -530,6 +551,14 @@ def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None
             errors.append({"item_id":i,"code":"EXISTING_OFFICIAL_NAME_CONFLICT"})
             continue
         if existing is None:new_names+=1
+        if existing and effect_display_status(existing)=="KOREAN_TEXT_AVAILABLE" and \
+                effect_display_status(row)!="KOREAN_TEXT_AVAILABLE":
+            errors.append({"item_id":i,"code":"EXISTING_USABLE_EFFECT_PRESERVED"})
+            continue
+        if existing and i in retry and DETAIL_FIELDS<=set(existing) and \
+                effect_display_status(row)!="KOREAN_TEXT_AVAILABLE":
+            # The retry was not an improvement; keep the complete old receipt.
+            continue
         if DETAIL_FIELDS<=set(row) and not DETAIL_FIELDS<=set(existing or {}):
             new_details+=1
         # Keep previously acquired display fields if a later partial API
@@ -557,6 +586,10 @@ def _build_for_roles(root,game_build,roles,*,allow_network=True,credentials=None
                 DETAIL_FIELDS<=set(old.get(i,{})) for i in detail_ids),
             "pending_official_description_observations":sum(
                 not DETAIL_FIELDS<=set(old.get(i,{})) for i in detail_ids),
+            "effect_display_status_counts":{status:sum(
+                effect_display_status(old.get(i,{}))==status for i in detail_ids)
+                for status in ("NOT_OBSERVED","EMPTY","UNRESOLVED_REFERENCE",
+                               "KOREAN_UNCONFIRMED","BOILERPLATE_ONLY","KOREAN_TEXT_AVAILABLE")},
             "official_item_previews":sum(PREVIEW_FIELD in old.get(i,{}) for i in preview_ids),
             "pending_official_item_previews":sum(PREVIEW_FIELD not in old.get(i,{}) for i in preview_ids),
             "network_calls_now":network_calls,"native_calls_now":0,

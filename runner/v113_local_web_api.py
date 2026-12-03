@@ -5465,6 +5465,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             pass
         return result
 
+    # One bounded negative-detail retry per build/item during this local
+    # server lifetime. No recurring poll and no new persistent cache.
+    display_detail_retries={}
     @app.get("/api/v1/season-item-icons")
     def installed_season_item_icons(game_build: str,
                                     target_ilevel: int,
@@ -5561,17 +5564,31 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         terms=official_playable_terms.read(jobs.root,game_build)
                     if choice_ids and len(choice_ids)<=official_ko_env.MAX_IDS:
                         known=official_ko_env.read_display(jobs.root,game_build,choice_ids)
+                        attempted=display_detail_retries.setdefault(game_build,set())
+                        if len(display_detail_retries)>8:
+                            oldest=next(iter(display_detail_retries))
+                            if oldest!=game_build:display_detail_retries.pop(oldest)
+                        retry={i for i in choice_ids if i in known and i not in attempted and
+                               official_ko_env.DETAIL_ROLES.intersection(choice_roles[i]) and
+                               official_ko_env.DETAIL_FIELDS<=set(known[i]) and
+                               official_ko_env.effect_display_status(known[i])!="KOREAN_TEXT_AVAILABLE"}
                         missing={i:sorted(choice_roles[i]) for i in sorted(choice_ids)
                                  if i not in known or
                                  (official_ko_env.DETAIL_ROLES.intersection(choice_roles[i]) and
                                   not official_ko_env.DETAIL_FIELDS<=set(known[i]))}
+                        # First acquire missing observations, then retry older
+                        # incomplete ones without starving new items.
+                        missing.update({i:sorted(choice_roles[i]) for i in sorted(retry)})
                         # Bounded missing-only optional presentation work; the next
                         # explicit refresh can fill remaining observations.
                         missing=dict(list(missing.items())[:official_ko_env.MAX_FETCH])
                         if missing:
+                            chosen_retry=retry&set(missing)
                             outcome=official_ko_env._build_for_roles(jobs.root,game_build,
-                                missing,credentials=credentials)
+                                missing,credentials=credentials,retry_incomplete_ids=chosen_retry)
                             locale_network=outcome.get("network_calls_now",0)
+                            if locale_network>0:
+                                attempted.update(chosen_retry)
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 pass
         with jobs.equipment_icon_lock:
@@ -5599,7 +5616,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         return {**doc,"names_ko":{str(i):row["official_name_ko"] for i,row in display.items()},
                 "choice_names_ko":{str(i):row["official_name_ko"] for i,row in choice_display.items()},
                 "choice_details":{str(i):row["official_effect_ko"] for i,row in choice_display.items()
-                                  if row.get("official_effect_ko")},
+                                  if official_ko_env.effect_display_status(row)=="KOREAN_TEXT_AVAILABLE"},
+                "choice_effect_status":{str(i):official_ko_env.effect_display_status(choice_display.get(i,{}))
+                                       for i in sorted(choice_ids)
+                                       if official_ko_env.DETAIL_ROLES.intersection(choice_roles[i])},
                 "item_previews":{str(i):row[official_ko_env.PREVIEW_FIELD]
                                  for i,row in display.items() if official_ko_env.PREVIEW_FIELD in row},
                 "localization_network_calls_now":locale_network,

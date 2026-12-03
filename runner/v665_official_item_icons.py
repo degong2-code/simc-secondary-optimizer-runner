@@ -189,14 +189,14 @@ def collect_menu_media(gear_ids,choice_ids,terms,credentials,cache,*,
 
     Class/spec ID namespaces are independent of item IDs. Race media is not
     supplied by the playable-race API; do not invent file names or substitute
-    unrelated character icons. Prioritize compact choice rows and playable
-    icons before the potentially much larger gear list.
+    unrelated character icons. Give playable icons and both item groups
+    a share of the same bounded batch; successful entries are never refetched.
     """
     gear=set(gear_ids);choices=set(choice_ids)
     ids=gear|choices
     need(len(ids)<=MAX_VISIBLE_ITEMS and all(type(i) is int and
          1<=i<=999999999 for i in ids),"ICON_VISIBLE_IDS_INVALID")
-    requests={str(i):(str(i),i,media_url(i)) for i in sorted(choices)}
+    requests={}
     terms=terms if type(terms) is dict else {}
     names=terms.get("names") or {}
     playable={}
@@ -207,8 +207,12 @@ def collect_menu_media(gear_ids,choice_ids,terms,credentials,cache,*,
             key=kind+":"+str(i)
             playable.setdefault(kind,{})[token]=key
             requests[key]=(key,i,"https://kr.api.blizzard.com/data/wow/media/"+endpoint+"/"+str(i)+SUFFIX)
-    for i in sorted(gear):
-        requests.setdefault(str(i),(str(i),i,media_url(i)))
+    # Interleave item groups after playable IDs; shared IDs are deduplicated.
+    # This avoids spending the entire first batch on compact menu choices.
+    from itertools import zip_longest
+    for pair in zip_longest(sorted(gear),sorted(choices-gear)):
+        for i in pair:
+            if i is not None:requests.setdefault(str(i),(str(i),i,media_url(i)))
     missing=[v for k,v in requests.items() if k not in cache]
     query=missing[:MAX_NEW_MEDIA_PER_REQUEST]
     fresh=(_collect_requests(query,credentials,token_loader=token_loader,reader=reader)
