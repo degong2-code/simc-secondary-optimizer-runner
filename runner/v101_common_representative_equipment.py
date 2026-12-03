@@ -471,7 +471,15 @@ def reconcile_current_season_five_tier(key,rows,groups,taken,ilevel,
                 groups[slot]="tier"
                 tier_count+=1
                 if tier_count==4:break
-        need(tier_count==4,"FOUR_TIER_IMPOSSIBLE_USER_OCCUPIES_TOO_MANY_SLOTS")
+        if tier_count<4:
+            # Missing exact inheritance evidence is not proof that the
+            # selected noncrafted item is impossible to convert in-game.
+            remaining_specials=sum(slot in taken and groups.get(slot)=="special"
+                                   for slot in TIER_FIVE)
+            reason=("FOUR_TIER_CONVERSION_EVIDENCE_PENDING"
+                    if tier_count+remaining_specials>=4 else
+                    "FOUR_TIER_IMPOSSIBLE_USER_OCCUPIES_TOO_MANY_SLOTS")
+            need(False,reason)
     # An eligible catalyst special in the original fifth (chest) is a tier
     # contributor, so exactly ONE other unselected native tier must become
     # an ordinary *same-season, same-armor, correct-primary* representative.

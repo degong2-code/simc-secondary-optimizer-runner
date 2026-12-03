@@ -63,7 +63,7 @@ def reviewed_observations(build):
         if not path.is_file() or path.is_symlink() or not 0<path.stat().st_size<=250000:
             return ()
         doc=json.loads(path.read_text("utf8"))
-        return _document_observations(doc,build)
+        return _document_observations(doc,build) or ()
     except (OSError,ValueError,KeyError,TypeError,AttributeError):
         return ()
 
@@ -76,22 +76,22 @@ def _document_observations(doc,build,revision=None):
                 doc.get("source_repository")!="simulationcraft/simc" or
                 HEX.fullmatch(doc.get("source_commit","")) is None or
                 re.fullmatch(r"[A-Z][A-Z0-9]{1,15}",doc.get("season_tag","")) is None):
-            return ()
+            return None
         header=doc.get("build_header_source",{})
         if (header.get("path")!="engine/dbc/generated/item_set_bonus.inc" or
-                HEX.fullmatch(header.get("git_blob_sha","")) is None):return ()
+                HEX.fullmatch(header.get("git_blob_sha","")) is None):return None
         sources=doc["sources"]
-        if not isinstance(sources,list) or len(sources)>13:return ()
+        if not isinstance(sources,list) or len(sources)>13:return None
         result=[];seen=set()
         for source in sources:
             cls=source["character_class"]
             tag=doc["season_tag"]
             if (cls not in CLASS_FILES or cls in seen or
                     source["path"]!=f"profiles/generators/{tag}/{tag}_Generate_{CLASS_FILES[cls]}.simc" or
-                    HEX.fullmatch(source["git_blob_sha"]) is None):return ()
+                    HEX.fullmatch(source["git_blob_sha"]) is None):return None
             seen.add(cls)
             rows=source["observations"]
-            if not isinstance(rows,list) or len(rows)>300:return ()
+            if not isinstance(rows,list) or len(rows)>300:return None
             for row in rows:
                 if (row["slot"] not in TIER_SLOTS or
                         any(type(row[k]) is not int or row[k]<=0 for k in
@@ -100,12 +100,12 @@ def _document_observations(doc,build,revision=None):
                         not isinstance(row["bonus_ids"],list) or
                         not 1<=len(row["bonus_ids"])<=40 or
                         any(type(v) is not int or v<=0 for v in row["bonus_ids"])):
-                    return ()
+                    return None
                 result.append((cls,row["slot"],row["origin_id"],row["tier_id"],
                                frozenset(row["bonus_ids"])))
         return tuple(result)
     except (OSError,ValueError,KeyError,TypeError,AttributeError):
-        return ()
+        return None
 
 
 def eligible_effect_bonus(*,key,slot,source,physical,tier,build,armor_classes,observations=None):
@@ -291,9 +291,7 @@ def collect_for_build(*,root,tier,build,revision,seed_directory,transport=None):
                     len(doc.get("sources",[]))!=len(CLASS_FILES) or
                     {x["character_class"] for x in doc["sources"]}!=set(CLASS_FILES)):
                 return False
-            count=sum(len(x["observations"]) for x in doc["sources"])
-            return len(_document_observations(doc,build,revision))==count and (
-                count>0 or all(not x["observations"] for x in doc["sources"]))
+            return _document_observations(doc,build,revision) is not None
         def execute():
             raw,blob=_seed_set_source(seed_directory,root,build,revision)
             tag=active_generator_tag(tier,build,raw)
@@ -325,6 +323,6 @@ def installed_observations(*,root,tier,build,revision):
         stage.verify_stage(**contract)
         path=Path(root)/contract["outputs"]["observations"]
         doc=json.loads(seed.bounded_read(path,250_000))
-        return _document_observations(doc,build,revision)
+        return _document_observations(doc,build,revision) or ()
     except (OSError,ValueError,KeyError,TypeError,AttributeError,RuntimeError):
         return ()

@@ -4030,6 +4030,14 @@ function describeUserBlocker(err,context) {
     step="조회 중 입력 변경";
     problem="검증 요청 도중 입력이 바뀌어 이전 응답을 적용하지 않았습니다.";
     next="현재 조건으로 다시 한 번 검증·준비하세요.";
+  }else if(code==="FOUR_TIER_CONVERSION_EVIDENCE_PENDING"){
+    step="특수효과 장비·티어 4세트";
+    problem="선택 장비의 특수효과를 유지하는 정확한 티어 변환 근거를 확인하지 못했습니다. 게임 내 변환이 불가능하다고 확정한 것은 아닙니다.";
+    next="현재 선택은 유지됩니다. 변환 근거를 확인하거나 원하는 경우 다른 장비 구성을 선택하세요.";
+  }else if(code==="FOUR_TIER_IMPOSSIBLE_USER_OCCUPIES_TOO_MANY_SLOTS"){
+    step="티어 4세트 구성";
+    problem="선택한 부위를 유지하면 티어 4세트를 구성할 수 있는 부위가 부족합니다.";
+    next="장비 또는 제작 장식의 적용 부위를 확인하세요.";
   }else if(code==="WEB_SELECTED_B8_EXACT_STATIC_VARIANTS_PENDING"||
             code==="WEB_SELECTED_B8_PROFILE_SOURCE_PENDING"||
             code==="WEB_SELECTED_B8_PROFILE_OR_STATIC_VARIANTS_PENDING"){

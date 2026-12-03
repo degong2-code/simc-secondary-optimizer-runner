@@ -28,6 +28,18 @@ class RealHTTPPageOffline(unittest.TestCase):
         cls.head={"x-simc-local-token":"ui-offline-token",
                   "origin":"http://127.0.0.1:8765"}
 
+    def test_v992_tier_conversion_evidence_and_impossible_layout_distinguished(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const pending=describeUserBlocker(Error("FOUR_TIER_CONVERSION_EVIDENCE_PENDING"),"optimizer");
+const impossible=describeUserBlocker(Error("FOUR_TIER_IMPOSSIBLE_USER_OCCUPIES_TOO_MANY_SLOTS"),"optimizer");
+assert.match(pending.message,/변환 근거/);
+assert.match(pending.message,/불가능하다고 확정한 것은 아닙니다/);
+assert.match(pending.message,/현재 선택은 유지/);
+assert.match(impossible.message,/부위가 부족/);
+assert.notEqual(pending.technical,impossible.technical);
+""")
+
     def test_v968_compact_consumable_controls_preserve_actual_tokens(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

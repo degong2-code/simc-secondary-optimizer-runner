@@ -585,6 +585,20 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
             path=next((root/"source").glob("v992_catalyst_observations_*.json"))
             path.write_text("{}",encoding="utf8")
             self.assertEqual(cat.installed_observations(**read_args),())
+        # No observed cantrips is a legitimate empty result; malformed
+        # zero-row metadata must not be treated as a recoverable seal.
+        empty={"schema":cat.SCHEMA,"game_build":build,
+               "source_scope":cat.SCOPE,"source_repository":"simulationcraft/simc",
+               "source_commit":revision,"season_tag":tag,
+               "build_header_source":{"path":"engine/dbc/generated/item_set_bonus.inc",
+                                      "git_blob_sha":"a"*40},
+               "sources":[{"character_class":cls,
+                            "path":f"profiles/generators/{tag}/{tag}_Generate_{stem}.simc",
+                            "git_blob_sha":"b"*40,"observations":[]}
+                           for cls,stem in cat.CLASS_FILES.items()]}
+        self.assertEqual(cat._document_observations(empty,build,revision),())
+        self.assertIsNone(cat._document_observations({**empty,"season_tag":"?"},build,revision))
+        self.assertIsNone(cat._document_observations({**empty,"build_header_source":{}},build,revision))
 
     def test_v992_selected_shortfall_consumes_dynamic_source_only_if_needed(self):
         import v167_product_season_gear_adapter as product_gear
@@ -621,6 +635,23 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
             self.assertEqual(rows["head"]["options"]["bonus_id"],"13846")
             if conflict:
                 self.assertEqual(rows["head"]["options"]["redirected_base_stats"],"271874")
+        # A selected noncrafted special with an absent source is unresolved,
+        # not a proven in-game impossibility. Keep the ordinary crafted
+        # impossibility test below independent of this case.
+        u,rows,groups=self.setup_rows()
+        u["special_items"]=[{"slot":"head","item_id":271874,"options":{}}]
+        u["embellishments"]=[{"slot":"shoulders","item_id":239650,
+            "options":{"crafted_stats":"32/36","embellishment":"arcanoweave_lining"}}]
+        before=copy.deepcopy(u)
+        loader=mock.Mock(return_value=())
+        with self.assertRaisesRegex(AssertionError,"FOUR_TIER_CONVERSION_EVIDENCE_PENDING"):
+            common.apply_user_equipment(
+                ("mage","frost"),rows,groups,u,334,require,tier_override=self.map,
+                fifth_override=("chest",self.map["chest"],159257),
+                flexible_current_tier=True,season_source_gear=base,season_source_tier=tier,
+                catalyst_observation_loader=loader)
+        self.assertEqual(u,before)
+        self.assertEqual(loader.call_count,1)
 
     def test_two_crafted_inside_five_are_explicitly_impossible(self):
         for slots in (("head","shoulders"),("head","chest"),
