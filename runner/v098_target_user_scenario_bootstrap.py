@@ -1761,6 +1761,18 @@ def build(user,folder,binary,revision,static_cache_path=None,
         import v848_embellishment_recipe_source as embellishment_source
         installed_embellishments=embellishment_source.effective_installed_options(
             fresh_installed_environment_path,emb_install)
+    catalyst_loader=None
+    if (current_season_product and season_source_bundle is not None and
+            season_original_source_paths is not None and
+            season_profile_inputs is not None):
+        def catalyst_loader():
+            from v991_selected_catalyst_source import installed_observations
+            tier=season_source_bundle["tier"]
+            calc=(season_profile_inputs.get("v216_numeric_preview") or {}).get("calculation") or {}
+            return installed_observations(
+                root=pathlib.Path(season_original_source_paths["catalog"]).resolve().parent.parent,
+                tier=tier,build=tier.get("retail_build"),
+                revision=calc.get("simc_revision"))
     if pure_stage or source_free:
         restored_tier_slots,catalyst_origin_rows=common.apply_user_equipment(
             key,rows,groups,user,ilvl,need,
@@ -1773,7 +1785,9 @@ def build(user,folder,binary,revision,static_cache_path=None,
             **({"selected_refresh_rows":selected_refresh_rows}
                if selected_refresh_rows else {}),
             **({"installed_embellishments":installed_embellishments}
-               if installed_embellishments is not None else {}))
+               if installed_embellishments is not None else {}),
+            **({"catalyst_observation_loader":catalyst_loader}
+               if catalyst_loader is not None else {}))
     else:
         restored_tier_slots,catalyst_origin_rows=common.apply_user_equipment(
             key,rows,groups,user,ilvl,need)

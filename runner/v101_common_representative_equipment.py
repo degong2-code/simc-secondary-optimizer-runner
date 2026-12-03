@@ -409,7 +409,8 @@ def reconcile_current_season_five_tier(key,rows,groups,taken,ilevel,
                                        season_source_gear=None,
                                        season_source_tier=None,
                                        _resolved_sources=None,
-                                       selected_refresh_rows=None):
+                                       selected_refresh_rows=None,
+                                       catalyst_observation_loader=None):
     """Deterministic 4-of-5 layout after user items, not gear-combo search.
 
     Preserve selected effects and options. Fill unoccupied native tier
@@ -450,11 +451,17 @@ def reconcile_current_season_five_tier(key,rows,groups,taken,ilevel,
             indexed={r["item_id"]:r for r in product["items"] if r["item_id"] in wanted}
             indexed.update({r["item_id"]:r for r in (selected_refresh_rows or [])
                             if r["item_id"] in wanted})
+            dynamic=None
             for slot in TIER_FIVE:
                 if slot not in taken or groups.get(slot)!="special":continue
                 old=rows[slot]
-                bonus=eligible_effect_bonus(key=key,slot=slot,source=indexed.get(old["item_id"]),
+                args=dict(key=key,slot=slot,source=indexed.get(old["item_id"]),
                     physical=old,tier=tier,build=product["season_build"],armor_classes=CLASS_ARMOR)
+                bonus=eligible_effect_bonus(**args)
+                if bonus is None and catalyst_observation_loader is not None:
+                    if dynamic is None:
+                        dynamic=catalyst_observation_loader()
+                    bonus=eligible_effect_bonus(**args,observations=dynamic)
                 if bonus is None:continue
                 # Keep exact selected ilevel, required effect and gem/enchant.
                 # The existing v208/v432 exact static L/G owners see this
@@ -763,7 +770,8 @@ def apply_user_equipment(key,rows,groups,user,ilevel,need,*,
                          flexible_current_tier=False,
                          season_source_gear=None,season_source_tier=None,
                          selected_refresh_rows=None,
-                         installed_embellishments=None):
+                         installed_embellishments=None,
+                         catalyst_observation_loader=None):
     """Overlay selected items and reassign tier 4pc without item-combo search.
 
     Mutates only its private rows/groups objects. Selected catalyst specials
@@ -875,7 +883,8 @@ def apply_user_equipment(key,rows,groups,user,ilevel,need,*,
             season_source_gear=season_source_gear,
             season_source_tier=season_source_tier,
             _resolved_sources=resolved_sources,
-            selected_refresh_rows=selected_refresh_rows)
+            selected_refresh_rows=selected_refresh_rows,
+            catalyst_observation_loader=catalyst_observation_loader)
     else:
         restored=reconcile_four_tier(key,rows,groups,taken,ilevel,need,
                                      fifth_override=fifth_data)

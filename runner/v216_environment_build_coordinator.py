@@ -13728,6 +13728,23 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         try:
             source_compilation=source_wiring.compile_collected(
                 collected,compiler=fresh_stage.compile_fresh_candidate)
+            if (default_auto_core and source_compilation.get("status")==
+                    "FRESH_V191_V211_V213_COMPILED_UNADMITTED"):
+                try:
+                    from v991_selected_catalyst_source import collect_for_build
+                    tier_path=source_compilation["v191_original_gear_tier_source_paths"]["tier"]
+                    tier_doc=json.loads(pathlib.Path(tier_path).read_text("utf8"))
+                    seed_dir=(collected.get("fresh_pinned_first_party_simc_source") or {}).get("source_dir")
+                    catalyst_source=collect_for_build(
+                        root=source_compilation["stage_root"],tier=tier_doc,
+                        build=collected["expected_game_build"],
+                        revision=source_compilation["simc_revision"],
+                        seed_directory=seed_dir,transport=source_inputs.get("simc_transport"))
+                except (OSError,ValueError,KeyError,TypeError,AttributeError,RuntimeError) as exc:
+                    catalyst_source={"status":"OPTIONAL_CATALYST_SOURCE_PENDING",
+                        "reason":type(exc).__name__,"network_calls":0,"native_calls":0}
+                progress["optional_catalyst_source"]=catalyst_source
+                source_compilation["optional_catalyst_source"]=catalyst_source
             compiler_phase="DEFAULT_CONSUMABLES"
             default_observation=None
             if ((default_auto_core or source_selected_gem_roles is not None

@@ -520,6 +520,108 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
         self.assertIsNone(catalyst.eligible_effect_bonus(**{**args,
             "observations":(("warrior","head",271874,271456,frozenset({13846})),)}))
 
+    def test_v992_new_build_generator_tag_and_sealed_source_reuse(self):
+        import io,json
+        import v991_selected_catalyst_source as cat
+        import v229_simc_only_source_seed as seed
+        build="12.1.5.79999"; revision="a"*40; tag="FUT7"
+        tier=copy.deepcopy(season.load_tier());tier["retail_build"]=build
+        rows=[]
+        for index,(cls,entry) in enumerate(tier["classes"].items(),1):
+            ids=", ".join(map(str,entry["pieces"].values()))+", 0"
+            for bonus in (2,4):
+                rows.append(f'  {{ "Test {index}", "test_{index}", "{tag}", 1, {index}, {bonus}, {index}, -1, -1, 100, {{ {ids} }} }},')
+        header=(f"// Set bonus data, wow build {build}\n"
+                f"static constexpr std::array<item_set_bonus_t, {len(rows)}> __set_bonus_data {{ {{\n"
+                +"\n".join(rows)+"\n} };\n").encode()
+        self.assertEqual(cat.active_generator_tag(tier,build,header),tag)
+        wrong=copy.deepcopy(tier);wrong["classes"]["mage"]["pieces"]["head"]+=999999
+        with self.assertRaisesRegex(ValueError,"TAG_NOT_UNIQUE"):
+            cat.active_generator_tag(wrong,build,header)
+        roots=[revision,"b"*40,"c"*40,"d"*40]
+        blobs={}; listing=[]
+        for cls,stem in cat.CLASS_FILES.items():
+            name=f"{tag}_Generate_{stem}.simc"
+            raw=(f'head=,id={tier["classes"][cls]["pieces"]["head"]},bonus_id=1234,redirected_base_stats=999999,ilevel=334\n').encode()
+            blob=seed.git_blob(raw);blobs[name]=raw
+            listing.append({"path":name,"type":"blob","sha":blob,"size":len(raw)})
+        trees={roots[0]:[{"path":"profiles","type":"tree","sha":roots[1]}],
+               roots[1]:[{"path":"generators","type":"tree","sha":roots[2]}],
+               roots[2]:[{"path":tag,"type":"tree","sha":roots[3]}],
+               roots[3]:listing}
+        calls=[]
+        class Response(io.BytesIO):
+            status=200
+        def transport(req,timeout):
+            url=req.full_url;calls.append(url)
+            if url.startswith(seed.BASE):
+                return Response(json.dumps({"tree":trees[url[len(seed.BASE):]],
+                                            "truncated":False}).encode())
+            return Response(blobs[url.rsplit("/",1)[1]])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);source=root/"seed";source.mkdir()
+            (source/"item_set_bonus.inc").write_bytes(header)
+            (source/seed.RECEIPT).write_text(json.dumps({
+                "schema":seed.SCHEMA,"simc_revision":revision,
+                "simc_generated_build":build,"provenance_tree_blob_authenticated":True,
+                "source_files":{"item_set_bonus.inc":{"bytes":len(header),
+                    "sha256":seed.digest(header),"git_blob_sha1":seed.git_blob(header)}}}),encoding="utf8")
+            args=dict(root=root,tier=tier,build=build,revision=revision,
+                      seed_directory=source,transport=transport)
+            first=cat.collect_for_build(**args)
+            self.assertEqual(first["status"],"EXECUTED_AND_SEALED",first)
+            self.assertEqual(first["network_calls"],17)
+            self.assertEqual(first["native_calls"],0)
+            read_args={k:args[k] for k in ("root","tier","build","revision")}
+            observations=cat.installed_observations(**read_args)
+            self.assertEqual(len(observations),13)
+            self.assertIn(("mage","head",999999,tier["classes"]["mage"]["pieces"]["head"],
+                           frozenset({1234})),observations)
+            second=cat.collect_for_build(**args)
+            self.assertEqual(second["status"],"REUSED_VERIFIED")
+            self.assertEqual(second["network_calls"],0)
+            self.assertEqual(len(calls),17)
+            self.assertEqual(cat.installed_observations(**{**read_args,"revision":"e"*40}),())
+            path=next((root/"source").glob("v992_catalyst_observations_*.json"))
+            path.write_text("{}",encoding="utf8")
+            self.assertEqual(cat.installed_observations(**read_args),())
+
+    def test_v992_selected_shortfall_consumes_dynamic_source_only_if_needed(self):
+        import v167_product_season_gear_adapter as product_gear
+        base=copy.deepcopy(product_gear.read())
+        tier=copy.deepcopy(season.load_tier())
+        base["season_build"]=tier["retail_build"]="12.1.5.79999"
+        original=next(r for r in base["items"] if r["item_id"]==271874)
+        row={**original,"category":"special_effect_gear_candidate",
+            "season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION",
+            "required_options":{"bonus_id":"13846"},
+            "source_evidence":[{"source":"raid_journal",
+                "season_evidence":"SYNTHETIC_CURRENT_SEASON_TEST",
+                "display_season_id":base["db2_display_season_id"],
+                "journal_encounter_id":1,"journal_instance_id":1,
+                "expansion_id":base["expansion_id"]}]}
+        base=product_gear.merge_effect_option_rows(base,[row])
+        require=lambda valid,why:self.fail(why) if not valid else None
+        for conflict in (False,True):
+            u,rows,groups=self.setup_rows()
+            u["special_items"]=[{"slot":"head","item_id":271874,"options":{}}]
+            if conflict:
+                u["embellishments"]=[{"slot":"shoulders","item_id":239650,
+                    "options":{"crafted_stats":"32/36","embellishment":"arcanoweave_lining"}}]
+            loader=mock.Mock(return_value=(("mage","head",271874,self.map["head"],
+                                            frozenset({13846})),))
+            _,origins=common.apply_user_equipment(
+                ("mage","frost"),rows,groups,u,334,require,tier_override=self.map,
+                fifth_override=("chest",self.map["chest"],159257),
+                flexible_current_tier=True,season_source_gear=base,season_source_tier=tier,
+                catalyst_observation_loader=loader)
+            self.assert_four(rows,groups)
+            self.assertEqual(loader.call_count,int(conflict))
+            self.assertEqual(len(origins),int(conflict))
+            self.assertEqual(rows["head"]["options"]["bonus_id"],"13846")
+            if conflict:
+                self.assertEqual(rows["head"]["options"]["redirected_base_stats"],"271874")
+
     def test_two_crafted_inside_five_are_explicitly_impossible(self):
         for slots in (("head","shoulders"),("head","chest"),
                       ("hands","legs")):
