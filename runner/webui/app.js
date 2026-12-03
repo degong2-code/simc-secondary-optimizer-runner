@@ -7161,7 +7161,7 @@ async function autoPrepareSimc() {
         "SimC 설치 성공 · 연결 선택 저장 실패":"SimC 확보·설치 및 연결 성공 · 기존 사용자 파일·세션은 유지됩니다.");
     }else{
       const problem=result.status==="SOURCE_BUILD_REQUIRES_REMOTE_BUILDER"?
-        "일치하는 공식 소스는 확인했지만 현재 자동 빌드를 요청할 신뢰된 배포 서버가 등록되지 않았습니다.":
+        "현재 게임 빌드와 일치하는 SimC 소스는 있지만 자동 설치할 호환 실행파일을 확보하지 못했습니다. 기존 호환 SimC를 직접 연결하거나 호환 배포본이 제공된 후 다시 시도하세요.":
         "현재 Live 빌드에 일치하는 다운로드 가능한 실행파일을 확보하지 못했습니다.";
       status.textContent=problem+
         " GitHub 토큰이나 컴파일러를 사용자에게 요청하지 않습니다. 기존 SimC 경로도 변경하지 않았습니다.";
@@ -7449,7 +7449,7 @@ function renderEnvironmentWorkspace(workspace){
   panel.hidden=!workspace;
   if(!workspace)return;
   $("environment-workspace-status").textContent=workspace.restart_required?
-    "변경이 준비됐습니다. 서버 CMD 창을 종료하고 다시 실행하세요.":
+    (workspace.automatic_restart?"새 환경으로 자동 전환 중입니다.":"변경이 준비됐습니다. 서버 CMD 창을 종료하고 다시 실행하세요."):
     (workspace.can_restore?"이전 환경을 복원할 수 있습니다.":"");
 }
 function clearWorkspaceBrowserState(){
@@ -7458,23 +7458,46 @@ function clearWorkspaceBrowserState(){
     localStorage.removeItem("simc_secondary_manual_simc_before_update");
   }catch{}
 }
+async function reconnectEnvironmentWorkspace(selected){
+  // A fresh bootstrap confirms the requested workspace, not just that an
+  // HTTP listener responds. Never issue another reset or execute calculations.
+  for(let attempt=0;attempt<60;attempt++){
+    try{
+      const boot=await api("/api/v1/bootstrap",{publicRoute:true});
+      if(boot?.environment_workspace?.name===selected&&
+         boot.environment_workspace.restart_required===false&&boot.session_token){
+        window.location.reload();
+        return true;
+      }
+    }catch{ /* expected briefly during graceful local server restart */ }
+    await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  setNotice("자동 환경 전환을 아직 확인하지 못했습니다. 브라우저를 새로고침하여 확인하세요. 기존 자료는 보존됩니다.",true);
+  return false;
+}
 async function requestEnvironmentWorkspaceChange(action){
   if(!["reset","restore"].includes(action)||!state.environmentWorkspace||
      state.environmentWorkspace.restart_required||state.running)return;
   if(action==="restore"&&!state.environmentWorkspace.can_restore)return;
   const prompt=action==="reset"?
-    "새 환경으로 초기화할까요? 기존 시즌 자료·SimC·계산 기록은 보존되며 새 환경에서는 보이지 않습니다. API 인증정보와 Python은 유지됩니다. 프로그램을 재시작해야 합니다.":
-    "이전 환경으로 복원할까요? 현재 자료도 보존됩니다. 프로그램을 재시작해야 합니다.";
+    "새 시즌 환경으로 초기화할까요? 기존 시즌 자료와 계산 기록은 보존되며 새 환경에서는 보이지 않습니다. SimC 설치·연결, API 인증정보와 Python은 유지됩니다.":
+    "이전 시즌 환경으로 복원할까요? 현재 자료와 SimC 설치·연결도 보존됩니다.";
   if(!window.confirm(prompt))return;
   try{
     const result=await api("/api/v1/environment/workspace-change",
       {method:"POST",payload:{action,confirm:true}});
     if(result?.restart_required!==true)throw Error("WORKSPACE_CHANGE_RESPONSE_INVALID");
     clearWorkspaceBrowserState();
-    renderEnvironmentWorkspace({...state.environmentWorkspace,restart_required:true,can_restore:false});
+    renderEnvironmentWorkspace({...state.environmentWorkspace,restart_required:true,can_restore:false,
+      automatic_restart:result.automatic_restart===true});
     state.pollEpoch=(state.pollEpoch||0)+1;
     if(state.pollTimer!==null){clearInterval(state.pollTimer);state.pollTimer=null;}
-    setNotice("환경 전환 준비 완료 · 서버 CMD 창을 닫고 START_HERE_AUTO_SETUP_AND_RUN.bat를 다시 실행하세요.");
+    if(result.automatic_restart===true&&typeof result.selected==="string"){
+      setNotice("새 환경으로 자동 전환 중 · 잠시 후 화면이 다시 열립니다.");
+      await reconnectEnvironmentWorkspace(result.selected);
+    }else{
+      setNotice("환경 전환 준비 완료 · 서버 CMD 창을 닫고 START_HERE_AUTO_SETUP_AND_RUN.bat를 다시 실행하세요.");
+    }
   }catch(err){
     const reasons={
       WORKSPACE_ACTIVE_CALCULATION:"실행 중인 계산을 먼저 중단하거나 완료하세요.",

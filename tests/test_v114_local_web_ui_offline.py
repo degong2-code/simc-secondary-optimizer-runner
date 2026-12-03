@@ -97,6 +97,32 @@ assert.equal(node("season-build-running").hidden,true);
 now=20000;tick();assert.equal(calls.length,2);
 """)
 
+    def test_workspace_automatic_restart_waits_for_exact_new_workspace(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+state.running=false;
+state.environmentWorkspace={name:"old",can_restore:false,restart_required:false};
+window.confirm=()=>true;
+let reads=0,reloads=0,posts=0;
+window.location={reload:()=>{reloads++;}};
+setTimeout=(fn)=>{fn();return 1;};
+api=async(path,args)=>{
+  if(path==="/api/v1/environment/workspace-change"){
+    posts++;return {restart_required:true,automatic_restart:true,selected:"fresh"};
+  }
+  assert.equal(path,"/api/v1/bootstrap");assert.equal(args.publicRoute,true);
+  reads++;
+  if(reads===1)throw Error("offline");
+  if(reads===2)return {session_token:"old",environment_workspace:{name:"old",restart_required:true}};
+  return {session_token:"new",environment_workspace:{name:"fresh",restart_required:false}};
+};
+await requestEnvironmentWorkspaceChange("reset");
+assert.equal(posts,1);
+assert.equal(reads,3);
+assert.equal(reloads,1);
+""")
+
     def test_v970_workspace_user_confirmation_and_restart_notice(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

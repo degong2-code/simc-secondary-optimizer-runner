@@ -38,20 +38,21 @@ class WindowsLocalWebLauncherOffline(unittest.TestCase):
         self.assertNotIn("git pull",text)
         self.assertNotIn("\npy -3 -m pip install -r requirements-web.txt",text)
 
-    def test_original_cli_without_open_browser_keeps_original_uvicorn_entry(self):
+    def test_cli_without_open_browser_starts_own_loopback_server(self):
         with mock.patch.object(web,"create_app",return_value="local_app") as make, \
              mock.patch("uvicorn.run") as run, \
              mock.patch("uvicorn.Server") as server, \
+             mock.patch("uvicorn.Config") as config, \
              mock.patch.object(web.threading,"Thread") as thread:
             web.main(["--port","8766"])
             make.assert_called_once()
             self.assertEqual(make.call_args.kwargs["root"],web.sessions.DEFAULT_ROOT)
             self.assertIsNone(make.call_args.kwargs["batch_root"])
             self.assertEqual(make.call_args.kwargs["workspace_manager"].current(),web.sessions.DEFAULT_ROOT.parent)
-            run.assert_called_once_with("local_app",
-                host="127.0.0.1",port=8766,
+            run.assert_not_called()
+            config.assert_called_once_with("local_app",host="127.0.0.1",port=8766,
                 proxy_headers=False,access_log=False)
-            server.assert_not_called()
+            server.return_value.run.assert_called_once_with()
             thread.assert_not_called()
 
     def test_browser_only_opens_for_own_server_after_started(self):
@@ -94,13 +95,38 @@ class WindowsLocalWebLauncherOffline(unittest.TestCase):
         manager.change(original,"reset")
         fresh=manager.current()
         with mock.patch.object(web,"create_app",return_value="local_app") as make, \
-             mock.patch("uvicorn.run") as run:
+             mock.patch("uvicorn.Server") as server:
             web.main(["--port","8766","--batch-root",str(batch)])
             self.assertEqual(make.call_args.kwargs["root"],fresh/"runs")
             self.assertEqual(make.call_args.kwargs["batch_root"],fresh/"v147_batch")
-            run.assert_called_once()
+            server.return_value.run.assert_called_once_with()
         manager.change(fresh,"restore")
         self.assertEqual(manager.current(),original)
+
+    def test_reset_rebuilds_server_with_same_simc_root_and_one_browser(self):
+        manager=web.local_workspace.WorkspaceManager(self.home)
+        original=manager.current()
+        original.mkdir()
+        (original/"simc-user-connection.json").write_text("legacy",encoding="utf8")
+        servers=[mock.Mock(),mock.Mock()]
+        with mock.patch.object(web,"create_app",return_value="local_app") as make, \
+             mock.patch("uvicorn.Server",side_effect=servers), \
+             mock.patch.object(web.threading,"Thread") as thread:
+            def reset():
+                kw=make.call_args.kwargs
+                kw["workspace_manager"].change(original,"reset")
+                kw["workspace_restart"]()
+            servers[0].run.side_effect=reset
+            web.main(["--port","8766","--open-browser"])
+            self.assertTrue(servers[0].should_exit)
+            self.assertEqual(make.call_count,2)
+            old,new=[c.kwargs for c in make.call_args_list]
+            self.assertEqual(old["root"],original/"runs")
+            self.assertEqual(new["root"],manager.current()/"runs")
+            self.assertEqual(old["simc_root"],original)
+            self.assertEqual(new["simc_root"],original)
+            self.assertEqual((original/"simc-user-connection.json").read_text(),"legacy")
+            thread.assert_called_once()
 
     def test_non_loopback_host_and_low_ports_remain_blocked(self):
         with self.assertRaises(SystemExit):

@@ -4271,11 +4271,12 @@ class LocalJobs:
 
 def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                update_platform=None, source_credential_store=None,
-               workspace_manager=None):
+               workspace_manager=None, simc_root=None, workspace_restart=None):
     jobs=LocalJobs(root or sessions.DEFAULT_ROOT,
                    source_credential_store=source_credential_store)
+    simc_root=pathlib.Path(simc_root) if simc_root is not None else jobs.root.parent
     updater=simc_updates.SimCManager(
-        update_root or (jobs.root.parent/"simc-managed"),platform=update_platform)
+        update_root or (simc_root/"simc-managed"),platform=update_platform)
     snapshots=(pathlib.Path(batch_root).expanduser().resolve() if batch_root
                else pathlib.Path.home()/"SIMC_Secondary_Optimizer"/"v147_batch")
     key=token or secrets.token_urlsafe(32)
@@ -4283,7 +4284,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 version="113.0",openapi_url=None,docs_url=None,redoc_url=None)
     app.state.jobs=jobs
     app.state.simc_updates=updater
-    simc_prefs=simc_connection.LocalSimCConnectionPrefs(jobs.root.parent)
+    simc_prefs=simc_connection.LocalSimCConnectionPrefs(simc_root)
     # Only the real local launcher enables switching its own data workspace.
     # Tests/embedded callers have no implicit authority over the home directory.
     workspace_lock=threading.Lock()
@@ -4312,6 +4313,11 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             result=workspace_manager.change(jobs.root.parent,request["action"])
             with workspace_lock:
                 workspace_pending=True
+            if workspace_restart is not None:
+                # Uvicorn drains this response and all in-flight requests before
+                # the launcher constructs the next app with fresh local state.
+                workspace_restart()
+                result={**result,"automatic_restart":True}
             return result
         except local_workspace.WorkspaceBlocked as exc:
             raise HTTPException(409,detail={"code":str(exc)}) from None
@@ -5731,36 +5737,45 @@ def main(argv=None):
     url=f"http://{LOCAL_HOST}:{args.port}/"
     print("SIMC_LOCAL_WEB "+url,flush=True)
     manager=local_workspace.WorkspaceManager(sessions.DEFAULT_ROOT.parent.parent)
-    try:
-        selected=manager.current()
-    except local_workspace.WorkspaceBlocked as exc:
-        p.error(str(exc))
-    # An isolated workspace never discovers old developer batches automatically.
-    batch_root=(args.batch_root if selected.name==local_workspace.DEFAULT_NAME
-                else selected/"v147_batch")
-    app=create_app(root=selected/"runs",batch_root=batch_root,workspace_manager=manager)
-    if not args.open_browser:
-        # Preserve original CLI behavior, sockets and Native/session inputs.
-        uvicorn.run(app,host=LOCAL_HOST,port=args.port,
-                    proxy_headers=False,access_log=False)
-        return
-    # Check THIS server's started flag; never open a different process's
-    # occupant of port 8765 if our bind fails. No network or Native checks.
     import time
     import webbrowser
-    server=uvicorn.Server(uvicorn.Config(
-        app,host=LOCAL_HOST,port=args.port,
-        proxy_headers=False,access_log=False))
-    def open_when_started():
-        for _ in range(150):
-            if server.started:
-                webbrowser.open(url,new=2)
-                return
-            if server.should_exit:
-                return
-            time.sleep(0.1)
-    threading.Thread(target=open_when_started,daemon=True).start()
-    server.run()
+    first=True
+    try:
+        shared_simc=manager.common_simc_root()
+        while True:
+            selected=manager.current()
+            # An isolated workspace never discovers old developer batches.
+            batch_root=(args.batch_root if selected.name==local_workspace.DEFAULT_NAME
+                        else selected/"v147_batch")
+            restart_requested=False
+            def request_restart():
+                nonlocal restart_requested
+                restart_requested=True
+                server.should_exit=True
+            app=create_app(root=selected/"runs",batch_root=batch_root,
+                           workspace_manager=manager,simc_root=shared_simc,
+                           workspace_restart=request_restart)
+            server=uvicorn.Server(uvicorn.Config(
+                app,host=LOCAL_HOST,port=args.port,
+                proxy_headers=False,access_log=False))
+            if first and args.open_browser:
+                # Only open a browser after THIS server binds. Never open an
+                # extra tab on reset/restore; the existing tab reconnects.
+                def open_when_started(server=server):
+                    for _ in range(150):
+                        if server.started:
+                            webbrowser.open(url,new=2)
+                            return
+                        if server.should_exit:
+                            return
+                        time.sleep(0.1)
+                threading.Thread(target=open_when_started,daemon=True).start()
+            first=False
+            server.run()
+            if not restart_requested:
+                break
+    except local_workspace.WorkspaceBlocked as exc:
+        p.error(str(exc))
 
 if __name__=="__main__":
     main()

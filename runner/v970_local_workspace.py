@@ -1,7 +1,8 @@
 """Local web workspace selection. Reset never deletes/moves existing data.
 
-A single small pointer outside both workspaces selects the next launch.
-No user-supplied path, no source or cache migration, no remote work.
+A small pointer outside both workspaces selects the next launch.
+SimC management is independent of workspace selection; existing installations
+are adopted in place, never copied or deleted. No remote work.
 """
 from __future__ import annotations
 import json
@@ -38,6 +39,7 @@ class WorkspaceManager:
         self.home=pathlib.Path(home).expanduser().resolve()
         self.control=self.home/(DEFAULT_NAME+"_control")
         self.pointer=self.control/"active.json"
+        self.simc_pointer=self.control/"simc-location.json"
 
     def _path(self,name):
         if type(name) is not str or NAME.fullmatch(name) is None:
@@ -72,6 +74,63 @@ class WorkspaceManager:
 
     def current(self):
         return self._path(self._read()["active"])
+
+    def _simc_location(self,name):
+        root=(self.control/"simc-common" if name=="common" else self._path(name))
+        if (not ordinary(root) or (root.exists() and not root.is_dir()) or
+                not ordinary(root/"simc-managed") or
+                not ordinary(root/"simc-managed"/"installed.json") or
+                not ordinary(root/"simc-user-connection.json")):
+            raise WorkspaceBlocked("SIMC_COMMON_LOCATION_UNSAFE")
+        return root
+
+    def common_simc_root(self):
+        """Select one stable location before starting a real local server.
+
+        Prefer the active legacy installation/settings, then the previous
+        workspace, then the original default. Keep its bytes in place and
+        persist the location independently of future reset/restore operations.
+        Existing validation/CLI checks remain authoritative for compatibility.
+        """
+        if not ordinary(self.control) or not ordinary(self.simc_pointer):
+            raise WorkspaceBlocked("SIMC_COMMON_LOCATION_UNSAFE")
+        self.control.mkdir(exist_ok=True)
+        if not ordinary(self.control/"V106_WORKER.lock"):
+            raise WorkspaceBlocked("WORKSPACE_SELECTION_UNSAFE")
+        try:
+            with sessions.worker_lock(self.control):
+                if self.simc_pointer.exists():
+                    if (not self.simc_pointer.is_file() or
+                            self.simc_pointer.stat().st_size>4096):
+                        raise WorkspaceBlocked("SIMC_COMMON_LOCATION_INVALID")
+                    name=self.simc_pointer.read_text(encoding="utf8").strip()
+                    return self._simc_location(name)
+                data=self._read()
+                name="common"
+                for candidate in dict.fromkeys((data["active"],data["previous"],DEFAULT_NAME)):
+                    if candidate is None:
+                        continue
+                    path=self._simc_location(candidate)
+                    if ((path/"simc-managed"/"installed.json").is_file() or
+                            (path/"simc-user-connection.json").is_file()):
+                        name=candidate
+                        break
+                root=self._simc_location(name)
+                tmp=None
+                try:
+                    with tempfile.NamedTemporaryFile(mode="w",encoding="utf8",
+                            dir=self.control,delete=False,prefix="simc-location-",suffix=".tmp") as stream:
+                        tmp=pathlib.Path(stream.name)
+                        stream.write(name+"\n")
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(tmp,self.simc_pointer)
+                finally:
+                    if tmp is not None:
+                        tmp.unlink(missing_ok=True)
+                return root
+        except sessions.SessionBlocked as exc:
+            raise WorkspaceBlocked("WORKSPACE_CHANGE_BUSY") from exc
 
     def status(self,opened):
         data=self._read()

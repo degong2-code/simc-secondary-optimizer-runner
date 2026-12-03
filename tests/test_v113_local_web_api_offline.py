@@ -97,6 +97,51 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual((fresh/"runs"/"new-data").read_bytes(),b"new")
         self.assertEqual((old/"runs"/"old-data").read_bytes(),b"original")
 
+    def test_common_simc_adopts_legacy_previous_and_survives_reset_restore(self):
+        import v970_local_workspace as workspace
+        manager=workspace.WorkspaceManager(self.root/"home")
+        manager.home.mkdir()
+        old=manager.current()
+        (old/"runs").mkdir(parents=True)
+        (old/"simc-managed").mkdir()
+        (old/"simc-managed"/"installed.json").write_text("legacy",encoding="utf8")
+        manager.change(old,"reset")
+        fresh=manager.current()
+        shared=manager.common_simc_root()
+        self.assertEqual(shared,old)
+        calls=[]
+        app=web.create_app(root=fresh/"runs",token="offline-only-token",
+                           workspace_manager=manager,simc_root=shared,
+                           workspace_restart=lambda:calls.append("restart"))
+        self.assertEqual(app.state.simc_updates.root,old/"simc-managed")
+        client=TestClient(app,base_url="http://127.0.0.1:8765")
+        response=client.post("/api/v1/environment/workspace-change",
+                             json={"action":"restore","confirm":True},headers=self.postheaders)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertTrue(response.json()["automatic_restart"])
+        self.assertEqual(calls,["restart"])
+        self.assertEqual(manager.current(),old)
+        self.assertEqual(manager.common_simc_root(),shared)
+        manager.change(old,"reset")
+        self.assertEqual(manager.common_simc_root(),shared)
+        self.assertEqual((shared/"simc-managed"/"installed.json").read_text(),"legacy")
+
+    def test_new_common_simc_location_not_owned_by_fresh_workspace(self):
+        import v970_local_workspace as workspace
+        manager=workspace.WorkspaceManager(self.root/"home")
+        manager.home.mkdir()
+        original=manager.current()
+        original.mkdir()
+        shared=manager.common_simc_root()
+        self.assertEqual(shared,manager.control/"simc-common")
+        manager.change(original,"reset")
+        self.assertEqual(manager.common_simc_root(),shared)
+        shared.mkdir()
+        (shared/"simc-user-connection.json").write_text("shared",encoding="utf8")
+        manager.change(manager.current(),"reset")
+        self.assertEqual(manager.common_simc_root(),shared)
+        self.assertEqual((shared/"simc-user-connection.json").read_text(),"shared")
+
     def test_v970_workspace_change_refuses_concurrent_season_request(self):
         import v970_local_workspace as workspace
         from concurrent.futures import ThreadPoolExecutor
