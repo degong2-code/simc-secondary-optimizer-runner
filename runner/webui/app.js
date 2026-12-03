@@ -5619,19 +5619,27 @@ function beginSeasonBuildActivity(initialPhase=null) {
   };
   let phase=initialPhase,tracking=!initialPhase,stopped=false,inFlight=false,nextPoll=started+3000;
   let evidence={},lastChecklistKey=null;
-  const checklist=$("season-build-checklist");
+  const checklist=$("season-build-checklist"),checklistPanel=$("season-build-checklist-panel");
+  const checklistTitle=$("season-build-checklist-title");
   const groups=[
     ["게임 빌드 확인",["CHECK_MYTH_TARGET","CHECK_REQUEST","CHECK_BUILD"],"CHECK_BUILD"],
     ["기존 환경 확인",["CHECK_EXISTING","UPDATE_EXISTING_OPTIONS"],"CHECK_EXISTING"],
     ["시즌 원본 확보",["DISCOVER_SEASON","WAGO_SOURCE","JOIN_SEASON_SOURCE"],"WAGO_SOURCE"],
-    ["장비·티어·SimC 자료",["TIER_SOURCE","SIMC_SOURCE","REPRESENTATIVE_GEAR"]],
-    ["보석·영약·기름",["CONSUMABLE_SOURCE","VERIFY_J","VERIFY_F_O"]],
-    ["마부·장식·소모품",["ENCHANT_EMBELLISHMENT_SOURCE","REGISTER_CONSUMABLES"]],
+    ["장비·티어·SimC 자료",["TIER_SOURCE","SIMC_SOURCE","REPRESENTATIVE_GEAR"],"REPRESENTATIVE_GEAR"],
+    ["보석·영약·기름",["CONSUMABLE_SOURCE","VERIFY_J","VERIFY_F_O"],"VERIFY_F_O"],
+    ["마부·장식·소모품",["ENCHANT_EMBELLISHMENT_SOURCE","REGISTER_CONSUMABLES"],"REGISTER_CONSUMABLES"],
     ["대표 장비 스탯 확인",["VERIFY_G"],"VERIFY_G"],
     ["스탯 총량·환경 설치",["COMPILE_ENVIRONMENT","RECONCILE_BUDGET","FINALIZE_ENVIRONMENT"],"RECONCILE_BUDGET"],
-    ["한국어 표시 정보",["LOCALIZE_ENVIRONMENT"]]
+    ["한국어 표시 정보",["LOCALIZE_ENVIRONMENT"],"LOCALIZE_ENVIRONMENT"]
   ];
-  const statusLabels={VERIFIED:"확인 완료",REUSED:"재사용 확인",OBSERVED:"수치 관측",PENDING:"확인 보류"};
+  const statusLabels={VERIFIED:"확인 완료",REUSED:"재사용 확인",OBSERVED:"수치 관측",PENDING:"확인 보류",
+    PARTIAL:"일부 확인",NOT_REQUIRED:"별도 구축 불필요"};
+  const mergeServerEvidence=data=>{
+    for(const key of ["CHECK_BUILD","CHECK_EXISTING","WAGO_SOURCE","VERIFY_G","RECONCILE_BUDGET"]){
+      const status=data?.[key];
+      if(["VERIFIED","REUSED","OBSERVED","PENDING"].includes(status))evidence[key]=status;
+    }
+  };
   const renderChecklist=()=>{
     const key=JSON.stringify([phase,evidence]);
     if(key===lastChecklistKey)return;
@@ -5649,7 +5657,8 @@ function beginSeasonBuildActivity(initialPhase=null) {
       row.append(name,status);return row;
     }));
   };
-  section.hidden=false;
+  section.hidden=false;checklistPanel.hidden=false;
+  checklistTitle.textContent="시즌 환경 준비 단계";
   const render=()=>{
     elapsed.textContent=Math.floor((Date.now()-started)/1000)+"초 경과 · "+
       (phase?labels[phase]:"서버 작업 확인 중");
@@ -5664,12 +5673,7 @@ function beginSeasonBuildActivity(initialPhase=null) {
       .then(data=>{
         if(stopped)return;
         phase=Object.hasOwn(labels,data?.phase)?data.phase:null;
-        if(data?.evidence&&typeof data.evidence==="object"){
-          for(const key of ["CHECK_BUILD","CHECK_EXISTING","WAGO_SOURCE","VERIFY_G","RECONCILE_BUDGET"]){
-            const status=data.evidence[key];
-            if(Object.hasOwn(statusLabels,status))evidence[key]=status;
-          }
-        }
+        mergeServerEvidence(data?.evidence);
         render();
       }).catch(()=>{
         if(!stopped){phase=null;render();}
@@ -5679,9 +5683,76 @@ function beginSeasonBuildActivity(initialPhase=null) {
   const clock=window.setInterval(redraw,1000);
   const stop=()=>{
     if(stopped)return;
-    stopped=true;window.clearInterval(clock);section.hidden=true;
+    stopped=true;window.clearInterval(clock);section.hidden=true;checklistPanel.hidden=true;
     if(typeof updateUserGuide==="function")updateUserGuide();
   };
+  // This summary is evidence for the last request, not current inputs
+  // or an additional optimizer admission authority.
+  stop.finish=report=>{
+    stop();phase=null;
+    mergeServerEvidence(report?.web_progress_evidence);
+    const scope=report?.web_environment_scope||{};
+    const ready=scope.environment_ready===true&&scope.environment_installed===true;
+    const reused=ready&&scope.reused_verified_installed_season===true;
+    const owners=report?.zero_history_build?.required_core_source_owner_report||
+      report?.source_compilation?.required_core_source_owner_report;
+    const numeric=owners?.original_source_owner_numeric_present;
+    if(scope.schema==="v113_web_season_environment_build_scope_v1"&&
+       /^\d+(?:\.\d+){3}$/.test(scope.game_build||""))evidence.CHECK_BUILD="VERIFIED";
+    if(ready){
+      evidence.RECONCILE_BUDGET=reused?"REUSED":"VERIFIED";
+      evidence.VERIFY_G=reused?"REUSED":"VERIFIED";
+      evidence.VERIFY_F_O=reused?"REUSED":"VERIFIED";
+      // Installed representative source is not proof of a restored
+      // exact runtime profile or all optional items.
+      evidence.REPRESENTATIVE_GEAR=report.verified_v113_profile_source_restored===false?
+        "PARTIAL":reused?"REUSED":"VERIFIED";
+      if(reused){
+        evidence.CHECK_EXISTING="REUSED";
+        if(!evidence.WAGO_SOURCE)evidence.WAGO_SOURCE="NOT_REQUIRED";
+      }
+    }else{
+      evidence.RECONCILE_BUDGET="PENDING";
+      if(typeof numeric?.G==="boolean")evidence.VERIFY_G=numeric.G?"VERIFIED":
+        evidence.VERIFY_G==="OBSERVED"?"OBSERVED":"PENDING";
+      if(["J","F","O"].every(k=>typeof numeric?.[k]==="boolean")){
+        evidence.VERIFY_F_O=["J","F","O"].every(k=>numeric[k])?"VERIFIED":
+          ["J","F","O"].some(k=>numeric[k])?"PARTIAL":"PENDING";
+      }
+    }
+    const raw=report?.source_stage?.status||report?.zero_history_build?.source_stage_status;
+    if(["REUSED_VERIFIED","RECOVERED_VERIFIED"].includes(raw))evidence.WAGO_SOURCE="REUSED";
+    else if(raw==="EXECUTED_AND_SEALED")evidence.WAGO_SOURCE="VERIFIED";
+    if(!ready&&report?.source_compilation?.status==="FRESH_V191_V211_V213_COMPILED_UNADMITTED")
+      evidence.REPRESENTATIVE_GEAR="PARTIAL";
+    const optional=[
+      report?.supplemental_enchant_refresh?.status,
+      report?.optional_consumable_refresh?.status,
+      report?.optional_embellishment_refresh?.status].filter(Boolean);
+    const optionProof=new Set(["SUPPLEMENTAL_ENCHANTS_REGISTERED","SUPPLEMENTAL_ENCHANTS_REUSED",
+      "OPTIONAL_CONSUMABLE_REFRESH_READY","OPTIONAL_CONSUMABLE_REFRESH_REUSED",
+      "OPTIONAL_CONSUMABLE_REFRESH_UNCHANGED","EMBELLISHMENT_INSTALLED_OPTIONS_REUSED",
+      "EMBELLISHMENT_ATTACHMENT_REUSED"]);
+    if(optional.some(s=>optionProof.has(s)))evidence.REGISTER_CONSUMABLES="PARTIAL";
+    else if(optional.some(s=>["SUPPLEMENTAL_ENCHANTS_PENDING","OPTIONAL_CONSUMABLE_REFRESH_PENDING",
+      "EMBELLISHMENT_SOURCE_PENDING"].includes(s)))evidence.REGISTER_CONSUMABLES="PENDING";
+    const names=report?.official_ko_localization,terms=report?.official_ko_terms;
+    if(names?.status==="VERIFIED_OFFICIAL_NAMES_COMPLETE"&&terms?.status==="COMPLETE")
+      evidence.LOCALIZE_ENVIRONMENT="VERIFIED";
+    else if(Number(names?.verified_names)>0||["COMPLETE","PARTIAL_VERIFIED_NAMES"].includes(terms?.status))
+      evidence.LOCALIZE_ENVIRONMENT="PARTIAL";
+    else if(names||terms)evidence.LOCALIZE_ENVIRONMENT="PENDING";
+    checklistTitle.textContent="마지막 환경 요청 · "+(ready?"검증 설치 확인":"설치 보류")+
+      (/^\d+(?:\.\d+){3}$/.test(scope.game_build||"")?" · "+scope.game_build:"")+
+      (Number.isInteger(scope.target_ilevel)?" · ilvl "+scope.target_ilevel:"");
+    checklistPanel.hidden=false;renderChecklist();
+  };
+  stop.fail=()=>{
+    stop();phase=null;
+    checklistTitle.textContent="마지막 환경 요청 실패 · 관측된 단계만 표시";
+    checklistPanel.hidden=false;renderChecklist();
+  };
+  stop.stale=()=>{stop();checklistPanel.hidden=true;};
   stop.progressId=progressId;
   stop.trackBuild=()=>{tracking=true;phase="CHECK_REQUEST";nextPoll=Date.now()+3000;render();};
   return stop;
@@ -6024,6 +6095,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     lastSeasonDiagnosticReceipt=compactSeasonBuildReceipt(report,forUserVariant);
     $("season-diagnostic-copy-btn").disabled=false;
     const rejectStaleBuildResponse=()=>{
+      stopSeasonActivity.stale();
       // The original v216 Build may have succeeded for the old selection.
       // Keep its diagnostic receipt, but never bind its GJFO/T or v212 SHA
       // after either the initial POST or the subsequent gear GET completes.
@@ -6172,9 +6244,17 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     try{await refreshInstalledOilLoadouts();}
     catch(error){$("optimizer-oil-loadout-status").textContent=
       "검증 설치 기름 목록 조회 실패 · 고급 입력 유지";}
+    if(!buildStillCurrent()){
+      rejectStaleBuildResponse();
+      return null;
+    }
+    stopSeasonActivity.finish(report);
     setNotice("시즌 환경 구축 단계 조회 완료 · READY 여부는 별도 검증 · 개별 DPS 최적화는 시작되지 않았습니다.");
     return report;
   }catch(err){
+    if(requestedInputScope!==null&&seasonBuildInputScope(forUserVariant,optimizerEntry)!==requestedInputScope)
+      stopSeasonActivity.stale();
+    else stopSeasonActivity.fail();
     // A failed HTTP response supplies no trusted source/owner report.
     const safeError=/^[A-Z][A-Z0-9_]{0,119}$/.test(err.message)?
       err.message:"REQUEST_ERROR_NOT_EXPORTED";

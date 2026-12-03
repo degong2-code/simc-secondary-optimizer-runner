@@ -2090,3 +2090,6 @@ html:has(.user-guide[data-quiet="true"]) .shell{padding-bottom:32px}
 .season-build-checklist li[data-status=ACTIVE]>span:last-child{color:#E8B34B}
 .season-build-checklist li[data-status=VERIFIED]>span:last-child,.season-build-checklist li[data-status=REUSED]>span:last-child{color:#A8C6A4}
 @media(max-width:640px){.season-build-checklist{grid-template-columns:minmax(0,1fr)}}
+
+#season-build-checklist-panel[hidden]{display:none}
+#season-build-checklist-panel>.hint{margin:6px 0 0}

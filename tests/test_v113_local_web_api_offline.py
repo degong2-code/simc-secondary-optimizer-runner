@@ -184,6 +184,10 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(response.status_code,200,response.text)
             return response.json()
         def build(*args,**kwargs):
+            observe=kwargs["stage_observer"]
+            observe.evidence("WAGO_SOURCE","REUSED")
+            observe.evidence("WAGO_SOURCE","C:/private/forbidden")
+            observe.evidence("SECRET_PATH","VERIFIED")
             active.set()
             if not release.wait(10):
                 raise AssertionError("PROGRESS_TEST_RELEASE_TIMEOUT")
@@ -198,13 +202,16 @@ class LocalWebAPIOffline(unittest.TestCase):
                     headers=self.postheaders|{"x-simc-season-progress":request_id})
                 try:
                     self.assertTrue(active.wait(10),"ACTUAL_BUILD_NOT_ENTERED")
-                    self.assertEqual(read(),{"phase":"BUILD_ENVIRONMENT"})
+                    self.assertEqual(read(),{"phase":"BUILD_ENVIRONMENT",
+                        "evidence":{"CHECK_BUILD":"VERIFIED","WAGO_SOURCE":"REUSED"}})
                     self.assertEqual(read("cd"*16),{"phase":None})
                 finally:
                     release.set()
                 response=future.result(timeout=10)
             self.assertEqual(response.status_code,200,response.text)
             stage.assert_called_once()
+            self.assertEqual(response.json()["web_progress_evidence"],
+                             {"CHECK_BUILD":"VERIFIED","WAGO_SOURCE":"REUSED"})
             self.assertNotIn("progress",stage.call_args.kwargs["fresh_collection_inputs"])
         self.assertEqual(read(),{"phase":None})
         with mock.patch.object(web.environment_build,"build_environment",

@@ -5850,6 +5850,12 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         **scope,"auto_myth_target_source_csv_sha256":
                         request.auto_myth_target_source_sha256,
                         "auto_myth_target_source_sha_verified":True}}
+            # Short requests may finish between polls. Preserve only the
+            # bounded request-local observations on the POST response.
+            if tracked_id is not None:
+                with season_progress_lock:
+                    result={**result,"web_progress_evidence":
+                            dict(season_progress[tracked_id]["evidence"])}
             return result
         except Exception as exc:
             raise blocked(exc,stage="SEASON_ENVIRONMENT_BUILD") from None
