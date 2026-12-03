@@ -101,7 +101,8 @@ def _validate(paths,user):
         return True
     except Exception:return False
 
-def current_season_approved_optional_choices(installed_environment=None):
+def current_season_approved_optional_choices(installed_environment=None,*,installed_path=None,
+                                             optional_registry=None):
     """Read from the ONE installed v212 season registry; no v108 promotion.
 
     The caller provides the already validated v212 document, never a
@@ -115,7 +116,9 @@ def current_season_approved_optional_choices(installed_environment=None):
     # v212 itself owns the installed identity and optional menu integrity.
     installed_manifest.verify_fresh_installed_environment(
         installed_environment)
-    optional=installed_environment.get("installed_optional_consumables")
+    from v995_optional_consumable_refresh import effective_registry
+    optional=(optional_registry if optional_registry is not None else
+              effective_registry(installed_path,installed_environment))
     if optional is None:
         return choices
     for name in choices:
@@ -125,7 +128,7 @@ def current_season_approved_optional_choices(installed_environment=None):
     return choices
 
 
-def _verified_fresh_season_consumables(user,installed_environment=None):
+def _verified_fresh_season_consumables(user,installed_environment=None,*,installed_path=None):
     """Forward actual user F/O-safe optional SimC tokens, not old J/F budgets.
 
     The source-v212 installed flask and physical gems remain authoritative.
@@ -143,7 +146,8 @@ def _verified_fresh_season_consumables(user,installed_environment=None):
                    chosen["diamond_id"]==0 and
                    chosen["omnium_talents"]=="source_default",
                    "FRESH_SEASON_FLASK_DIAMOND_OR_MODULE_NOT_ADMITTED")
-    approved=current_season_approved_optional_choices(installed_environment)
+    approved=current_season_approved_optional_choices(installed_environment,
+                                                       installed_path=installed_path)
     optional={}
     for name in ("food","potion","augmentation"):
         token=chosen[name]
@@ -197,6 +201,7 @@ def build_or_reuse(*,user,session_folder,binary,revision,static_cache,
                 (None,"source_default","disabled")
                 for name in ("food","potion","augmentation"))
             installed_doc=None
+            installed_path=None
             if selected_optional:
                 install=verified_fresh_environment_result.get(
                     "source_compilation",{}).get(
@@ -204,14 +209,14 @@ def build_or_reuse(*,user,session_folder,binary,revision,static_cache,
                 if type(install) is not dict:
                     raise engine.StageExecutionBlocked(
                         "FRESH_OPTIONAL_INSTALLED_SEASON_MISSING")
-                installed_doc,_=installed_manifest.read_json(
-                    pathlib.Path(install["stage_output_path"]))
+                installed_path=pathlib.Path(install["stage_output_path"])
+                installed_doc,_=installed_manifest.read_json(installed_path)
                 installed_manifest.verify_fresh_installed_environment(installed_doc)
             result=bootstrap.run_from_verified_environment_build(
                 user,generated,binary,revision,
                 environment_result=verified_fresh_environment_result,
                 season_controls=_verified_fresh_season_consumables(
-                    user,installed_environment=installed_doc),
+                    user,installed_environment=installed_doc,installed_path=installed_path),
                 execute=False)
         else:
             result=bootstrap.build(user,generated,binary,revision,static_cache,

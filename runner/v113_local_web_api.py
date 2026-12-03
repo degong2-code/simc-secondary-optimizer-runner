@@ -1111,9 +1111,9 @@ def _v680_exact_installed_optional_document(root,params,user):
     return doc
 
 
-def _v775_source_optional_defaults(doc,approved):
+def _v775_source_optional_defaults(doc,approved,*,optional_registry=None):
     """Preference over the verified installed menu, never new admission."""
-    source=doc.get("installed_optional_consumables") or {}
+    source=optional_registry if optional_registry is not None else (doc.get("installed_optional_consumables") or {})
     observation=source.get("native_default_observation")
     groups=(environment_build.optional_source_join.observed_default_groups(observation)
             if observation is not None else
@@ -1139,8 +1139,12 @@ def _v775_source_optional_defaults(doc,approved):
 
 def _v680_public_installed_optional_choices(doc,*,root=None):
     """Project display metadata only; the verified registry owns tokens."""
-    approved=profile_stage.current_season_approved_optional_choices(doc)
-    source=doc.get("installed_optional_consumables")
+    from v995_optional_consumable_refresh import effective_registry
+    installed_path=(pathlib.Path(root)/"_fresh_season_sources"/("wago_"+doc["game_build"])/
+                    "fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json")
+                    if root is not None else None)
+    source=effective_registry(installed_path,doc)
+    approved=profile_stage.current_season_approved_optional_choices(doc,optional_registry=source)
     items=([{"kind":name,**row}
             for name in ("food","potion","augmentation")
             for row in source["categories"][name]["options"]]
@@ -1154,7 +1158,7 @@ def _v680_public_installed_optional_choices(doc,*,root=None):
             row.update(display.get(row["item_id"],{}))
     return {"schema":"v113_current_season_optional_consumables_v1",
             **approved,"source_default_simc_token":"disabled",
-            "recommended_tokens_by_spec":_v775_source_optional_defaults(doc,approved),
+            "recommended_tokens_by_spec":_v775_source_optional_defaults(doc,approved,optional_registry=source),
             "diamond_id":[0],"omnium_talents":["source_default"],
             "installed_manifest_sha256":doc["manifest_sha256"],
             "items":items}
@@ -1172,8 +1176,11 @@ def _v680_preflight_optional_consumables(root,params,user):
                         for name in ("food","potion","augmentation"))
     doc=(_v680_exact_installed_optional_document(root,params,user)
          if needs_installed else None)
+    path=(pathlib.Path(root)/"_fresh_season_sources"/("wago_"+doc["game_build"])/
+          "fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json")
+          if doc is not None else None)
     return profile_stage._verified_fresh_season_consumables(
-        user,installed_environment=doc)
+        user,installed_environment=doc,installed_path=path)
 
 
 class InstalledFjSelectionRequired(environment_manifest.EnvironmentBlocked):
@@ -2203,10 +2210,17 @@ class LocalJobs:
                     # stay unchanged, and normal GET/restore remains read-only.
                     optional_emb={}
                     optional_enchants={}
+                    optional_consumables={}
                     if type(digest) is str:
                         notify("WAIT_SOURCE_LOCK")
                         with self.season_source_lock:
                             notify("UPDATE_EXISTING_OPTIONS")
+                            if snapshot is not None:
+                                from v995_optional_consumable_refresh import refresh
+                                installed_path=pathlib.Path(snapshot["source_compilation"][
+                                    "verified_environment_install"]["stage_output_path"])
+                                installed_doc,_=environment_manifest.read_json(installed_path)
+                                optional_consumables=refresh(installed_path,installed_doc,snapshot)
                             optional_emb=environment_build.refresh_existing_embellishments(
                                 stage_root=self.root/"_fresh_season_sources"/("wago_"+game_build),
                                 installed_manifest_sha256=digest)
@@ -2221,13 +2235,15 @@ class LocalJobs:
                                            auto_initial_core_simc_binary is not None) else {}))
                     optional_native=optional_enchants.get("native_calls",0)
                     total_network=(version_network_calls+optional_emb.get("network_calls",0)
-                                   +optional_enchants.get("network_calls",0))
+                                   +optional_enchants.get("network_calls",0)
+                                   +optional_consumables.get("network_calls",0))
                     notify("FINALIZE_ENVIRONMENT")
                     return self._with_verified_ko_localization(
                         game_build,target_ilevel,{**prior,
                     **({"automatic_installed_layout_resolution":resolution}
                        if resolution is not None else {}),
                     "verified_v113_profile_source_restored":snapshot is not None,
+                    **({"optional_consumable_refresh":optional_consumables} if optional_consumables else {}),
                     **({"optional_embellishment_refresh":optional_emb} if optional_emb else {}),
                     **({"optional_permanent_enchant_refresh":optional_enchants} if optional_enchants else {}),
                     "network_calls":total_network,

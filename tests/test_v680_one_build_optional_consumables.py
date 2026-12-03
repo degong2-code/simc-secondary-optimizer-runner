@@ -416,6 +416,70 @@ class OneBuildOptionalChoices(unittest.TestCase):
                          {"food":"disabled","potion":"disabled",
                           "augmentation":"disabled"})
 
+    def test_v995_existing_install_refresh_shared_by_menu_and_runtime(self):
+        import v995_optional_consumable_refresh as refresh
+        import v217_stage_execution_engine as stage
+        old=self.registry([exact_row("potion",103,"potion_3",3,"spell:22")])
+        source=self.source([exact_row("potion",103,"potion_3",3,"spell:22"),
+                            exact_row("potion",104,"other_potion_2",2,"spell:23")])
+        doc={"installed_optional_consumables":old,"game_build":BUILD,
+             "simc_revision":REV,"manifest_sha256":"c"*64,
+             "source_catalog_manifest_sha256":"d"*64,"target_ilevel":334}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            path=root/"_fresh_season_sources"/("wago_"+BUILD)/"fresh_source"/(
+                "v212_installed_"+doc["manifest_sha256"][:20]+".json")
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(doc),encoding="utf8")
+            original=path.read_bytes()
+            with (mock.patch.object(manifest,"verify_fresh_installed_environment",return_value=True),
+                  mock.patch.object(refresh,"_collected_from_existing",return_value={}) as parents,
+                  mock.patch.object(refresh.join,"_fresh_v680_source_owned_food_potion",
+                                    return_value=source) as project):
+                first=refresh.refresh(path,doc,{})
+                self.assertEqual(first["status"],"OPTIONAL_CONSUMABLE_REFRESH_READY",first)
+                self.assertEqual(first["new_counts"]["potion"],2)
+                self.assertEqual(first["native_calls"],0)
+                menu=web_api._v680_public_installed_optional_choices(doc,root=root)
+                self.assertIn("other_potion_2",menu["potion"])
+                self.assertEqual(menu["installed_manifest_sha256"],doc["manifest_sha256"])
+                controls=sessions.standard_controls(("mage","frost"))
+                controls["consumable_choices"]["potion"]="other_potion_2"
+                user=sessions.user_scenario(controls)
+                self.assertEqual(profile._verified_fresh_season_consumables(
+                    user,installed_environment=doc,installed_path=path)["potion"],"other_potion_2")
+                self.assertEqual(refresh.refresh(path,doc,{})["status"],
+                                 "OPTIONAL_CONSUMABLE_REFRESH_REUSED")
+                parents.assert_called_once();project.assert_called_once()
+                self.assertEqual(path.read_bytes(),original)
+                attachment=next(path.parent.parent.glob("source/fresh-v995-optional-*.json"))
+                attachment.write_text("{}",encoding="utf8")
+                self.assertNotIn("other_potion_2",
+                    web_api._v680_public_installed_optional_choices(doc,root=root)["potion"])
+                with self.assertRaisesRegex(Exception,"OPTIONAL_CONSUMABLE_NOT_INSTALLED"):
+                    profile._verified_fresh_season_consumables(
+                        user,installed_environment=doc,installed_path=path)
+                self.assertEqual(path.read_bytes(),original)
+
+    def test_v995_incomplete_source_does_not_remove_verified_choices(self):
+        import v995_optional_consumable_refresh as refresh
+        old=self.registry([exact_row("potion",103,"potion_3",3,"spell:22")])
+        doc={"installed_optional_consumables":old,"game_build":BUILD,
+             "simc_revision":REV,"manifest_sha256":"c"*64,
+             "source_catalog_manifest_sha256":"d"*64}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)/("wago_"+BUILD)
+            path=root/"fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json")
+            path.parent.mkdir(parents=True)
+            with (mock.patch.object(manifest,"verify_fresh_installed_environment",return_value=True),
+                  mock.patch.object(refresh,"_collected_from_existing",return_value={}),
+                  mock.patch.object(refresh.join,"_fresh_v680_source_owned_food_potion",
+                                    return_value=self.source([]))):
+                result=refresh.refresh(path,doc,{})
+                self.assertEqual(result["status"],"OPTIONAL_CONSUMABLE_REFRESH_PENDING")
+                self.assertEqual(refresh.effective_registry(path,doc),old)
+                self.assertFalse(list(root.glob("source/fresh-v995-optional-*.json")))
+
     def test_ui_and_runtime_consumers_share_same_installed_projection(self):
         built=self.registry([
             exact_row("food",102,"food_3",3,"spell:11"),

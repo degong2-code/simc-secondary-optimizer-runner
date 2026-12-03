@@ -263,7 +263,8 @@ def verified_enchant_scroll_ids(stage_root,installed,source_catalog):
 
 
 def verified_environment_items(installed,physical_layout=None,
-                               *,catalog=None,enchant_scroll_ids=None,embellishments=None):
+                               *,catalog=None,enchant_scroll_ids=None,embellishments=None,
+                               optional_registry=None):
     """Worklist is source-owned; *no* new selection/admission from names."""
     manifests.verify_fresh_installed_environment(installed)
     roles={}
@@ -285,7 +286,7 @@ def verified_environment_items(installed,physical_layout=None,
     # Optional consumables already own exact physical ItemIDs in the
     # verified v212 installed registry. Pending quality candidates are NOT
     # in options; never localize them as an admitted menu.
-    optional=installed.get("installed_optional_consumables")
+    optional=optional_registry if optional_registry is not None else installed.get("installed_optional_consumables")
     if type(optional) is dict:
         for role in ("food","potion","augmentation"):
             for row in optional["categories"][role]["options"]:
@@ -421,12 +422,13 @@ def _store(root,build,rows,requested,roles):
 def build_from_verified_install(root,installed,physical_layout=None,
                                 *,catalog=None,allow_network=True,credentials=None,
                                 enchant_scroll_ids=None,embellishments=None,
-                                preparation_roles=None):
+                                preparation_roles=None,optional_registry=None):
     """Automatic Environment Build stage: never another item-admission gate."""
     game_build=installed["game_build"]
     roles=verified_environment_items(installed,physical_layout,catalog=catalog,
                                      enchant_scroll_ids=enchant_scroll_ids,
-                                     embellishments=embellishments)
+                                     embellishments=embellishments,
+                                     optional_registry=optional_registry)
     for i,extra in (preparation_roles or {}).items():
         roles[i]=sorted(set(roles.get(i,[]))|set(extra))
     need(len(roles)<=MAX_IDS,"LOCALIZATION_WORKLIST_TOO_LARGE")
@@ -640,7 +642,9 @@ def build_for_environment(root,game_build,result,*,target_ilevel,credentials=Non
         embellishments=embellishment_source.effective_installed_options(path,doc)
     except (OSError,ValueError,KeyError,TypeError):
         embellishments={}
+    from v995_optional_consumable_refresh import effective_registry
     return build_from_verified_install(root,doc,physical,catalog=catalog,
+        optional_registry=effective_registry(path,doc),
         enchant_scroll_ids=scroll_ids,embellishments=embellishments,
         preparation_roles=preparation_roles,
         **({"credentials":credentials} if credentials is not None else {}))
