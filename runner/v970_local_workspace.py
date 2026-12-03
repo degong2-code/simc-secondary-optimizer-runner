@@ -77,8 +77,9 @@ class WorkspaceManager:
 
     def _simc_location(self,name):
         root=(self.control/"simc-common" if name=="common" else self._path(name))
+        managed=root/"simc-managed"
         if (not ordinary(root) or (root.exists() and not root.is_dir()) or
-                not ordinary(root/"simc-managed") or
+                not ordinary(managed) or (managed.exists() and not managed.is_dir()) or
                 not ordinary(root/"simc-managed"/"installed.json") or
                 not ordinary(root/"simc-user-connection.json")):
             raise WorkspaceBlocked("SIMC_COMMON_LOCATION_UNSAFE")
@@ -94,7 +95,7 @@ class WorkspaceManager:
         """
         if not ordinary(self.control) or not ordinary(self.simc_pointer):
             raise WorkspaceBlocked("SIMC_COMMON_LOCATION_UNSAFE")
-        self.control.mkdir(exist_ok=True)
+        self.control.mkdir(parents=True,exist_ok=True)
         if not ordinary(self.control/"V106_WORKER.lock"):
             raise WorkspaceBlocked("WORKSPACE_SELECTION_UNSAFE")
         try:
@@ -103,8 +104,14 @@ class WorkspaceManager:
                     if (not self.simc_pointer.is_file() or
                             self.simc_pointer.stat().st_size>4096):
                         raise WorkspaceBlocked("SIMC_COMMON_LOCATION_INVALID")
-                    name=self.simc_pointer.read_text(encoding="utf8").strip()
-                    return self._simc_location(name)
+                    try:
+                        saved=json.loads(self.simc_pointer.read_text(encoding="utf8"))
+                        if (type(saved) is not dict or set(saved)!={"schema","location"} or
+                                saved["schema"]!="v997_simc_location_v1"):
+                            raise ValueError()
+                        return self._simc_location(saved["location"])
+                    except (OSError,ValueError,TypeError,KeyError) as exc:
+                        raise WorkspaceBlocked("SIMC_COMMON_LOCATION_INVALID") from exc
                 data=self._read()
                 name="common"
                 for candidate in dict.fromkeys((data["active"],data["previous"],DEFAULT_NAME)):
@@ -121,7 +128,8 @@ class WorkspaceManager:
                     with tempfile.NamedTemporaryFile(mode="w",encoding="utf8",
                             dir=self.control,delete=False,prefix="simc-location-",suffix=".tmp") as stream:
                         tmp=pathlib.Path(stream.name)
-                        stream.write(name+"\n")
+                        json.dump({"schema":"v997_simc_location_v1","location":name},stream)
+                        stream.write("\n")
                         stream.flush()
                         os.fsync(stream.fileno())
                     os.replace(tmp,self.simc_pointer)

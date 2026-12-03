@@ -189,7 +189,8 @@ def run(archive_path):
             try:
                 deadline=time.monotonic()+22
                 while time.monotonic()<deadline:
-                    need(server.poll() is None,"WEB_SERVER_EARLY_EXIT")
+                    need(server.poll() is None,"WEB_SERVER_EARLY_EXIT:"+
+                         server_log.read_text(encoding="utf8",errors="replace")[-1800:])
                     try:
                         status,health=http(base,"/api/v1/health")
                         if status==200:break
@@ -309,6 +310,84 @@ def run(archive_path):
                     need(st==403,"FOREIGN_ORIGIN_NOT_BLOCKED")
                     print("V181_WINDOWS_COLD_PACKAGE_HTTP_PASS", "native 0",
                           "no historical source",flush=True)
+                    # v997: actual restart of the extracted production server.
+                    # A SHA-bound fake managed executable and saved settings
+                    # exercise storage/selection only; no CLI or DPS is run.
+                    home=work/"empty-home"
+                    old_name=auth["environment_workspace"]["name"]
+                    old_root=home/old_name
+                    old_runs=old_root/"runs"
+                    old_runs.mkdir(parents=True,exist_ok=True)
+                    old_data=old_runs/"v997-old-data"
+                    old_data.write_bytes(b"original season data")
+                    common=home/"SIMC_Secondary_Optimizer_control"/"simc-common"
+                    managed=common/"simc-managed"
+                    binary_bytes=b"V997_MANAGED_FIXTURE_NEVER_EXECUTE"
+                    sha=hashlib.sha256(binary_bytes).hexdigest()
+                    exe=managed/"versions"/sha[:24]/"simc.exe"
+                    exe.parent.mkdir(parents=True)
+                    exe.write_bytes(binary_bytes)
+                    install=managed/"installed.json"
+                    install.write_text(json.dumps({
+                        "schema":"v193_explicit_local_simc_nightly_manager_v1",
+                        "active":{"filename":"simc-1210.01.6924096-win64.7z",
+                                  "revision_short":"6924096","sha256":sha},
+                        "previous":None}),encoding="utf8")
+                    prefs=common/"simc-user-connection.json"
+                    prefs.write_text(json.dumps({
+                        "schema":"v645_user_confirmed_simc_connection_v1",
+                        "binary":str(exe),"revision":"6924096","static_cache":"",
+                        "binary_sha256":sha,"prefer_managed":True}),encoding="utf8")
+                    before=(install.read_bytes(),prefs.read_bytes(),exe.read_bytes())
+                    def change_and_reconnect(action,current_token,current_name):
+                        st,change=http(base,"/api/v1/environment/workspace-change",
+                                       token=current_token,payload={"action":action,"confirm":True},
+                                       extra=origin)
+                        need(st==200 and change.get("automatic_restart") is True
+                             and change.get("selected")!=current_name,
+                             "V997_WORKSPACE_CHANGE_FAILED:"+str(change))
+                        selected=change["selected"]
+                        deadline=time.monotonic()+25
+                        while time.monotonic()<deadline:
+                            need(server.poll() is None,"V997_SERVER_PROCESS_EXIT:"+
+                                 server_log.read_text(encoding="utf8",errors="replace")[-1800:])
+                            try:
+                                st,boot=http(base,"/api/v1/bootstrap")
+                                ws=boot.get("environment_workspace") or {}
+                                if (st==200 and ws.get("name")==selected and
+                                        ws.get("restart_required") is False):
+                                    break
+                            except (urllib.error.URLError,ConnectionError,TimeoutError):
+                                pass
+                            time.sleep(.15)
+                        else:raise RuntimeError("V997_AUTOMATIC_RECONNECT_TIMEOUT")
+                        new_token=boot["session_token"]
+                        need(new_token!=current_token,"V997_OLD_TOKEN_REUSED")
+                        st,_=http(base,"/api/v1/defaults",token=current_token)
+                        need(st==403,"V997_OLD_WORKSPACE_TOKEN_ACCEPTED")
+                        st,observed=http(base,"/api/v1/simc-updates/status",token=new_token)
+                        need(st==200 and observed["active_binary"] and
+                             pathlib.Path(observed["active_binary"]).resolve()==exe.resolve() and
+                             observed["installed"]["sha256"]==sha and
+                             observed["native_calls_now"]==0,
+                             "V997_SHARED_MANAGED_BINARY_LOST")
+                        st,observed=http(base,"/api/v1/simc-connection/status",token=new_token)
+                        need(st==200 and observed["saved"]["binary_sha256"]==sha and
+                             observed["prefer_managed"] is True,
+                             "V997_SHARED_CONNECTION_LOST")
+                        need((install.read_bytes(),prefs.read_bytes(),exe.read_bytes())==before
+                             and old_data.read_bytes()==b"original season data",
+                             "V997_EXISTING_FILES_CHANGED")
+                        return new_token,selected
+                    token,fresh_name=change_and_reconnect("reset",token,old_name)
+                    fresh=home/fresh_name
+                    need(fresh.is_dir() and not (fresh/"simc-managed").exists()
+                         and not (fresh/"runs"/old_data.name).exists(),
+                         "V997_FRESH_WORKSPACE_NOT_ISOLATED")
+                    token,restored=change_and_reconnect("restore",token,fresh_name)
+                    need(restored==old_name and fresh.is_dir(),"V997_RESTORE_NOT_PRESERVED")
+                    print("V997_REAL_EXTRACTED_WINDOWS_RESET_RESTORE_AUTO_RECONNECT_PASS",
+                          "managed and connection preserved","native 0",flush=True)
                     return 0
                 need(status==200 and
                      season_options["schema"]=="v196_current_season_ui_catalog_v1" and

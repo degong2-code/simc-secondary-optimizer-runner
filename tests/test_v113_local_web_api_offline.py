@@ -129,10 +129,10 @@ class LocalWebAPIOffline(unittest.TestCase):
     def test_new_common_simc_location_not_owned_by_fresh_workspace(self):
         import v970_local_workspace as workspace
         manager=workspace.WorkspaceManager(self.root/"home")
-        manager.home.mkdir()
+        self.assertFalse(manager.home.exists())
         original=manager.current()
-        original.mkdir()
         shared=manager.common_simc_root()
+        original.mkdir()
         self.assertEqual(shared,manager.control/"simc-common")
         manager.change(original,"reset")
         self.assertEqual(manager.common_simc_root(),shared)
