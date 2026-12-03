@@ -346,7 +346,8 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
                                               season_profile_inputs=None,
                                               weapon_layout=None,fillers=None,
                                               final_direct_oil_binding=None,
-                                              final_measured_oil_binding=None):
+                                              final_measured_oil_binding=None,
+                                              selected_enchant_budget=None):
     """Bind actual v101 overlaid user profile to v432 G/L: NO session/Native.
 
     This is deliberately separate from v096. Existing v212 installed G is a
@@ -404,7 +405,9 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
             native_cache=cached,
             expected_cache_season=cache_mod.SEASON,
             final_direct_oil_binding=final_direct_oil_binding,
-            final_measured_oil_binding=final_measured_oil_binding)
+            final_measured_oil_binding=final_measured_oil_binding,
+            **({"selected_enchant_budget":selected_enchant_budget}
+               if selected_enchant_budget is not None else {}))
     except selected_budget.SelectedBudgetBlocked as exc:
         raise UserScenarioBlocked(
             "B8_SELECTED_G_L_PREFLIGHT_BLOCKED:"+str(exc)) from exc
@@ -469,16 +472,22 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
          "B8_SELECTED_BASELINE_V216_J_F_O_SOURCE_DRIFT")
     if "selected_measured_oil_by_hand" in proof:
         adjusted["oil_by_hand"]=copy.deepcopy(proof["selected_measured_oil_by_hand"])
+    # The existing serializer adds signed E to the automatic total.
+    # Supply pre-E B/T here; v432's final proof already includes E once.
+    signed_E=(proof["fixed_E"] if selected_enchant_budget is not None else None)
+    increment=(sum(signed_E.values()) if signed_E is not None and
+               not proof["manual_final_T_authoritative"] else 0)
     calc.update({
         "fixed_O":proof["fixed_O"],
-        "base_B":proof["base_B"],"final_T":proof["final_T"],
+        "base_B":proof["base_B"]-increment,"final_T":proof["final_T"]-increment,
         "manual_final_T_authoritative":
             proof["manual_final_T_authoritative"]})
     composed=season_profile_source_only(
         profile=profile,cfg=cfg,weapon_layout=weapon_layout,user=user,
         season_profile_inputs=adjusted,
         season_build=doc["game_build"],
-        simc_revision=doc["simc_revision"],fillers=None)
+        simc_revision=doc["simc_revision"],fillers=None,
+        **({"signed_installed_E":signed_E} if signed_E is not None else {}))
     verified=entry.preflight_selected_fresh_source_only(
         selected=result,composed=composed,fillers=fillers,
         native_cache=cached,native_cache_raw=raw,
@@ -1358,6 +1367,43 @@ def _selected_installed_E0_multi_on_final_user_items(*,user,rows,mask,
     return selected
 
 
+def _bind_joint_selected_enchants(*,user,rows,mask,installed_path):
+    """Bind current installed registrations to actual final items once.
+
+    The v212 auto reference proof supplies E provenance, NOT the selected
+    user's total. v432 owns joint G/L/E/O and manual T calculation.
+    """
+    choices=user[SEASON_ENCHANT_FIELD]
+    proofs=(mask.get("by_slot") if len(choices)>1 and type(mask) is dict
+            else {next(iter(choices)):mask})
+    need(type(proofs) is dict and set(proofs)==set(choices),
+         "B8_JOINT_ENCHANT_FINAL_MASKS_REQUIRED")
+    selected=[]
+    for slot,eid in sorted(choices.items()):
+        row=rows.get(slot)
+        witness=proofs[slot]
+        need(type(row) is dict and type(witness) is dict and
+             witness.get("status")=="EXACT_SELECTED_ITEM_SOURCE_MASK_MATCH_UNADMITTED"
+             and witness.get("actual_user_item_from_v098_final_rows") is True
+             and witness.get("selected_slot")==slot
+             and witness.get("selected_representative_item_id")==row["item_id"]
+             and witness.get("enchant_id")==eid
+             and not set(row["options"]).intersection({"enchant","enchant_id"}),
+             "B8_JOINT_ENCHANT_FINAL_MASK_OR_EXISTING_ENCHANT_CONFLICT")
+        selected.append({"slot":slot,"item_id":row["item_id"],"enchant_id":eid})
+    path=pathlib.Path(installed_path).resolve()
+    need(path.is_file() and not path.is_symlink(),
+         "B8_JOINT_ENCHANT_INSTALLED_SOURCE_REQUIRED")
+    doc,_=installed_manifest.read_json(path)
+    need(doc["target_ilevel"]==user["target"]["ilevel"],
+         "B8_JOINT_ENCHANT_INSTALLED_LEVEL_DRIFT")
+    proof=installed_manifest.preview_installed_selected_enchants_budget(
+        document=doc,selected=selected,installed_path=path)
+    for item in selected:
+        rows[item["slot"]]["options"]["enchant_id"]=str(item["enchant_id"])
+    return proof
+
+
 def build(user,folder,binary,revision,static_cache_path=None,
           imported_profile_text=None,*,ordinary_variant=None,pure_stage=False,
           independent_334=False,independent_target_level=False,
@@ -1505,12 +1551,15 @@ def build(user,folder,binary,revision,static_cache_path=None,
          and season_physical_one_spec_candidate is not None
          and season_original_source_paths is not None),
          "B8_SELECTED_INTERNAL_CACHE_ONLY_WITH_VERIFIED_V232_INSTALL")
-    # This combination is ordinary product intent, not an invalid game
-    # loadout. Keep the unsupported joint accounting path explicit until
-    # selected G/L + signed E + replay admission share the same proof.
-    need(not (season_profile_inputs is not None and selected_season_items
-              and SEASON_ENCHANT_FIELD in user),
-         "SELECTED_GEAR_AND_PERMANENT_ENCHANT_RUNTIME_BINDING_PENDING")
+    # Joint selections require exact installed final-item masks and signed
+    # registration, never the historical single-item pilot.
+    joint_selected_enchants=(season_profile_inputs is not None and
+                             selected_season_items and SEASON_ENCHANT_FIELD in user)
+    need(not joint_selected_enchants or (
+         fresh_installed_environment_path is not None and
+         selected_user_enchant_source_consumer is not None and
+         (static_special_probe_only or season_selected_static_cache_path is not None)),
+         "B8_JOINT_ENCHANT_REQUIRES_INSTALLED_FINAL_ITEM_SOURCE")
     need(season_profile_inputs is None or
          (type(season_profile_inputs) is dict and current_season_product
           and not source_first_stage and not pure_stage
@@ -1521,7 +1570,6 @@ def build(user,folder,binary,revision,static_cache_path=None,
           and ENCHANT_FIELD not in user
           and (SEASON_ENCHANT_FIELD not in user or
                (fresh_installed_environment_path is not None
-                and not selected_season_items
                 and type(user[SEASON_ENCHANT_FIELD]) is dict
                 and 1<=len(user[SEASON_ENCHANT_FIELD])<=len(
                     SIGNED_E0_SINGLE_SLOTS)
@@ -1893,7 +1941,12 @@ def build(user,folder,binary,revision,static_cache_path=None,
                  "SEASON_PROFILE_SELECTED_CONSUMABLES_NOT_SOURCE_BOUND")
     selected_nonchmv=None
     selected_installed_E0=None
-    if SEASON_ENCHANT_FIELD in user:
+    joint_enchant_budget=None
+    if joint_selected_enchants:
+        joint_enchant_budget=_bind_joint_selected_enchants(
+            user=user,rows=rows,mask=actual_user_enchant_source,
+            installed_path=fresh_installed_environment_path)
+    elif SEASON_ENCHANT_FIELD in user:
         historical_scope=(fresh_installed_environment_path is not None and
             _historical_exact_enchant_user_scope(
                 user,game_build=actual_season_build,revision=revision))
@@ -2035,7 +2088,9 @@ def build(user,folder,binary,revision,static_cache_path=None,
                 profile=profile,cfg=cfg,weapon_layout=weapon_layout,user=user,
                 season_profile_inputs=season_profile_inputs,
                 season_build=actual_season_build,simc_revision=revision,
-                fillers=None)["profile_simc"]
+                fillers=None,
+                **({"signed_installed_E":joint_enchant_budget["fixed_E"]}
+                   if joint_enchant_budget is not None else {}))["profile_simc"]
         if changed_oiled_hands:
             # This probe measures bare G/L, never O. The actual DPS profile
             # is independently composed with the original verified oil.
@@ -2082,7 +2137,9 @@ def build(user,folder,binary,revision,static_cache_path=None,
             season_profile_inputs=season_profile_inputs,
             weapon_layout=weapon_layout,fillers=fillers,
             final_direct_oil_binding=final_direct_oil_binding,
-            final_measured_oil_binding=final_measured_oil_binding)
+            final_measured_oil_binding=final_measured_oil_binding,
+            **({"selected_enchant_budget":joint_enchant_budget}
+               if joint_enchant_budget is not None else {}))
         if season_socket_origin is not None:
             selected_result[
                 "v232_final_socket_item_source_comparison_unadmitted"]=(

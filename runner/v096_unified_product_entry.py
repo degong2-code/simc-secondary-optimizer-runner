@@ -512,6 +512,23 @@ def _admitted_fresh_season_source(*, manifest_path, season, revision,
 
 
 
+def _assert_joint_signed_enchant_profile(profile,signed):
+    """Exact physical tokens from the recomputed v212 proof; no effect gate."""
+    selected=signed["selected"]
+    lines=profile.splitlines()
+    for row in selected:
+        slot=row["slot"]
+        equipment=[line for line in lines if line.startswith(slot+"=")]
+        need(len(equipment)==1,"B8_JOINT_ENCHANT_FINAL_PROFILE_SLOT_REQUIRED")
+        fields=equipment[0].split("=",1)[1].split(",")
+        eid="enchant_id="+str(row["enchant_id"])
+        need(fields.count("id="+str(row["item_id"]))==1 and
+             [x for x in fields if x.startswith(("enchant=","enchant_id="))]==[eid] and
+             sum(line.split(",").count(eid) for line in lines)==
+             sum(x["enchant_id"]==row["enchant_id"] for x in selected),
+             "B8_JOINT_ENCHANT_FINAL_PROFILE_TOKEN_DRIFT")
+
+
 def preflight_selected_fresh_source_only(*, selected, composed, fillers,
                                          native_cache, native_cache_raw,
                                          installed_document,
@@ -602,6 +619,11 @@ def preflight_selected_fresh_source_only(*, selected, composed, fillers,
     L=contract.vector(proof["fixed_L_in_G_once"],"B8_V096_L")
     E=contract.vector(proof["fixed_E"],"B8_V096_E")
     F=contract.vector(typed["flask_F"],"B8_V096_NATIVE_F")
+    signed=proof.get("selected_signed_enchants")
+    if signed is not None:
+        need(composed.get("budget_preview_unadmitted",{}).get("fixed_E")==E,
+             "B8_SELECTED_COMPOSED_SIGNED_E_DRIFT")
+        _assert_joint_signed_enchant_profile(profile,signed)
     need(hashlib.sha256(profile.encode("utf8")).hexdigest()==
              composed["source_profile_sha256"]==
              raw_scenario["source"]["profile_sha256"]==
@@ -892,13 +914,31 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
             "v436_exact_replay_sha256":
                 season["selected_replay_sha256"],
         },sort_keys=True,separators=(",",":")).encode("utf8")).hexdigest()}
+    signed=budget.get("selected_signed_enchants")
+    choices=replay["user"].get("selected_season_enchants")
+    need((signed is None)==(choices is None),
+         "B8_JOINT_ENCHANT_REPLAY_PROOF_REQUIRED")
+    if signed is not None:
+        need(type(choices) is dict and
+             choices=={r["slot"]:r["enchant_id"] for r in signed["selected"]} and
+             preflight.get("fixed_E")==budget.get("fixed_E"),
+             "B8_JOINT_ENCHANT_REPLAY_SELECTION_OR_E_DRIFT")
+        _assert_joint_signed_enchant_profile(profile,signed)
     return {"season_budget":approved,
             "season_source_identity":identity,
             "oil_by_hand":dict(season["oil_by_hand"]),
             "fresh_v212_installed":True,
             "fresh_selected_v436_admitted":True,
             "selected_session_identity_sha256":future["identity_sha256"],
-            "user_manual_final_T":replay["user"]["target"]["final_T"]}
+            "user_manual_final_T":replay["user"]["target"]["final_T"],
+            **({"signed_installed_E":dict(budget["fixed_E"]),
+                "signed_installed_E_identity_sha256":signed["identity_sha256"],
+                "joint_signed_enchants":{
+                    "status":"EXACT_SELECTED_GEAR_SIGNED_ENCHANT_PROFILE_BOUND",
+                    "choice":choices,"selected":signed["selected"],
+                    "fixed_E":dict(budget["fixed_E"]),
+                    "effect_proc_dps_owner":"SimC"}}
+               if signed is not None else {})}
 
 
 def source(manifest_path):
@@ -1056,7 +1096,7 @@ def source(manifest_path):
                     user[NONCHMV_ENCHANT_FIELD],prepared["oil"]["profile"],
                     prepared["prepared"]["scenario"]))
     else:
-        approved_nonchmv=None
+        approved_nonchmv=(season_source or {}).get("joint_signed_enchants")
     if NATIVE_ENCHANT_FIELD in user:
         # Internal-only opt-in, exact item/revision/binary and immutable v200/
         # v201 witness; no new numeric gear_* contribution is injected.

@@ -70,6 +70,35 @@ class SelectedSourceProfileBridge(unittest.TestCase):
         validated.assert_called_once()
         return result
 
+    def test_joint_final_item_binding_uses_actual_overlay_and_rejects_conflict(self):
+        fx=self.fx
+        signed=fx.signed_joint()
+        for slot in fx.user["selected_season_enchants"]:
+            fx.after[slot]["options"].pop("enchant_id")
+        masks={"by_slot":{slot:{
+            "status":"EXACT_SELECTED_ITEM_SOURCE_MASK_MATCH_UNADMITTED",
+            "actual_user_item_from_v098_final_rows":True,
+            "selected_slot":slot,
+            "selected_representative_item_id":fx.after[slot]["item_id"],
+            "enchant_id":eid} for slot,eid in fx.user["selected_season_enchants"].items()}}
+        with mock.patch.object(installed,"read_json",return_value=(fx.doc,None)), \
+             mock.patch.object(installed,"verify_fresh_installed_environment",return_value=True):
+            result=bootstrap._bind_joint_selected_enchants(
+                user=fx.user,rows=fx.after,mask=masks,installed_path=self.install_file)
+            self.assertEqual(result,signed)
+            self.assertEqual(fx.after["head"]["options"]["enchant_id"],"90001")
+            self.assertEqual(fx.after["feet"]["options"]["enchant_id"],"90002")
+            with self.assertRaisesRegex(bootstrap.UserScenarioBlocked,"CONFLICT"):
+                bootstrap._bind_joint_selected_enchants(
+                    user=fx.user,rows=fx.after,mask=masks,installed_path=self.install_file)
+            for slot in fx.user["selected_season_enchants"]:
+                fx.after[slot]["options"].pop("enchant_id")
+            masks["by_slot"]["head"]["selected_representative_item_id"]+=1
+            with self.assertRaisesRegex(bootstrap.UserScenarioBlocked,"CONFLICT"):
+                bootstrap._bind_joint_selected_enchants(
+                    user=fx.user,rows=fx.after,mask=masks,installed_path=self.install_file)
+            self.assertNotIn("enchant_id",fx.after["head"]["options"])
+
     def test_exact_selected_physical_profile_and_budget_are_bound_not_admitted(self):
         result=self.preflight()
         self.assertEqual(result["status"],

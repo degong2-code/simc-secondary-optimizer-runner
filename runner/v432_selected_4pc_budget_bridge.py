@@ -102,7 +102,7 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
               user, class_tier_five, baseline_slot_ids,
               installed_document, original_v191_link, native_cache,
               expected_cache_season, final_direct_oil_binding=None,
-              final_measured_oil_binding=None):
+              final_measured_oil_binding=None,selected_enchant_budget=None):
     """Compute selected physical G delta and special L, without admission.
 
     The installed G may be a rounded same-season reference: its delta is
@@ -185,6 +185,45 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
          original.get("fixed_L") == {k: 0 for k in STATS},
          "B8_BASE_INSTALLED_BUDGET_OR_L_NOT_REBASABLE")
     fixed_E = budget_contract._vector(original.get("fixed_E"), "E")
+    selected_E_increment=0
+    selected_E_binding=None
+    choices=user.get("selected_season_enchants")
+    if choices is not None or selected_enchant_budget is not None:
+        signed=selected_enchant_budget
+        need(type(choices) is dict and bool(choices) and
+             type(signed) is dict and
+             signed.get("schema")=="v634_installed_multi_slot_fixed_E_budget_v1" and
+             signed.get("status")=="EXACT_INSTALLED_MULTI_SLOT_STATIC_E_BUDGET_ONLY" and
+             signed.get("fixed_E_in_G_once") is True and
+             signed.get("runtime_selectable") is False and
+             signed.get("manual_final_T_authoritative") is False and
+             not any(fixed_E.values()),
+             "B8_SELECTED_SIGNED_E_PROVENANCE_REQUIRED")
+        selected=signed.get("selected")
+        proofs=signed.get("selected_proofs")
+        need(type(selected) is list and len(selected)==len(choices) and
+             type(proofs) is list and len(proofs)==len(selected) and
+             all(type(r) is dict and r.get("slot") in final_rows for r in selected) and
+             [r["slot"] for r in selected]==sorted(choices) and
+             all(r["enchant_id"]==choices[r["slot"]] and
+                 r["item_id"]==final_rows[r["slot"]]["item_id"] and
+                 final_rows[r["slot"]]["options"].get("enchant_id")==str(r["enchant_id"])
+                 for r in selected) and
+             type(signed.get("selected_identity_sha256")) is str and
+             budget_contract.SHA.fullmatch(signed["selected_identity_sha256"]) is not None and
+             all(p["selected_identity"]["installed_manifest_sha256"]==doc["manifest_sha256"] and
+                 p["selected_identity_sha256"]==r["selected_identity_sha256"]
+                 for p,r in zip(proofs,selected)),
+             "B8_SELECTED_SIGNED_E_FINAL_ITEM_DRIFT")
+        fixed_E=budget_contract._vector(signed["fixed_E"],"SELECTED_E")
+        need(all(fixed_E[k]==sum(p["fixed_E"][k] for p in proofs) for k in STATS),
+             "B8_SELECTED_SIGNED_E_SUM_DRIFT")
+        selected_E_increment=sum(fixed_E.values())
+        need(not selected_E_increment or
+             original.get("G_reference_excludes_selected_E") is True,
+             "B8_SELECTED_SIGNED_E_OWNERSHIP_UNKNOWN")
+        selected_E_binding={"identity_sha256":signed["selected_identity_sha256"],
+                            "selected":selected}
     fixed_O = budget_contract._vector(doc["official_O"], "O")
     changed = []
     changed_oil = {}
@@ -305,6 +344,8 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
         "J": doc["official_J"],
         "F": doc["official_F"],
         "fixed_E": fixed_E,
+        **({"selected_signed_enchants":selected_E_binding}
+           if selected_E_binding is not None else {}),
         "fixed_O": fixed_O,
         "crafted_first_split_is_not_L": True,
         "changed_variants_need_no_new_native_when_cached": True,
@@ -320,7 +361,7 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
         sum(entry["previous_static"]["rating"].values())
         for entry in changed)
     G = doc["official_G"] + delta
-    effective_G = doc["official_effective_G"] + delta
+    effective_G = doc["official_effective_G"] + delta + selected_E_increment
     B = (effective_G + doc["official_J"] + doc["official_F"]
          if user["target"]["final_T"] is None else
          user["target"]["final_T"] - sum(fixed_O.values()))
@@ -353,5 +394,7 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
         "G": G, "B": B, "T": T,
         "J": result["J"], "F": result["F"],
         "E": fixed_E, "O": fixed_O,
+        **({"selected_signed_enchants":selected_E_binding}
+           if selected_E_binding is not None else {}),
         "four_tier_slots": tier_slots})
     return result

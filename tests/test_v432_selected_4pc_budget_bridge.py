@@ -93,7 +93,7 @@ class B8BudgetPreflight(unittest.TestCase):
             "metadata": {"native_json_sha256": "f" * 64}}
         cache_mod.merge_native(self.cache, [record])
 
-    def run_bridge(self):
+    def run_bridge(self, **kwargs):
         with mock.patch.object(installed,
                                "verify_fresh_installed_environment",
                                return_value=True) as verified:
@@ -106,9 +106,65 @@ class B8BudgetPreflight(unittest.TestCase):
                 installed_document=self.doc,
                 original_v191_link=self.link,
                 native_cache=self.cache,
-                expected_cache_season="midnight_s2")
+                expected_cache_season="midnight_s2", **kwargs)
         verified.assert_called_once_with(self.doc)
         return result
+
+    def signed_joint(self):
+        # Synthetic installed source, actual v212 aggregate arithmetic and
+        # physical registration lookup. Only external seal verification is mocked.
+        original=self.doc["v222_reconciled_budget"]
+        original.update(reference_B=3107,game_build=self.doc["game_build"],
+            target_ilevel=334,G_reference_excludes_selected_E=True,
+            source_catalog_manifest_sha256=self.doc["source_catalog_manifest_sha256"],
+            source_catalog_artifact_sha256=self.doc["source_catalog_artifact_sha256"])
+        self.doc["published_verified_options"]=[
+            {"enchant_id":90001,"slot":"head","ui_selectable":True,
+             "verified_fixed_E":vec(haste_rating=30),"simc_token":"fixture_head",
+             "chmv_budget_receipt_sha256":"a"*64},
+            {"enchant_id":90002,"slot":"feet","ui_selectable":True,
+             "verified_fixed_E":vec(),"simc_token":"fixture_feet",
+             "chmv_budget_receipt_sha256":"b"*64}]
+        self.user["selected_season_enchants"]={"head":90001,"feet":90002}
+        selected=[]
+        for slot,eid in self.user["selected_season_enchants"].items():
+            self.after[slot]["options"]["enchant_id"]=str(eid)
+            selected.append({"slot":slot,"item_id":self.after[slot]["item_id"],"enchant_id":eid})
+        with mock.patch.object(installed,"verify_fresh_installed_environment",return_value=True):
+            return installed.preview_installed_selected_enchants_budget(
+                document=self.doc,selected=selected)
+
+    def test_joint_signed_e_auto_manual_and_identity(self):
+        baseline=self.run_bridge()
+        signed=self.signed_joint()
+        out=self.run_bridge(selected_enchant_budget=signed)
+        self.assertEqual(out["fixed_E"],vec(haste_rating=30))
+        self.assertEqual(out["base_B"],baseline["base_B"]+30)
+        self.assertEqual(out["final_T"],3192)
+        self.assertEqual(out["G_projected_reference_not_native_exact"],2905)
+        self.assertEqual(out["effective_G_projected"],2935)
+        self.assertEqual(out["fixed_L_in_G_once"],vec())
+        self.assertNotEqual(out["selected_budget_identity_sha256"],
+                            baseline["selected_budget_identity_sha256"])
+        self.user["target"]["final_T"]=3200
+        manual=self.run_bridge(selected_enchant_budget=signed)
+        self.assertEqual(manual["final_T"],3200)
+        self.assertEqual(manual["fixed_E"],vec(haste_rating=30))
+        self.user["target"]["final_T"]=260
+        with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,"FIXED_MINIMA"):
+            self.run_bridge(selected_enchant_budget=signed)
+
+    def test_joint_signed_e_missing_mismatched_and_sum_rejected(self):
+        signed=self.signed_joint()
+        with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,"PROVENANCE_REQUIRED"):
+            self.run_bridge()
+        self.after["head"]["options"]["enchant_id"]="99999"
+        with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,"FINAL_ITEM_DRIFT"):
+            self.run_bridge(selected_enchant_budget=signed)
+        self.after["head"]["options"]["enchant_id"]="90001"
+        signed["fixed_E"]["haste_rating"]=31
+        with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,"SUM_DRIFT"):
+            self.run_bridge(selected_enchant_budget=signed)
 
     def test_crafted_head_chest_restore_rebases_G_without_L(self):
         out = self.run_bridge()
