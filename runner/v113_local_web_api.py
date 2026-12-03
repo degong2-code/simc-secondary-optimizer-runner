@@ -36,6 +36,7 @@ import v529_current_season_eagle_E0_bridge as exact_e0_enchant
 import v531_current_season_positive_E_bridge as exact_positive_enchant
 import v193_simc_local_updater as simc_updates
 import v660_simc_one_click_provision as simc_one_click
+import v1000_local_simc_source_build as simc_local_build
 import v645_simc_connection_prefs as simc_connection
 import v148_local_batch_results as batch_view
 import v167_product_season_gear_adapter as season_gear
@@ -946,6 +947,11 @@ class UpdateLocalArchiveRequest(BaseModel):
 class UpdateSelfBuiltZipRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     artifact_path: str = Field(min_length=8,max_length=4096)
+
+class SimCAutoPrepareRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    allow_local_build: bool = False
+    allow_tool_install: bool = False
 
 class SimCConnectionConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -4306,6 +4312,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     app.state.jobs=jobs
     app.state.simc_updates=updater
     simc_prefs=simc_connection.LocalSimCConnectionPrefs(simc_root)
+    local_builder=simc_local_build.LocalBuilder(updater)
     # Only the real local launcher enables switching its own data workspace.
     # Tests/embedded callers have no implicit authority over the home directory.
     workspace_lock=threading.Lock()
@@ -4479,8 +4486,12 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         # Preserve the historical raw offer contract for existing callers.
         return updates_action(updater.check)
 
+    @app.get("/api/v1/simc-updates/local-build-progress")
+    def simc_local_build_progress():
+        return local_builder.progress()
+
     @app.post("/api/v1/simc-updates/prepare-auto")
-    def simc_update_prepare_auto():
+    def simc_update_prepare_auto(request: SimCAutoPrepareRequest | None = None):
         # One explicit user action, zero personal GitHub credentials. Only
         # authenticated local requests can change the managed binary pointer.
         # No automatic CI dispatch, no season changes, no DPS Native.
@@ -4495,9 +4506,13 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     expected_game_build=live_build,expected_binary_sha256=entry["binary_sha256"])
             result=simc_one_click.prepare_one_click(updater,
                 **({"saved_connection":saved,"confirm_saved":confirm_saved}
-                   if (saved or {}).get("saved") else {}))
+                   if (saved or {}).get("saved") else {}),
+                **({"local_builder":lambda source,build:local_builder.build(source,build,
+                    allow_tool_install=request.allow_tool_install)}
+                   if request is not None and request.allow_local_build else {}))
             if result.get("status") in ("ALREADY_COMPATIBLE_MANAGED",
-                    "OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED"):
+                    "OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED",
+                    "LOCAL_SOURCE_BUILT_INSTALLED"):
                 return remember_managed_selection(result)
             return result
         return updates_action(run)

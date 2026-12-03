@@ -149,7 +149,8 @@ def _match_live(live):
 def prepare_one_click(manager,*,live_loader=None,
                       release_loader=None,archive_loader=None,
                       official_checker=None,source_loader=None,
-                      sevenzip=None,cli_probe=None,saved_connection=None,confirm_saved=None):
+                      sevenzip=None,cli_probe=None,saved_connection=None,confirm_saved=None,
+                      local_builder=None):
     """Synchronous, explicit-user-action only. No background build or Native DPS."""
     need(manager.platform=="win32","SIMC_UPDATER_WINDOWS_ONLY")
     # v663: on real Windows with external 7z.exe, legitimate upstream CPack
@@ -266,6 +267,22 @@ def prepare_one_click(manager,*,live_loader=None,
     # No anonymous GitHub write authority exists in a user's clean install.
     # Do not pretend this schedules or executes a build.
     source=comp.get("source_only_candidate")
+    if local_builder is not None:
+        if not source and official_install_error:
+            # The official archive could not be installed; the official HEAD
+            # may still match. Do not use the short archive label as a pin.
+            try:
+                head=updater.official_source_head_revision()
+                proof=manager._candidate_source_proof(head,current_build,source_loader=source_loader)
+                if proof.get("source_build")==current_build and proof.get("source_headers_checked")==3:
+                    source={"revision_full":head,"source_build":current_build,"source_headers_checked":3}
+            except (OSError,TimeoutError,ValueError,TypeError,KeyError):
+                pass
+        if isinstance(source,dict) and source.get("source_build")==current_build and source.get("source_headers_checked")==3 and re.fullmatch(r"[a-f0-9]{40}",str(source.get("revision_full",""))):
+            result=local_builder(source,current_build)
+            return {**result,"schema":SCHEMA,"game_build":current_build,
+                    "previous_simc_game_build":previous_build,"native_dps_calls_now":0,
+                    "server_build_trigger_available":False}
     return {"schema":SCHEMA,
             "status":"SOURCE_BUILD_REQUIRES_REMOTE_BUILDER" if source else
                      "NO_COMPATIBLE_BINARY_AVAILABLE",

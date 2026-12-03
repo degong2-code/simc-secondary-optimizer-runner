@@ -1,0 +1,84 @@
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"runner"))
+import v1000_local_simc_source_build as local
+import v193_simc_local_updater as updater
+import v660_simc_one_click_provision as one
+
+BUILD="12.1.7.71263"
+SHA="a"*40
+SOURCE={"revision_full":SHA,"source_build":BUILD,"source_headers_checked":3}
+
+class LocalBuild(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.manager=updater.SimCManager(self.temp.name,platform="win32")
+        self.builder=local.LocalBuilder(self.manager)
+    def test_no_tools_without_consent_does_not_install_or_download(self):
+        with mock.patch.object(local,"discover_tools",return_value=None), \
+             mock.patch.object(local,"install_tools",side_effect=AssertionError("NO_INSTALL")), \
+             mock.patch.object(local,"fetch_source",side_effect=AssertionError("NO_FETCH")):
+            got=self.builder.build(SOURCE,BUILD)
+        self.assertEqual(got["status"],"LOCAL_BUILD_TOOLS_REQUIRED")
+        self.assertFalse(self.builder.progress()["active"])
+        self.assertIsNone(self.manager.status()["installed"])
+    def test_invalid_source_never_installs(self):
+        with mock.patch.object(local,"discover_tools",side_effect=AssertionError("NO_TOOLS")):
+            with self.assertRaisesRegex(updater.UpdateBlocked,"SIMC_LOCAL_SOURCE_PIN_INVALID"):
+                self.builder.build({**SOURCE,"source_build":"12.1.5.70961"},BUILD,allow_tool_install=True)
+    def test_tool_restart_keeps_old_state(self):
+        with mock.patch.object(local,"discover_tools",return_value=None), \
+             mock.patch.object(local,"install_tools",return_value=True):
+            self.assertEqual(self.builder.build(SOURCE,BUILD,allow_tool_install=True)["status"],"LOCAL_BUILD_RESTART_REQUIRED")
+        self.assertIsNone(self.manager.status()["installed"])
+    def test_existing_tools_compile_once_and_activate(self):
+        with mock.patch.object(local,"discover_tools",return_value={"fixture":True}), \
+             mock.patch.object(local,"install_tools",side_effect=AssertionError("NO_INSTALL")), \
+             mock.patch.object(local.retail,"discover",return_value={"game_build":BUILD}), \
+             mock.patch.object(local,"fetch_source",return_value={}) as fetch, \
+             mock.patch.object(local,"compile_cli",return_value=(pathlib.Path("simc.exe"),2)) as compile, \
+             mock.patch.object(self.manager,"activate_local_compiled",return_value={"installed":{"source_game_build":BUILD}}) as activate:
+            got=self.builder.build(SOURCE,BUILD)
+        self.assertEqual(got["status"],"LOCAL_SOURCE_BUILT_INSTALLED")
+        self.assertTrue(got["new_compilation"])
+        fetch.assert_called_once();compile.assert_called_once();activate.assert_called_once()
+        self.assertEqual(list((self.manager.root/"local-build").glob("src-*")),[])
+    def test_live_change_before_activation(self):
+        with mock.patch.object(local,"discover_tools",return_value={}), \
+             mock.patch.object(local.retail,"discover",side_effect=[{"game_build":BUILD},{"game_build":"12.1.7.71264"}]), \
+             mock.patch.object(local,"fetch_source",return_value={}), \
+             mock.patch.object(local,"compile_cli",return_value=(pathlib.Path("simc.exe"),2)), \
+             mock.patch.object(self.manager,"activate_local_compiled",side_effect=AssertionError("NO_ACTIVATION")):
+            with self.assertRaisesRegex(updater.UpdateBlocked,"SIMC_LOCAL_LIVE_BUILD_CHANGED"):
+                self.builder.build(SOURCE,BUILD)
+        self.assertIsNone(self.manager.status()["installed"])
+    def test_activation_pe_and_failed_probe_preserve_pointer(self):
+        root=pathlib.Path(self.temp.name)
+        exe=root/"simc.exe"
+        binary=bytearray(100001);binary[:2]=b"MZ";binary[60:64]=(64).to_bytes(4,"little")
+        binary[64:70]=b"PE\x00\x00\x64\x86";exe.write_bytes(binary)
+        receipt={"source_sha":SHA}
+        got=self.manager.activate_local_compiled(exe,source_sha=SHA,game_build=BUILD,build_receipt=receipt,probe=lambda *a,**kw:True)
+        self.assertEqual(got["installed"]["archive_source"],"LOCAL_OFFICIAL_SOURCE_BUILD")
+        self.assertIsNone(got["installed"]["archive_sha256"])
+        before=(root/"installed.json").read_bytes()
+        binary[-1]=1;exe.write_bytes(binary)
+        with self.assertRaisesRegex(updater.UpdateBlocked,"FAILED"):
+            self.manager.activate_local_compiled(exe,source_sha=SHA,game_build=BUILD,build_receipt=receipt,
+                probe=mock.Mock(side_effect=updater.UpdateBlocked("FAILED")))
+        self.assertEqual((root/"installed.json").read_bytes(),before)
+        self.assertEqual(self.manager.status()["active_binary"],got["active_binary"])
+
+    def test_source_only_fallback_calls_local_builder(self):
+        live={"status":"LIVE_RETAIL_BUILD_SOURCE_OBSERVED","region":"KR","game_build":BUILD}
+        checked={"retail_compatibility":{"status":"MATCHING_SOURCE_REQUIRES_BUILD","source_only_candidate":SOURCE}}
+        builder=mock.Mock(return_value={"status":"LOCAL_BUILD_TOOLS_REQUIRED","new_compilation":False})
+        got=one.prepare_one_click(self.manager,live_loader=lambda **kw:live,
+            official_checker=lambda _live:checked,release_loader=lambda url:[],local_builder=builder)
+        builder.assert_called_once_with(SOURCE,BUILD)
+        self.assertEqual(got["status"],"LOCAL_BUILD_TOOLS_REQUIRED")
+        self.assertFalse(got["server_build_trigger_available"])

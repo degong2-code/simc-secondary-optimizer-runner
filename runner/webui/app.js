@@ -7085,10 +7085,10 @@ function applyManagedSimc(data) {
   // exact installed binary. No remote check or new CLI call here.
   rememberSelectedSimcBuild(data.installed.source_game_build||
     (["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED",
-      "PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(data.status)?data.game_build:null));
+      "PUBLIC_SELF_BUILT_BINARY_INSTALLED","LOCAL_SOURCE_BUILT_INSTALLED"].includes(data.status)?data.game_build:null));
   const verifiedNow=data.connection_preference_saved===true&&
     ["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED",
-      "PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(data.status);
+      "PUBLIC_SELF_BUILT_BINARY_INSTALLED","LOCAL_SOURCE_BUILT_INSTALLED"].includes(data.status);
   if(verifiedNow)rememberGuideSimcConnection();
   renderHomeManagedSimc(data);
   $("simc-connection-status").textContent=data.connection_preference_saved===false?
@@ -7160,21 +7160,37 @@ async function refreshSimcUpdater(preferManaged=false,savedConnection=null) {
 async function autoPrepareSimc() {
   const status=$("simc-auto-prepare-status");
   const button=$("simc-auto-prepare-btn");
-  if(!window.confirm("현재 한국 Live 빌드에 맞는 기존 SimC를 확인하고, 필요할 때만 공식 배포본 또는 공식 소스 기반 자체 빌드를 확보·설치할까요? 연결 확인과 저장도 자동으로 처리합니다."))return;
+  if(!window.confirm("현재 한국 Live 빌드에 맞는 기존 SimC를 확인하고, 없으면 공식 배포본 또는 기존 자체 빌드를 다운로드합니다. 모두 없으면 공식 소스를 이 PC에서 컴파일합니다. 연결 확인과 저장까지 자동으로 처리할까요?"))return;
   button.disabled=true;
   rememberPreManagedBinary();
   status.textContent="현재 게임 빌드 및 호환 SimC 확보 경로 확인 중…";
+  let stopped=false,reading=false;
+  const timer=window.setInterval(async()=>{
+    if(stopped||reading)return;reading=true;
+    try{
+      const progress=await api("/api/v1/simc-updates/local-build-progress");
+      const stages={TOOLS:"빌드 도구 확인",INSTALL_TOOLS:"최초 빌드 도구 설치",SOURCE:"공식 소스 다운로드·검증",CONFIGURE:"CLI 빌드 설정",COMPILE:"SimC CLI 컴파일",VERIFY:"게임 빌드·실행파일 검증"};
+      if(!stopped&&progress.active&&stages[progress.stage])status.textContent=stages[progress.stage]+" · "+Math.floor(progress.elapsed_seconds)+"초 경과";
+    }catch{}finally{reading=false;}
+  },3000);
   try{
-    const result=await api("/api/v1/simc-updates/prepare-auto",
-      {method:"POST",payload:{}});
+    let result=await api("/api/v1/simc-updates/prepare-auto",
+      {method:"POST",payload:{allow_local_build:true}});
+    if(result.status==="LOCAL_BUILD_TOOLS_REQUIRED"){
+      if(window.confirm("호환 실행파일이 없어 이 PC에서 공식 SimC 소스를 빌드해야 합니다. 필요한 경우 Microsoft C++ Build Tools·Windows SDK·CMake·Ninja·Git을 설치합니다. 수 GB의 디스크 공간 및 관리자 승인이 필요할 수 있습니다. Microsoft/Git 설치 및 패키지 라이선스·소스 약관에 동의하고 계속할까요?")){
+        status.textContent="필요한 빌드 도구 설치 및 로컬 컴파일 중…";
+        result=await api("/api/v1/simc-updates/prepare-auto",
+          {method:"POST",payload:{allow_local_build:true,allow_tool_install:true}});
+      }
+    }
     const ready=result.status==="ALREADY_COMPATIBLE_SAVED_CONNECTION"?result.connection?.verified_now===true:
-      ["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(result.status)&&result.connection_preference_saved===true;
+      ["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED","LOCAL_SOURCE_BUILT_INSTALLED"].includes(result.status)&&result.connection_preference_saved===true;
     const old=result.previous_simc_game_build||selectedObservedSimcBuild();
     renderSettingsStatusFacts("simc-auto-prepare-facts",ready?"ok":"pending",
       ready?"현재 게임과 호환되는 SimC 사용 중":"SimC 확보 상태",[
         {label:"현재 KR Live",value:result.game_build||"확인 불가"},
         {label:"SimC 게임 빌드",value:ready?result.game_build:old||"확인 전"},
-        {label:"배포 출처",value:result.status==="PUBLIC_SELF_BUILT_BINARY_INSTALLED"?"공식 소스 기반 자체 빌드":result.status==="OFFICIAL_BINARY_INSTALLED"?"공식 배포본":ready?"기존 설치본":"호환 실행파일 미확보"}
+        {label:"배포 출처",value:result.status==="LOCAL_SOURCE_BUILT_INSTALLED"?"이 PC에서 공식 소스 빌드":result.status==="PUBLIC_SELF_BUILT_BINARY_INSTALLED"?"공식 소스 기반 자체 빌드":result.status==="OFFICIAL_BINARY_INSTALLED"?"공식 배포본":ready?"기존 설치본":"호환 실행파일 미확보"}
       ],ready?"연결 확인·저장 완료":"기존 설치 및 계산 기록 보존");
     if(ready)button.textContent="업데이트 확인";
     if(result.status==="ALREADY_COMPATIBLE_SAVED_CONNECTION"&&result.connection?.verified_now&&result.connection.saved){
@@ -7186,7 +7202,7 @@ async function autoPrepareSimc() {
       status.textContent="기존 SimC 연결 완료 · 현재 KR Live "+result.game_build+" 일치 · 다운로드 없음";
       setNotice("기존 호환 SimC 연결·저장 완료 · 시즌 환경 확인으로 진행하세요.");
     }else if(["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED",
-        "PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(result.status)&&
+        "PUBLIC_SELF_BUILT_BINARY_INSTALLED","LOCAL_SOURCE_BUILT_INSTALLED"].includes(result.status)&&
        result.active_binary&&result.installed){
       // Keep the existing local status refresh for updater controls.
       // Selection itself is already established by the successful response.
@@ -7196,7 +7212,7 @@ async function autoPrepareSimc() {
       applyManagedSimc(result);
       simcOffer=null;$("simc-install-btn").disabled=true;
       const selected=result.installed;
-      const label=result.status==="OFFICIAL_BINARY_INSTALLED"?"공식 SimC":
+      const label=result.status==="LOCAL_SOURCE_BUILT_INSTALLED"?"로컬에서 빌드한 SimC":result.status==="OFFICIAL_BINARY_INSTALLED"?"공식 SimC":
         result.status==="PUBLIC_SELF_BUILT_BINARY_INSTALLED"?"검증된 공개 자체 빌드 SimC":
         "기존 호환 SimC";
       status.textContent=label+" 적용 · 게임 빌드 "+result.game_build+
@@ -7206,7 +7222,9 @@ async function autoPrepareSimc() {
       setNotice(result.connection_preference_saved===false?
         "SimC 설치 성공 · 연결 선택 저장 실패":"SimC 확보·설치 및 연결 성공 · 기존 사용자 파일·세션은 유지됩니다.");
     }else{
-      const problem=result.status==="SOURCE_BUILD_REQUIRES_REMOTE_BUILDER"?
+      const problem=result.status==="LOCAL_BUILD_TOOLS_REQUIRED"?"빌드 도구 설치 동의가 필요합니다.":
+        result.status==="LOCAL_BUILD_RESTART_REQUIRED"?"빌드 도구 설치 후 Windows 재시작이 필요합니다.":
+        result.status==="SOURCE_BUILD_REQUIRES_REMOTE_BUILDER"?
         "현재 게임과 일치하는 공식 소스는 확인했습니다. 호환 실행파일이 아직 공개되지 않았습니다. 자동 확보를 다시 실행하면 새 배포본을 확인합니다.":
         "현재 Live 빌드에 일치하는 다운로드 가능한 실행파일을 확보하지 못했습니다.";
       button.textContent="SimC 자동 확보·설치";
@@ -7225,7 +7243,7 @@ async function autoPrepareSimc() {
       ") · 기존 설치·세션 유지. 서버·7z 해제 기능 또는 공개 배포 상태를 확인해 주세요.";
     throw err;
   }finally{
-    button.disabled=false;
+    stopped=true;window.clearInterval(timer);button.disabled=false;
   }
 }
 async function checkSimcUpdater() {

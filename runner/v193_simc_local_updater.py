@@ -476,7 +476,9 @@ class SimCManager:
     def _binary(self,entry):
         if entry is None:return None
         need(type(entry) is dict and re.fullmatch(r"[a-f0-9]{64}",entry.get("sha256",""))
-             and NIGHTLY.fullmatch(entry.get("filename","")) is not None,
+             and (NIGHTLY.fullmatch(entry.get("filename","")) is not None or
+                  (entry.get("archive_source")=="LOCAL_OFFICIAL_SOURCE_BUILD" and
+                   re.fullmatch(r"simc-local-[a-f0-9]{7}-win64\.exe",entry.get("filename","")) is not None)),
              "MANAGED_BINARY_ID_INVALID")
         path=self.root/"versions"/(entry["sha256"][:24])/"simc.exe"
         # Distribution often includes a top-level version directory:
@@ -916,6 +918,52 @@ class SimCManager:
             finally:
                 self.offer=None
                 self.offered_at=0.0
+
+    def activate_local_compiled(self,exe,*,source_sha,game_build,build_receipt,probe=None):
+        """Activate exact source-built CLI without inventing an archive receipt."""
+        need(self.platform=="win32","SIMC_UPDATER_WINDOWS_ONLY")
+        need(re.fullmatch(r"[a-f0-9]{40}",source_sha) and EXACT_BUILD.fullmatch(game_build),
+             "SIMC_LOCAL_BUILD_IDENTITY_INVALID")
+        exe=pathlib.Path(exe)
+        need(exe.name=="simc.exe" and exe.is_file() and not exe.is_symlink(),
+             "SIMC_LOCAL_BUILD_EXE_INVALID")
+        # Check PE using the existing helper, in an isolated one-file staging dir.
+        with self.lock:
+            self.root.mkdir(parents=True,exist_ok=True)
+            state=self._read()
+            with tempfile.TemporaryDirectory(prefix=".compiled-",dir=self.root) as td:
+                scratch=pathlib.Path(td)
+                ready=scratch/"ready";ready.mkdir()
+                shutil.copy2(exe,ready/"simc.exe")
+                verified=_checked_cli(ready)
+                digest=sha256(verified)
+                dest=self.root/"versions"/digest[:24]
+                created=False
+                if not dest.exists():
+                    dest.parent.mkdir(parents=True,exist_ok=True)
+                    os.replace(ready,dest)
+                    created=True
+                try:
+                    need(sha256(dest/"simc.exe")==digest,"MANAGED_BINARY_SHA_DRIFT")
+                    (probe or probe_cli)(dest/"simc.exe",expected_build=game_build)
+                    entry={"filename":"simc-local-"+source_sha[:7]+"-win64.exe",
+                           "revision_short":source_sha[:7],"source_revision_full":source_sha,
+                           "source_game_build":game_build,"sha256":digest,
+                           "archive_source":"LOCAL_OFFICIAL_SOURCE_BUILD",
+                           "archive_sha256":None,"archive_bytes":None,
+                           "activated_at_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),
+                           "upstream_signature_verified":False,"source_origin_authenticated":False,
+                           "local_build_receipt":build_receipt}
+                    # Keep rollback target when reactivating identical bytes.
+                    previous=state["previous"] if (state["active"] or {}).get("sha256")==digest else state["active"]
+                    self._write_state({"schema":SCHEMA,"active":entry,"previous":previous})
+                except Exception:
+                    if created:shutil.rmtree(dest,ignore_errors=True)
+                    raise
+                result=self.status()
+                result.update(status="LOCAL_SOURCE_BUILT_INSTALLED",native_calls_now=1,
+                              non_dps_cli_smoke_calls=1,dps_native_calls_now=0)
+                return result
 
     def rollback(self):
         need(self.platform=="win32","SIMC_UPDATER_WINDOWS_ONLY")

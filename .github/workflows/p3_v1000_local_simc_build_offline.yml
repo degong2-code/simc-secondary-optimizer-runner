@@ -1,0 +1,26 @@
+name: P3 v1000 local SimC source fallback offline
+on:
+  push:
+    branches: [probe/chat-cache-v035-20261024]
+    paths:
+      - runner/v1000_local_simc_source_build.py
+      - runner/v193_simc_local_updater.py
+      - runner/v660_simc_one_click_provision.py
+      - runner/v113_local_web_api.py
+      - runner/webui/app.js
+      - tests/test_v1000_local_simc_source_build.py
+      - .github/workflows/p3_v1000_local_simc_build_offline.yml
+permissions:
+  contents: read
+jobs:
+  offline:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest tests.test_v1000_local_simc_source_build -v
