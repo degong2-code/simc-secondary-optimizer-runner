@@ -5618,10 +5618,42 @@ function beginSeasonBuildActivity(initialPhase=null) {
     FINALIZE_ENVIRONMENT:"환경 결과 및 사용자 목록 정리"
   };
   let phase=initialPhase,tracking=!initialPhase,stopped=false,inFlight=false,nextPoll=started+3000;
+  let evidence={},lastChecklistKey=null;
+  const checklist=$("season-build-checklist");
+  const groups=[
+    ["게임 빌드 확인",["CHECK_MYTH_TARGET","CHECK_REQUEST","CHECK_BUILD"],"CHECK_BUILD"],
+    ["기존 환경 확인",["CHECK_EXISTING","UPDATE_EXISTING_OPTIONS"],"CHECK_EXISTING"],
+    ["시즌 원본 확보",["DISCOVER_SEASON","WAGO_SOURCE","JOIN_SEASON_SOURCE"],"WAGO_SOURCE"],
+    ["장비·티어·SimC 자료",["TIER_SOURCE","SIMC_SOURCE","REPRESENTATIVE_GEAR"]],
+    ["보석·영약·기름",["CONSUMABLE_SOURCE","VERIFY_J","VERIFY_F_O"]],
+    ["마부·장식·소모품",["ENCHANT_EMBELLISHMENT_SOURCE","REGISTER_CONSUMABLES"]],
+    ["대표 장비 스탯 확인",["VERIFY_G"],"VERIFY_G"],
+    ["스탯 총량·환경 설치",["COMPILE_ENVIRONMENT","RECONCILE_BUDGET","FINALIZE_ENVIRONMENT"],"RECONCILE_BUDGET"],
+    ["한국어 표시 정보",["LOCALIZE_ENVIRONMENT"]]
+  ];
+  const statusLabels={VERIFIED:"확인 완료",REUSED:"재사용 확인",OBSERVED:"수치 관측",PENDING:"확인 보류"};
+  const renderChecklist=()=>{
+    const key=JSON.stringify([phase,evidence]);
+    if(key===lastChecklistKey)return;
+    lastChecklistKey=key;
+    checklist.replaceChildren(...groups.map(([label,phases,proof])=>{
+      const row=document.createElement("li"),name=document.createElement("span"),status=document.createElement("span");
+      name.textContent=label;
+      // The source receipt verifies Wago bytes, not all joined source facts.
+      const verified=proof&&evidence[proof];
+      const active=phases.includes(phase);
+      status.textContent=active?"진행 중":statusLabels[verified]||"미확인";
+      if(!active&&proof==="WAGO_SOURCE"&&verified==="VERIFIED")status.textContent="DB2 확보 확인";
+      if(!active&&proof==="WAGO_SOURCE"&&verified==="REUSED")status.textContent="DB2 재사용";
+      row.dataset.status=active?"ACTIVE":verified||"UNKNOWN";
+      row.append(name,status);return row;
+    }));
+  };
   section.hidden=false;
   const render=()=>{
     elapsed.textContent=Math.floor((Date.now()-started)/1000)+"초 경과 · "+
       (phase?labels[phase]:"서버 작업 확인 중");
+    renderChecklist();
     if(typeof updateUserGuide==="function")updateUserGuide();
   };
   const redraw=()=>{
@@ -5632,6 +5664,12 @@ function beginSeasonBuildActivity(initialPhase=null) {
       .then(data=>{
         if(stopped)return;
         phase=Object.hasOwn(labels,data?.phase)?data.phase:null;
+        if(data?.evidence&&typeof data.evidence==="object"){
+          for(const key of ["CHECK_BUILD","CHECK_EXISTING","WAGO_SOURCE","VERIFY_G","RECONCILE_BUDGET"]){
+            const status=data.evidence[key];
+            if(Object.hasOwn(statusLabels,status))evidence[key]=status;
+          }
+        }
         render();
       }).catch(()=>{
         if(!stopped){phase=null;render();}

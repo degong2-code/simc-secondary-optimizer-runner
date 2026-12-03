@@ -8444,6 +8444,9 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
             source_doc["tables"][table]["bytes"]
         for table in wago_snapshot.TABLES),
         "V216_WAGO_SOURCE_AND_STAGE_SHA_MISMATCH")
+    getattr(notify,"evidence",lambda phase,status:None)(
+        "WAGO_SOURCE","REUSED" if stage["status"] in (
+            "REUSED_VERIFIED","RECOVERED_VERIFIED") else "VERIFIED")
     # Reuse the source authentication already performed by v217; no second
     # whole-file SHA pass in v163 or v190. Eligibility checks remain distinct.
     verified_wago_tables={t:{"sha256":stage_doc["outputs"][t]["sha256"],
@@ -13729,6 +13732,8 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                 +str(exc).split(":",1)[0]) from exc
         progress["native_G_status"]=native_G["status"]
         progress["new_native_calls"]=native_G["new_native_calls"]
+        getattr(notify,"evidence",lambda phase,status:None)(
+            "VERIFY_G","OBSERVED" if native_G.get("standardized_G") is not None else "PENDING")
         if native_G.get("standardized_G") is not None:
             progress["G_numeric_reference_observed_unadmitted"]=(
                 native_G["standardized_G"])
@@ -14903,6 +14908,8 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                         "O":dict(installed["official_O"]),
                         "B":installed["official_B"],"T":installed["official_T"],
                         "versioned_environment_installed":installed})
+                    getattr(notify,"evidence",lambda phase,status:None)(
+                        "RECONCILE_BUDGET","VERIFIED")
         progress["required_core_source_owner_report"]=(
             _fresh_required_core_source_owner_report(
                 compilation=source_compilation,selected=selected_budget_items))

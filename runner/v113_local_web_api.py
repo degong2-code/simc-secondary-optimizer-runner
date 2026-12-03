@@ -2139,6 +2139,8 @@ class LocalJobs:
             if source_doc["sha256"]!=auto_myth_target_source_sha256:
                 raise environment_manifest.EnvironmentBlocked(
                     "MYTH_TARGET_SOURCE_IDENTITY_CHANGED_REDISCOVER")
+        evidence=getattr(notify,"evidence",lambda phase,status:None)
+        evidence("CHECK_BUILD","VERIFIED")
         notify("CHECK_EXISTING")
         automatic_layout_rebuild=None
         # Only a selected user preparation request may reuse before its
@@ -2251,6 +2253,8 @@ class LocalJobs:
                      "fresh_source"/("v113_profile_"+digest[:20]+".json")).exists())
                 if snapshot is not None or (
                         not has_profile and not auto_initial_core_build):
+                    evidence("CHECK_EXISTING","REUSED")
+                    evidence("RECONCILE_BUDGET","REUSED")
                     # Normal explicit Build reuse may extend only optional
                     # source choices. The original installed SHA/profile/GJFO
                     # stay unchanged, and normal GET/restore remains read-only.
@@ -5773,8 +5777,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     @app.get("/api/v1/environment/season-build-progress")
     async def season_build_progress(request_id: str):
         with season_progress_lock:
-            phase=season_progress.get(request_id)
-        return {"phase":phase}
+            progress=season_progress.get(request_id)
+            if progress is None:return {"phase":None}
+            return {"phase":progress["phase"],"evidence":dict(progress["evidence"])}
 
     @app.post("/api/v1/environment/season-build")
     def season_environment_build(request: SeasonEnvironmentBuildRequest, http_request: Request):
@@ -5783,13 +5788,26 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         with season_progress_lock:
             if (re.fullmatch(r"[a-f0-9]{32}",tracked_id) and
                     tracked_id not in season_progress):
-                season_progress[tracked_id]="CHECK_REQUEST"
+                season_progress[tracked_id]={"phase":"CHECK_REQUEST","evidence":{}}
             else:
                 tracked_id=None
 
         def observe(phase):
             with season_progress_lock:
-                season_progress[tracked_id]=phase
+                entry=season_progress.get(tracked_id)
+                if entry is not None:
+                    entry["phase"]=phase
+        def observe_evidence(phase,status):
+            # Only fixed phase/status observations; never raw receipts,
+            # paths, exception text or invented completion from ordering.
+            if phase not in ("CHECK_BUILD","CHECK_EXISTING","WAGO_SOURCE",
+                             "VERIFY_G","RECONCILE_BUDGET") or status not in (
+                                 "VERIFIED","REUSED","OBSERVED","PENDING"):
+                return
+            with season_progress_lock:
+                entry=season_progress.get(tracked_id)
+                if entry is not None:entry["evidence"][phase]=status
+        observe.evidence=observe_evidence
 
         try:
             result=jobs.build_season_environment(
