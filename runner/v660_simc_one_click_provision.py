@@ -150,8 +150,9 @@ def prepare_one_click(manager,*,live_loader=None,
                       release_loader=None,archive_loader=None,
                       official_checker=None,source_loader=None,
                       sevenzip=None,cli_probe=None,saved_connection=None,confirm_saved=None,
-                      local_builder=None):
+                      local_builder=None,progress=None):
     """Synchronous, explicit-user-action only. No background build or Native DPS."""
+    emit=progress or (lambda phase:None)
     need(manager.platform=="win32","SIMC_UPDATER_WINDOWS_ONLY")
     # v663: on real Windows with external 7z.exe, legitimate upstream CPack
     # metadata can be rejected by the legacy -slt attribute parser. The
@@ -162,8 +163,10 @@ def prepare_one_click(manager,*,live_loader=None,
     if sevenzip is None and importlib.util.find_spec("py7zr") is not None:
         sevenzip=updater.PY7ZR_TOOL
     from v289_retail_live_build_source import discover
+    emit("CHECK_LIVE")
     live=(live_loader or discover)(region="KR")
     current_build=_match_live(live)
+    emit("CHECK_EXISTING")
     current=manager.status()
     installed=current.get("installed") or {}
     saved=(saved_connection or {}).get("saved") or {}
@@ -179,6 +182,7 @@ def prepare_one_click(manager,*,live_loader=None,
                    installed.get("archive_source")=="OFFICIAL_HTTPS_NIGHTLY")
     if (current.get("active_binary") and
         installed.get("source_game_build")==current_build and proven_source):
+        emit("VERIFY_CLI")
         (cli_probe or updater.probe_cli)(current["active_binary"],
                                          expected_build=current_build)
         return {"schema":SCHEMA,"status":"ALREADY_COMPATIBLE_MANAGED",
@@ -190,6 +194,7 @@ def prepare_one_click(manager,*,live_loader=None,
     # fresh CLI output before reuse; do not promote its source provenance.
     if saved and confirm_saved is not None:
         try:
+            emit("VERIFY_SAVED")
             confirmed=confirm_saved(saved,current,current_build)
             if (confirmed.get("verified_now") is True and
                     (confirmed.get("saved") or {}).get("observed_game_build")==current_build):
@@ -201,6 +206,7 @@ def prepare_one_click(manager,*,live_loader=None,
             code=str(exc)
             reuse_error=code if re.fullmatch(r"SIMC_[A-Z0-9_]{1,100}",code) else "SIMC_SAVED_CONNECTION_CHECK_FAILED"
     # The stock candidate selection maintains its existing time-limited offer.
+    emit("CHECK_OFFICIAL")
     if official_checker is None:
         checked=manager.check_for_retail_compatibility(
             live_loader=lambda region:live,source_loader=source_loader,
@@ -214,8 +220,10 @@ def prepare_one_click(manager,*,live_loader=None,
          and type(official) is dict):
         try:
             filename=official["filename"]
+            emit("DOWNLOAD_OFFICIAL")
             result=manager.install(
                 filename,sevenzip=sevenzip,
+                **({"progress":emit} if progress is not None else {}),
                 probe=lambda exe:(cli_probe or updater.probe_cli)(
                     exe,expected_build=current_build))
             # A duplicate official install skips the installer smoke callback.
@@ -233,6 +241,7 @@ def prepare_one_click(manager,*,live_loader=None,
             code=str(exc)
             official_install_error=code if re.fullmatch(r"[A-Z][A-Z0-9_]{1,100}",code) else "OFFICIAL_SIMC_INSTALL_FAILED"
     # A public repo release is a *cache*, never SimulationCraft's own release.
+    emit("CHECK_PUBLIC_CACHE")
     errors=0
     try:
         candidates=published_candidates(current_build,release_loader=release_loader)
@@ -240,6 +249,7 @@ def prepare_one_click(manager,*,live_loader=None,
         candidates=[];errors+=1
     for candidate in candidates[:8]:
         try:
+            emit("VERIFY_PUBLIC_SOURCE")
             proof=manager._candidate_source_proof(
                 candidate["source_sha"],current_build,source_loader=source_loader)
             if (proof.get("source_build")!=current_build
@@ -247,13 +257,16 @@ def prepare_one_click(manager,*,live_loader=None,
                 continue
             with tempfile.TemporaryDirectory(prefix="simc-public-build-") as td:
                 file=pathlib.Path(td)/"simc-win64-cli.zip"
+                emit("DOWNLOAD_PUBLIC")
                 (archive_loader or download_release_zip)(candidate,file)
+                emit("VERIFY_ARCHIVE")
                 inner=inspect_artifact(file)
                 need(inner["source_sha"]==candidate["source_sha"] and
                      inner["game_build"]==current_build,
                      "SELF_BUILT_RELEASE_RECEIPT_SOURCE_MISMATCH")
                 result=manager.install_self_built(
-                    str(file),sevenzip=sevenzip,probe=cli_probe)
+                    str(file),sevenzip=sevenzip,probe=cli_probe,
+                    **({"progress":emit} if progress is not None else {}))
             return {"schema":SCHEMA,"status":"PUBLIC_SELF_BUILT_BINARY_INSTALLED",
                     "installed":result.get("installed"),
                     "active_binary":result.get("active_binary"),
@@ -266,6 +279,7 @@ def prepare_one_click(manager,*,live_loader=None,
             continue
     # No anonymous GitHub write authority exists in a user's clean install.
     # Do not pretend this schedules or executes a build.
+    emit("CHECK_SOURCE_FALLBACK")
     source=comp.get("source_only_candidate")
     if local_builder is not None:
         if not source and official_install_error:
@@ -279,6 +293,7 @@ def prepare_one_click(manager,*,live_loader=None,
             except (OSError,TimeoutError,ValueError,TypeError,KeyError):
                 pass
         if isinstance(source,dict) and source.get("source_build")==current_build and source.get("source_headers_checked")==3 and re.fullmatch(r"[a-f0-9]{40}",str(source.get("revision_full",""))):
+            emit("LOCAL_BUILD")
             result=local_builder(source,current_build)
             return {**result,"schema":SCHEMA,"game_build":current_build,
                     "previous_simc_game_build":previous_build,"native_dps_calls_now":0,

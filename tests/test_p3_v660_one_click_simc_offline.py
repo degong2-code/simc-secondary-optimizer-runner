@@ -348,6 +348,21 @@ assert.equal(payloads.length,2);
 assert.deepEqual(payloads[1],{allow_local_build:true,allow_tool_install:true});
 assert.match(node("simc-auto-prepare-status").textContent,/로컬에서 빌드한 SimC/);
 assert.equal(node("simc-auto-prepare-btn").textContent,"업데이트 확인");
+assert.equal(node("simc-prepare-running").hidden,true);
+assert.equal(node("simc-technical-panel").open,false);
+let finish;
+api=async(path,options)=>{
+ if(path.endsWith("/prepare-auto"))return new Promise(resolve=>{finish=resolve;});
+ if(path.endsWith("/status"))return {};
+ throw Error("UNEXPECTED "+path);
+};
+window.confirm=()=>true;
+const pending=autoPrepareSimc();
+assert.equal(node("simc-prepare-running").hidden,false);
+assert.match(node("simc-prepare-elapsed").textContent,/현재 KR Live/);
+finish({status:"NO_COMPATIBLE_BINARY_AVAILABLE",game_build:"12.1.7.71263"});
+await pending;
+assert.equal(node("simc-prepare-running").hidden,true);
 """)
 
 if __name__=="__main__":unittest.main()

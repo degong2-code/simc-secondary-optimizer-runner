@@ -4313,6 +4313,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     app.state.simc_updates=updater
     simc_prefs=simc_connection.LocalSimCConnectionPrefs(simc_root)
     local_builder=simc_local_build.LocalBuilder(updater)
+    simc_prepare_progress={}
+    simc_prepare_progress_lock=threading.Lock()
     # Only the real local launcher enables switching its own data workspace.
     # Tests/embedded callers have no implicit authority over the home directory.
     workspace_lock=threading.Lock()
@@ -4492,12 +4494,29 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     def simc_local_build_progress():
         return local_builder.progress()
 
+    @app.get("/api/v1/simc-updates/prepare-progress")
+    def simc_prepare_progress_status(request_id: str):
+        with simc_prepare_progress_lock:
+            phase=simc_prepare_progress.get(request_id)
+        if phase=="LOCAL_BUILD":
+            local=local_builder.progress()
+            if local["active"] and local["stage"]:
+                phase=local["stage"]
+        return {"phase":phase}
+
     @app.post("/api/v1/simc-updates/prepare-auto")
-    def simc_update_prepare_auto(request: SimCAutoPrepareRequest | None = None):
+    def simc_update_prepare_auto(http_request: Request, request: SimCAutoPrepareRequest | None = None):
         # One explicit user action, zero personal GitHub credentials. Only
         # authenticated local requests can change the managed binary pointer.
         # No automatic CI dispatch, no season changes, no DPS Native.
+        tracked=http_request.headers.get("x-simc-season-progress","")
+        tracked=tracked if re.fullmatch(r"[a-f0-9]{32}",tracked) else None
+        def observe(phase):
+            if tracked:
+                with simc_prepare_progress_lock:
+                    simc_prepare_progress[tracked]=phase
         def run():
+            observe("CHECK_EXISTING")
             try:
                 saved=simc_prefs.status()
             except (simc_connection.SimCConnectionBlocked,OSError):
@@ -4509,15 +4528,22 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             result=simc_one_click.prepare_one_click(updater,
                 **({"saved_connection":saved,"confirm_saved":confirm_saved}
                    if (saved or {}).get("saved") else {}),
+                **({"progress":observe} if tracked else {}),
                 **({"local_builder":lambda source,build:local_builder.build(source,build,
                     allow_tool_install=request.allow_tool_install)}
                    if request is not None and request.allow_local_build else {}))
             if result.get("status") in ("ALREADY_COMPATIBLE_MANAGED",
                     "OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED",
                     "LOCAL_SOURCE_BUILT_INSTALLED"):
+                observe("SAVE_CONNECTION")
                 return remember_managed_selection(result)
             return result
-        return updates_action(run)
+        try:
+            return updates_action(run)
+        finally:
+            if tracked:
+                with simc_prepare_progress_lock:
+                    simc_prepare_progress.pop(tracked,None)
 
     @app.post("/api/v1/simc-updates/check-compatible")
     def simc_update_check_compatible():

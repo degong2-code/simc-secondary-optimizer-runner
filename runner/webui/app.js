@@ -4251,11 +4251,13 @@ function updateUserGuide(needsEnvironment){
     label="진행 상황 보기";next="results";
   }else if(state.busy){
     const season=building&&!building.hidden&&$("season-build-elapsed").textContent;
-    heading=season?"시즌 환경 준비 중":"요청 처리 중";
-    message=season?$("season-build-elapsed").textContent:"현재 요청을 처리하고 있습니다.";
-    row(season?"시즌 원본 수집·검증 요청 실행 중":"요청 완료를 기다리세요","","active",true);
+    const preparing=$("simc-prepare-running")&&!$("simc-prepare-running").hidden;
+    heading=preparing?"SimC 확보·설치 중":season?"시즌 환경 준비 중":"요청 처리 중";
+    message=preparing?$("simc-prepare-elapsed").textContent:season?$("season-build-elapsed").textContent:"현재 요청을 처리하고 있습니다.";
+    row(preparing?"SimC 호환 버전 확보·검증":season?"시즌 원본 수집·검증 요청 실행 중":"요청 완료를 기다리세요","","active",true);
     row("같은 요청을 반복 실행하지 마세요","","todo");
-    if(season){label="진행 상황 보기";next="settings";}
+    if(preparing){label="진행 상황 보기";next="simc";}
+    else if(season){label="진행 상황 보기";next="settings";}
   }else if(!state.token){
     heading="프로그램 연결 확인";message=notice?.textContent||"로컬 서버에 연결하고 있습니다.";
   }else if(currentView==="home"){
@@ -7157,6 +7159,46 @@ async function refreshSimcUpdater(preferManaged=false,savedConnection=null) {
   }
   return status;
 }
+function beginSimcPrepareActivity(){
+  const section=$("simc-prepare-running"),elapsed=$("simc-prepare-elapsed");
+  const started=Date.now();
+  const progressId=window.crypto?.getRandomValues?
+    Array.from(window.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join(""):null;
+  const labels={
+    CHECK_LIVE:"현재 KR Live 게임 빌드 확인",CHECK_EXISTING:"기존 SimC 설치 확인",
+    VERIFY_SAVED:"기존 연결 검증",CHECK_OFFICIAL:"공식 배포본·소스 호환 확인",
+    DOWNLOAD_OFFICIAL:"공식 실행파일 다운로드",CHECK_PUBLIC_CACHE:"기존 공개 자체 빌드 확인",
+    VERIFY_PUBLIC_SOURCE:"공개 자체 빌드 원본 확인",DOWNLOAD_PUBLIC:"공개 자체 빌드 다운로드",
+    VERIFY_ARCHIVE:"다운로드 파일·영수증 검증",EXTRACT_INSTALL:"압축 해제·설치",
+    VERIFY_CLI:"실행파일·내장 게임 빌드 검증",SAVE_CONNECTION:"연결 설정 저장",
+    CHECK_SOURCE_FALLBACK:"공식 소스 빌드 가능 여부 확인",LOCAL_BUILD:"로컬 빌드 준비",
+    TOOLS:"빌드 도구 확인",INSTALL_TOOLS:"최초 빌드 도구 설치",SOURCE:"공식 소스 다운로드·검증",
+    CONFIGURE:"CLI 빌드 설정",COMPILE:"SimC CLI 컴파일",VERIFY:"게임 빌드·실행파일 검증",
+    CONSENT:"빌드 도구 설치 동의 확인"
+  };
+  let phase="CHECK_LIVE",stopped=false,reading=false,paused=false,nextPoll=started+1000,epoch=0;
+  section.hidden=false;
+  const render=()=>{
+    elapsed.textContent=Math.floor((Date.now()-started)/1000)+"초 경과 · "+(labels[phase]||"서버 작업 확인 중");
+    updateUserGuide();
+  };
+  const tick=()=>{
+    render();
+    if(!progressId||stopped||reading||paused||Date.now()<nextPoll)return;
+    reading=true;nextPoll=Date.now()+2000;const observedEpoch=epoch;
+    api("/api/v1/simc-updates/prepare-progress?request_id="+progressId).then(data=>{
+      if(!stopped&&observedEpoch===epoch&&Object.hasOwn(labels,data?.phase)){phase=data.phase;render();}
+    }).catch(()=>{if(!stopped&&observedEpoch===epoch){phase=null;render();}})
+      .finally(()=>{reading=false;});
+  };
+  render();
+  const clock=window.setInterval(tick,1000);
+  const stop=()=>{stopped=true;epoch++;window.clearInterval(clock);section.hidden=true;updateUserGuide();};
+  stop.progressId=progressId;
+  stop.consent=()=>{paused=true;epoch++;phase="CONSENT";render();};
+  stop.resume=()=>{paused=false;epoch++;phase="CHECK_LIVE";nextPoll=Date.now();render();};
+  return stop;
+}
 async function autoPrepareSimc() {
   const status=$("simc-auto-prepare-status");
   const button=$("simc-auto-prepare-btn");
@@ -7164,23 +7206,19 @@ async function autoPrepareSimc() {
   button.disabled=true;
   rememberPreManagedBinary();
   status.textContent="현재 게임 빌드 및 호환 SimC 확보 경로 확인 중…";
-  let stopped=false,reading=false;
-  const timer=window.setInterval(async()=>{
-    if(stopped||reading)return;reading=true;
-    try{
-      const progress=await api("/api/v1/simc-updates/local-build-progress");
-      const stages={TOOLS:"빌드 도구 확인",INSTALL_TOOLS:"최초 빌드 도구 설치",SOURCE:"공식 소스 다운로드·검증",CONFIGURE:"CLI 빌드 설정",COMPILE:"SimC CLI 컴파일",VERIFY:"게임 빌드·실행파일 검증"};
-      if(!stopped&&progress.active&&stages[progress.stage])status.textContent=stages[progress.stage]+" · "+Math.floor(progress.elapsed_seconds)+"초 경과";
-    }catch{}finally{reading=false;}
-  },3000);
+  $("simc-technical-panel").open=false;
+  $("simc-auto-prepare-facts").hidden=true;
+  const activity=beginSimcPrepareActivity();
   try{
     let result=await api("/api/v1/simc-updates/prepare-auto",
-      {method:"POST",payload:{allow_local_build:true}});
+      {method:"POST",payload:{allow_local_build:true},progressId:activity.progressId});
     if(result.status==="LOCAL_BUILD_TOOLS_REQUIRED"){
+      activity.consent();
       if(window.confirm("호환 실행파일이 없어 이 PC에서 공식 SimC 소스를 빌드해야 합니다. 필요한 경우 Microsoft C++ Build Tools·Windows SDK·CMake·Ninja·Git을 설치합니다. 수 GB의 디스크 공간 및 관리자 승인이 필요할 수 있습니다. Microsoft/Git 설치 및 패키지 라이선스·소스 약관에 동의하고 계속할까요?")){
+        activity.resume();
         status.textContent="필요한 빌드 도구 설치 및 로컬 컴파일 중…";
         result=await api("/api/v1/simc-updates/prepare-auto",
-          {method:"POST",payload:{allow_local_build:true,allow_tool_install:true}});
+          {method:"POST",payload:{allow_local_build:true,allow_tool_install:true},progressId:activity.progressId});
       }
     }
     const ready=result.status==="ALREADY_COMPATIBLE_SAVED_CONNECTION"?result.connection?.verified_now===true:
@@ -7243,7 +7281,7 @@ async function autoPrepareSimc() {
       ") · 기존 설치·세션 유지. 서버·7z 해제 기능 또는 공개 배포 상태를 확인해 주세요.";
     throw err;
   }finally{
-    stopped=true;window.clearInterval(timer);button.disabled=false;
+    activity();button.disabled=false;
   }
 }
 async function checkSimcUpdater() {

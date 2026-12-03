@@ -124,6 +124,27 @@ class SimCUpdateWeb(unittest.TestCase):
             build.assert_called_once_with(source,source["source_build"],allow_tool_install=True)
         self.assertEqual(self.client.post(route,json={"source_sha":"a"*40},headers=self.h).status_code,422)
 
+    def test_prepare_progress_tracks_only_current_request_and_cleans_up(self):
+        route="/api/v1/simc-updates/prepare-auto"
+        progress="/api/v1/simc-updates/prepare-progress?request_id="
+        key="a"*32
+        self.assertEqual(self.client.get(progress+key).status_code,403)
+        def choose(manager,**kwargs):
+            observer=kwargs["progress"]
+            for phase in ("CHECK_LIVE","CHECK_OFFICIAL","DOWNLOAD_PUBLIC","VERIFY_CLI"):
+                observer(phase)
+                self.assertEqual(self.client.get(progress+key,headers=self.h).json(),{"phase":phase})
+                self.assertEqual(self.client.get(progress+"b"*32,headers=self.h).json(),{"phase":None})
+            return {"status":"NO_COMPATIBLE_BINARY_AVAILABLE"}
+        with mock.patch.object(web.simc_one_click,"prepare_one_click",side_effect=choose):
+            result=self.client.post(route,json={},headers=self.h|{"x-simc-season-progress":key})
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(self.client.get(progress+key,headers=self.h).json(),{"phase":None})
+        with mock.patch.object(web.simc_one_click,"prepare_one_click",side_effect=update.UpdateBlocked("FIXTURE_FAIL")):
+            result=self.client.post(route,json={},headers=self.h|{"x-simc-season-progress":key})
+        self.assertEqual(result.status_code,422)
+        self.assertEqual(self.client.get(progress+key,headers=self.h).json(),{"phase":None})
+
     def test_native_worker_running_blocks_manage_actions(self):
         fake=mock.Mock();fake.poll.return_value=None
         self.app.state.jobs.children["a"*20]=fake

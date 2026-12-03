@@ -725,7 +725,7 @@ class SimCManager:
 
     def install(self,filename,*,downloader=fetch_archive,extractor=extract_safe,
                 sevenzip=None,archive_source="OFFICIAL_HTTPS_NIGHTLY",probe=None,
-                expected_cli_sha=None,receipt_record=None):
+                expected_cli_sha=None,receipt_record=None,progress=None):
         need(self.platform=="win32","SIMC_UPDATER_WINDOWS_ONLY")
         with self.lock:
             offered=self.offer
@@ -738,6 +738,7 @@ class SimCManager:
             expected_build=(offered.get("verified_game_build")
                             if archive_source=="OFFICIAL_HTTPS_NIGHTLY" else None)
             def check_cli(exe):
+                if progress is not None:progress("VERIFY_CLI")
                 if probe is not None:
                     return probe(exe)
                 if expected_build is not None:
@@ -776,6 +777,7 @@ class SimCManager:
                 need(proof.get("sha256")==sha256(archive) and
                      100000<proof.get("bytes",0)<=MAX_ARCHIVE,
                      "ARCHIVE_DOWNLOAD_DIGEST_INVALID")
+                if progress is not None:progress("EXTRACT_INSTALL")
                 stage=scratch/"extracted";stage.mkdir()
                 exe=extractor(archive,stage,tool)
                 need(exe.is_file() and exe.resolve().is_relative_to(stage.resolve()),
@@ -871,7 +873,7 @@ class SimCManager:
                        archive_source="USER_LOCAL_FILE_ORIGIN_NOT_AUTHENTICATED")
 
     def install_self_built(self,artifact_path,*,extractor=extract_safe,
-                           sevenzip=None,probe=None):
+                           sevenzip=None,probe=None,progress=None):
         """User-approved local Actions ZIP, not an authenticated release.
 
         The enclosed receipt is self-asserted; validate actual 7z, executable
@@ -912,7 +914,7 @@ class SimCManager:
                      sevenzip=sevenzip,probe=check_cli,
                      archive_source="USER_SELECTED_SELF_BUILT_RECEIPT_UNAUTHENTICATED",
                      expected_cli_sha=info["cli_sha256"],
-                     receipt_record=record)
+                     receipt_record=record,progress=progress)
             except ArtifactBlocked as exc:
                 raise UpdateBlocked(str(exc)) from None
             finally:
