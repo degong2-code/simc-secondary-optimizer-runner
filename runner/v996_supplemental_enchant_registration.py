@@ -45,7 +45,7 @@ def _physical(root,ref):
            "sha256":stages.digest(raw)},"SUPPLEMENTAL_ENCHANT_PHYSICAL_DRIFT")
     return json.loads(raw)
 
-def project(doc,physical,source_ref):
+def project(doc,physical,source_ref,*,include_diagnostic=False):
     """Only complete physical same-crafting families, exact armor masks and E0."""
     from v216_environment_build_coordinator import (
         _v607_sealed_highest_crafting_quality,
@@ -69,7 +69,10 @@ def project(doc,physical,source_ref):
               "enchants":{"permanent":{"source_records":raw_rows}}}
     known_nonchmv={"PRIMARY_ATTRIBUTE","PRIMARY_ATTRIBUTE_HYBRID",
                   "NON_CHMV_STAT","TERTIARY_RATING","NON_CHMV_RESISTANCE"}
-    candidates=[];pending=[]
+    candidates=[];pending=[];rejections={}
+    def reject(eid,reason):
+        pending.append(eid)
+        if include_diagnostic:rejections[eid]=reason
     registered={r["enchant_id"] for r in doc["published_verified_options"]}
     for row in supplement["rows"]:
         eid=row["enchant_id"]
@@ -84,13 +87,13 @@ def project(doc,physical,source_ref):
             row.get("static_chmv_present") is not False or row.get("unknown_components")!=[] or
             not all(c.get("category") in known_nonchmv for c in row["static_components"]) or
             not (row["static_components"] or row["spell_effects"])):
-            pending.append(eid);continue
+            reject(eid,"EXACT_LINK_ARMOR_OR_STATIC_E_UNPROVEN");continue
         exact=linked["simc_rank_rows"][0]
         mask_slots=inventory_options(exact)
         if (not mask_slots or any(v not in ARMOR_ENCHANT_SLOTS for v in mask_slots) or
                 {ARMOR_ENCHANT_SLOTS[v] for v in mask_slots}!={slot.get("slot_group")} or
                 any(r.get("item_effect_trigger_type",0)!=0 for r in linked["physical_items"])):
-            pending.append(eid);continue
+            reject(eid,"PHYSICAL_SLOT_OR_USE_CONDITIONS_UNPROVEN");continue
         family=[r for r in raw_rows if all(r.get(k)==exact[k] for k in
             ("simc_token","item_class","inventory_type_mask","item_subclass_mask"))]
         # All ranks must be present; v584 raw-rank roster is independent of
@@ -104,7 +107,7 @@ def project(doc,physical,source_ref):
         if (not actual or actual!=observed or
                 rank.get("source_same_scaling_and_use_conditions") is not True or
                 rank.get("status")=="SOURCE_SELECTED_RANK_RAW_COMPONENT_NOT_NONINFERIOR"):
-            pending.append(eid);continue
+            reject(eid,"RANK_ROSTER_SCOPE_OR_SOURCE_DIRECTION_UNPROVEN");continue
         candidates.append({"enchant_id":eid,"token":exact["simc_token"],
             "quality_rank":exact["quality_rank"],"inventory_type_mask":exact["inventory_type_mask"],
             "slot":slot["slot_group"]})
@@ -120,7 +123,8 @@ def project(doc,physical,source_ref):
     rows=[]
     for row in candidates:
         eid=row["enchant_id"]
-        if eid not in quality:pending.append(eid);continue
+        if eid not in quality:
+            reject(eid,"EXACT_HIGHEST_PHYSICAL_CRAFTING_RANK_UNPROVEN");continue
         identity={"game_build":build,"simc_revision":rev,"enchant_id":eid,
             "source":source_ref,"quality":quality[eid],"slot":row["slot"],
             "physical_scroll_item_id":display[eid],"static_E":dict.fromkeys(STATS,0),
@@ -135,7 +139,15 @@ def project(doc,physical,source_ref):
         "game_build":build,"simc_revision":rev,"physical_source":source_ref,
         "rows":sorted(rows,key=lambda r:r["enchant_id"]),
         "scroll_item_ids":{str(r["enchant_id"]):display[r["enchant_id"]] for r in rows},
-        "pending_ids":sorted(set(pending))}
+        "pending_ids":sorted(set(pending)),
+        **({"leg_candidates":[{"enchant_id":r["enchant_id"],
+             "status":("BASE_REGISTERED" if r["enchant_id"] in registered else
+                       rejections.get(r["enchant_id"],"PROJECTED_REGISTERABLE"))}
+             for r in supplement["rows"]
+             if r.get("source_slot",{}).get("slot_group")=="legs" or
+                (r.get("source_class_and_masks",{}).get("item_class")==4 and
+                 r.get("source_class_and_masks",{}).get("inventory_type_mask",0)&128)]}
+           if include_diagnostic else {})}
 
 def read(root,doc):
     contract=_contract(root,doc);path=contract["root"]/contract["outputs"]["registry"]
@@ -183,6 +195,44 @@ def optional_read(root,doc):
     try:return read(root,doc)
     except (OSError,ValueError,KeyError,TypeError,AttributeError):return None
 
+def _physical_ref(root,doc,source):
+    stage=(source or {}).get("source_stage")
+    if not stage:
+        # Existing partial install's recovered registration owns its
+        # exact physical source. Do not scan arbitrary recent files.
+        recovered=manifests.read_recovered_enchant_registration(root,doc)
+        need(recovered is not None,"SUPPLEMENTAL_ENCHANT_SOURCE_PENDING")
+        ref=recovered["registry"]["physical_source"]
+    else:
+        ref={"stage_id":stage["stage_id"],"relative_path":stage["output_paths"]["candidate"],
+             "receipt_sha256":stage["receipt_sha256"]}
+    return ref
+
+def diagnose(root,doc,source=None,*,existing=None):
+    """Explicit read-only explanation of an empty leg menu; no new approval."""
+    base=sorted(r["enchant_id"] for r in doc["published_verified_options"]
+                if r.get("slot")=="legs")
+    result={"schema":"v1003_supplemental_enchant_diagnostic_v1",
+            "installed_manifest_sha256":doc["manifest_sha256"],
+            "published_base_leg_ids":base,"native_calls":0,"network_calls":0}
+    try:
+        old=existing if existing is not None else read(root,doc)
+        installed=sorted(r["enchant_id"] for r in (old or {}).get("rows",[])
+                         if r.get("slot")=="legs")
+        result["published_supplemental_leg_ids"]=installed
+        result["attachment_present"]=old is not None
+        ref=old["registry"]["physical_source"] if old is not None else _physical_ref(root,doc,source)
+        projected=project(doc,_physical(root,ref),ref,include_diagnostic=True)
+        return {**result,"status":"SOURCE_DIAGNOSTIC_COMPLETE",
+                "projected_leg_ids":sorted(r["enchant_id"] for r in projected["rows"]
+                                           if r.get("slot")=="legs"),
+                "leg_candidates":projected["leg_candidates"]}
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
+        reason=str(exc).split(":",1)[0]
+        return {**result,"status":"SOURCE_DIAGNOSTIC_PENDING",
+                "reason":reason if re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",reason)
+                               else "EXACT_SOURCE_OR_ATTACHMENT_UNAVAILABLE"}
+
 def refresh(root,doc,source):
     try:
         manifests.verify_fresh_installed_environment(doc)
@@ -192,16 +242,7 @@ def refresh(root,doc,source):
             return {"status":"SUPPLEMENTAL_ENCHANTS_REUSED","registered":len(old["rows"]),
                     "native_calls":0,"network_calls":0}
         root=contract["root"]
-        stage=(source or {}).get("source_stage")
-        if not stage:
-            # Existing partial install's recovered registration owns its
-            # exact physical source. Do not scan arbitrary recent files.
-            recovered=manifests.read_recovered_enchant_registration(root,doc)
-            need(recovered is not None,"SUPPLEMENTAL_ENCHANT_SOURCE_PENDING")
-            ref=recovered["registry"]["physical_source"]
-        else:
-            ref={"stage_id":stage["stage_id"],"relative_path":stage["output_paths"]["candidate"],
-                 "receipt_sha256":stage["receipt_sha256"]}
+        ref=_physical_ref(root,doc,source)
         physical=_physical(root,ref)
         registry=project(doc,physical,ref)
         need(bool(registry["rows"]),"SUPPLEMENTAL_ENCHANT_NO_EXACT_OPTIONS")

@@ -1542,7 +1542,23 @@ function equipmentDiagnosticSnapshot(){
     special_items:collect("special_effect_gear_candidate","equipment-special-grid","equipment-special-search")};
 }
 async function copyEquipmentDiagnostic(){
-  const safe=JSON.stringify(equipmentDiagnosticSnapshot(),null,2);
+  const snapshot=equipmentDiagnosticSnapshot(),gear=state.seasonGear;
+  if(snapshot.scope_matches&&gear&&/^[a-f0-9]{64}$/.test(gear.installed_manifest_sha256||"")){
+    try{
+      const params=new URLSearchParams({game_build:gear.season_build,
+        target_ilevel:String(snapshot.requested_ilevel),
+        installed_manifest_sha256:gear.installed_manifest_sha256,
+        include_enchant_diagnostic:"true"});
+      const doc=await api("/api/v1/season-option-catalog?"+params.toString());
+      if(state.seasonGear===gear&&doc.source_scope==="VERIFIED_INSTALLED_V212_OPTION_CATALOG"&&
+         doc.installed_manifest_sha256===gear.installed_manifest_sha256&&doc.supplemental_enchant_diagnostic){
+        snapshot.enchant_diagnostic=doc.supplemental_enchant_diagnostic;
+        snapshot.visible_leg_enchant_ids=Array.from($("env-enchant-legs")?.options||[])
+          .map(o=>/^legs:(\d+)$/.exec(o.value)).filter(Boolean).map(m=>Number(m[1]));
+      }
+    }catch{} // Other equipment diagnostics remain copyable.
+  }
+  const safe=JSON.stringify(snapshot,null,2);
   const fallback=$("equipment-diagnostic-fallback");
   fallback.hidden=true;fallback.value="";
   try{
@@ -3012,8 +3028,15 @@ function chosenCraft(slot,exactItemId=null,token=null,metadata=null) {
 function syncGearOptionOwnership(row,reset=false) {
   const node=name=>row.querySelector('[data-field="'+name+'"]');
   const read=name=>node(name)?.value||"";
-  const item=read("item_id");
   const craft=row.dataset.group==="crafted-rows";
+  const craftScope=craft?JSON.stringify([read("slot"),read("embellishment")]):"";
+  // A restored historical explicit ID is retained for the same craft.
+  // Editing the recipe/slot returns to automatic source-derived choice.
+  if(!reset&&craft&&row.dataset.optionCraftScope!==undefined&&
+     row.dataset.optionCraftScope!==craftScope){
+    const id=node("item_id");if(id)id.value="";
+  }
+  const item=read("item_id");
   const bonusScope=JSON.stringify([item,read("ilevel"),
     ...(craft?[read("slot"),read("embellishment"),read("stat_a"),read("stat_b")]:[])]);
   if(!reset){
@@ -3034,6 +3057,7 @@ function syncGearOptionOwnership(row,reset=false) {
     }
   }
   row.dataset.optionItem=item;
+  row.dataset.optionCraftScope=craftScope;
   row.dataset.optionBonusScope=bonusScope;
 }
 function gearInputs(nodeId, config) {
@@ -4734,6 +4758,13 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
     installed_by_v212:seenBoolean(owner?.full_environment_installed_verified_by_v212),
     requires:codes(progress.requires),
     native_G_status:cleanCode(progress.native_G_status),
+    ...(data?.supplemental_enchant_refresh?{supplemental_enchants:{
+      status:cleanCode(data.supplemental_enchant_refresh.status),
+      reason:cleanCode(data.supplemental_enchant_refresh.reason),
+      registered:integer(data.supplemental_enchant_refresh.registered),
+      pending_ids:Array.isArray(data.supplemental_enchant_refresh.pending_ids)?
+        data.supplemental_enchant_refresh.pending_ids.filter(x=>integer(x)!==null).slice(0,100):null
+    }}:{}),
     installed_manifest_sha256:sha(installed.manifest_sha256||
       data?.installed_manifest_sha256),
     verified_budget:ready?stats:null,

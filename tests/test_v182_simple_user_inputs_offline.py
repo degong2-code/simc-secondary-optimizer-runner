@@ -190,7 +190,7 @@ const row=g.rows("crafted-rows")[0],id=g.fieldOf(row,"item_id");
 g.assign(row,{slot:"back",item_id:"239656",embellishment:"arcanoweave_lining",stat_a:"crit",stat_b:"haste"});
 assert.equal(id.tagName,"INPUT");assert.equal(id.type,"number");
 assert.equal(id.min,"1");assert.equal(id.max,"999999999");
-assert.equal(id.parentNode.hidden,false);
+assert.equal(id.parentNode.hidden,true);
 assert.equal(g.fieldOf(row,"bonus_id").parentNode.hidden,true);
 const actual=selectedGear("crafted-rows","embellishments");
 assert.deepEqual(actual,[{slot:"back",item_id:239656,options:{embellishment:"arcanoweave_lining",crafted_stats:"32/36"}}]);
@@ -198,6 +198,9 @@ id.value="999999999";assert.throws(()=>selectedGear("crafted-rows","embellishmen
 fillGearRows("crafted-rows",actual);
 assert.equal(id.value,"239656");
 assert.deepEqual(selectedGear("crafted-rows","embellishments"),actual);
+g.fieldOf(row,"slot").value="wrists";
+syncGearOptionOwnership(row);
+assert.equal(id.value,"","changing recipe/slot restores automatic ID selection");
 """)
         html=(ROOT/"runner/webui/index.html").read_text("utf8")
         self.assertIn('class="gear-section gear-trinkets"',html)

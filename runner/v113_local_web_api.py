@@ -1505,6 +1505,47 @@ class LocalJobs:
                 "installed_manifest_sha256":doc["manifest_sha256"],
                 "new_native_calls":0}
 
+    def _read_verified_fresh_profile_snapshot(self,doc):
+        """Read exactly one sealed snapshot without changing active user state."""
+        digest=doc["manifest_sha256"]
+        root,stage_id,out=self._verified_profile_stage(doc)
+        file=root/out
+        if not file.exists():
+            return None
+        if (file.is_symlink() or not file.is_file() or
+            file.stat().st_size>8_000_000):
+            raise environment_manifest.EnvironmentBlocked(
+                "WEB_FRESH_PROFILE_SNAPSHOT_FILE_INVALID")
+        raw=file.read_bytes()
+        try:
+            payload=json.loads(raw)
+        except (ValueError,UnicodeError) as exc:
+            raise environment_manifest.EnvironmentBlocked(
+                "WEB_FRESH_PROFILE_SNAPSHOT_JSON_INVALID") from exc
+        if (type(payload) is not dict or
+            payload.get("schema")!=
+                "v113_verified_v212_profile_source_snapshot_v1" or
+            payload.get("installed_manifest_sha256")!=digest or
+            payload.get("source_catalog_artifact_sha256")!=
+                doc["source_catalog_artifact_sha256"] or
+            not raw.endswith(b"\n") or
+            raw!=(stage_engine.canonical(payload)+"\n").encode("utf8")):
+            raise environment_manifest.EnvironmentBlocked(
+                "WEB_FRESH_PROFILE_SNAPSHOT_CONTENT_INVALID")
+        stage_engine.verify_stage(
+            root=root,stage_id=stage_id,
+            stage_version="v113-fresh-v212-profile-snapshot-1",
+            inputs={"installed_manifest_sha256":digest,
+                    "source_catalog_artifact_sha256":
+                        doc["source_catalog_artifact_sha256"],
+                    "snapshot_sha256":stage_engine.digest(raw)},
+            outputs={"snapshot":out})
+        original=payload.get("environment_result")
+        if type(original) is not dict:
+            raise environment_manifest.EnvironmentBlocked(
+                "WEB_FRESH_PROFILE_SNAPSHOT_RESULT_INVALID")
+        return original
+
     def restore_verified_fresh_profile(
             self, *, target_ilevel, game_build,
             selected_oil_item_ids_by_hand=None, required_gem_layout=None,
@@ -1548,42 +1589,8 @@ class LocalJobs:
              doc.get("official_G_reference_track","general")!=required_reference_G_track)):
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_INSTALLED_DOCUMENT_DRIFT")
-        root,stage_id,out=self._verified_profile_stage(doc)
-        file=root/out
-        if not file.exists():
-            return None
-        if (file.is_symlink() or not file.is_file() or
-            file.stat().st_size>8_000_000):
-            raise environment_manifest.EnvironmentBlocked(
-                "WEB_FRESH_PROFILE_SNAPSHOT_FILE_INVALID")
-        raw=file.read_bytes()
-        try:
-            payload=json.loads(raw)
-        except (ValueError,UnicodeError) as exc:
-            raise environment_manifest.EnvironmentBlocked(
-                "WEB_FRESH_PROFILE_SNAPSHOT_JSON_INVALID") from exc
-        if (type(payload) is not dict or
-            payload.get("schema")!=
-                "v113_verified_v212_profile_source_snapshot_v1" or
-            payload.get("installed_manifest_sha256")!=digest or
-            payload.get("source_catalog_artifact_sha256")!=
-                doc["source_catalog_artifact_sha256"] or
-            not raw.endswith(b"\n") or
-            raw!=(stage_engine.canonical(payload)+"\n").encode("utf8")):
-            raise environment_manifest.EnvironmentBlocked(
-                "WEB_FRESH_PROFILE_SNAPSHOT_CONTENT_INVALID")
-        stage_engine.verify_stage(
-            root=root,stage_id=stage_id,
-            stage_version="v113-fresh-v212-profile-snapshot-1",
-            inputs={"installed_manifest_sha256":digest,
-                    "source_catalog_artifact_sha256":
-                        doc["source_catalog_artifact_sha256"],
-                    "snapshot_sha256":stage_engine.digest(raw)},
-            outputs={"snapshot":out})
-        original=payload.get("environment_result")
-        if type(original) is not dict:
-            raise environment_manifest.EnvironmentBlocked(
-                "WEB_FRESH_PROFILE_SNAPSHOT_RESULT_INVALID")
+        original=self._read_verified_fresh_profile_snapshot(doc)
+        if original is None:return None
         if required_gem_layout is not None:
             if (type(required_gem_layout) is not dict or
                     set(required_gem_layout) not in (
@@ -4601,7 +4608,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     @app.get("/api/v1/season-option-catalog")
     def season_option_catalog(game_build: str | None = None,
                               target_ilevel: int = 334,
-                              installed_manifest_sha256: str | None = None):
+                              installed_manifest_sha256: str | None = None,
+                              include_enchant_diagnostic: bool = False):
         """Read-only option scope; an explicit v212 SHA cannot use old sources."""
         exact=(game_build is not None or
                installed_manifest_sha256 is not None)
@@ -4669,6 +4677,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             # still lack a general user-selected static E vector and final
             # SimC profile binding. Publish its EXACT installed identity as
             # read-only registration, not an executable enchant choice.
+            supplemental_diagnostic=None
             registered={"status":"NO_VERIFIED_INSTALLED_ENCHANTS",
                         "items":[],"runtime_selectable":False,
                         "new_approval_granted":False}
@@ -4713,8 +4722,16 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             # recovered choices; JS already reads that list.
                     except (OSError,ValueError,TypeError,KeyError,AttributeError):
                         pass
-                    from v996_supplemental_enchant_registration import optional_read
+                    from v996_supplemental_enchant_registration import optional_read,diagnose
                     additional=optional_read(source_path.parent.parent,doc)
+                    if include_enchant_diagnostic:
+                        snapshot=None
+                        if additional is None:
+                            try:snapshot=jobs._read_verified_fresh_profile_snapshot(doc)
+                            except (OSError,ValueError,TypeError,KeyError,environment_manifest.EnvironmentBlocked):
+                                pass
+                        supplemental_diagnostic=diagnose(source_path.parent.parent,doc,
+                            (snapshot or {}).get("fresh_permanent_enchant_item_source"),existing=additional)
                     if additional is not None:
                         confirmed=confirmed+additional["rows"]
                         scroll_ids.update({int(k):v for k,v in additional["registry"]["scroll_item_ids"].items()})
@@ -4870,6 +4887,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         "installed_manifest_sha256":installed_manifest_sha256}
                        if exact else {}),
                     "verified_installed_enchant_registrations":registered,
+                    **({"supplemental_enchant_diagnostic":supplemental_diagnostic}
+                       if supplemental_diagnostic is not None else {}),
                     "verified_weapon_enhancements":{
                 "dk_runeforges":choices,"weapon_oils":oil}}
         except (ui_catalog.CatalogBlocked, OSError, ValueError, KeyError,
