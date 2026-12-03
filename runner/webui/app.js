@@ -411,6 +411,29 @@ function nextUnapprovedTrinketSlot(fallback){
   return ["trinket1","trinket2"].find(id=>
     !seasonChoice("trinket",field(id)))||fallback;
 }
+// Presentation only: one existing eligible ID, one group. Fixed inherent
+// craft markers already come from the server's exact installed source.
+// A flexible weapon or ring belongs to one physical category, not each hand.
+function groupSpecialEquipment(items){
+  const order=["embellishment","head","neck","shoulders","back","chest","wrists",
+    "hands","waist","legs","feet","finger","weapon","other"];
+  const labels={embellishment:"고유 장식",finger:"반지",weapon:"무기",other:"기타 부위"};
+  const groups=new Map();
+  for(const item of items){
+    const proof=item.inherent_crafted_input;
+    const slots=specialAllowedSlots(item);
+    const key=proof?.basis==="SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL"&&
+      Number.isSafeInteger(proof.limit_category_id)&&proof.limit_category_id>0&&
+      Number.isSafeInteger(proof.equipment_quantity)&&proof.equipment_quantity>0?"embellishment":
+      slots.some(s=>s==="finger1"||s==="finger2")?"finger":
+      slots.some(s=>s==="main_hand"||s==="off_hand")?"weapon":
+      order.find(s=>slots.includes(s))||"other";
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(item);
+  }
+  return order.filter(key=>groups.has(key)).map(key=>({
+    key,label:labels[key]||slotNames[key],items:groups.get(key)}));
+}
 function drawInlineEquipment(){
   if(equipmentPreviewActive)closeEquipmentPreview(equipmentPreviewActive.card);
   const trinketGrid=$("equipment-trinket-grid");
@@ -471,7 +494,11 @@ function drawInlineEquipment(){
   specialGrid.replaceChildren();
   if(!sFiltered.length)blank(specialGrid,state.seasonGear?
     "검색 결과가 없습니다.":"시즌 특수효과 장비 목록이 없습니다.");
-  for(const item of sFiltered){
+  for(const group of groupSpecialEquipment(sFiltered)){
+    const heading=document.createElement("h4");
+    heading.className="equipment-subgroup-heading";heading.textContent=group.label;
+    specialGrid.appendChild(heading);
+    for(const item of group.items){
     const id=String(item.item_id),selected=selectedIds.has(id);
     const valid=specialAllowedSlots(item);
     const slotFree=valid.some(v=>!occupiedSlots.has(v));
@@ -497,6 +524,7 @@ function drawInlineEquipment(){
         buttonState(state.running,state.longrunResultReady);
       }});
     specialGrid.appendChild(b);
+    }
   }
   const complete=state.seasonGear?.full_season_completeness_confirmed===true;
   $("equipment-special-status").textContent=state.seasonGear?

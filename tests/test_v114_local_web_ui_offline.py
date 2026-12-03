@@ -900,6 +900,34 @@ drawInlineEquipment();
 assert.deepEqual(Array.from(node("equipment-trinket-grid").children,x=>Number(x.dataset.itemId)).sort((a,b)=>a-b),[1,4,6,7]);
 """)
 
+    def test_v1003_special_cards_group_existing_eligible_ids_without_duplication(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+const spec=field("spec"),gear=state.seasonGear;
+gear.weapon_forms={[spec]:"fixture"};
+gear.selected_slot_inventory={fixture:{head:[1],chest:[5],legs:[7],finger1:[11],
+  finger2:[11],main_hand:[13],off_hand:[13]}};
+const proof={basis:"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",limit_category_id:99,equipment_quantity:2};
+const items=[{item_id:101,name:"A",inventory_type:13},{item_id:102,name:"B",inventory_type:11},
+ {item_id:103,name:"C",inventory_type:5},{item_id:104,name:"D",inventory_type:7,inherent_crafted_input:proof},
+ {item_id:105,name:"E",inventory_type:1}];
+gear.choices.special_effect_gear_candidate=items;
+assert.deepEqual(groupSpecialEquipment(items).map(g=>[g.label,g.items.map(x=>x.item_id)]),
+ [["고유 장식",[104]],["머리",[105]],["가슴",[103]],["반지",[102]],["무기",[101]]]);
+assert.deepEqual(groupSpecialEquipment(items.filter(x=>x.item_id!==104)).map(g=>g.key),
+ ["head","chest","finger","weapon"]);
+drawInlineEquipment();
+const children=node("equipment-special-grid").children;
+assert.deepEqual(children.filter(x=>x.dataset.itemId).map(x=>Number(x.dataset.itemId)),[104,105,103,102,101]);
+assert.deepEqual(children.filter(x=>x.className==="equipment-subgroup-heading").map(x=>x.textContent),
+ ["고유 장식","머리","가슴","반지","무기"]);
+node("equipment-special-search").value="C";
+drawInlineEquipment();
+assert.deepEqual(node("equipment-special-grid").children.filter(x=>x.dataset.itemId).map(x=>Number(x.dataset.itemId)),[103]);
+assert.equal(gear.choices.special_effect_gear_candidate.length,5);
+""")
+
     def test_v994_item_preview_hover_uses_only_preloaded_cache(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
