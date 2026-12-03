@@ -126,6 +126,22 @@ class OfficialPlayableTerms(unittest.TestCase):
         self.assertEqual(terms.public(self.root,"12.2.0.99998")["status"],
                          "NO_VERIFIED_OFFICIAL_TERMS")
 
+    def test_windows_credentials_reach_existing_playable_source_and_cache(self):
+        calls=[]
+        credentials={"BLIZZARD_CLIENT_ID":"local-id","BLIZZARD_CLIENT_SECRET":"local-secret"}
+        with mock.patch.dict(os.environ,{"BLIZZARD_ACCESS_TOKEN":"",
+                                       "BLIZZARD_CLIENT_ID":"",
+                                       "BLIZZARD_CLIENT_SECRET":""}):
+            with mock.patch.object(terms.blizzard,"oauth_token",return_value="UNIT_ONLY") as oauth:
+                result=terms.build_for_environment(self.root,"12.2.0.99999",
+                    credentials=credentials,request_json=request_fixture(self.data,self.details,calls))
+                self.assertEqual(result["status"],"COMPLETE")
+                oauth.assert_called_once_with(terms.blizzard.BLIZZARD_TOKEN_URL,"local-id","local-secret")
+                again=terms.build_for_environment(self.root,"12.2.0.99999",credentials=credentials)
+                self.assertEqual(again["network_calls_now"],0)
+                self.assertEqual(oauth.call_count,1)
+                self.assertNotIn("local-secret",str(terms.read(self.root,"12.2.0.99999")))
+
     def test_corrupted_cache_and_changed_roster_not_exposed(self):
         tested_build="12.2.0.99999"
         terms.build_for_environment(self.root,tested_build,token="UNIT_ONLY",

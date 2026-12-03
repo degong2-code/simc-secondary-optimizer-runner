@@ -1814,8 +1814,12 @@ class LocalJobs:
         if type(terms) is not dict or terms.get("schema")!=official_playable_terms.SCHEMA:
             try:
                 with self.locale_cache_lock:
+                    try:
+                        credentials=self.source_credential_store.load()
+                    except (local_source_keys.CredentialBlocked,OSError):
+                        credentials=None
                     terms=official_playable_terms.build_for_environment(
-                        self.root,game_build)
+                        self.root,game_build,**({"credentials":credentials} if credentials else {}))
             except Exception:
                 terms={"schema":official_playable_terms.SCHEMA,
                        "status":"OFFICIAL_TERMS_SOURCE_REQUIRES_REVIEW",
@@ -4714,7 +4718,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     if additional is not None:
                         confirmed=confirmed+additional["rows"]
                         scroll_ids.update({int(k):v for k,v in additional["registry"]["scroll_item_ids"].items()})
-                    scroll_names=(official_ko_env.read_names(jobs.root,game_build,
+                    scroll_display=(official_ko_env.read_display(jobs.root,game_build,
                                     set(scroll_ids.values())) if scroll_ids else {})
                     registered={"status":(
                         "INSTALLED_POLICY_A_REGISTRATIONS_RUNTIME_BINDING_PENDING"
@@ -4726,9 +4730,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             "highest_verified_quality_rank":
                                 entry["highest_verified_quality_rank"],
                             **({"physical_scroll_item_id":scroll_ids[entry["enchant_id"]],
-                                **({"official_name_ko":scroll_names[
-                                    scroll_ids[entry["enchant_id"]]]}
-                                   if scroll_ids[entry["enchant_id"]] in scroll_names else {})}
+                                **scroll_display.get(scroll_ids[entry["enchant_id"]],{})}
                                if entry["enchant_id"] in scroll_ids else {}),
                             **({"verified_fixed_E":
                                     dict(entry["verified_fixed_E"]),
@@ -5460,7 +5462,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     "icons":{},"requested":len(ids),"network_calls_now":0,
                     "native_calls":0,"display_only":True}
         choice_ids=set()
+        enchant_ids=set()
         terms=None
+        locale_network=0
+        terms_network=0
         if include_choices:
             # Use the same exact server projections as the actual menus,
             # never client-supplied arbitrary media IDs or guessed enchant IDs.
@@ -5474,9 +5479,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                                           if type(row.get("item_id")) is int)
                     registration=options.get("verified_installed_enchant_registrations") or {}
                     if registration.get("installed_manifest_sha256")==installed_manifest_sha256:
-                        choice_ids.update(row["physical_scroll_item_id"]
+                        enchant_ids.update(row["physical_scroll_item_id"]
                             for row in registration.get("items",[])
                             if type(row.get("physical_scroll_item_id")) is int)
+                        choice_ids.update(enchant_ids)
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 pass
             try:
@@ -5492,6 +5498,30 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                               (row.get("inherent_crafted_input") or {}).get("basis")==
                                   "SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")
             terms=official_playable_terms.read(jobs.root,game_build)
+        try:
+            credentials=jobs.source_credential_store.load()
+        except (local_source_keys.CredentialBlocked,OSError):
+            credentials=None
+        if include_choices:
+            # Display refresh for existing installations: no environment
+            # rebuild or Native. Fetch only missing exact display metadata.
+            try:
+                with jobs.locale_cache_lock:
+                    if terms is None:
+                        outcome=official_playable_terms.build_for_environment(
+                            jobs.root,game_build,credentials=credentials)
+                        terms_network=outcome.get("network_calls_now",0)
+                        terms=official_playable_terms.read(jobs.root,game_build)
+                    if enchant_ids:
+                        known=official_ko_env.read_display(jobs.root,game_build,enchant_ids)
+                        missing={i:["verified_enchant"] for i in enchant_ids
+                                 if not official_ko_env.DETAIL_FIELDS<=set(known.get(i,{}))}
+                        if missing:
+                            outcome=official_ko_env._build_for_roles(jobs.root,game_build,
+                                missing,credentials=credentials)
+                            locale_network=outcome.get("network_calls_now",0)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                pass
         with jobs.equipment_icon_lock:
             # Persist only successful optional media observations, not the
             # numeric install SHA or SimC version. Reopen without refetching.
@@ -5499,10 +5529,6 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 jobs.equipment_icon_cache[game_build]=official_item_icons.read_media_cache(
                     jobs.root,game_build)
             cache=jobs.equipment_icon_cache[game_build]
-            try:
-                credentials=jobs.source_credential_store.load()
-            except (local_source_keys.CredentialBlocked,OSError):
-                credentials=None
             if include_choices and len(set(ids)|choice_ids)<=official_item_icons.MAX_VISIBLE_ITEMS:
                 prior_count=len(cache)
                 doc=official_item_icons.collect_menu_media(ids,choice_ids,terms,credentials,cache)
@@ -5513,10 +5539,14 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         # Names are independent of media availability and include already
         # admitted refreshed gear. Use the original v335 store and lock.
         display=official_ko_env.read_display(jobs.root,game_build,ids)
+        choice_display=official_ko_env.read_display(jobs.root,game_build,choice_ids) if choice_ids else {}
         return {**doc,"names_ko":{str(i):row["official_name_ko"] for i,row in display.items()},
+                "choice_details":{str(i):row["official_effect_ko"] for i,row in choice_display.items()
+                                  if row.get("official_effect_ko")},
                 "item_previews":{str(i):row[official_ko_env.PREVIEW_FIELD]
                                  for i,row in display.items() if official_ko_env.PREVIEW_FIELD in row},
-                "localization_network_calls_now":0}
+                "localization_network_calls_now":locale_network,
+                "playable_terms_network_calls_now":terms_network}
 
     @app.get("/api/v1/season-item-preview")
     def installed_season_item_preview(game_build: str, target_ilevel: int,

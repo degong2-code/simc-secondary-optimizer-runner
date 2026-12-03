@@ -303,7 +303,7 @@ def _save(root,build,doc):
     try:os.replace(tmp,path)
     finally:tmp.unlink(missing_ok=True)
 
-def build_for_environment(root,build,*,token=None,request_json=None):
+def build_for_environment(root,build,*,token=None,request_json=None,credentials=None):
     """Incremental once-per-game-build official-source refresh; zero Native."""
     need(type(build) is str and BUILD.fullmatch(build) is not None,
          "GAME_BUILD_FORMAT")
@@ -318,8 +318,9 @@ def build_for_environment(root,build,*,token=None,request_json=None):
     if not token:token=os.getenv("BLIZZARD_ACCESS_TOKEN")
     network_calls=0
     if not token:
-        client=os.getenv("BLIZZARD_CLIENT_ID")
-        secret=os.getenv("BLIZZARD_CLIENT_SECRET")
+        supplied=credentials if isinstance(credentials,dict) else {}
+        client=supplied.get("BLIZZARD_CLIENT_ID") or os.getenv("BLIZZARD_CLIENT_ID")
+        secret=supplied.get("BLIZZARD_CLIENT_SECRET") or os.getenv("BLIZZARD_CLIENT_SECRET")
         if not client or not secret:
             return {"schema":SCHEMA,"game_build":build,
                     "status":"CREDENTIALS_UNAVAILABLE_TERMS_PENDING",

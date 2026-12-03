@@ -35,7 +35,7 @@ ROLES=frozenset((
     "verified_enchant","verified_other_item","food","potion","augmentation",
     "embellishment_material"))
 DETAIL_ROLES=frozenset(("food","potion","augmentation","flask","weapon_oil",
-                        "ordinary_gem","special_gem","embellishment_material"))
+                        "ordinary_gem","special_gem","embellishment_material","verified_enchant"))
 DETAIL_FIELDS=frozenset(("official_effect_ko","official_effect_source"))
 NAME_FIELDS=frozenset(("item_id","name_ko","api_url",
                        "response_canonical_sha256"))

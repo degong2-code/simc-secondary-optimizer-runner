@@ -51,7 +51,7 @@
  <div><h1>최적 스탯 찾기</h1></div>
  <button type="button" class="btn secondary" data-view="history">계산 기록</button>
 </div>
-      <div class="optimizer-environment-strip"><span id="optimizer-environment-state">계산 준비 상태 확인 중</span><button type="button" class="btn secondary" data-view="settings">설정 및 문제 해결</button></div>
+      <span id="optimizer-environment-state" hidden>계산 준비 상태 확인 중</span>
       <form id="optimizer-form" autocomplete="off">
   <section class="panel profile-panel" aria-labelledby="input-title">
     <div class="section-head"><div><p class="eyebrow">01</p><h2 id="input-title">캐릭터 및 목표</h2></div></div>
@@ -195,14 +195,7 @@
 </section>
 <section class="panel fixed-gear-panel" aria-labelledby="equipment-title">
     <div class="section-head"><div><p class="eyebrow">03</p><h2 id="equipment-title">장비 선택</h2></div></div>
-    <div class="equipment-preparation"><p id="equipment-prepare-status" class="hint" role="status" aria-live="polite">장비 선택 준비 상태 확인 중</p><div class="actions"><button type="button" id="equipment-prepare-btn" class="btn primary" disabled>시즌 환경 준비</button><button type="button" id="equipment-refresh-btn" class="btn secondary" disabled>장비 목록 업데이트</button></div></div>
-    
-    <p id="equipment-refresh-status" class="hint" role="status" aria-live="polite"></p>
-    <details class="compact-guidance"><summary>장비 목록에 문제가 있나요?</summary>
-      <button type="button" id="equipment-diagnostic-copy" class="btn secondary">장비 목록 정보 복사</button>
-      <p class="hint">현재 전문화의 후보와 갱신 상태만 복사합니다. 개인 정보·인증키·계산 기록은 포함하지 않습니다.</p>
-      <textarea id="equipment-diagnostic-fallback" aria-label="복사할 장비 목록 정보" readonly hidden rows="5"></textarea>
-    </details>
+
     
 <div class="gear-section gear-trinkets">
   <div class="gear-section-heading"><h3>장신구</h3><span>2개 필수</span></div>
@@ -235,7 +228,6 @@
 
 </section>
 <section class="panel submit-panel" aria-label="최적화 실행">
-    <div class="section-head"><div><p class="eyebrow">04</p><h2>계산 시작</h2></div></div>
     <p class="hint" id="optimizer-submit-note" role="status" aria-live="polite">실행 준비 상태를 확인 중입니다. 필요한 선택 사항을 여기에 안내합니다.</p>
     <div class="actions"><button type="button" id="plan-btn" hidden class="btn secondary" disabled>최적화 예산 미리 확인 · Native 0회</button><button type="button" id="start-btn" class="btn primary" disabled>최적 스탯 찾기</button></div>
             <details class="fold" id="longrun-panel" hidden><summary><span>장기 적응형 SimC 탐색 · 중단/재개</span><small>일반 최적화와 별개인 고급 실행</small></summary>
@@ -290,6 +282,11 @@
         </div>
         <div id="season-environment-status-facts" class="settings-status-facts" role="group" aria-label="시즌 환경 확인 결과" hidden></div>
         <details class="fold season-diagnostic-details"><summary>환경 구축 세부 기록</summary>
+        <details class="fold"><summary>장비 목록 확인 및 복구</summary>
+          <div class="actions"><button type="button" id="equipment-refresh-btn" class="btn secondary" disabled>장비 목록 다시 확인</button><button type="button" id="equipment-diagnostic-copy" class="btn secondary">장비 목록 정보 복사</button></div>
+          <p id="equipment-refresh-status" class="hint" role="status" aria-live="polite"></p>
+          <textarea id="equipment-diagnostic-fallback" aria-label="복사할 장비 목록 정보" readonly hidden rows="5"></textarea>
+        </details>
         <p id="season-build-stage" class="hint" role="status" aria-live="polite">기존 시즌 자료를 우선 사용합니다.</p>
         <details class="fold" id="season-build-technical-panel" hidden><summary>원본 수집·검증 세부 기록 (고급)</summary><p id="season-build-technical" class="hint"></p></details>
         <p id="season-locale-status" class="hint settings-live-status" role="status" aria-live="polite">공식 한국어 아이템명은 시즌 환경 구축에서 검증합니다.</p>

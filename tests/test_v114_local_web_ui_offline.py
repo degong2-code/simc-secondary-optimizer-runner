@@ -1036,7 +1036,13 @@ assert.equal(host.hidden,true);assert.equal(host.children.length,0);
         self.assertIn('id="restore-id"',history)
         self.assertEqual(page.count('id="recent-session-id"'),1)
         self.assertIn('data-view="history">계산 기록',page)
-        self.assertLess(page.index('id="equipment-prepare-btn"'),page.index('id="trinket1"'))
+        optimizer=page.split('id="view-optimizer"',1)[1].split('id="view-settings"',1)[0]
+        self.assertNotIn('id="equipment-prepare-btn"',optimizer)
+        self.assertNotIn('id="equipment-refresh-btn"',optimizer)
+        self.assertNotIn("설정 및 문제 해결",optimizer)
+        self.assertNotIn("<h2>계산 시작</h2>",optimizer)
+        self.assertIn('id="start-btn"',optimizer)
+        self.assertIn('id="equipment-refresh-btn"',page.split('id="view-settings"',1)[1])
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 const f=setupOptimizerRequestFixture();
@@ -1048,12 +1054,12 @@ node("start-btn").click=()=>{
  clicks++;
 };
 state.seasonGearTargetIlevel=null;
-await emitControlEvent("equipment-prepare-btn","click");
+prepareEquipmentFromStep();
 assert.equal(clicks,1);
 assert.equal(state.equipmentPreparationOnly,false);
 state.seasonGearTargetIlevel=334;
 assert.equal(optimizerNeedsSeasonPreparation(),false);
-await emitControlEvent("equipment-prepare-btn","click");
+prepareEquipmentFromStep();
 assert.equal(clicks,1);
 state.seasonGearTargetIlevel=null;
 for(const level of ["","0","334.5","1001"]){
@@ -2007,7 +2013,10 @@ const b=option("token_2","아이콘 미확인");
 select.replaceChildren(a,b);select.value="token_1";
 let selected=0;select.addEventListener("change",()=>selected++);
 enhanceSelect(select);
-const [input,menu]=select.picker.children;
+const [input,menu,selectedIcon]=select.picker.children;
+assert.equal(selectedIcon.src,url);
+assert.equal(selectedIcon.hidden,false);
+assert(input.classList.contains("choice-has-icon"));
 input.listeners.focus.slice(-1)[0]();
 assert.equal(input.getAttribute("role"),"combobox");
 assert.equal(menu.children.length,2);
@@ -2020,12 +2029,22 @@ menu.children[1].listeners.click[0]();
 assert.equal(select.value,"token_2");
 assert.equal(selected,1);
 assert.equal(menu.hidden,true);
+assert.equal(selectedIcon.hidden,true);
+assert(!input.classList.contains("choice-has-icon"));
+state.equipmentIconUrls.set(270002,url);b.dataset.choiceItemId="270002";
+syncSearchChoices();
+assert.equal(selectedIcon.src,url);
+assert.equal(selectedIcon.hidden,false);
 const cls=document.createElement("select");cls.id="class-choice";
 cls.replaceChildren(option("mage","마법사"));cls.value="mage";
 enhanceSelect(cls);
 cls.picker.children[0].listeners.focus.slice(-1)[0]();
 assert.equal(cls.picker.children[1].children[0].children[0].src,url);
 assert.equal(cls.value,"mage");
+assert.equal(cls.picker.children[2].src,url);
+assert.equal(cls.picker.children[1].children[0].listeners.pointerenter,undefined);
+assert.equal(cleanChoiceEffect("대장기술을 보유한 플레이어가 제작합니다. 경매장에서 거래할 수 있습니다."),"");
+assert.equal(cleanChoiceEffect("유연성 증가. $@spelldesc437127"),"유연성 증가. · 일부 상세 효과 원본 미확인");
 """)
 
     def test_official_item_names_bound_to_current_ids(self):

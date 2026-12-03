@@ -158,7 +158,8 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 budgetPreviewDirty:false, seasonOptionRequestEpoch:0,
                 seasonBuildTargetManualOverride:false,
                 userTargetIlevelManualOverride:false,
-                equipmentIconUrls:new Map(),choicePlayableIcons:{class:{},spec:{}},equipmentIconScope:"",
+                equipmentIconUrls:new Map(),choicePlayableIcons:{class:{},spec:{}},
+                choiceItemDetails:new Map(),equipmentIconScope:"",
                 equipmentIconEpoch:0,
                 autoSeasonTargetEnabled:true, lastVerifiedSeasonTarget:null,
                 pollTimer:null, pollBusy:false, pollEpoch:0,
@@ -826,11 +827,25 @@ function option(value,label) {
 // An accessible searchable listbox is presentation-only.
 const searchChoices=new Map();
 function syncSearchChoices(){for(const x of searchChoices.values())x.sync();}
+// Drop non-effect source boilerplate and unresolved spell references only
+// from presentation. Original receipts and SimC inputs remain unchanged.
+function cleanChoiceEffect(value){
+  if(typeof value!=="string")return "";
+  const unresolved=/\$@(?:spelldesc|spellname|spelltooltip)\d+/i.test(value);
+  const detail=value.replace(/\$@(?:spelldesc|spellname|spelltooltip)\d+/gi,"")
+    .replace(/경매장에서 거래할 수 있습니다[.!]?/g,"")
+    .replace(/[가-힣]+[을를] 보유한 플레이어가 제작합니다[.!]?/g,"")
+    .replace(/\s+/g," ").trim();
+  if(!detail||/\$@/.test(detail))return "";
+  return detail+(unresolved?" · 일부 상세 효과 원본 미확인":"");
+}
 // Display-only detail from the same verified option; no hover requests.
 function attachChoiceDetails(control,read){
   const open=()=>{
     const info=read();
-    if(!info?.name||!document.body||typeof control.getBoundingClientRect!=="function")return;
+    const detailText=cleanChoiceEffect(info?.detail);
+    if(!info?.name||!detailText||detailText===info.name.trim()||!document.body||
+       typeof control.getBoundingClientRect!=="function")return;
     if(!equipmentPreviewPanel){
       equipmentPreviewPanel=document.createElement("div");
       equipmentPreviewPanel.className="equipment-preview-tooltip";
@@ -841,9 +856,7 @@ function attachChoiceDetails(control,read){
     const panel=equipmentPreviewPanel,head=document.createElement("strong");
     head.textContent=info.name;
     const rows=[head];
-    if(info.detail){
-      const detail=document.createElement("div");detail.textContent=info.detail;rows.push(detail);
-    }
+    const detail=document.createElement("div");detail.textContent=detailText;rows.push(detail);
     panel.replaceChildren(...rows);panel.hidden=false;
     const rect=control.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;
     const x=rect.right+8+w<=window.innerWidth?rect.right+8:rect.left-w-8;
@@ -870,7 +883,13 @@ function enhanceSelect(select){
   const menu=document.createElement("div");menu.id=input.id+"-results";
   menu.className="choice-results";menu.setAttribute("role","listbox");
   menu.hidden=true;input.setAttribute("aria-controls",menu.id);
-  box.append(input,menu);
+  const selectedIcon=document.createElement("img");
+  selectedIcon.className="choice-selected-icon";selectedIcon.alt="";selectedIcon.hidden=true;
+  selectedIcon.setAttribute("aria-hidden","true");
+  selectedIcon.addEventListener("error",()=>{
+    selectedIcon.hidden=true;input.classList.remove("choice-has-icon");
+  });
+  box.append(input,menu,selectedIcon);
   const gearLabel=select.closest(".gear-row")?select.closest("label"):null;
   if(gearLabel){
     // A gear control must occupy ONE grid cell with its own label.
@@ -881,10 +900,35 @@ function enhanceSelect(select){
   }else select.after(box);
   select.classList.add("choice-native-select");
   select.setAttribute("aria-hidden","true");select.tabIndex=-1;
-  let shown=false,index=0;
+  let shown=false,index=0,selectedSrc="";
   const norm=s=>String(s).normalize("NFKC").toLocaleLowerCase("ko-KR").trim();
+  const kind=select.id==="class-choice"?"class":select.id==="spec"?"spec":null;
+  const itemIdFor=opt=>{
+    const gearItem=select.id==="trinket1"||select.id==="trinket2"||
+      (select.dataset.field==="item_id"&&select.closest(".gear-row")?.dataset.group==="special-rows");
+    return Number(opt?.dataset?.choiceItemId||(gearItem?opt?.value:0));
+  };
+  const iconFor=opt=>{
+    const id=itemIdFor(opt);
+    return kind?state.choicePlayableIcons?.[kind]?.[opt?.value]:
+      Number.isSafeInteger(id)&&id>0?state.equipmentIconUrls?.get(id):null;
+  };
+  const detailsFor=opt=>{
+    if(kind||!opt)return null;
+    const detail=[state.choiceItemDetails?.get(itemIdFor(opt)),
+      opt.dataset?.choiceDetail,opt.dataset?.choiceFallbackDetail]
+      .find(v=>cleanChoiceEffect(v)&&cleanChoiceEffect(v)!==opt.textContent.trim());
+    return detail?{name:opt.textContent,detail}:null;
+  };
   const sync=()=>{
-    if(!shown){const selected=select.selectedOptions?.[0];
+    const selected=select.selectedOptions?.[0],src=iconFor(selected)||"";
+    if(src!==selectedSrc){
+      selectedSrc=src;
+      selectedIcon.hidden=!src;
+      input.classList.toggle("choice-has-icon",Boolean(src));
+      if(src)selectedIcon.src=src;else selectedIcon.removeAttribute("src");
+    }
+    if(!shown){
       input.value=selected?.value?selected.textContent:"";
       input.placeholder=selected?.textContent||"이름으로 검색";
       // Details belong to the original option, not the editable text.
@@ -914,12 +958,7 @@ function enhanceSelect(select){
     for(const [i,opt] of visible.entries()){
       const b=document.createElement("button");b.type="button";
       b.className="choice-result";b.textContent=opt.textContent;
-      const gearItem=select.id==="trinket1"||select.id==="trinket2"||
-        (select.dataset.field==="item_id"&&select.closest(".gear-row")?.dataset.group==="special-rows");
-      const itemId=Number(opt.dataset.choiceItemId||(gearItem?opt.value:0));
-      const kind=select.id==="class-choice"?"class":select.id==="spec"?"spec":null;
-      const icon=kind?state.choicePlayableIcons?.[kind]?.[opt.value]:
-        Number.isSafeInteger(itemId)&&itemId>0?state.equipmentIconUrls?.get(itemId):null;
+      const icon=iconFor(opt);
       if(icon){
         const img=document.createElement("img"),label=document.createElement("span");
         img.className="choice-result-icon";img.alt="";img.src=icon;
@@ -927,7 +966,7 @@ function enhanceSelect(select){
         label.className="choice-result-name";label.textContent=opt.textContent;
         b.classList.add("has-icon");b.replaceChildren(img,label);
       }
-      attachChoiceDetails(b,()=>({name:opt.textContent,detail:opt.dataset.choiceDetail||""}));
+      if(!kind)attachChoiceDetails(b,()=>detailsFor(opt));
       b.setAttribute("role","option");
       b.setAttribute("aria-selected",String(opt.value===select.value));
       if(i===index)b.classList.add("choice-active");
@@ -946,10 +985,9 @@ function enhanceSelect(select){
     shown=true;menu.hidden=false;index=0;
     input.setAttribute("aria-expanded","true");draw(query);
   };
-  attachChoiceDetails(input,()=>{
+  if(!kind)attachChoiceDetails(input,()=>{
     if(shown)return null;
-    const opt=select.selectedOptions?.[0];
-    return opt?.value?{name:opt.textContent,detail:opt.dataset.choiceDetail||""}:null;
+    return detailsFor(select.selectedOptions?.[0]);
   });
   input.addEventListener("focus",()=>{closeEquipmentPreview(input);input.select();open();});
   input.addEventListener("input",()=>open(input.value));
@@ -1115,6 +1153,8 @@ async function refreshOfficialEquipmentIcons(gear){
     state.equipmentIconScope="";
     state.equipmentIconUrls.clear();
     state.choicePlayableIcons={class:{},spec:{}};
+    state.choiceItemDetails?.clear();
+    syncSearchChoices();
     return;
   }
   if(scope===state.equipmentIconScope)return;
@@ -1122,6 +1162,7 @@ async function refreshOfficialEquipmentIcons(gear){
   state.equipmentIconScope=scope;
   state.equipmentIconUrls.clear();
   state.choicePlayableIcons={class:{},spec:{}};
+  state.choiceItemDetails?.clear();
   const params=new URLSearchParams({
     game_build:gear.season_build,
     target_ilevel:targetLevel,
@@ -1154,6 +1195,11 @@ async function refreshOfficialEquipmentIcons(gear){
       const id=Number(raw);
       if(Number.isSafeInteger(id)&&id>0&&id<=999999999&&safeIcon(src))
         state.equipmentIconUrls.set(id,src);
+    }
+    for(const [raw,detail] of Object.entries(data.choice_details||{})){
+      const id=Number(raw);
+      if(Number.isSafeInteger(id)&&id>0&&typeof detail==="string"&&detail.length<=1200)
+        state.choiceItemDetails.set(id,detail);
     }
     for(const [kind,keys] of [["class",new Set(state.defaults.map(x=>x.class))],
                               ["spec",new Set(state.defaults.map(x=>x.class+"/"+x.spec))]]){
@@ -1188,6 +1234,7 @@ async function refreshOfficialEquipmentIcons(gear){
           option.textContent=name;
       }
     }
+    syncSearchChoices();
     drawInlineEquipment();
   }catch{
     if(state.equipmentIconEpoch===epoch)state.equipmentIconScope="";
@@ -1665,7 +1712,8 @@ function syncCraftRow(row,preserveSelection=true,matrix=null) {
     const effect=/^경매장에서 거래할 수 있습니다[.!]?\s*$/.test(official.trim())?
       (details.effect||""):(official||details.effect||"");
     const opt=option(token,name);
-    opt.dataset.choiceDetail=typeof effect==="string"&&!/^경매장에서 거래할 수 있습니다[.!]?\s*$/.test(effect.trim())?effect:"";
+    opt.dataset.choiceDetail=typeof effect==="string"?effect:"";
+    opt.dataset.choiceFallbackDetail=typeof details.effect==="string"?details.effect:"";
     const materialId=details.material_item_id||(details.inherent?details.item_ids?.[0]:null);
     if(Number.isSafeInteger(materialId)&&materialId>0)
       opt.dataset.choiceItemId=String(materialId);
@@ -3011,10 +3059,10 @@ function gearInputs(nodeId, config) {
     for(const name of config.fields) {
       const label=document.createElement("label");
       const isPrivate=["bonus_id","redirected_base_stats"].includes(name)||
-                  (isSpecial&&name==="slot");
+                  (isSpecial&&name==="slot")||(!isSpecial&&name==="item_id");
       label.hidden=isPrivate;
       label.textContent=name==="item_id"?(isSpecial?"이번 시즌 장비":
-        "정확한 제작장비 ItemID (선택 · 비우면 자동)"):
+        "제작장비 내부 ID"):
         name==="ilevel"?"아이템 레벨 (선택 사항)":
         name==="stat_a"?"제작 스탯 1":
         name==="stat_b"?"제작 스탯 2":
@@ -3060,7 +3108,7 @@ function gearInputs(nodeId, config) {
     row.appendChild(note);
     const clear=document.createElement("button");
     clear.type="button";clear.className="btn secondary gear-clear";
-    clear.textContent="이 장비 선택 해제";
+    clear.textContent="해제";
     clear.addEventListener("click",()=>{
       for(const input of row.querySelectorAll("[data-field]"))input.value="";
       syncGearOptionOwnership(row,true);
@@ -3068,7 +3116,9 @@ function gearInputs(nodeId, config) {
       refreshEquipmentSelectionUI();syncSearchChoices();updateBudgetPreview();
       buttonState(state.running,state.longrunResultReady);
     });
-    row.appendChild(clear);group.appendChild(row);
+    if(isSpecial)row.appendChild(clear);
+    else grid.appendChild(clear);
+    group.appendChild(row);
     if(!isSpecial)syncCraftRow(row,true);
     syncGearOptionOwnership(row,true);
     for(const name of ["item_id","ilevel",...(isSpecial?[]:
@@ -6495,7 +6545,7 @@ function refreshExactEnchantAvailability() {
 function enchantSourceName(row){
   const token=row?.simc_token;
   if(typeof row?.official_name_ko==="string"&&row.official_name_ko.trim())
-    return row.official_name_ko.trim();
+    return row.official_name_ko.trim().replace(/^(?:(?:무기|주무기|보조무기|반지|가슴|다리|머리|어깨|등|망토|발|장화|허리|손|장갑|손목|목)\s*)?마법부여\s*[-–—:]\s*/u,"");
   if(typeof token!=="string"||!/^enchant_[a-z0-9_]+__[a-z0-9_]+$/.test(token))
     return "이름 미확인";
   const words=token.split("__")[1].split("_");
@@ -6519,10 +6569,8 @@ function enchantRatingLabel(row){
 function enchantVisibleLabel(row,candidate=null){
   const name=enchantSourceName(row), stat=enchantRatingLabel(row);
   if(stat)return name+" · "+stat;
-  const desc=candidate?.effect_description;
-  // Non-CHMV E=0 is NOT equivalent to "no combat effect".
-  return name+(typeof desc==="string"&&desc.length<=55&&
-    !desc.includes("추가 원본")?" · "+desc:"");
+  // Keep exact static CHMV in the row; all other effects live in the tooltip.
+  return name;
 }
 function sourceSupportedStrongRingEnchants(rows,catalog){
   const raw=catalog?.enchant_candidates?.items||[];
@@ -6783,7 +6831,8 @@ function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors) {
         if(Number.isSafeInteger(certified.physical_scroll_item_id))
           opt.dataset.choiceItemId=String(certified.physical_scroll_item_id);
         const source=sourceNamed.get(item.enchant_id);
-        opt.dataset.choiceDetail=source?.effect_description||"";
+        opt.dataset.choiceDetail=certified.official_effect_ko||source?.effect_description||"";
+        opt.dataset.choiceFallbackDetail=source?.effect_description||enchantRatingLabel(certified);
         target.appendChild(opt);
       }
     }
@@ -6822,7 +6871,8 @@ function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors) {
           const opt=option(key,Elabel);
           if(Number.isSafeInteger(item.physical_scroll_item_id))
             opt.dataset.choiceItemId=String(item.physical_scroll_item_id);
-          opt.dataset.choiceDetail=sourceNamed.get(item.enchant_id)?.effect_description||"";
+          opt.dataset.choiceDetail=item.official_effect_ko||sourceNamed.get(item.enchant_id)?.effect_description||"";
+          opt.dataset.choiceFallbackDetail=sourceNamed.get(item.enchant_id)?.effect_description||enchantRatingLabel(item);
           widget.appendChild(opt);
           widget.disabled=false;
         }
@@ -7803,7 +7853,7 @@ function registerHandlers() {
   });
   $("equipment-refresh-btn").addEventListener("click",()=>withBusy(updateVisibleEquipmentChoices));
   $("equipment-diagnostic-copy").addEventListener("click",copyEquipmentDiagnostic);
-  $("equipment-prepare-btn").addEventListener("click",()=>prepareEquipmentFromStep());
+  $("equipment-prepare-btn")?.addEventListener("click",()=>prepareEquipmentFromStep());
   $("user-guide-action").addEventListener("click",followUserGuide);
   $("equipment-trinket-search").addEventListener("input",drawInlineEquipment);
   $("equipment-special-search").addEventListener("input",drawInlineEquipment);
