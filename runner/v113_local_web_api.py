@@ -2359,6 +2359,7 @@ class LocalJobs:
                 sessions_root=self.root,session_folder=None,user=None,
                 binary=binary,revision=None,static_cache=None,
                 source_catalog_path=None,bootstrap_result=None,
+                **({"stage_observer":progress} if progress is not None else {}),
                 fresh_collection_inputs={
                     "expected_game_build":game_build,
                     "representative_request":{

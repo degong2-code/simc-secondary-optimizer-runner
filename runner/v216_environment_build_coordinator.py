@@ -8279,7 +8279,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
                                    simc_compiler_transport=None,
                                    auto_four_stat_gems=False,
                                    myth_target_source_only=False,
-                                   embellishment_transport=None):
+                                   embellishment_transport=None, stage_observer=None):
     """First real normal-source acquisition inside the SAME Environment Build.
 
     Explicit build is only a request identity, not independent season or tier
@@ -8287,6 +8287,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
     existing season references, sessions nor optimizer caches are inputs.
     Missing other independent sources must not be marked READY or installed.
     """
+    notify=stage_observer if stage_observer is not None else lambda phase: None
     need(type(expected_game_build) is str and
          re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}",
                       expected_game_build) is not None,
@@ -8351,6 +8352,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
     # Missing credentials do not imply an empty season or block raw Wago.
     if credentials is None:
         credentials={k:os.environ.get(k,"") for k in discovery_stage.FIELDS}
+    notify("DISCOVER_SEASON")
     try:
         discovered=discovery_stage.collect(
             stage_root=stage_root,expected_game_build=expected_game_build,
@@ -8362,6 +8364,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
         # Existing v155/v217 receipts and data remain untouched.
         raise EnvironmentBuildBlocked(
             "V216_AUTHENTICATED_SEASON_DISCOVERY_TIMEOUT") from exc
+    notify("WAGO_SOURCE")
     output_dir=stage_root/"wago"
     need(not output_dir.is_symlink(),
          "V216_FRESH_SOURCE_OUTPUT_SYMLINK_BLOCKED")
@@ -8466,6 +8469,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
         gem_enchant_csv=gem_enchant_stage.collect(
             stage_root=stage_root,build=expected_game_build,
             transport=gem_enchant_transport)
+    notify("JOIN_SEASON_SOURCE")
     linked=_join_authenticated_season_source(
         stage_root=stage_root,output_dir=output_dir,
         expected_game_build=expected_game_build,
@@ -8504,6 +8508,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
             stage_root=stage_root,wago_folder=output_dir,
             build=expected_game_build,linked=linked,transport=gear_transport,
             include_delve=(fetch is None and gear_transport is None))
+    notify("TIER_SOURCE")
     fresh_tier=_db2_first_tier_stage(
         stage_root=stage_root,wago_folder=output_dir,
         build=expected_game_build,linked=linked,
@@ -8527,6 +8532,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
               "network_calls_by_stage":0,"native_calls":0})
     tier_bridge=_physical_tier_to_simc_candidate(
         stage_root=stage_root,fresh_tier=fresh_tier,tier_bonus=tier_bonus)
+    notify("SIMC_SOURCE")
     resolved_simc=_resolve_one_spec_simc_commit_stage(
         stage_root=stage_root,build=expected_game_build,
         gear=fresh_gear,tier=tier_bridge,
@@ -8571,6 +8577,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
     # snapshot and the pinned v229 revision; missing evidence stays PENDING.
     # Injected snapshot tests must supply an explicit SimC transport and
     # never fall through into the public network.
+    notify("CONSUMABLE_SOURCE")
     if fetch is not None and simc_transport is None:
         fresh_consumables={
             "status":"FRESH_CONSUMABLE_INJECTED_TRANSPORT_PENDING",
@@ -8645,6 +8652,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
     # Only CraftingDataEnchantQuality is missing from the existing DB2 stages;
     # its independent v217 receipt is keyed by game build (not SimC revision).
     # Do not run a surprise LIVE fetch with caller-injected DB2 transports.
+    notify("ENCHANT_EMBELLISHMENT_SOURCE")
     if fetch is not None and permanent_enchant_quality_transport is None:
         permanent_source=permanent_enchant_source.pending(
             "V583_INJECTED_QUALITY_TRANSPORT_NOT_SUPPLIED")
@@ -8676,6 +8684,7 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
             stage_root=stage_root,build=expected_game_build,
             consumables=simc_consumable_relation,
             transport=spell_equipped_transport)
+    notify("REPRESENTATIVE_GEAR")
     one_spec=_one_spec_ordinary_simc_stage(
         stage_root=stage_root,build=expected_game_build,
         fresh_gear=fresh_gear,tier_bridge=tier_bridge,
@@ -13431,7 +13440,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                       fresh_gem_layout_receipt=None,
                       fresh_gem_rating_by_id=None,
                       fresh_gjfo_evidence=None,
-                      fresh_collection_inputs=None):
+                      fresh_collection_inputs=None, stage_observer=None):
     """Reconcile existing inputs and seal one incremental, auditable build.
 
     Source acquisition is intentionally outside this local coordinator:
@@ -13444,6 +13453,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
     # compiler or a SimC-only fixture. The real v161/v217/v216 source chain
     # collects in its own receipt-backed workspace and returns PENDING until
     # the actual new-season G/J/F/O and source compiler can be admitted.
+    notify=stage_observer if stage_observer is not None else lambda phase: None
     if fresh_collection_inputs is not None:
         need(type(fresh_collection_inputs) is dict and
              {"expected_game_build","representative_request",
@@ -13663,7 +13673,8 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         if auto_four_stat_default or auto_four_stat_source_requested:
             source_inputs["auto_four_stat_gems"]=True
         collected=collect_wago_new_season_source(
-            sessions_root=sessions_root,**source_inputs)
+            sessions_root=sessions_root,**source_inputs,
+            **({"stage_observer":stage_observer} if stage_observer is not None else {}))
         progress=_zero_history_source_progress(collected)
         # A consumer-defined scope, not every raw loot/quality/WSE row,
         # controls the remaining *needed* work. This is a collection plan
@@ -13705,6 +13716,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         # configured local binary and existing v233 source profile may trigger
         # one real G probe. The content-addressed v236 output folder forbids
         # repeat executions on cache hits, failures and interrupted runs.
+        notify("VERIFY_G")
         try:
             native_G=zero_history_G_native.collect(
                 sessions_root=sessions_root,collected=collected,
@@ -13732,6 +13744,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         # Reuse v241's already tested v191 -> v211 -> v213 compilers, not
         # another source builder. A missing original input is a specific
         # source-work item rather than a fake legacy file or J/F default.
+        notify("COMPILE_ENVIRONMENT")
         compiler_phase="SOURCE_COMPILER"
         try:
             source_compilation=source_wiring.compile_collected(
@@ -13767,6 +13780,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                 if optional_defaults is not None:
                     progress["optional_profile_defaults"]=optional_defaults
                     default_observation=optional_defaults.get("observation")
+            notify("REGISTER_CONSUMABLES")
             source_owned_v680=_fresh_v680_source_owned_food_potion(
                 collected=collected,compilation=source_compilation,
                 **({"default_observation":default_observation}
@@ -13835,6 +13849,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                 progress["dk_runeforge_source_options"]=rune_options
             if source_compilation["status"]==(
                     "FRESH_V191_V211_V213_COMPILED_UNADMITTED"):
+                notify("VERIFY_J")
                 compiler_phase="GEM_SOURCE"
                 if auto_four_stat_default:
                     # Reuse the original v221/v266 receipts; the normal
@@ -14280,6 +14295,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                 source_compilation["preflight_status"]=preflight["status"]
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise SourceCompilerBlocked(compiler_phase,exc) from exc
+        notify("VERIFY_F_O")
         # Build the exact original v281 measurement *worklist* from the
         # sealed same-build physical item relation. This does not select
         # F/O on the user's behalf, run Native or approve the candidate.
@@ -14704,6 +14720,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
             # without sealed receipts remains a source-only diagnostic.
             # Keep per-user numeric diagnostics outside the reusable
             # environment seal. Physical F/O/gem/level variants remain scoped.
+            notify("RECONCILE_BUDGET")
             staged_numeric=_automatic_environment_numeric_preview(
                 source_compilation.get(
                     "selected_auto_v222_numeric_preview_unadmitted"))
@@ -14908,6 +14925,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         # The already-verified v212 install remains the one numeric authority.
         official_ko=None
         if progress.get("environment_ready") is True:
+            notify("LOCALIZE_ENVIRONMENT")
             try:
                 import v335_environment_official_ko_localization as locale
                 official_ko=locale.build_for_environment(

@@ -5246,7 +5246,22 @@ function beginSeasonBuildActivity(initialPhase=null) {
     CHECK_EXISTING:"기존 시즌 환경 확인",
     WAIT_SOURCE_LOCK:"다른 시즌 데이터 작업 종료 대기",
     UPDATE_EXISTING_OPTIONS:"기존 환경의 선택 장비·마부 확인",
-    BUILD_ENVIRONMENT:"시즌 원본 수집·컴파일·예산 검증",
+    BUILD_ENVIRONMENT:"시즌 환경 구축 준비",
+    DISCOVER_SEASON:"Blizzard·WCL 시즌 및 레이드 정보 확인",
+    WAGO_SOURCE:"Wago 장비·아이템·던전 DB2 원본 확인 및 수집",
+    JOIN_SEASON_SOURCE:"시즌 원본과 레이드·던전 정보 대조",
+    TIER_SOURCE:"티어 세트 및 시즌 장비 확인",
+    SIMC_SOURCE:"현재 빌드의 SimC 데이터 원본 확인",
+    CONSUMABLE_SOURCE:"음식·물약·영약·기름 원본 대조",
+    ENCHANT_EMBELLISHMENT_SOURCE:"영구 마부·장식·적용 조건 확인",
+    REPRESENTATIVE_GEAR:"대표 장비·무기 및 SimC 프로필 구성",
+    VERIFY_G:"대표 장비 CHMV 예산 G 확인",
+    COMPILE_ENVIRONMENT:"장비·효과·SimC 입력 원본 통합",
+    REGISTER_CONSUMABLES:"음식·물약·영약 선택지 및 품질 확인",
+    VERIFY_J:"보석 품질·소켓·예산 J 확인",
+    VERIFY_F_O:"영약·무기 기름 예산 확인",
+    RECONCILE_BUDGET:"G/J/F/O 및 최종 CHMV 예산 대조",
+    LOCALIZE_ENVIRONMENT:"공식 한국어 명칭·상세정보 갱신",
     FINALIZE_ENVIRONMENT:"환경 결과 및 사용자 목록 정리"
   };
   let phase=initialPhase,tracking=!initialPhase,stopped=false,inFlight=false,nextPoll=started+3000;
