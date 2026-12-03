@@ -357,12 +357,17 @@ api=async(path,options)=>{
  throw Error("UNEXPECTED "+path);
 };
 window.confirm=()=>true;
+state.busy=true;
 const pending=autoPrepareSimc();
 assert.equal(node("simc-prepare-running").hidden,false);
+assert.equal(node("user-guide-title").textContent,"SimC 확보·설치 중");
 assert.match(node("simc-prepare-elapsed").textContent,/현재 KR Live/);
 finish({status:"NO_COMPATIBLE_BINARY_AVAILABLE",game_build:"12.1.7.71263"});
 await pending;
 assert.equal(node("simc-prepare-running").hidden,true);
+assert.equal(state.simcPrepareActivity,false);
+assert.notEqual(node("user-guide-title").textContent,"SimC 확보·설치 중");
+state.busy=false;
 """)
 
 if __name__=="__main__":unittest.main()

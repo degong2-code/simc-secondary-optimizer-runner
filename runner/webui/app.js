@@ -4251,7 +4251,7 @@ function updateUserGuide(needsEnvironment){
     label="진행 상황 보기";next="results";
   }else if(state.busy){
     const season=building&&!building.hidden&&$("season-build-elapsed").textContent;
-    const preparing=$("simc-prepare-running")&&!$("simc-prepare-running").hidden;
+    const preparing=state.simcPrepareActivity===true;
     heading=preparing?"SimC 확보·설치 중":season?"시즌 환경 준비 중":"요청 처리 중";
     message=preparing?$("simc-prepare-elapsed").textContent:season?$("season-build-elapsed").textContent:"현재 요청을 처리하고 있습니다.";
     row(preparing?"SimC 호환 버전 확보·검증":season?"시즌 원본 수집·검증 요청 실행 중":"요청 완료를 기다리세요","","active",true);
@@ -7177,6 +7177,7 @@ function beginSimcPrepareActivity(){
     CONSENT:"빌드 도구 설치 동의 확인"
   };
   let phase="CHECK_LIVE",stopped=false,reading=false,paused=false,nextPoll=started+1000,epoch=0;
+  state.simcPrepareActivity=true;
   section.hidden=false;
   const render=()=>{
     elapsed.textContent=Math.floor((Date.now()-started)/1000)+"초 경과 · "+(labels[phase]||"서버 작업 확인 중");
@@ -7193,7 +7194,7 @@ function beginSimcPrepareActivity(){
   };
   render();
   const clock=window.setInterval(tick,1000);
-  const stop=()=>{stopped=true;epoch++;window.clearInterval(clock);section.hidden=true;updateUserGuide();};
+  const stop=()=>{stopped=true;epoch++;window.clearInterval(clock);section.hidden=true;state.simcPrepareActivity=false;updateUserGuide();};
   stop.progressId=progressId;
   stop.consent=()=>{paused=true;epoch++;phase="CONSENT";render();};
   stop.resume=()=>{paused=false;epoch++;phase="CHECK_LIVE";nextPoll=Date.now();render();};
