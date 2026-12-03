@@ -73,6 +73,15 @@ class LocalBuild(unittest.TestCase):
         self.assertEqual((root/"installed.json").read_bytes(),before)
         self.assertEqual(self.manager.status()["active_binary"],got["active_binary"])
 
+    def test_compatible_binary_does_not_enter_local_builder(self):
+        live={"status":"LIVE_RETAIL_BUILD_SOURCE_OBSERVED","region":"KR","game_build":BUILD}
+        managed={"active_binary":"C:/managed/simc.exe","installed":{"source_game_build":BUILD,"source_revision_full":SHA}}
+        with mock.patch.object(self.manager,"status",return_value=managed):
+            got=one.prepare_one_click(self.manager,live_loader=lambda **kw:live,
+                cli_probe=lambda *a,**kw:True,
+                local_builder=mock.Mock(side_effect=AssertionError("NO_LOCAL_BUILD")))
+        self.assertEqual(got["status"],"ALREADY_COMPATIBLE_MANAGED")
+
     def test_source_only_fallback_calls_local_builder(self):
         live={"status":"LIVE_RETAIL_BUILD_SOURCE_OBSERVED","region":"KR","game_build":BUILD}
         checked={"retail_compatibility":{"status":"MATCHING_SOURCE_REQUIRES_BUILD","source_only_candidate":SOURCE}}

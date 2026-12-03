@@ -12,6 +12,7 @@ import time
 
 import v193_simc_local_updater as updater
 import v289_retail_live_build_source as retail
+from v970_local_workspace import ordinary
 
 REPO="https://github.com/simulationcraft/simc.git"
 VC="Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
@@ -226,10 +227,11 @@ class LocalBuilder:
                     return {"status":"LOCAL_BUILD_TOOLS_REQUIRED","new_compilation":False,
                             "source_only_candidate":source}
                 root=self.manager.root/"local-build"
+                need(ordinary(root),"SIMC_LOCAL_BUILD_ROOT_UNSAFE")
                 root.mkdir(parents=True,exist_ok=True)
                 # Keep last diagnostic only; no source/build tree accumulation.
                 log=root/"last-build.log"
-                need(not log.is_symlink(),"SIMC_LOCAL_BUILD_LOG_INVALID")
+                need(ordinary(log) and (not log.exists() or log.is_file()),"SIMC_LOCAL_BUILD_LOG_INVALID")
                 log.write_bytes(b"")
                 if tools is None:
                     self._stage("INSTALL_TOOLS")

@@ -104,6 +104,26 @@ class SimCUpdateWeb(unittest.TestCase):
             used.assert_called_once_with(self.app.state.simc_updates)
         self.assertFalse((self.root/"managed").exists())
 
+    def test_local_build_callback_is_explicit_and_progress_token_gated(self):
+        route="/api/v1/simc-updates/prepare-auto"
+        progress="/api/v1/simc-updates/local-build-progress"
+        self.assertEqual(self.client.get(progress).status_code,403)
+        self.assertFalse(self.client.get(progress,headers=self.h).json()["active"])
+        source={"revision_full":"a"*40,"source_build":"12.1.7.71263","source_headers_checked":3}
+        def choose(manager,**kwargs):
+            self.assertIn("local_builder",kwargs)
+            return kwargs["local_builder"](source,source["source_build"])
+        with mock.patch.object(web.simc_one_click,"prepare_one_click",side_effect=choose), \
+             mock.patch.object(web.simc_local_build.LocalBuilder,"build",
+                               return_value={"status":"LOCAL_BUILD_TOOLS_REQUIRED"}) as build:
+            got=self.client.post(route,json={"allow_local_build":True},headers=self.h)
+            self.assertEqual(got.json()["status"],"LOCAL_BUILD_TOOLS_REQUIRED")
+            build.assert_called_once_with(source,source["source_build"],allow_tool_install=False)
+            build.reset_mock()
+            got=self.client.post(route,json={"allow_local_build":True,"allow_tool_install":True},headers=self.h)
+            build.assert_called_once_with(source,source["source_build"],allow_tool_install=True)
+        self.assertEqual(self.client.post(route,json={"source_sha":"a"*40},headers=self.h).status_code,422)
+
     def test_native_worker_running_blocks_manage_actions(self):
         fake=mock.Mock();fake.poll.return_value=None
         self.app.state.jobs.children["a"*20]=fake

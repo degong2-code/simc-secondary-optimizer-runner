@@ -328,6 +328,26 @@ await autoPrepareSimc();
 assert.equal(calls.length,1);
 assert.equal(node("binary").value,"C:/legacy/simc.exe");
 assert.match(node("simc-auto-prepare-status").textContent,/다운로드 없음/);
+let payloads=[];
+api=async(path,options)=>{
+ if(path.endsWith("/status"))return {};
+ if(!path.endsWith("/prepare-auto"))throw Error("UNEXPECTED "+path);
+ payloads.push(options.payload);
+ return payloads.length===1?{status:"LOCAL_BUILD_TOOLS_REQUIRED",game_build:"12.1.7.71263"}:
+ {status:"LOCAL_SOURCE_BUILT_INSTALLED",active_binary:"C:/managed/simc.exe",installed:{revision_short:"abcdef0"},game_build:"12.1.7.71263",connection_preference_saved:true};
+};
+let decisions=[true,false];
+window.confirm=()=>decisions.shift();
+await autoPrepareSimc();
+assert.equal(payloads.length,1);
+assert.deepEqual(payloads[0],{allow_local_build:true});
+assert.match(node("simc-auto-prepare-status").textContent,/설치 동의/);
+payloads=[];decisions=[true,true];
+await autoPrepareSimc();
+assert.equal(payloads.length,2);
+assert.deepEqual(payloads[1],{allow_local_build:true,allow_tool_install:true});
+assert.match(node("simc-auto-prepare-status").textContent,/로컬에서 빌드한 SimC/);
+assert.equal(node("simc-auto-prepare-btn").textContent,"업데이트 확인");
 """)
 
 if __name__=="__main__":unittest.main()

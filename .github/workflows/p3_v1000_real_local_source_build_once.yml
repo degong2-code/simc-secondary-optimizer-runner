@@ -1,0 +1,68 @@
+name: P3 v1000 actual Windows local CLI build (one shot)
+on:
+  push:
+    branches: [probe/chat-cache-v035-20261024]
+    paths:
+      - .github/workflows/p3_v1000_real_local_source_build_once.yml
+permissions:
+  contents: read
+jobs:
+  local-compile:
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Real existing tool discovery and exact official-source CLI build
+        shell: pwsh
+        run: |
+          @'
+          import pathlib,sys,tempfile
+          sys.path.insert(0,"runner")
+          import v1000_local_simc_source_build as local
+          import v193_simc_local_updater as updater
+          import v289_retail_live_build_source as retail
+          live=retail.discover(region="KR")
+          build=live["game_build"]
+          sha=updater.official_source_head_revision()
+          quick=updater.quick_source_build(sha)
+          print("V1000_REAL_LIVE_AND_SOURCE",build,quick,sha,flush=True)
+          if quick!=build:
+              print("V1000_REAL_COMPILE_NOT_APPLICABLE_SOURCE_NOT_READY",flush=True)
+              sys.exit(0)
+          proof=updater.generated_source_build(sha)
+          assert proof["source_build"]==build and proof["source_headers_checked"]==3
+          tools=local.discover_tools()
+          assert tools is not None,"V1000_EXISTING_WINDOWS_TOOLS_NOT_FOUND"
+          print("V1000_EXISTING_WINDOWS_TOOLS_FOUND",flush=True)
+          with tempfile.TemporaryDirectory() as td:
+              manager=updater.SimCManager(td,platform="win32")
+              builder=local.LocalBuilder(manager)
+              # Intentionally exercise the new local fallback once rather than the
+              # already verified download route. No install, publishing or DPS.
+              try:
+                  result=builder.build({"revision_full":sha,"source_build":build,
+                                        "source_headers_checked":3},build)
+                  assert result["status"]=="LOCAL_SOURCE_BUILT_INSTALLED",result
+                  assert result["new_compilation"] is True
+                  assert result["installed"]["source_revision_full"]==sha
+                  assert result["installed"]["archive_sha256"] is None
+                  assert updater.sha256(result["active_binary"])==result["installed"]["sha256"]
+                  assert manager.status()["active_binary"]==result["active_binary"]
+                  again=builder.build({"revision_full":sha,"source_build":build,
+                                       "source_headers_checked":3},build)
+                  assert again["status"]=="ALREADY_COMPATIBLE_MANAGED"
+                  assert not again["new_compilation"]
+                  print("V1000_REAL_LOCAL_CLI_BUILD_AND_REUSE_PASS",build,sha,result["installed"]["sha256"],"DPS Native 0",flush=True)
+              finally:
+                  log=pathlib.Path(td)/"local-build"/"last-build.log"
+                  if log.is_file():
+                      with log.open("rb") as f:
+                          f.seek(max(0,log.stat().st_size-12000))
+                          print(f.read().decode("utf8","replace"),flush=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "V1000_REAL_LOCAL_CLI_BUILD_FAILED" }

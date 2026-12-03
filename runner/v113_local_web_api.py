@@ -4405,15 +4405,17 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     return JSONResponse({"detail":{"code":"CONTENT_LENGTH_INVALID"}},400)
                 if large:
                     return JSONResponse({"detail":{"code":"PAYLOAD_TOO_LARGE"}},413)
-        mutation=workspace_manager is not None and request.method in ("POST","PUT","PATCH","DELETE")
-        is_workspace=mutation and request.url.path==workspace_route
+        mutation=request.method in ("POST","PUT","PATCH","DELETE")
+        is_workspace=mutation and workspace_manager is not None and request.url.path==workspace_route
+        is_prepare=mutation and request.url.path=="/api/v1/simc-updates/prepare-auto"
+        exclusive=is_workspace or is_prepare
         if mutation:
             with workspace_lock:
                 if workspace_pending:
                     return JSONResponse({"detail":{"code":"WORKSPACE_RESTART_REQUIRED"}},409)
-                if workspace_reserved or (is_workspace and workspace_mutations):
+                if workspace_reserved or (exclusive and workspace_mutations):
                     return JSONResponse({"detail":{"code":"WORKSPACE_CHANGE_BUSY"}},409)
-                if is_workspace:
+                if exclusive:
                     workspace_reserved=True
                 else:
                     workspace_mutations+=1
@@ -4422,7 +4424,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         finally:
             if mutation:
                 with workspace_lock:
-                    if is_workspace:
+                    if exclusive:
                         workspace_reserved=False
                     else:
                         workspace_mutations-=1
