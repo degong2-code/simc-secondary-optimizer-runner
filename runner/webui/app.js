@@ -4282,14 +4282,10 @@ function updateUserGuide(needsEnvironment){
     label="실행 및 결과 보기";next="results";
   }else if(currentView==="settings"&&guideSettingsIntent==="simc"&&
       !guideSimcConnectionConfirmed()){
-    const link=Boolean(field("binary")&&field("revision"));
-    heading=link?"SimC 연결 확인·저장":"1. SimulationCraft 준비";
-    message=link?"선택한 실행파일을 확인·저장하면 다음 단계로 이동할 수 있습니다.":
-      "현재 게임에 맞는 SimC를 자동 확보하거나 기존 실행파일을 연결하세요.";
-    row("SimC 실행파일",link?"선택됨":"확보 필요",link?"done":"todo",true);
-    row("연결 확인·저장","","todo",true);
-    label=link?"연결 확인·저장 위치":"SimC 자동 확보·설치 위치";
-    next=link?"simc-confirm":"simc";
+    heading="1. SimulationCraft 준비";
+    message="자동 확보·설치에서 기존 실행파일 확인, 호환 버전 확보 및 연결 저장까지 처리합니다.";
+    row("SimC 준비",field("binary")?"기존 설치 확인 필요":"확보 필요","todo",true);
+    label="SimC 자동 확보·설치 위치";next="simc";
   }else if((currentView==="settings"||currentView==="optimizer")&&
       remediation&&!remediation.hidden&&$("season-build-remedy-title").textContent&&
       (needsEnvironment??optimizerNeedsSeasonPreparation())){
@@ -7164,13 +7160,23 @@ async function refreshSimcUpdater(preferManaged=false,savedConnection=null) {
 async function autoPrepareSimc() {
   const status=$("simc-auto-prepare-status");
   const button=$("simc-auto-prepare-btn");
-  if(!window.confirm("현재 한국 Live 빌드에 맞는 기존 관리 SimC를 우선 사용하고, 없으면 공식 배포 또는 검증된 공개 자체 빌드를 앱 전용 폴더에 설치할까요? 최신 배포본 검색은 공식 업데이트 확인에서 할 수 있습니다. 자동 원격 빌드는 아직 지원하지 않습니다."))return;
+  if(!window.confirm("현재 한국 Live 빌드에 맞는 기존 SimC를 확인하고, 필요할 때만 공식 배포본 또는 공식 소스 기반 자체 빌드를 확보·설치할까요? 연결 확인과 저장도 자동으로 처리합니다."))return;
   button.disabled=true;
   rememberPreManagedBinary();
   status.textContent="현재 게임 빌드 및 호환 SimC 확보 경로 확인 중…";
   try{
     const result=await api("/api/v1/simc-updates/prepare-auto",
       {method:"POST",payload:{}});
+    const ready=result.status==="ALREADY_COMPATIBLE_SAVED_CONNECTION"?result.connection?.verified_now===true:
+      ["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(result.status)&&result.connection_preference_saved===true;
+    const old=result.previous_simc_game_build||selectedObservedSimcBuild();
+    renderSettingsStatusFacts("simc-auto-prepare-facts",ready?"ok":"pending",
+      ready?"현재 게임과 호환되는 SimC 사용 중":"SimC 확보 상태",[
+        {label:"현재 KR Live",value:result.game_build||"확인 불가"},
+        {label:"SimC 게임 빌드",value:ready?result.game_build:old||"확인 전"},
+        {label:"배포 출처",value:result.status==="PUBLIC_SELF_BUILT_BINARY_INSTALLED"?"공식 소스 기반 자체 빌드":result.status==="OFFICIAL_BINARY_INSTALLED"?"공식 배포본":ready?"기존 설치본":"호환 실행파일 미확보"}
+      ],ready?"연결 확인·저장 완료":"기존 설치 및 계산 기록 보존");
+    if(ready)button.textContent="업데이트 확인";
     if(result.status==="ALREADY_COMPATIBLE_SAVED_CONNECTION"&&result.connection?.verified_now&&result.connection.saved){
       const saved=result.connection.saved;
       $("binary").value=saved.binary;$("revision").value=saved.revision;
@@ -7201,9 +7207,10 @@ async function autoPrepareSimc() {
         "SimC 설치 성공 · 연결 선택 저장 실패":"SimC 확보·설치 및 연결 성공 · 기존 사용자 파일·세션은 유지됩니다.");
     }else{
       const problem=result.status==="SOURCE_BUILD_REQUIRES_REMOTE_BUILDER"?
-        "현재 게임 빌드와 일치하는 SimC 소스는 있지만 자동 설치할 호환 실행파일을 확보하지 못했습니다. 기존 호환 SimC를 직접 연결하거나 호환 배포본이 제공된 후 다시 시도하세요.":
+        "현재 게임과 일치하는 공식 소스는 확인했습니다. 호환 실행파일이 아직 공개되지 않았습니다. 자동 확보를 다시 실행하면 새 배포본을 확인합니다.":
         "현재 Live 빌드에 일치하는 다운로드 가능한 실행파일을 확보하지 못했습니다.";
-      const old=result.previous_simc_game_build||selectedObservedSimcBuild();
+      button.textContent="SimC 자동 확보·설치";
+      state.simcConnectionObservation=null;
       const comparison=/^\d+(?:\.\d+){3}$/.test(result.game_build||"")?
         "현재 KR Live "+result.game_build+(old?" · 기존 SimC "+old+(old!==result.game_build?" (불일치)":" (저장된 빌드 일치)"):"")+" · ":"";
       status.textContent=comparison+(result.public_release_errors>0?
@@ -7212,6 +7219,8 @@ async function autoPrepareSimc() {
         " 기존 SimC 경로를 변경하지 않았으며 계산 기록은 유지됩니다.";
     }
   }catch(err){
+    button.textContent="SimC 자동 확보·설치";
+    state.simcConnectionObservation=null;
     status.textContent="SimC 자동 확보 실패 ("+err.message+
       ") · 기존 설치·세션 유지. 서버·7z 해제 기능 또는 공개 배포 상태를 확인해 주세요.";
     throw err;

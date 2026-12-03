@@ -208,23 +208,29 @@ def prepare_one_click(manager,*,live_loader=None,
         checked=official_checker(live)
     comp=checked.get("retail_compatibility") or {}
     official=checked.get("candidate")
+    official_install_error=None
     if (comp.get("status")=="SOURCE_BUILD_MATCHED_BINARY_UNVERIFIED"
          and type(official) is dict):
-        filename=official["filename"]
-        result=manager.install(
-            filename,sevenzip=sevenzip,
-            probe=lambda exe:(cli_probe or updater.probe_cli)(
-                exe,expected_build=current_build))
-        # A duplicate official install skips the installer smoke callback.
-        # Automatic preparation still requires the current live build check.
-        if result.get("non_dps_cli_smoke_calls")==0:
-            (cli_probe or updater.probe_cli)(result["active_binary"],expected_build=current_build)
-        return {"schema":SCHEMA,"status":"OFFICIAL_BINARY_INSTALLED",
-                "installed":result.get("installed"),
-                "active_binary":result.get("active_binary"),
-                "game_build":current_build,
-                "native_dps_calls_now":0,"new_compilation":False,
-                "provision_origin":"OFFICIAL_HTTPS_NIGHTLY"}
+        try:
+            filename=official["filename"]
+            result=manager.install(
+                filename,sevenzip=sevenzip,
+                probe=lambda exe:(cli_probe or updater.probe_cli)(
+                    exe,expected_build=current_build))
+            # A duplicate official install skips the installer smoke callback.
+            # Automatic preparation still requires the current live build check.
+            if result.get("non_dps_cli_smoke_calls")==0:
+                (cli_probe or updater.probe_cli)(result["active_binary"],expected_build=current_build)
+            return {"schema":SCHEMA,"status":"OFFICIAL_BINARY_INSTALLED",
+                    "installed":result.get("installed"),
+                    "active_binary":result.get("active_binary"),
+                    "game_build":current_build,
+                    "native_dps_calls_now":0,"new_compilation":False,
+                    "provision_origin":"OFFICIAL_HTTPS_NIGHTLY"}
+        except (ProvisionBlocked,updater.UpdateBlocked,OSError,TimeoutError,
+                urllib.error.URLError,ValueError,KeyError) as exc:
+            code=str(exc)
+            official_install_error=code if re.fullmatch(r"[A-Z][A-Z0-9_]{1,100}",code) else "OFFICIAL_SIMC_INSTALL_FAILED"
     # A public repo release is a *cache*, never SimulationCraft's own release.
     errors=0
     try:
@@ -268,6 +274,7 @@ def prepare_one_click(manager,*,live_loader=None,
             "game_build":current_build,
             "source_only_candidate":source if isinstance(source,dict) else None,
             "previous_simc_game_build":previous_build,
+            "official_install_error":official_install_error,
             "saved_connection_reuse_error":reuse_error,
             "public_release_candidates_checked":len(candidates),
             "public_release_errors":errors,

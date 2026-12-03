@@ -199,7 +199,7 @@ assert.equal(node("user-guide").dataset.quiet,"false");
 node("notice").classList.remove("error");updateUserGuide();
 switchView("history");assert.equal(node("user-guide-action").dataset.next,"history");
 guideSettingsIntent="simc";switchView("settings");
-assert.equal(node("user-guide-action").dataset.next,"simc-confirm");
+assert.equal(node("user-guide-action").dataset.next,"simc");
 guideSettingsIntent="season";switchView("optimizer");
 assert.equal(node("user-guide-action").textContent,"선택 확인 · 시즌 환경 준비");
 const spec=field("spec"),level=field("ilevel");
@@ -4303,8 +4303,8 @@ guideSettingsIntent="simc";switchView("settings");
 assert.equal(node("user-guide-action").dataset.next,"simc");
 setFields({binary:savedBinary,revision:savedRevision});
 updateUserGuide();
-assert.equal(node("user-guide-action").dataset.next,"simc-confirm");
-followUserGuide();assert.equal(node("simc-connection-confirm-btn").focused,true);
+assert.equal(node("user-guide-action").dataset.next,"simc");
+followUserGuide();assert.equal(node("simc-auto-prepare-btn").focused,true);
 await confirmSimcConnection();
 assert(guideSimcConnectionConfirmed());
 assert.equal(node("user-guide-action").dataset.next,"prepare");
@@ -4321,14 +4321,14 @@ assert.equal(node("user-guide-action").dataset.next,"equipment");
 node("trinket2").value="270173";node("revision").value="1234567";
 guideSettingsIntent="simc";switchView("settings");
 assert(!guideSimcConnectionConfirmed());
-assert.equal(node("user-guide-action").dataset.next,"simc-confirm");
+assert.equal(node("user-guide-action").dataset.next,"simc");
 assert.deepEqual(calls,[["/api/v1/simc-connection/confirm","POST"]]);
 // Existing compatible managed action already verified and saved: skip
 // redundant confirmation. Passive status by contrast is not fresh proof.
 const managed={active_binary:"C:/managed/simc.exe",game_build:f.build,
  installed:{source_game_build:f.build,revision_short:"1234567",filename:"fixture"}};
 applyManagedSimc(managed);updateUserGuide();
-assert.equal(node("user-guide-action").dataset.next,"simc-confirm");
+assert.equal(node("user-guide-action").dataset.next,"simc");
 applyManagedSimc({...managed,status:"ALREADY_COMPATIBLE_MANAGED",connection_preference_saved:true});
 buttonState();
 assert(guideSimcConnectionConfirmed());

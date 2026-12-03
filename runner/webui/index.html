@@ -308,14 +308,15 @@
 <section class="panel simc-settings-panel" aria-labelledby="simc-settings-title">
  <div class="section-head"><div><p class="eyebrow">시뮬레이터</p><h2 id="simc-settings-title">SimulationCraft 설정</h2></div></div>
  <div class="actions"><button type="button" class="btn primary" id="simc-auto-prepare-btn">SimC 자동 확보·설치</button></div>
- <p class="hint settings-live-status" id="simc-auto-prepare-status" role="status" aria-live="polite">현재 게임 버전에 맞는 SimC를 설치합니다.</p>
- <details class="fold simc-technical-panel" id="simc-technical-panel"><summary>기존 SimC 직접 연결 및 고급 관리</summary><div class="field"><label for="binary">simc.exe 경로 <small>실행 파일은 서버로 업로드하지 않습니다</small></label><input id="binary" placeholder="C:\SimC\simc.exe" required spellcheck="false"></div>
+ <div id="simc-auto-prepare-facts" class="settings-status-facts" role="group" aria-label="현재 SimC 및 게임 빌드" hidden></div>
+ <p class="hint settings-live-status" id="simc-auto-prepare-status" role="status" aria-live="polite">기존 SimC를 먼저 확인하고 필요한 경우에만 호환 버전을 확보합니다. 연결 확인과 저장도 자동으로 수행합니다.</p>
+ <details class="fold simc-technical-panel" id="simc-technical-panel"><summary>고급 설정 및 복구</summary><div class="field"><label for="binary">simc.exe 경로 <small>실행 파일은 서버로 업로드하지 않습니다</small></label><input id="binary" placeholder="C:\SimC\simc.exe" required spellcheck="false"></div>
             <div class="two"><div class="field"><label for="revision">SimC Git revision</label><input id="revision" required pattern="[a-fA-F0-9]{7,12}|[a-fA-F0-9]{40}" placeholder="예: 9933ffb" spellcheck="false"></div><div class="field"><label for="static_cache">정적 캐시 JSON 경로 <small>고급 · 선택</small></label><input id="static_cache" spellcheck="false" placeholder="기본 로컬 정적 캐시가 있으면 자동 사용"></div></div>
             <div class="actions simc-connection-actions"><button type="button" id="simc-connection-confirm-btn" class="btn primary">SimC 연결 확인·저장</button></div>
             <div id="simc-connection-status-facts" class="settings-status-facts" role="group" aria-label="SimC 연결 검증 결과" hidden></div>
             <p id="simc-connection-status" class="hint" role="status" aria-live="polite">경로와 Git revision을 입력한 뒤 확인·저장하세요. SimC를 짧게 한 번 실행해 기동을 확인하며 DPS 계산은 하지 않습니다.</p>
             <p class="hint">수동 입력한 Git revision은 실행파일만으로 자동 인증되지 않을 수 있습니다. 내장 게임 데이터 빌드가 표시되더라도 현재 WoW 빌드와의 호환성은 시즌 구축에서 별도 검증합니다.</p>
-            <details class="fold simc-update-panel" id="simc-update-panel"><summary><span>설정 · SimulationCraft 관리</span><small>사용자 승인 후에만 다운로드·설치</small></summary>
+            <details class="fold simc-update-panel" id="simc-update-panel"><summary>수동 설치 및 이전 버전 복구</summary>
               <p class="hint">공식 Windows x64 nightly를 우선 사용합니다. 공식 배포가 없다면 정확한 소스 SHA에서 별도로 빌드한 CLI ZIP을 직접 선택할 수 있습니다. 현재 지정한 simc.exe는 덮어쓰지 않으며 버전 변경으로 시즌 DB를 자동 갱신하지 않습니다.</p>
               <p class="hint settings-live-status" id="simc-update-status" role="status" aria-live="polite">관리 중인 SimC 조회 전 · 기존 직접 지정 경로도 계속 사용할 수 있습니다.</p>
               <div class="simc-update-actions">
@@ -340,7 +341,7 @@
  </section>
  <section class="panel" id="environment-workspace-panel" aria-labelledby="environment-workspace-title" hidden>
    <div class="section-head"><h2 id="environment-workspace-title">환경 초기화</h2></div>
-   <p class="hint">시즌 자료·SimC·계산 기록을 새 환경으로 분리합니다. 기존 자료는 보존됩니다.</p>
+   <p class="hint">시즌 자료·계산 기록을 새 환경으로 분리합니다. 기존 자료와 공통 SimC 설치·연결은 보존됩니다.</p>
    <div class="actions"><button type="button" class="btn secondary" id="environment-reset-btn" disabled>환경 초기화</button><button type="button" class="btn secondary" id="environment-restore-btn" hidden disabled>이전 환경 복원</button></div>
    <p id="environment-workspace-status" class="hint" role="status" aria-live="polite"></p>
  </section>

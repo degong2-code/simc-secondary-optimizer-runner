@@ -1,0 +1,51 @@
+name: P3 v999 automatic compatible SimC source discovery
+on:
+  push:
+    branches: [probe/chat-cache-v035-20261024]
+    paths:
+      - .github/workflows/p3_v999_simc_auto_build.yml
+      - integration_probes/v999_simc_auto_build_plan.py
+      - tests/test_v999_simc_auto_build_plan.py
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      implementation_ref:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: simc-auto-discovery
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: github.repository == 'degong2-code/simc-secondary-optimizer-runner' && (github.ref == 'refs/heads/probe/chat-cache-v035-20261024' || (github.ref == 'refs/heads/main' && inputs.implementation_ref != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      status: ${{ steps.plan.outputs.status }}
+      game_build: ${{ steps.plan.outputs.game_build }}
+      source_sha: ${{ steps.plan.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.implementation_ref || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify planner behavior without network or compile
+        run: python -m unittest tests.test_v999_simc_auto_build_plan -v
+      - name: Discover exact KR build and existing compatible sources
+        id: plan
+        run: python integration_probes/v999_simc_auto_build_plan.py "$GITHUB_OUTPUT"
+  build:
+    needs: discover
+    if: needs.discover.outputs.status == 'BUILD_REQUIRED'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/p3_v658_generic_simc_windows_cli.yml
+    with:
+      source_sha: ${{ needs.discover.outputs.source_sha }}
+      game_build: ${{ needs.discover.outputs.game_build }}
+      implementation_ref: ${{ inputs.implementation_ref || github.sha }}

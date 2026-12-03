@@ -5,23 +5,44 @@ on:
     paths:
       - build_requests/simc_win64_cli.json
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      game_build:
+        type: string
+        required: true
+      implementation_ref:
+        type: string
+        required: true
 permissions:
   contents: write
 concurrency:
-  group: simc-source-pinned-cli-build-${{ github.ref }}
+  group: simc-source-pinned-cli-build
   cancel-in-progress: false
 jobs:
   windows-x64-cli:
-    if: github.ref == 'refs/heads/probe/chat-cache-v035-20261024'
+    if: github.repository == 'degong2-code/simc-secondary-optimizer-runner' && (github.ref == 'refs/heads/probe/chat-cache-v035-20261024' || (github.ref == 'refs/heads/main' && inputs.implementation_ref != ''))
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.implementation_ref || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Materialize automatically discovered source-pinned request
+        if: inputs.source_sha != ''
+        shell: pwsh
+        env:
+          PINNED_SOURCE_SHA: ${{ inputs.source_sha }}
+          PINNED_GAME_BUILD: ${{ inputs.game_build }}
+        run: |
+          python -c "import json,os,pathlib; pathlib.Path('build_requests/simc_win64_cli.json').write_text(json.dumps(dict(schema='p3_v658_generic_windows_cli_build_request_v1',source_repo='simulationcraft/simc',source_sha=os.environ['PINNED_SOURCE_SHA'],game_build=os.environ['PINNED_GAME_BUILD'],target='windows-x64-cli',reason='official_binary_unavailable')),encoding='utf8')"
+          if ($LASTEXITCODE -ne 0) { throw "SIMC_AUTOMATIC_REQUEST_INVALID" }
       - name: Validate request schema, official repo and immutable source SHA
         id: request
         shell: pwsh
