@@ -4360,6 +4360,25 @@ assert.equal(field("season-target-socket-count"),"6");
 assert.equal(state.session,"a".repeat(20));
 """)
 
+    def test_v1006_explicit_action_context_survives_wrapper_and_is_not_leaked(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+state.token="fixture";registerHandlers();
+prepareUserSelectedEnvironment=async()=>{throw Error("EXISTING_INSTALLED_BUDGET_SCOPE_CHANGED");};
+await emitControlEvent("user-variant-prepare-btn","click");
+assert.equal(state.lastUserBlocker.context,"environment");
+assert.equal(state.lastUserBlocker.technical,"EXISTING_INSTALLED_BUDGET_SCOPE_CHANGED");
+assert.equal(node("user-variant-diagnostic").hidden,false);
+prepareUserSelectedEnvironment=async()=>true;
+await emitControlEvent("user-variant-prepare-btn","click");
+assert.equal(state.lastUserBlocker,null);
+assert.equal(node("user-variant-diagnostic").hidden,true);
+await withBusy(async()=>{throw Error("UNRELATED_REQUEST");});
+assert.equal(state.lastUserBlocker,null);
+assert.equal(state.busy,false);
+""")
+
     def test_v1005_settings_and_variant_share_current_season_transition(self):
         """Use the real preparation entry points and common Build transport."""
         from tests.webui_behavior import run_web_behavior

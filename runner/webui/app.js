@@ -145,7 +145,7 @@ const names = {
 };
 const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, seasonGearTargetIlevel:null, verifiedExistingBudget:null, dkRuneIds:new Set(), oilLoadouts:[], oilCatalog:null,
                 verifiedBaseFlaskInstalls:[], verifiedFjCollisionReport:[], eagleApproved:false,
-                lastUserBlocker:null,userActionContext:null,
+                lastUserBlocker:null,
                 exactUserEnchantIds:new Set(), exactUserEnchantScope:null,
                 session:"", running:false, cancelPending:false,
                 longrunEnabled:false, longrunResultReady:false,
@@ -4664,7 +4664,7 @@ function followUserGuide(){
   $(id).focus?.({preventScroll:true});
 }
 
-async function withBusy(fn) {
+async function withBusy(fn,context=null) {
   if(state.busy) return;
   // Invalidate any passive status/result GET already in flight before an
   // explicit user action. Same-session resume/cancel must not be overwritten
@@ -4673,10 +4673,9 @@ async function withBusy(fn) {
   state.busy=true;buttonState(state.running,false);
   try{
     await fn();
-    if(fn===prepareUserSelectedEnvironment||state.userActionContext==="optimizer")
+    if(context==="environment"||context==="optimizer")
       clearUserBlocker();
   }catch(err){
-    const context=fn===prepareUserSelectedEnvironment?"environment":state.userActionContext;
     if(context){
       const issue=describeUserBlocker(err,context);
       state.lastUserBlocker=issue;
@@ -4742,7 +4741,6 @@ async function withBusy(fn) {
     }
   }
   finally{
-    state.userActionContext=null;
     state.busy=false;buttonState(state.running,$("filled-result").hidden===false);
   }
 }
@@ -8044,7 +8042,7 @@ function registerHandlers() {
   $("simc-import-btn").addEventListener("click",()=>withBusy(importSimcCharacter));
   $("season-build-btn").addEventListener("click",()=>withBusy(prepareSeasonFromSettings));
   $("season-diagnostic-copy-btn").addEventListener("click",copySeasonBuildDiagnostic);
-  $("user-variant-prepare-btn").addEventListener("click",()=>withBusy(prepareSelectedEnvironmentFromSettings));
+  $("user-variant-prepare-btn").addEventListener("click",()=>withBusy(prepareSelectedEnvironmentFromSettings,"environment"));
   for(const id of ["season-target-socket-count","season-existing-special-gem-id"])
     $(id).addEventListener("input",()=>{
       updateSeasonSocketBreakdown();
@@ -8243,7 +8241,6 @@ function registerHandlers() {
   }));
   $("start-btn").addEventListener("click",()=>withBusy(async()=>{
     const equipmentOnly=typeof state!=="undefined"&&state.equipmentPreparationOnly===true;
-    if(typeof state!=="undefined")state.userActionContext="optimizer";
     // Validate the SimC link before any costly season-source/API or Native work.
     // Explicit season-only setup in settings remains independently available.
     manualFinalTOrNull();
@@ -8276,7 +8273,7 @@ function registerHandlers() {
     $("empty-result").hidden=false;
     setNotice("로컬 SimC 작업 시작. 계산은 이 PC에서 수행됩니다.");
     await pollOnce();
-  }));
+  },"optimizer"));
   $("resume-btn").addEventListener("click",()=>withBusy(async()=>{
     if(!window.confirm("동일 세션을 재개할까요? 캐시가 없으면 남은 Native 계산이 실행될 수 있습니다."))return;
     await api("/api/v1/sessions/"+state.session+(state.longrunEnabled?"/longrun/resume":"/resume"),
