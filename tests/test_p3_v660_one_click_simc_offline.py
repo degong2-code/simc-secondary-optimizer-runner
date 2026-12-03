@@ -319,6 +319,15 @@ await autoPrepareSimc();
 assert.equal(calls.length,1);
 assert.equal(applied.length,1);
 assert.match(node("simc-auto-prepare-status").textContent,/변경하지 않았/);
+assert.match(node("simc-auto-prepare-status").textContent,/12\.1\.5\.70961/);
+calls=[];
+response={status:"ALREADY_COMPATIBLE_SAVED_CONNECTION",game_build:"12.1.5.70961",
+ connection:{verified_now:true,saved:{binary:"C:/legacy/simc.exe",revision:"abcdef0",
+ static_cache:"",observed_game_build:"12.1.5.70961"}}};
+await autoPrepareSimc();
+assert.equal(calls.length,1);
+assert.equal(node("binary").value,"C:/legacy/simc.exe");
+assert.match(node("simc-auto-prepare-status").textContent,/다운로드 없음/);
 """)
 
 if __name__=="__main__":unittest.main()

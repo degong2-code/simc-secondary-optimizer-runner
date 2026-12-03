@@ -7209,7 +7209,7 @@ async function autoPrepareSimc() {
       status.textContent=comparison+(result.public_release_errors>0?
         "공개 호환 배포본 조회 또는 검증·설치 실패. ":problem)+
         (result.saved_connection_reuse_error?" 기존 연결 확인: "+result.saved_connection_reuse_error+".":"")+
-        " 기존 SimC와 계산 기록은 유지됩니다.";
+        " 기존 SimC 경로를 변경하지 않았으며 계산 기록은 유지됩니다.";
     }
   }catch(err){
     status.textContent="SimC 자동 확보 실패 ("+err.message+
