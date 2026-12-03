@@ -4360,6 +4360,56 @@ assert.equal(field("season-target-socket-count"),"6");
 assert.equal(state.session,"a".repeat(20));
 """)
 
+    def test_v1005_settings_and_variant_share_current_season_transition(self):
+        """Use the real preparation entry points and common Build transport."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+state.token="test";state.session="a".repeat(20);
+state.autoSeasonTargetEnabled=false;
+state.userTargetIlevelManualOverride=true;
+state.seasonBuildTargetManualOverride=true;
+setFields({"season-game-build":f.oldBuild,ilevel:342,"season-target-ilevel":334,
+ "season-target-socket-count":6,"season-selected-flask-id":241324,
+ "season-existing-special-gem-id":12345,final_T:3300});
+node("manual-t-mode").checked=true;
+node("season-auto-core").checked=true;
+rememberSelectedSimcBuild(f.build);
+const priorSession=state.session;
+window.confirm=()=>false;
+await prepareSeasonFromSettings();
+await prepareSelectedEnvironmentFromSettings();
+assert.equal(f.calls.length,0);
+assert.equal(field("season-game-build"),f.oldBuild);
+assert.equal(field("season-selected-flask-id"),"241324");
+window.confirm=()=>true;
+await prepareSeasonFromSettings();
+const posts=f.calls.filter(x=>x.method==="POST");
+assert.equal(posts.length,1);
+assert.equal(posts[0].path,"/api/v1/environment/season-build");
+assert.equal(posts[0].payload.game_build,null);
+assert.equal(posts[0].payload.target_ilevel,334);
+assert.equal(posts[0].payload.auto_initial_core_build,true);
+assert.equal(posts[0].payload.selected_flask_item_id,null);
+assert.equal(posts[0].payload.existing_special_gem_id,null);
+assert.deepEqual(posts[0].payload.selected_oil_item_ids_by_hand,{});
+assert.equal(field("ilevel"),"342");
+assert.equal(field("final_T"),"3300");
+assert.equal(field("season-target-socket-count"),"6");
+assert.equal(state.session,priorSession);
+// The variant action is preparation-only when its restored scope differs.
+setFields({"season-game-build":f.oldBuild,"season-selected-flask-id":241324,
+ "season-existing-special-gem-id":12345});
+await prepareSelectedEnvironmentFromSettings();
+const all=f.calls.filter(x=>x.method==="POST");
+assert.equal(all.length,2);
+assert.equal(all[1].path,"/api/v1/environment/season-build");
+assert.equal(all[1].payload.game_build,null);
+assert.equal(all[1].payload.target_ilevel,342);
+assert.equal(all[1].payload.selected_flask_item_id,null);
+assert.equal(state.session,priorSession);
+""")
+
     def test_v980_tier_failure_receipt_and_guide_use_same_first_source_stage(self):
         """Reproduce V979 user PENDING and each actual tier producer boundary."""
         from tests.webui_behavior import run_web_behavior

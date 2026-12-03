@@ -3862,26 +3862,37 @@ function prepareEquipmentFromStep() {
   state.equipmentPreparationOnly=true;
   try{$("start-btn").click();}finally{state.equipmentPreparationOnly=false;}
 }
+// Every explicit preparation entry uses the same transition before touching
+// old season-specific selections. Never change restored history on startup.
+async function prepareMismatchedSeason(optimizerEntry=false){
+  const existingBuild=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+  if(!selectedSimcBuildMismatch(existingBuild))return false;
+  if(!switchToCurrentSeasonForNewRun(existingBuild))return true;
+  // Common sources first; no DPS and no stale F/J/O IDs. Settings retains
+  // its independently selected common ilvl and explicit advanced controls.
+  guideSettingsIntent="season";
+  switchView("settings");
+  const transitioned=await buildSeasonEnvironment(false,optimizerEntry);
+  if(transitioned?.web_environment_scope?.environment_ready===true&&
+     transitioned?.web_environment_scope?.environment_installed===true){
+    if(selectedSimcBuildMismatch(transitioned.web_environment_scope.game_build))
+      throw Error("현재 시즌 환경과 선택한 SimC 게임 빌드가 다릅니다. SimC 자동 확보·설치를 먼저 실행하세요.");
+    if(optimizerEntry)switchView("optimizer");
+    setNotice("시즌 환경 준비 완료 · 새 장비·영약·보석·기름 선택을 확인하세요.");
+  }
+  return true;
+}
+async function prepareSeasonFromSettings(){
+  if(await prepareMismatchedSeason(false))return;
+  return buildSeasonEnvironment(false);
+}
+async function prepareSelectedEnvironmentFromSettings(){
+  if(await prepareMismatchedSeason(true))return;
+  return prepareUserSelectedEnvironment();
+}
 async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
   if(!optimizerNeedsSeasonPreparation())return false;
-  const existingBuild=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
-  if(state.simcBuildObservation&&selectedSimcBuildMismatch(existingBuild)){
-    if(!switchToCurrentSeasonForNewRun(existingBuild))return true;
-    // Build common sources first, without old F/J/O IDs. Do not run DPS
-    // on this click even if the new base is ready: retained socket count,
-    // trinkets, optional effects and manual T need the normal user review.
-    guideSettingsIntent="season";
-    switchView("settings");
-    const transitioned=await buildSeasonEnvironment(false,true);
-    if(transitioned?.web_environment_scope?.environment_ready===true&&
-       transitioned?.web_environment_scope?.environment_installed===true){
-      if(selectedSimcBuildMismatch(transitioned.web_environment_scope.game_build))
-        throw Error("현재 시즌 환경과 선택한 SimC 게임 빌드가 다릅니다. SimC 자동 확보·설치를 먼저 실행하세요.");
-      switchView("optimizer");
-      setNotice("시즌 환경 준비 완료 · 새 장비·영약·보석·기름 선택을 확인하세요.");
-    }
-    return true;
-  }
+  if(await prepareMismatchedSeason(true))return true;
   if(selectedInstalledEnvironmentConflict()){
     state.seasonGearTargetIlevel=null;
     throw Error("같은 조건의 환경 데이터가 여러 개이거나 영약 원본이 서로 다릅니다. 내부 정합성 확인이 필요합니다. 새 계산은 시작하지 않았습니다.");
@@ -3924,9 +3935,10 @@ function buildRequest() {
     $("simc-auto-prepare-btn").focus();
     throw Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다.");
   }
-  if(state.simcBuildObservation&&selectedSimcBuildMismatch(
-      field("season-game-build")||state.verifiedInstalledBuildFromThisPage))
-    throw Error("선택한 시즌 환경과 SimC 게임 빌드가 다릅니다. 최적 스탯 찾기에서 현재 시즌으로 전환하거나 호환 SimC를 연결하세요.");
+  const selectedBuild=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+  if(selectedSimcBuildMismatch(selectedBuild))
+    throw Error("선택한 시즌 환경과 SimC 게임 빌드가 다릅니다. 환경 "+selectedBuild+
+      " / SimC "+selectedObservedSimcBuild()+" · 현재 시즌 환경을 준비하거나 호환 SimC를 연결하세요.");
   if(!field("trinket1")||!field("trinket2")){
     switchView("optimizer");
     openEquipmentPicker($(!field("trinket1")?"trinket1":"trinket2"));
@@ -5559,8 +5571,9 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     if(oilIssue)throw Error(oilIssue);
   }
   const supplied_build=field("season-game-build");
-  if(state.simcBuildObservation&&selectedSimcBuildMismatch(supplied_build))
-    throw Error("선택한 시즌 환경과 SimC 게임 빌드가 다릅니다. 최적 스탯 찾기에서 현재 시즌으로 전환하거나 호환 SimC를 연결하세요.");
+  if(selectedSimcBuildMismatch(supplied_build))
+    throw Error("선택한 시즌 환경과 SimC 게임 빌드가 다릅니다. 환경 "+supplied_build+
+      " / SimC "+selectedObservedSimcBuild()+" · 현재 시즌 환경을 준비하거나 호환 SimC를 연결하세요.");
   if(supplied_build&&!/^\d+(?:\.\d+){3}$/.test(supplied_build))
     throw Error("게임 빌드는 네 개의 숫자 그룹 형식이어야 합니다.");
   const game_build=supplied_build||null;
@@ -8029,9 +8042,9 @@ function registerHandlers() {
   $("simc-install-self-built-btn").addEventListener("click",()=>withBusy(installSelfBuiltSimcUpdater));
   $("simc-rollback-btn").addEventListener("click",()=>withBusy(rollbackSimcUpdater));
   $("simc-import-btn").addEventListener("click",()=>withBusy(importSimcCharacter));
-  $("season-build-btn").addEventListener("click",()=>withBusy(()=>buildSeasonEnvironment(false)));
+  $("season-build-btn").addEventListener("click",()=>withBusy(prepareSeasonFromSettings));
   $("season-diagnostic-copy-btn").addEventListener("click",copySeasonBuildDiagnostic);
-  $("user-variant-prepare-btn").addEventListener("click",()=>withBusy(prepareUserSelectedEnvironment));
+  $("user-variant-prepare-btn").addEventListener("click",()=>withBusy(prepareSelectedEnvironmentFromSettings));
   for(const id of ["season-target-socket-count","season-existing-special-gem-id"])
     $(id).addEventListener("input",()=>{
       updateSeasonSocketBreakdown();
