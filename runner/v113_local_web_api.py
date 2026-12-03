@@ -2216,11 +2216,9 @@ class LocalJobs:
                         with self.season_source_lock:
                             notify("UPDATE_EXISTING_OPTIONS")
                             if snapshot is not None:
-                                from v995_optional_consumable_refresh import refresh
-                                installed_path=pathlib.Path(snapshot["source_compilation"][
-                                    "verified_environment_install"]["stage_output_path"])
-                                installed_doc,_=environment_manifest.read_json(installed_path)
-                                optional_consumables=refresh(installed_path,installed_doc,snapshot)
+                                from v995_optional_consumable_refresh import refresh_for_snapshot
+                                optional_consumables=refresh_for_snapshot(
+                                    self.root,game_build,digest,target_ilevel,snapshot)
                             optional_emb=environment_build.refresh_existing_embellishments(
                                 stage_root=self.root/"_fresh_season_sources"/("wago_"+game_build),
                                 installed_manifest_sha256=digest)

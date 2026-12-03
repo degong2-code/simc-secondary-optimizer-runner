@@ -66,9 +66,12 @@ def _verify_registry(registry,installed):
 
 def read_attachment(installed_path,installed):
     contract=_contract(installed_path,installed)
-    stages.verify_stage(**contract)
     path=contract["root"]/contract["outputs"]["registry"]
-    need(0<path.stat().st_size<=MAX_MENU,"OPTIONAL_REFRESH_MENU_SIZE")
+    # Old installs normally have no attachment. Avoid even calling the
+    # stage verifier, and bound the file before any hashing.
+    need(path.is_file() and not path.is_symlink() and
+         0<path.stat().st_size<=MAX_MENU,"OPTIONAL_REFRESH_MENU_ABSENT_OR_SIZE")
+    stages.verify_stage(**contract)
     return _verify_registry(json.loads(path.read_text("utf8")),installed)
 
 def effective_registry(installed_path,installed):
@@ -164,6 +167,26 @@ def _collected_from_existing(root,installed,snapshot):
             "status":"FOOD_POTION_WAGO_USE_SPELLS_SOURCE_READY",
             "source_stage":opt,"candidate_path":opt_paths["optional"]},
         "fresh_consumable_item_spell_source":{"source_stage":original}}
+
+def refresh_for_snapshot(root,build,sha,target_ilevel,snapshot):
+    """Optional wrapper: an incomplete legacy snapshot cannot block BASE."""
+    pending={"status":"OPTIONAL_CONSUMABLE_REFRESH_PENDING",
+             "reason":"OPTIONAL_REFRESH_PROFILE_SOURCE_PENDING",
+             "network_calls":0,"native_calls":0,"budget_rebuilt":False}
+    try:
+        full=(snapshot or {}).get("fresh_lazy_full_pinned_simc_item_source")
+        if not isinstance(full,dict) or not full.get("source_dir") or not full.get("receipt_sha256"):
+            return pending
+        path=pathlib.Path(root)/"_fresh_season_sources"/("wago_"+build)/"fresh_source"/(
+            "v212_installed_"+sha[:20]+".json")
+        if not path.is_file() or path.is_symlink():return pending
+        doc,_=manifests.read_json(path)
+        need(doc.get("manifest_sha256")==sha and doc.get("game_build")==build and
+             doc.get("target_ilevel")==target_ilevel,"OPTIONAL_REFRESH_INSTALL_SCOPE")
+        return refresh(path,doc,snapshot)
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError):
+        return pending
+
 
 def refresh(installed_path,installed,snapshot):
     """Called only by explicit existing-environment Build under source lock."""

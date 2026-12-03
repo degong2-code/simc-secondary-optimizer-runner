@@ -461,6 +461,17 @@ class OneBuildOptionalChoices(unittest.TestCase):
                         user,installed_environment=doc,installed_path=path)
                 self.assertEqual(path.read_bytes(),original)
 
+    def test_v995_missing_legacy_snapshot_is_optional_no_extra_io(self):
+        import v995_optional_consumable_refresh as refresh
+        with mock.patch.object(refresh.manifests,"read_json",
+                side_effect=AssertionError("NO_LEGACY_EXTRA_IO")) as read:
+            for snapshot in ({}, {"fresh_lazy_full_pinned_simc_item_source":None},
+                             {"source_compilation":{}}):
+                status=refresh.refresh_for_snapshot(".",BUILD,"c"*64,334,snapshot)
+                self.assertEqual(status["status"],"OPTIONAL_CONSUMABLE_REFRESH_PENDING")
+                self.assertFalse(status["budget_rebuilt"])
+            read.assert_not_called()
+
     def test_v995_incomplete_source_does_not_remove_verified_choices(self):
         import v995_optional_consumable_refresh as refresh
         old=self.registry([exact_row("potion",103,"potion_3",3,"spell:22")])
