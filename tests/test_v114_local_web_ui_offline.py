@@ -5470,17 +5470,14 @@ console.log("V600_SIGNED_RING_BOTH_HANDS_AND_SINGLE_INPUT_PASS");
                       res.stdout)
 
     def test_v625_multi_signed_armor_request_and_unsigned_rejection(self):
-        """Real JS: 14 slots coexist and still reject unsigned and overlap."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const src=fs.readFileSync(process.argv[1],"utf8");
-const start=src.indexOf("  // Each physical slot can have one registered permanent enchant.",
-  src.indexOf("function buildRequest() {"));
-const end=src.indexOf("  if(!Number.isInteger(controls.ilevel)",start);
-assert(start>=0&&end>start);
+        """Complete production request: legal 14 slots, hand scope and rejection."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+setupOptimizerRequestFixture();
+const spec="deathknight/frost";
+state.defaults=[{class:"deathknight",spec:"frost",race:"human"}];
+node("spec").value=spec;
+state.seasonGear.weapon_forms={[spec]:"dual_one_hand"};
 const physical=[
   ["head","env-enchant-helm",7951],["neck","env-enchant-neck",7954],
   ["shoulders","env-enchant-shoulders",7952],["back","env-enchant-back",7955],
@@ -5489,55 +5486,66 @@ const physical=[
   ["legs","env-enchant-legs",7961],["feet","env-enchant-boots",7953],
   ["main_hand","env-enchant-weapon",89990],
   ["off_hand","env-enchant-offhand",89990]];
-const el={};
-for(const name of [...physical.map(x=>x[1]),"season_enchant_finger1",
-  "season_enchant_finger2","season_enchant_other"])
-  el[name]={value:"",options:[]};
-const valid=new Set();
+state.installedOtherE0Choices=new Set();
+state.installedE0Ids=new Set([89999]);
+state.exactUserEnchantIds=new Set();
+state.eagleApproved=false;
 for(const [slot,name,id] of physical){
   const key=slot+":"+id;
-  el[name].options.push({value:key,disabled:false});
-  el.season_enchant_other.options.push({value:key,disabled:false});
-  valid.add(key);
+  node(name).appendChild(option(key,key));
+  node("season_enchant_other").appendChild(option(key,key));
+  state.installedOtherE0Choices.add(key);
+  node(name).value=key;
 }
-for(const name of ["season_enchant_finger1","season_enchant_finger2"])
-  el[name].options.push({value:"89999",disabled:false});
-const state={installedOtherE0Choices:valid,
-  installedE0Ids:new Set([89999]),exactUserEnchantIds:new Set(),
-  eagleApproved:false};
-const $=id=>el[id],field=id=>el[id].value;
-const parser=Function("state","$","field","controls",
-  "exactUserEnchantInputsMatch",
-  src.slice(start,end)+"return controls.enchant_choices||null;");
-const collect=(controls={})=>parser(state,$,field,controls,()=>false);
-for(const [slot,name,id] of physical)el[name].value=slot+":"+id;
-el.season_enchant_finger1.value="89999";
-el.season_enchant_finger2.value="89999";
-let found=collect();
-assert.strictEqual(Object.keys(found).length,14);
-assert.deepStrictEqual([found.finger1,found.finger2],[89999,89999]);
-assert.deepStrictEqual([found.main_hand,found.off_hand],[89990,89990]);
-el["env-enchant-chest"].value="chest:99999";
+for(const name of ["season_enchant_finger1","season_enchant_finger2"]){
+  node(name).appendChild(option("89999","ring"));
+  node(name).value="89999";
+}
+const collect=()=>buildRequest().controls.enchant_choices;
+const plain=x=>JSON.parse(JSON.stringify(x));
+const expected=Object.fromEntries([...physical.map(([slot,,id])=>[slot,id]),
+  ["finger1",89999],["finger2",89999]]);
+assert.deepEqual(plain(collect()),plain(expected));
+assert.equal(Object.keys(collect()).length,14);
+// A stale enabled direct control cannot authorize an invalid hand.
+for(const form of ["two_hand","single_one_hand","one_hand_offhand",undefined]){
+  state.seasonGear.weapon_forms={[spec]:form};
+  assert.throws(collect,e=>e.localInputCode==="USER_OFFHAND_ENCHANT_NOT_APPLICABLE");
+}
+// The same request guard must cover a legacy-only offhand choice.
+node("env-enchant-offhand").value="";
+node("season_enchant_other").value="off_hand:89990";
+assert.throws(collect,e=>e.localInputCode==="USER_OFFHAND_ENCHANT_NOT_APPLICABLE");
+state.seasonGear.weapon_forms={[spec]:"dual_one_hand"};
+assert.deepEqual(plain(collect()),plain(expected));
+node("season_enchant_other").value="";
+node("env-enchant-offhand").value="off_hand:89990";
+// Titan's Grip also permits both weapon slots.
+const fury="warrior/fury";
+state.defaults.push({class:"warrior",spec:"fury",race:"human"});
+node("spec").value=fury;state.seasonGear.weapon_forms[fury]="dual_two_hand";
+assert.deepEqual(plain(collect()),plain(expected));
+node("spec").value=spec;
+node("env-enchant-chest").value="chest:99999";
 assert.throws(collect,/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
-el["env-enchant-chest"].value="chest:7957";
-assert.throws(()=>collect({runeforge_by_hand:{main_hand:3370}}),
-  /같은 무기에/);
-el.season_enchant_other.value="chest:7957";
-assert.strictEqual(Object.keys(collect()).length,14,
-  "legacy mirror must not duplicate an already selected slot");
-el.season_enchant_other.value="chest:89991";
+node("env-enchant-chest").value="chest:7957";
+state.dkRuneIds=new Set([3370]);
+node("dk_rune_main").appendChild(option("3370","rune"));
+node("dk_rune_main").disabled=false;
+node("dk_rune_main").value="3370";
+assert.throws(collect,e=>e.localInputCode==="USER_WEAPON_ENCHANT_RUNEFORGE_CONFLICT");
+node("dk_rune_main").value="";
+node("season_enchant_other").value="chest:7957";
+assert.deepEqual(plain(collect()),plain(expected));
+node("season_enchant_other").value="chest:89991";
 assert.throws(collect,/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
-el.season_enchant_other.value="";
+state.installedOtherE0Choices.add("chest:89991");
+node("season_enchant_other").appendChild(option("chest:89991","other"));
+assert.throws(collect,/ENCHANT_ONE_PER_PHYSICAL_SLOT_REQUIRED/);
+node("season_enchant_other").value="";
 state.installedOtherE0Choices.delete("feet:7953");
 assert.throws(collect,/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
-console.log("V626_ALL_SIGNED_SLOTS_SAME_ID_RINGS_WEAPONS_FAIL_CLOSED_PASS");
-"""
-        r=subprocess.run([node,"-e",script,
-            str(ROOT/"runner/webui/app.js")],capture_output=True,
-            text=True,timeout=20,check=False)
-        self.assertEqual(r.returncode,0,r.stderr)
-        self.assertIn("V626_ALL_SIGNED_SLOTS_SAME_ID_RINGS_WEAPONS_FAIL_CLOSED_PASS",
-                      r.stdout)
+""")
 
     def test_v620_visible_armor_enchant_is_exact_existing_one_choice(self):
         """Production independent slot synchronization and legacy mirror, no unsigned choice."""
