@@ -2382,11 +2382,12 @@ class LocalJobs:
                 observed,required_reference_G_track=reference_G_track)
             self.persist_verified_fresh_profile()
             from v996_supplemental_enchant_registration import refresh_snapshot
-            digest=self._verified_fresh_profile_result["source_compilation"][
-                "verified_environment_install"]["manifest_sha256"]
-            supplemental=refresh_snapshot(self.root,game_build,digest,
-                                            self._verified_fresh_profile_result)
-            if supplemental:observed={**observed,"supplemental_enchant_refresh":supplemental}
+            snapshot=self._verified_fresh_profile_result or {}
+            install=(snapshot.get("source_compilation") or {}).get("verified_environment_install") or {}
+            digest=install.get("manifest_sha256")
+            if type(digest) is str:
+                supplemental=refresh_snapshot(self.root,game_build,digest,snapshot)
+                if supplemental:observed={**observed,"supplemental_enchant_refresh":supplemental}
         return self._with_verified_ko_localization(
             game_build,target_ilevel,{**observed,
             **({"automatic_installed_layout_resolution":automatic_layout_rebuild}

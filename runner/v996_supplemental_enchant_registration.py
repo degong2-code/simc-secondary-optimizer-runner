@@ -22,7 +22,7 @@ def need(ok,code):
 def _contract(root,doc):
     sha=doc["manifest_sha256"]
     need(manifests.valid_sha(sha),"SUPPLEMENTAL_ENCHANT_INSTALL_SHA")
-    sid="supplemental-enchant-install-"+sha
+    sid="supplemental-enchant-install-v996-"+sha
     return dict(root=pathlib.Path(root),stage_id=sid,stage_version=VERSION,
                 inputs={"installed_manifest_sha256":sha},
                 outputs={"registry":"source/"+sid+".json"})
@@ -50,6 +50,8 @@ def project(doc,physical,source_ref):
     from v216_environment_build_coordinator import (
         _v607_sealed_highest_crafting_quality,
         _v216_reuse_sealed_v584_selected_supplemental)
+    from v213_source_to_catalog import ARMOR_ENCHANT_SLOTS
+    from v191_unified_season_data_update import inventory_options
     build=doc["game_build"];rev=doc["simc_revision"]
     supplement=physical.get("supplemental_gear_effects_source_only") or {}
     need(physical.get("game_build")==build and physical.get("simc_revision")==rev and
@@ -84,15 +86,24 @@ def project(doc,physical,source_ref):
             not (row["static_components"] or row["spell_effects"])):
             pending.append(eid);continue
         exact=linked["simc_rank_rows"][0]
+        mask_slots=inventory_options(exact)
+        if (not mask_slots or any(v not in ARMOR_ENCHANT_SLOTS for v in mask_slots) or
+                {ARMOR_ENCHANT_SLOTS[v] for v in mask_slots}!={slot.get("slot_group")} or
+                any(r.get("item_effect_trigger_type",0)!=0 for r in linked["physical_items"])):
+            pending.append(eid);continue
         family=[r for r in raw_rows if all(r.get(k)==exact[k] for k in
             ("simc_token","item_class","inventory_type_mask","item_subclass_mask"))]
         # All ranks must be present; v584 raw-rank roster is independent of
         # physical link coverage. Do not accept a partially observed family.
+        # v607 user-approved 2026-11-19 permanent-enchant rank convention:
+        # exact crafting family + scope, not a separate effect-numeric gate.
+        # A source-known lower-rank stronger observation must still be held.
         actual=sorted((r["enchant_id"],r["quality_rank"]) for r in family)
         observed=sorted((r["enchant_id"],r["quality_rank"])
                         for r in rank.get("by_source_rank",[]))
         if (not actual or actual!=observed or
-                rank.get("source_same_scaling_and_use_conditions") is not True):
+                rank.get("source_same_scaling_and_use_conditions") is not True or
+                rank.get("status")=="SOURCE_SELECTED_RANK_RAW_COMPONENT_NOT_NONINFERIOR"):
             pending.append(eid);continue
         candidates.append({"enchant_id":eid,"token":exact["simc_token"],
             "quality_rank":exact["quality_rank"],"inventory_type_mask":exact["inventory_type_mask"],
@@ -144,14 +155,26 @@ def read(root,doc):
          rel=="source/v583_permanent_join_"+sid.rsplit("-",1)[1]+".json",
          "SUPPLEMENTAL_ENCHANT_ATTACHMENT_SOURCE_PATH")
     stamp=stages._read_receipt(contract["root"]/".stage_receipts"/(sid+".json"))
-    need(stamp.get("status")=="COMPLETE" and stamp.get("receipt_sha256")==ref["receipt_sha256"] and
-         stamp.get("output_paths")=={"candidate":rel},"SUPPLEMENTAL_ENCHANT_ATTACHMENT_SOURCE_DRIFT")
+    need(stamp.get("status")=="COMPLETE" and stamp.get("stage_id")==sid and
+         stamp.get("stage_version")=="v583-source-only-join-v1" and
+         stamp.get("receipt_sha256")==ref["receipt_sha256"] and
+         stamp.get("output_paths")=={"candidate":rel} and
+         (contract["root"]/rel).is_file() and not (contract["root"]/rel).is_symlink(),
+         "SUPPLEMENTAL_ENCHANT_ATTACHMENT_SOURCE_DRIFT")
     rows=registry["rows"]
     need(type(rows) is list and len({r["enchant_id"] for r in rows})==len(rows) and
          all(r["ui_selectable"] is True and r["verified_fixed_E"]==dict.fromkeys(STATS,0) and
              manifests.valid_sha(r["chmv_budget_receipt_sha256"]) and
-             manifests.valid_sha(r["quality_source_sha256"]) for r in rows) and
-         set(registry["scroll_item_ids"])=={str(r["enchant_id"]) for r in rows},
+             manifests.valid_sha(r["quality_source_sha256"]) and
+             type(r["enchant_id"]) is int and r["enchant_id"]>0 and
+             type(r["slot"]) is str and
+             type(r["simc_token"]) is str and bool(r["simc_token"]) and
+             type(r["highest_verified_quality_rank"]) is int and
+             r["highest_verified_quality_rank"]>=0 for r in rows) and
+         not ({r["enchant_id"] for r in rows}&
+              {r["enchant_id"] for r in doc["published_verified_options"]}) and
+         set(registry["scroll_item_ids"])=={str(r["enchant_id"]) for r in rows} and
+         all(type(v) is int and v>0 for v in registry["scroll_item_ids"].values()),
          "SUPPLEMENTAL_ENCHANT_ATTACHMENT_ROWS")
     return {"registry":registry,"registry_sha256":stages.digest(raw),
             "rows":rows,"supplemental":True}

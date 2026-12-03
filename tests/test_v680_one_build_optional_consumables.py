@@ -458,6 +458,38 @@ class OneBuildOptionalChoices(unittest.TestCase):
         unknown=copy.deepcopy(physical)
         unknown["supplemental_gear_effects_source_only"]["rows"][0]["unknown_components"]=[{}]
         self.assertEqual(extra.project(doc,unknown,ref)["rows"],[])
+        bad_slot=copy.deepcopy(physical)
+        bad_slot["supplemental_gear_effects_source_only"]["rows"][0]["source_slot"]["slot_group"]="head"
+        self.assertEqual(extra.project(doc,bad_slot,ref)["rows"],[])
+        weaker=copy.deepcopy(physical)
+        weaker["supplemental_gear_effects_source_only"]["rows"][0]["raw_rank_component_evidence"]["status"]="SOURCE_SELECTED_RANK_RAW_COMPONENT_NOT_NONINFERIOR"
+        self.assertEqual(extra.project(doc,weaker,ref)["rows"],[])
+        # Exercise the original sealed source, v217 attachment and v212
+        # selected-registration consumer, not just the pure projector.
+        import v217_stage_execution_engine as stage
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            sid="fresh-v583-enchant-join-"+"a"*20
+            rel="source/v583_permanent_join_"+"a"*20+".json"
+            source=stage.execute_stage(root=root,stage_id=sid,
+                stage_version="v583-source-only-join-v1",inputs={"test":True},
+                outputs={"candidate":rel},
+                execute=lambda:stage._atomic_write(root/rel,json.dumps(physical).encode("utf8")))
+            source_ref={"source_stage":source}
+            path=root/"fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json")
+            path.parent.mkdir();path.write_text(json.dumps(doc),encoding="utf8")
+            original=path.read_bytes()
+            with mock.patch.object(manifest,"verify_fresh_installed_environment",return_value=True):
+                first=extra.refresh(root,doc,source_ref)
+                self.assertEqual(first["status"],"SUPPLEMENTAL_ENCHANTS_REGISTERED",first)
+                selected=manifest.recovered_enchant_for_selection(path,doc,102)
+                self.assertTrue(selected["supplemental"])
+                self.assertEqual(selected["rows"][0]["verified_fixed_E"],dict.fromkeys(extra.STATS,0))
+                self.assertEqual(extra.refresh(root,doc,source_ref)["status"],"SUPPLEMENTAL_ENCHANTS_REUSED")
+                self.assertEqual(path.read_bytes(),original)
+                registry_path=next(root.glob("source/supplemental-enchant-install-*.json"))
+                registry_path.write_text("{}",encoding="utf8")
+                self.assertIsNone(manifest.recovered_enchant_for_selection(path,doc,102))
 
     def test_v995_existing_install_refresh_shared_by_menu_and_runtime(self):
         import v995_optional_consumable_refresh as refresh

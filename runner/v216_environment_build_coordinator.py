@@ -2294,7 +2294,9 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
                        for i in range(len(selected)-1))):
             continue
         payload={"source_scope":"SEALED_SAME_BUILD_SAME_CRAFTING_DATA_FAMILY",
-                 "v191_stage_sha256":v191_sha,"v583_stage_sha256":v583_sha,
+                 **({"v584_rank_roster_owner_v583_stage_sha256":v191_sha}
+                    if include_supplemental else {"v191_stage_sha256":v191_sha}),
+                 "v583_stage_sha256":v583_sha,
                  "simc_token":source["simc_token"],
                  "item_class":source["item_class"],
                  "inventory_type_mask":source["inventory_type_mask"],
@@ -2312,7 +2314,8 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
             "source_quality_family_verified":True,
             "same_build_physical_join_verified":True,
             "exact_application_scope_verified":True,
-            "quality_owner":"SEALED_V191_V583_CRAFTING_FAMILY_NOT_EFFECT_STRENGTH"}
+            "quality_owner":("SEALED_V584_V583_CRAFTING_FAMILY_NOT_EFFECT_STRENGTH"
+                if include_supplemental else "SEALED_V191_V583_CRAFTING_FAMILY_NOT_EFFECT_STRENGTH")}
     return ready
 
 
