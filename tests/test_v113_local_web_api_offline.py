@@ -382,6 +382,26 @@ class LocalWebAPIOffline(unittest.TestCase):
                 "fresh_permanent_enchant_item_source"])
 
 
+    def test_live_build_change_blocks_before_myth_source_or_native(self):
+        jobs=self.app.state.jobs
+        with mock.patch.object(web.retail_build_source,"discover",return_value={
+                 "game_build":"12.1.5.71000"}), \
+             mock.patch.object(jobs.source_credential_store,"load",
+                               side_effect=AssertionError("NO_CREDENTIALS_OR_SOURCE")), \
+             mock.patch.object(web.environment_build,"collect_wago_new_season_source",
+                               side_effect=AssertionError("NO_DB2")):
+            got=self.post("/api/v1/environment/myth-target",{
+                "observed_simc_build":"12.1.5.70961"})
+            self.assertEqual(got.status_code,200,got.text)
+            self.assertEqual(got.json()["status"],"SIMC_CURRENT_GAME_BUILD_MISMATCH")
+            self.assertEqual(got.json()["game_build"],"12.1.5.71000")
+            self.assertEqual(got.json()["native_calls"],0)
+            got=self.post("/api/v1/environment/season-build",{
+                "observed_simc_build":"12.1.5.70961"})
+            self.assertEqual(got.status_code,422,got.text)
+            self.assertEqual(got.json()["detail"]["current_game_build"],"12.1.5.71000")
+            self.assertEqual(got.json()["detail"]["observed_simc_build"],"12.1.5.70961")
+
     def test_m1_myth_default_missing_verified_raid_needs_manual_no_recollect(self):
         jobs=self.app.state.jobs
         with mock.patch.object(jobs.source_credential_store,"load",

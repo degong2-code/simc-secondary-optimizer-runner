@@ -149,7 +149,7 @@ def _match_live(live):
 def prepare_one_click(manager,*,live_loader=None,
                       release_loader=None,archive_loader=None,
                       official_checker=None,source_loader=None,
-                      sevenzip=None,cli_probe=None):
+                      sevenzip=None,cli_probe=None,saved_connection=None,confirm_saved=None):
     """Synchronous, explicit-user-action only. No background build or Native DPS."""
     need(manager.platform=="win32","SIMC_UPDATER_WINDOWS_ONLY")
     # v663: on real Windows with external 7z.exe, legitimate upstream CPack
@@ -165,6 +165,9 @@ def prepare_one_click(manager,*,live_loader=None,
     current_build=_match_live(live)
     current=manager.status()
     installed=current.get("installed") or {}
+    saved=(saved_connection or {}).get("saved") or {}
+    previous_build=saved.get("observed_game_build") or installed.get("source_game_build")
+    reuse_error=None
     # Reuse a previously verified compatible managed installation for
     # preparation, not for the separate explicit newest-release check.
     # Official source_game_build is stored only after a compatible offer
@@ -181,6 +184,21 @@ def prepare_one_click(manager,*,live_loader=None,
                 "active_binary":current["active_binary"],
                 "installed":installed,"game_build":current_build,
                 "native_dps_calls_now":0,"new_compilation":False}
+    # A user-confirmed saved executable may be compatible even when its
+    # management entry has no source_game_build. Verify exact saved bytes and
+    # fresh CLI output before reuse; do not promote its source provenance.
+    if saved and confirm_saved is not None:
+        try:
+            confirmed=confirm_saved(saved,current,current_build)
+            if (confirmed.get("verified_now") is True and
+                    (confirmed.get("saved") or {}).get("observed_game_build")==current_build):
+                return {"schema":SCHEMA,"status":"ALREADY_COMPATIBLE_SAVED_CONNECTION",
+                        "connection":confirmed,"game_build":current_build,
+                        "previous_simc_game_build":previous_build,
+                        "native_dps_calls_now":0,"new_compilation":False}
+        except (OSError,TimeoutError,ValueError) as exc:
+            code=str(exc)
+            reuse_error=code if re.fullmatch(r"SIMC_[A-Z0-9_]{1,100}",code) else "SIMC_SAVED_CONNECTION_CHECK_FAILED"
     # The stock candidate selection maintains its existing time-limited offer.
     if official_checker is None:
         checked=manager.check_for_retail_compatibility(
@@ -249,6 +267,8 @@ def prepare_one_click(manager,*,live_loader=None,
             "installed":installed or None,
             "game_build":current_build,
             "source_only_candidate":source if isinstance(source,dict) else None,
+            "previous_simc_game_build":previous_build,
+            "saved_connection_reuse_error":reuse_error,
             "public_release_candidates_checked":len(candidates),
             "public_release_errors":errors,
             "server_build_trigger_available":False,

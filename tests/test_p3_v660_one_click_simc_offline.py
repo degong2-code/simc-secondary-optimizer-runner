@@ -161,6 +161,29 @@ class AutoProvision(unittest.TestCase):
         self.assertEqual(calls,[("C:/managed/simc.exe",LIVE)])
         self.assertEqual(self.manager.checks,0)
 
+    def test_saved_connection_reuse_precedes_external_acquisition(self):
+        saved={"binary":"C:/legacy/simc.exe","observed_game_build":LIVE}
+        confirmed={"verified_now":True,"saved":saved}
+        confirm=mock.Mock(return_value=confirmed)
+        got=provision.prepare_one_click(self.manager,live_loader=self.live,
+            saved_connection={"saved":saved},confirm_saved=confirm,
+            release_loader=lambda url:self.fail("no download"))
+        self.assertEqual(got["status"],"ALREADY_COMPATIBLE_SAVED_CONNECTION")
+        self.assertEqual(got["connection"],confirmed)
+        self.assertEqual(self.manager.checks,0)
+        confirm.assert_called_once()
+
+    def test_saved_old_build_fails_then_returns_actual_live_identity(self):
+        saved={"binary":"C:/legacy/simc.exe","observed_game_build":"12.1.5.70783"}
+        got=provision.prepare_one_click(self.manager,live_loader=self.live,
+            saved_connection={"saved":saved},
+            confirm_saved=mock.Mock(side_effect=ValueError("SIMC_CURRENT_GAME_BUILD_MISMATCH")),
+            release_loader=lambda url:[])
+        self.assertEqual(got["game_build"],LIVE)
+        self.assertEqual(got["previous_simc_game_build"],"12.1.5.70783")
+        self.assertEqual(got["saved_connection_reuse_error"],"SIMC_CURRENT_GAME_BUILD_MISMATCH")
+        self.assertEqual(got["status"],"SOURCE_BUILD_REQUIRES_REMOTE_BUILDER")
+
     def test_official_candidate_download_uses_embedded_live_build_check(self):
         class Official(FakeManager):
             def check_for_retail_compatibility(self,**kw):

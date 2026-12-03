@@ -3317,6 +3317,11 @@ function verifiedInstalledGearScopeMatchesRun(build,ilevel) {
 
 // A known embedded build is only evidence for these exact selected inputs.
 // It is not a new Retail discovery, environment READY or history authority.
+function selectedObservedSimcBuild(){
+  const seen=state.simcBuildObservation;
+  return seen&&seen.binary===field("binary")&&seen.revision===field("revision")&&
+    /^\d+(?:\.\d+){3}$/.test(seen.build||"")?seen.build:null;
+}
 function selectedSimcBuildMismatch(build) {
   const seen=state.simcBuildObservation;
   return Boolean(seen&&/^\d+(?:\.\d+){3}$/.test(build||"")&&
@@ -3926,6 +3931,11 @@ async function api(path,{method="GET",payload=null,publicRoute=false,progressId=
       if(["SOURCE_COMPILER","DEFAULT_CONSUMABLES","SOCKET_SOURCE","GEM_SOURCE","SOURCE_PREFLIGHT","PREFLIGHT_RESULT"].includes(phase))error.safeCompilerPhase=phase;
       if(Array.isArray(data.detail.cause_codes))error.safeCompilerCauses=data.detail.cause_codes.slice(0,8).filter(v=>typeof v==="string"&&/^(?:V[0-9]+_|STAGE_|FRESH_|GEM_|SIMC_|SOURCE_)[A-Z0-9_]{2,105}$/.test(v));
     }
+    if(code==="SIMC_CURRENT_GAME_BUILD_MISMATCH"){
+      for(const k of ["observed_simc_build","current_game_build"]){
+        if(/^\d+(?:\.\d+){3}$/.test(data?.detail?.[k]||""))error[k]=data.detail[k];
+      }
+    }
     const check=data?.detail?.check;
     if(typeof check==="string"&&/^[A-Z][A-Z0-9_]{2,60}$/.test(check))
       error.safeCheck=check;
@@ -4061,7 +4071,9 @@ function describeUserBlocker(err,context) {
     next="다시 시도하거나 현재 게임의 특성 코드를 직접 입력하세요. 과거 기본 특성을 대신 적용하지 않습니다.";
   }else if(code==="SIMC_CURRENT_GAME_BUILD_MISMATCH"){
     step="SimulationCraft 연결";
-    problem="선택한 SimC 내장 게임 빌드와 확인한 현재 시즌 원본이 다릅니다.";
+    problem="선택한 SimC 내장 게임 빌드와 확인한 현재 시즌 원본이 다릅니다."+
+      (err.observed_simc_build&&err.current_game_build?
+        " SimC "+err.observed_simc_build+" / 현재 게임 "+err.current_game_build+".":"");
     next="설정에서 SimC 자동 확보·설치를 실행하세요. 새 환경 구축이나 DPS 계산은 시작하지 않았습니다.";
   }else if(code==="LOCAL_SESSION_PRECHECK_BLOCKED"){
     step="최적화 사전검사";
@@ -5155,7 +5167,7 @@ function updateSeasonSocketBreakdown() {
       "일반보석 "+ordinary+"개 + 특수보석 "+special+
       "개 = 전체 소켓 "+total+"개 · 변경 시 새 구성 재검증 필요");
 }
-function beginSeasonBuildActivity() {
+function beginSeasonBuildActivity(initialPhase=null) {
   const section=$("season-build-running");
   const elapsed=$("season-build-elapsed");
   const started=Date.now();
@@ -5163,6 +5175,7 @@ function beginSeasonBuildActivity() {
   const progressId=window.crypto?.getRandomValues?
     Array.from(window.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join(""):null;
   const labels={
+    CHECK_MYTH_TARGET:"현재 게임 빌드·목표 ilvl 원본 확인",
     CHECK_REQUEST:"요청 조건 확인",
     CHECK_BUILD:"현재 게임 빌드 확인",
     CHECK_EXISTING:"기존 시즌 환경 확인",
@@ -5171,7 +5184,7 @@ function beginSeasonBuildActivity() {
     BUILD_ENVIRONMENT:"시즌 원본 수집·컴파일·예산 검증",
     FINALIZE_ENVIRONMENT:"환경 결과 및 사용자 목록 정리"
   };
-  let phase=null,stopped=false,inFlight=false,nextPoll=started+3000;
+  let phase=initialPhase,tracking=!initialPhase,stopped=false,inFlight=false,nextPoll=started+3000;
   section.hidden=false;
   const render=()=>{
     elapsed.textContent=Math.floor((Date.now()-started)/1000)+"초 경과 · "+
@@ -5180,7 +5193,7 @@ function beginSeasonBuildActivity() {
   };
   const redraw=()=>{
     render();
-    if(!progressId||stopped||inFlight||Date.now()<nextPoll)return;
+    if(!tracking||!progressId||stopped||inFlight||Date.now()<nextPoll)return;
     nextPoll=Date.now()+5000;inFlight=true;
     api("/api/v1/environment/season-build-progress?request_id="+progressId)
       .then(data=>{
@@ -5199,6 +5212,7 @@ function beginSeasonBuildActivity() {
     if(typeof updateUserGuide==="function")updateUserGuide();
   };
   stop.progressId=progressId;
+  stop.trackBuild=()=>{tracking=true;phase="CHECK_REQUEST";nextPoll=Date.now()+3000;render();};
   return stop;
 }
 // Bind only a freshly verified, installed current-Retail response to the
@@ -5431,6 +5445,10 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
         " 선택한 기름의 스케일링 값은 기존 실행 캐시를 먼저 재사용하고, 필요한 손에만 SimC 측정을 수행합니다.":
         " 선택한 기름이 없으므로 SimC 원본 확인만 수행하며 O Native는 실행하지 않습니다."):"")))
     return null;
+  // Start the existing progress display before the source-only preflight.
+  const stopSeasonActivity=beginSeasonBuildActivity(autoTarget?"CHECK_MYTH_TARGET":null);
+  const observed_simc_build=selectedObservedSimcBuild();
+  try {
   // Only after the user's consent may the optional Wago CurrencyTypes
   // source request execute. This source-only preflight performs no Native.
   if(autoTarget) {
@@ -5438,12 +5456,19 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     $("season-build-stage").textContent=
       "현재 시즌 일반 Myth 트랙의 최고 ilvl 원본 확인 중 · 기존 시즌 값을 복사하지 않습니다…";
     const evidence=await api("/api/v1/environment/myth-target",{
-      method:"POST",payload:{game_build}
+      method:"POST",payload:{game_build,...(observed_simc_build?{observed_simc_build}:{})}
     });
     if(seasonBuildInputScope(false,optimizerEntry)!==before ||
        state.userTargetIlevelManualOverride ||
        (!optimizerEntry&&state.seasonBuildTargetManualOverride))
       throw Error("시즌 목표 ilvl 확인 중 설정이 변경되었습니다. 현재 입력을 다시 확인하세요.");
+    if(evidence?.status==="SIMC_CURRENT_GAME_BUILD_MISMATCH" &&
+       /^\d+(?:\.\d+){3}$/.test(evidence.game_build||"")&&observed_simc_build){
+      const err=Error("SIMC_CURRENT_GAME_BUILD_MISMATCH");
+      err.observed_simc_build=observed_simc_build;err.current_game_build=evidence.game_build;
+      $("season-build-stage").textContent="SimC "+observed_simc_build+" / 현재 게임 "+evidence.game_build+" · SimC 자동 확보 필요";
+      throw err;
+    }
     const detected=evidence?.target_ilevel;
     if(evidence?.status!=="MYTH_TARGET_CANDIDATE_FROM_MATCHED_WAGO_V163_SOURCE" ||
        !Number.isSafeInteger(detected)||detected<1||detected>1000) {
@@ -5463,7 +5488,9 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     if(state.simcBuildObservation&&selectedSimcBuildMismatch(evidence.game_build)){
       $("season-build-stage").textContent=
         "현재 시즌과 선택한 SimC 게임 빌드 불일치 · SimC 자동 확보·설치가 필요합니다.";
-      throw Error("SIMC_CURRENT_GAME_BUILD_MISMATCH");
+      const err=Error("SIMC_CURRENT_GAME_BUILD_MISMATCH");
+      err.observed_simc_build=observed_simc_build;err.current_game_build=evidence.game_build;
+      throw err;
     }
     autoMythTargetSourceBuild=evidence.game_build;
     autoMythTargetSourceSha256=evidence.currency_csv_sha256;
@@ -5500,8 +5527,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   displaySeasonEnvironmentAttempt("pending","시즌 환경 확인 중",
     game_build,target_ilevel);
   const requestedInputScope=seasonBuildInputScope(forUserVariant,optimizerEntry);
-  const stopSeasonActivity=beginSeasonBuildActivity();
-  try {
+  stopSeasonActivity.trackBuild?.();
     const report=await api("/api/v1/environment/season-build",
       {method:"POST",progressId:stopSeasonActivity.progressId,payload:{game_build,target_ilevel,reference_G_track,
                               native_G_binary,
@@ -5519,6 +5545,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
                                 auto_myth_target_source_build:autoMythTargetSourceBuild,
                                 auto_myth_target_source_sha256:autoMythTargetSourceSha256
                               }:{}),
+                              ...(observed_simc_build?{observed_simc_build}:{}),
                               simc_revision_hint:revision||null}});
     stopSeasonActivity();
     lastSeasonDiagnosticReceipt=compactSeasonBuildReceipt(report,forUserVariant);
@@ -5684,6 +5711,8 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       for_user_variant:forUserVariant,
       outcome:"REQUEST_FAILED_NO_SOURCE_REPORT",
       game_build,target_ilevel,error_code:safeError,
+      observed_simc_build:err.observed_simc_build||null,
+      current_game_build:err.current_game_build||null,
       error_kind:typeof err.safeKind==="string"?err.safeKind:null,
       check:typeof err.safeCheck==="string"?err.safeCheck:null,
       difference_codes:Array.isArray(err.safeDifferenceCodes)?err.safeDifferenceCodes:[],
@@ -6988,6 +7017,7 @@ async function confirmSimcConnection() {
     displaySimcConnectionReceipt(result,false);
     rememberSelectedSimcBuild(result.saved.observed_game_build);
     rememberGuideSimcConnection();
+    $("simc-auto-prepare-status").textContent="기존 SimC CLI 연결 확인·저장 완료 · 현재 Live 빌드 일치는 별도 확인합니다.";
     setNotice("SimC 연결 확인·저장 완료 · 시즌 원본 검증은 별도입니다.");
   }catch(err){
     message.textContent="SimC 설정 확인·저장 실패 ("+err.message+
@@ -7139,7 +7169,15 @@ async function autoPrepareSimc() {
   try{
     const result=await api("/api/v1/simc-updates/prepare-auto",
       {method:"POST",payload:{}});
-    if(["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED",
+    if(result.status==="ALREADY_COMPATIBLE_SAVED_CONNECTION"&&result.connection?.verified_now&&result.connection.saved){
+      const saved=result.connection.saved;
+      $("binary").value=saved.binary;$("revision").value=saved.revision;
+      $("static_cache").value=saved.static_cache||"";
+      displaySimcConnectionReceipt(result.connection,false);
+      rememberSelectedSimcBuild(result.game_build);rememberGuideSimcConnection();
+      status.textContent="기존 SimC 연결 완료 · 현재 KR Live "+result.game_build+" 일치 · 다운로드 없음";
+      setNotice("기존 호환 SimC 연결·저장 완료 · 시즌 환경 확인으로 진행하세요.");
+    }else if(["ALREADY_COMPATIBLE_MANAGED","OFFICIAL_BINARY_INSTALLED",
         "PUBLIC_SELF_BUILT_BINARY_INSTALLED"].includes(result.status)&&
        result.active_binary&&result.installed){
       // Keep the existing local status refresh for updater controls.
@@ -7163,8 +7201,13 @@ async function autoPrepareSimc() {
       const problem=result.status==="SOURCE_BUILD_REQUIRES_REMOTE_BUILDER"?
         "현재 게임 빌드와 일치하는 SimC 소스는 있지만 자동 설치할 호환 실행파일을 확보하지 못했습니다. 기존 호환 SimC를 직접 연결하거나 호환 배포본이 제공된 후 다시 시도하세요.":
         "현재 Live 빌드에 일치하는 다운로드 가능한 실행파일을 확보하지 못했습니다.";
-      status.textContent=problem+
-        " GitHub 토큰이나 컴파일러를 사용자에게 요청하지 않습니다. 기존 SimC 경로도 변경하지 않았습니다.";
+      const old=result.previous_simc_game_build||selectedObservedSimcBuild();
+      const comparison=/^\d+(?:\.\d+){3}$/.test(result.game_build||"")?
+        "현재 KR Live "+result.game_build+(old?" · 기존 SimC "+old+(old!==result.game_build?" (불일치)":" (저장된 빌드 일치)"):"")+" · ":"";
+      status.textContent=comparison+(result.public_release_errors>0?
+        "공개 호환 배포본 조회 또는 검증·설치 실패. ":problem)+
+        (result.saved_connection_reuse_error?" 기존 연결 확인: "+result.saved_connection_reuse_error+".":"")+
+        " 기존 SimC와 계산 기록은 유지됩니다.";
     }
   }catch(err){
     status.textContent="SimC 자동 확보 실패 ("+err.message+

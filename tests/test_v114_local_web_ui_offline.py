@@ -2145,7 +2145,15 @@ assert.equal(field("season-target-ilevel"),priorCommon);
 assert.equal(state.lastVerifiedSeasonTarget,priorTarget);
 assert.match(node("season-build-stage").textContent,/SimC 자동 확보/);
 assert.match(describeUserBlocker(Error("SIMC_CURRENT_GAME_BUILD_MISMATCH"),"optimizer").message,/SimC 자동 확보/);
+// Backend now stops before the expensive source join and carries exact builds.
+reply={status:"SIMC_CURRENT_GAME_BUILD_MISMATCH",game_build:f.build,observed_simc_build:"12.1.5.70962"};
+calls=[];
+await assert.rejects(buildSeasonEnvironment(false,true),e=>e.message==="SIMC_CURRENT_GAME_BUILD_MISMATCH"&&e.current_game_build===f.build);
+assert.equal(calls.length,1);
+assert.equal(calls[0].payload.observed_simc_build,"12.1.5.70962");
+assert.equal(node("season-build-running").hidden,true);
 // Matching proof uses the original full Build path.
+reply=myth;
 rememberSelectedSimcBuild(f.build);
 calls=[];
 await buildSeasonEnvironment(false,true);

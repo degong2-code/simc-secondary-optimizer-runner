@@ -965,6 +965,7 @@ class LocalSourceCredentialsRequest(BaseModel):
 class SeasonMythTargetRequest(BaseModel):
     """A source-only request, never a new DPS/gear optimizer."""
     model_config = ConfigDict(extra="forbid")
+    observed_simc_build: str | None = Field(default=None,pattern=r"^\d+(?:\.\d+){3}$",max_length=32)
     game_build: str | None = Field(
         default=None,pattern=r"^\d+(?:\.\d+){3}$",
         min_length=7,max_length=32)
@@ -980,6 +981,7 @@ class SeasonEnvironmentBuildRequest(BaseModel):
     target_ilevel: int = Field(default=334,ge=1,le=1000)
     reference_G_track: str = Field(
         default="general",pattern=r"^(?:general|fury_dual_2h)$")
+    observed_simc_build: str | None = Field(default=None,pattern=r"^\d+(?:\.\d+){3}$",max_length=32)
     # Guard the live Retail build after the separate Myth source preflight:
     # a patch between two requests must never carry the old target forward.
     auto_myth_target_source_build: str | None = Field(
@@ -1193,12 +1195,23 @@ class InstalledFjSelectionRequired(environment_manifest.EnvironmentBlocked):
         self.resolution=resolution
 
 
+class SimcLiveBuildMismatch(environment_manifest.EnvironmentBlocked):
+    def __init__(self,simc_build,game_build):
+        super().__init__("SIMC_CURRENT_GAME_BUILD_MISMATCH")
+        self.simc_build=simc_build
+        self.game_build=game_build
+
+
 def blocked(exc, *, stage=None):
     """Return stable codes, not private absolute paths, talent strings, or tracebacks.
 
     A fixed stage is diagnostic only. It does not change admission, receipts,
     or reveal the actual exception message on a generic HTTP 409.
     """
+    if isinstance(exc, SimcLiveBuildMismatch):
+        return HTTPException(422,detail={"code":str(exc),"stage":"SEASON_ENVIRONMENT_BUILD",
+            "observed_simc_build":exc.simc_build,"current_game_build":exc.game_build,
+            "environment_ready":False})
     if isinstance(exc, environment_build.SourceCompilerBlocked):
         return HTTPException(422,detail={
             "code":"V216_ZERO_HISTORY_SOURCE_COMPILER_INVALID",
@@ -1864,7 +1877,7 @@ class LocalJobs:
                 "native_calls_now":0,"network_calls_now":0}
         return {**outcome,"official_ko_localization":localization}
 
-    def discover_season_myth_target(self, game_build=None):
+    def discover_season_myth_target(self, game_build=None, observed_simc_build=None):
         """Source-only: existing v216/v163 active raid + ONE optional Wago CSV.
 
         The returned level is a candidate for the user's *default*, not an
@@ -1884,6 +1897,12 @@ class LocalJobs:
                     "reason_code":"RETAIL_LIVE_GAME_BUILD_UNAVAILABLE",
                     "game_build":None,"target_ilevel":None,
                     "manual_target_ilevel_allowed":True,
+                    "environment_ready":False,"native_calls":0}
+        if observed_simc_build is not None and observed_simc_build!=game_build:
+            return {"schema":"v113_myth_default_source_discovery_v1",
+                    "status":"SIMC_CURRENT_GAME_BUILD_MISMATCH",
+                    "game_build":game_build,"observed_simc_build":observed_simc_build,
+                    "retail_build_reverified":discovered is not None,
                     "environment_ready":False,"native_calls":0}
         def pending(reason):
             return {
@@ -1963,7 +1982,7 @@ class LocalJobs:
                                  refresh_reason=None,
                                  auto_myth_target_source_build=None,
                                  auto_myth_target_source_sha256=None,
-                                 reference_G_track="general", progress=None):
+                                 reference_G_track="general", progress=None, observed_simc_build=None):
         """Run original v216 with season inputs, never a user DPS scenario.
 
         One deterministic one-spec reference G probe is NOT season-level
@@ -2066,6 +2085,8 @@ class LocalJobs:
                 raise environment_manifest.EnvironmentBlocked(str(exc)) from exc
             game_build=discovered_build["game_build"]
         version_network_calls=1 if discovered_build is not None else 0
+        if observed_simc_build is not None and observed_simc_build!=game_build:
+            raise SimcLiveBuildMismatch(observed_simc_build,game_build)
         # Validation-only provenance guard; does not authorize G/J/F/O,
         # install a source or create a new cache key.
         if (auto_myth_target_source_build is not None and
@@ -4464,7 +4485,16 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         # authenticated local requests can change the managed binary pointer.
         # No automatic CI dispatch, no season changes, no DPS Native.
         def run():
-            result=simc_one_click.prepare_one_click(updater)
+            try:
+                saved=simc_prefs.status()
+            except (simc_connection.SimCConnectionBlocked,OSError):
+                saved=None
+            def confirm_saved(entry,managed,live_build):
+                return simc_prefs.confirm(binary=entry["binary"],revision=entry["revision"],
+                    static_cache=entry["static_cache"],managed=managed,
+                    expected_game_build=live_build,expected_binary_sha256=entry["binary_sha256"])
+            result=simc_one_click.prepare_one_click(updater,saved_connection=saved,
+                                                   confirm_saved=confirm_saved)
             if result.get("status") in ("ALREADY_COMPATIBLE_MANAGED",
                     "OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED"):
                 return remember_managed_selection(result)
@@ -5536,7 +5566,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     @app.post("/api/v1/environment/myth-target")
     def season_myth_target(request: SeasonMythTargetRequest):
         # This never invokes the adaptive optimizer or a SimC binary.
-        return jobs.discover_season_myth_target(request.game_build)
+        return jobs.discover_season_myth_target(request.game_build,
+            **({"observed_simc_build":request.observed_simc_build}
+               if request.observed_simc_build is not None else {}))
 
     # Active request observations only: no files, network calls, cache keys,
     # persistent jobs, or admission changes. The ordinary POST owns execution.
@@ -5593,6 +5625,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 **({"auto_myth_target_source_sha256":
                         request.auto_myth_target_source_sha256}
                    if request.auto_myth_target_source_sha256 is not None else {}),
+                **({"observed_simc_build":request.observed_simc_build}
+                   if request.observed_simc_build is not None else {}),
                 **({"progress":observe} if tracked_id is not None else {}))
             # An audit field only: the M1 currency cap is NOT evidence for
             # G/J/F/O, B/T or v212. Leave source owner admission unchanged.

@@ -111,6 +111,24 @@ class SimCConnectionPrefs(unittest.TestCase):
                            run=lambda *a,**kw:self._run())
         self.assertFalse(self.store.status()["prefer_managed"])
 
+    def test_auto_reuse_requires_same_bytes_and_actual_live_build(self):
+        first=self.store.confirm(binary=str(self.exe),revision="9933ffb",
+                                  run=lambda *a,**kw:self._run())
+        before=self.store.path.read_bytes()
+        with self.assertRaisesRegex(prefs.SimCConnectionBlocked,"SIMC_CURRENT_GAME_BUILD_MISMATCH"):
+            self.store.confirm(binary=str(self.exe),revision="9933ffb",
+                expected_game_build="12.1.5.71000",
+                expected_binary_sha256=first["saved"]["binary_sha256"],
+                run=lambda *a,**kw:self._run())
+        self.assertEqual(self.store.path.read_bytes(),before)
+        self.exe.write_bytes(b"changed")
+        with self.assertRaisesRegex(prefs.SimCConnectionBlocked,"SIMC_SAVED_BINARY_SHA_CHANGED"):
+            self.store.confirm(binary=str(self.exe),revision="9933ffb",
+                expected_game_build="12.1.5.70961",
+                expected_binary_sha256=first["saved"]["binary_sha256"],
+                run=lambda *a,**kw:self.fail("changed bytes must not execute"))
+        self.assertEqual(self.store.path.read_bytes(),before)
+
     def test_auto_route_does_not_select_old_binary_on_failed_provision(self):
         app=web.create_app(root=self.root/"runs",token="v645-token",
                            update_root=self.root/"managed",update_platform="win32")

@@ -82,7 +82,7 @@ class LocalSimCConnectionPrefs:
         self._write({"schema":SCHEMA,**current["saved"],"prefer_managed":True})
 
     def confirm(self,*,binary,revision,static_cache="",run=None,
-                managed=None):
+                managed=None, expected_game_build=None, expected_binary_sha256=None):
         need(type(binary) is str and 0<len(binary)<=4096 and
              not any(c in binary for c in "\x00\r\n"),
              "SIMC_CONNECTION_BINARY_INVALID")
@@ -98,6 +98,8 @@ class LocalSimCConnectionPrefs:
             need(cache.suffix.lower()==".json" and not cache.is_symlink()
                  and cache.is_file(),"SIMC_CONNECTION_STATIC_CACHE_NOT_FOUND")
         actual_sha=_sha(p)
+        if expected_binary_sha256 is not None:
+            need(actual_sha==expected_binary_sha256,"SIMC_SAVED_BINARY_SHA_CHANGED")
         controlled=False
         if isinstance(managed,dict) and managed.get("active_binary"):
             try:
@@ -132,6 +134,9 @@ class LocalSimCConnectionPrefs:
                  "SIMC_CONNECTION_REVISION_MISMATCH")
         builds=BUILD.findall(output)
         observed=builds[0] if builds else None
+        if expected_game_build is not None:
+            need(BUILD.fullmatch(expected_game_build) is not None and
+                 observed==expected_game_build,"SIMC_CURRENT_GAME_BUILD_MISMATCH")
         identity=("SIMC_CLI_PRINTED_REVISION_VERIFIED" if embedded else
                   "MANAGED_OFFICIAL_FILENAME_SHA_ONLY"
                   if controlled and isinstance(managed,dict)
