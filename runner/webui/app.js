@@ -5448,6 +5448,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   // Start the existing progress display before the source-only preflight.
   const stopSeasonActivity=beginSeasonBuildActivity(autoTarget?"CHECK_MYTH_TARGET":null);
   const observed_simc_build=selectedObservedSimcBuild();
+  let requestedInputScope=null;
   try {
   // Only after the user's consent may the optional Wago CurrencyTypes
   // source request execute. This source-only preflight performs no Native.
@@ -5526,7 +5527,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   $("season-build-summary").textContent="검증 진행 중 · 결과 미확정 (READY 아님)";
   displaySeasonEnvironmentAttempt("pending","시즌 환경 확인 중",
     game_build,target_ilevel);
-  const requestedInputScope=seasonBuildInputScope(forUserVariant,optimizerEntry);
+  requestedInputScope=seasonBuildInputScope(forUserVariant,optimizerEntry);
   stopSeasonActivity.trackBuild?.();
     const report=await api("/api/v1/environment/season-build",
       {method:"POST",progressId:stopSeasonActivity.progressId,payload:{game_build,target_ilevel,reference_G_track,
@@ -5739,6 +5740,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     displaySeasonEnvironmentAttempt("error","시즌 환경 요청 실패",
       game_build,target_ilevel,safeError);
     $("season-build-stage").textContent=
+      (err.message==="SIMC_CURRENT_GAME_BUILD_MISMATCH"?"SimC "+(err.observed_simc_build||"확인 불가")+" / 현재 게임 "+(err.current_game_build||"확인 불가")+" · SimC 자동 확보 필요 · ":"")+
       "시즌 환경 요청 종료 · 실패 · "+safeError+
       (err.safeStage?" · 단계: 시즌 환경 구축":"")+
       (err.safeKind?" · 유형: "+err.safeKind:"")+
@@ -5762,7 +5764,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
         "첫 실패의 오류 종류는 진단 영수증에 있습니다. 이 기록만으로 근본 원인을 확정하거나 시즌 원본을 수정하지 않습니다.",
       action:"diagnostic",button:"진단 영수증 복사"
     });
-    if(actualFlaskChoice &&
+    if(actualFlaskChoice && requestedInputScope!==null &&
        await recoverVerifiedFjSelection(
          err,target_ilevel,requestedInputScope,forUserVariant,optimizerEntry)){
       displaySeasonEnvironmentAttempt("pending","시즌 환경 확인 필요",
