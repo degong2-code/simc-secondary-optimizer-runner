@@ -919,12 +919,13 @@ assert.deepEqual(groupSpecialEquipment(items.filter(x=>x.item_id!==104)).map(g=>
  ["head","chest","finger","weapon"]);
 drawInlineEquipment();
 const children=node("equipment-special-grid").children;
-assert.deepEqual(children.filter(x=>x.dataset.itemId).map(x=>Number(x.dataset.itemId)),[104,105,103,102,101]);
-assert.deepEqual(children.filter(x=>x.className==="equipment-subgroup-heading").map(x=>x.textContent),
+// The fake DOM children array is host-owned; Array.from creates a VM-local array.
+assert.deepEqual(Array.from(children.filter(x=>x.dataset.itemId),x=>Number(x.dataset.itemId)),[104,105,103,102,101]);
+assert.deepEqual(Array.from(children.filter(x=>x.className==="equipment-subgroup-heading"),x=>x.textContent),
  ["고유 장식","머리","가슴","반지","무기"]);
 node("equipment-special-search").value="C";
 drawInlineEquipment();
-assert.deepEqual(node("equipment-special-grid").children.filter(x=>x.dataset.itemId).map(x=>Number(x.dataset.itemId)),[103]);
+assert.deepEqual(Array.from(node("equipment-special-grid").children.filter(x=>x.dataset.itemId),x=>Number(x.dataset.itemId)),[103]);
 assert.equal(gear.choices.special_effect_gear_candidate.length,5);
 """)
 
