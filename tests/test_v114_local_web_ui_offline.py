@@ -3938,13 +3938,53 @@ assert.equal(snapshot.update.special_pending_count,1);
 const text=JSON.stringify(snapshot);
 for(const secret of ["secret","private query","C:/","api_key","token"])assert(!text.includes(secret));
 await copyEquipmentDiagnostic();assert.equal(clipboard.length,1);assert(fallback.hidden);
-assert.deepEqual(JSON.parse(clipboard[0]),snapshot);
+assert.deepEqual(JSON.parse(clipboard[0]),{...snapshot,enchant_diagnostic_status:"DIAGNOSTIC_REQUEST_FAILED"});
 navigator.clipboard.writeText=async()=>{throw Error("blocked")};
 await copyEquipmentDiagnostic();assert.equal(fallback.hidden,false);
 assert.equal(fallback.selected,true);
-assert.deepEqual(JSON.parse(fallback.value),snapshot);
+assert.deepEqual(JSON.parse(fallback.value),{...snapshot,enchant_diagnostic_status:"DIAGNOSTIC_REQUEST_FAILED"});
 node("ilevel").value=335;assert.equal(equipmentDiagnosticSnapshot().update,null);
 state.seasonGear=null;assert.deepEqual(equipmentDiagnosticSnapshot().trinkets.catalog_ids,[]);
+""")
+
+    def test_v1010_effect_fallback_and_leg_diagnostic_scope(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture(),gear=state.seasonGear;
+const opt=option("gem:270001","보석");
+opt.dataset.choiceDetail="Increases haste.";
+opt.dataset.choiceFallbackDetail="가속 증가";
+state.choiceEffectStatus.set(270001,"KOREAN_UNCONFIRMED");
+assert.deepEqual(choiceEffectPresentation(opt,270001),
+ {name:"보석",detail:"가속 증가",notice:"공식 상세 설명 미확인 · 확인된 대체 정보"});
+opt.dataset.choiceFallbackDetail="";
+assert.equal(choiceEffectPresentation(opt,270001).notice,"영문 등 한국어 미확인 원문");
+state.choiceItemDetails.set(270001,"가속 +50");
+state.choiceEffectStatus.set(270001,"KOREAN_TEXT_AVAILABLE");
+assert.equal(choiceEffectPresentation(opt,270001).detail,"가속 +50");
+opt.disabled=true;assert.equal(choiceEffectPresentation(opt,270001),null);
+const legs=node("env-enchant-legs");
+const historical=option("legs:999","이전 선택");historical.disabled=true;
+legs.replaceChildren(option("","마법부여 미사용"),option("legs:123","강화도구"),historical);
+let copies=[];navigator.clipboard.writeText=async x=>copies.push(JSON.parse(x));
+api=async()=>{throw Error("C:/private/path")};
+await copyEquipmentDiagnostic();
+assert.deepEqual(copies[0].visible_leg_enchant_ids,[123]);
+assert.equal(copies[0].enchant_diagnostic_status,"DIAGNOSTIC_REQUEST_FAILED");
+assert(!JSON.stringify(copies[0]).includes("private"));
+const report={schema:"v1003_supplemental_enchant_diagnostic_v1",installed_manifest_sha256:f.sha,
+ status:"SOURCE_DIAGNOSTIC_COMPLETE",leg_candidates:[{enchant_id:123,status:"PROJECTED_REGISTERABLE"}]};
+api=async()=>({source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",installed_manifest_sha256:f.sha,
+ verified_installed_enchant_registrations:{items:[{slot:"legs",enchant_id:123},{slot:"legs",enchant_id:124}]},
+ supplemental_enchant_diagnostic:report});
+await copyEquipmentDiagnostic();
+assert.deepEqual(copies[1].api_registered_leg_ids,[123,124]);
+assert.deepEqual(copies[1].visible_leg_enchant_ids,[123]);
+assert.equal(copies[1].enchant_diagnostic_status,"SOURCE_DIAGNOSTIC_COMPLETE");
+api=async()=>{node("ilevel").value="335";return {supplemental_enchant_diagnostic:report};};
+await copyEquipmentDiagnostic();
+assert.equal(copies[2].enchant_diagnostic_status,"SCOPE_CHANGED");
+assert.equal(copies[2].enchant_diagnostic,undefined);
 """)
 
     def test_v862_explicit_equipment_update_reuses_existing_scope(self):

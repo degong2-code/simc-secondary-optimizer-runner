@@ -159,7 +159,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 seasonBuildTargetManualOverride:false,
                 userTargetIlevelManualOverride:false,
                 equipmentIconUrls:new Map(),choicePlayableIcons:{class:{},spec:{}},
-                choiceItemDetails:new Map(),choiceItemNames:new Map(),equipmentDisplayBuild:"",equipmentIconScope:"",
+                choiceItemDetails:new Map(),choiceItemNames:new Map(),choiceEffectStatus:new Map(),equipmentDisplayBuild:"",equipmentIconScope:"",
                 equipmentIconEpoch:0,
                 autoSeasonTargetEnabled:true, lastVerifiedSeasonTarget:null,
                 pollTimer:null, pollBusy:false, pollEpoch:0,
@@ -929,6 +929,25 @@ function cleanChoiceEffect(value){
   if(!detail||/\$@/.test(detail))return "";
   return detail+(unresolved?" · 일부 상세 효과 원본 미확인":"");
 }
+const choiceEffectStatuses=new Set(["NOT_OBSERVED","EMPTY","UNRESOLVED_REFERENCE",
+  "KOREAN_UNCONFIRMED","BOILERPLATE_ONLY","KOREAN_TEXT_AVAILABLE"]);
+function choiceEffectPresentation(opt,itemId){
+  if(!opt||opt.disabled||opt.dataset?.historic==="true")return null;
+  const name=opt.textContent.trim();
+  const cached=state.choiceItemDetails.get(itemId);
+  const status=state.choiceEffectStatus.get(itemId);
+  const candidates=[cached,opt.dataset?.choiceDetail,opt.dataset?.choiceFallbackDetail]
+    .map(cleanChoiceEffect).filter(v=>v&&v!==name);
+  const korean=candidates.find(v=>/[가-힣]/.test(v.replace(/ · 일부 상세 효과 원본 미확인$/,"")));
+  // Prefer useful Korean source text, not a foreign string labeled as ko_KR.
+  // A fallback never proves that the official effect description is complete.
+  const detail=korean||candidates[0];
+  if(detail)return {name,detail,notice:!korean?"영문 등 한국어 미확인 원문":
+    status&&status!=="KOREAN_TEXT_AVAILABLE"&&detail!==cleanChoiceEffect(cached)?
+      "공식 상세 설명 미확인 · 확인된 대체 정보":""};
+  return Number.isSafeInteger(itemId)&&itemId>0&&status?
+    {name,detail:"상세 효과 설명 미확인",notice:""}:null;
+}
 // Display-only detail from the same verified option; no hover requests.
 function attachChoiceDetails(control,read){
   const open=()=>{
@@ -947,6 +966,10 @@ function attachChoiceDetails(control,read){
     head.textContent=info.name;
     const rows=[head];
     const detail=document.createElement("div");detail.textContent=detailText;rows.push(detail);
+    if(info.notice){
+      const note=document.createElement("div");note.className="equipment-preview-meta";
+      note.textContent=info.notice;rows.push(note);
+    }
     panel.replaceChildren(...rows);panel.hidden=false;
     const rect=control.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;
     const x=rect.right+8+w<=window.innerWidth?rect.right+8:rect.left-w-8;
@@ -1005,10 +1028,7 @@ function enhanceSelect(select){
   };
   const detailsFor=opt=>{
     if(kind||!opt)return null;
-    const detail=[state.choiceItemDetails?.get(itemIdFor(opt)),
-      opt.dataset?.choiceDetail,opt.dataset?.choiceFallbackDetail]
-      .find(v=>cleanChoiceEffect(v)&&cleanChoiceEffect(v)!==opt.textContent.trim());
-    return detail?{name:opt.textContent,detail}:null;
+    return choiceEffectPresentation(opt,itemIdFor(opt));
   };
   const sync=()=>{
     syncChoiceDisplayNames(select);
@@ -1245,7 +1265,7 @@ async function refreshOfficialEquipmentIcons(gear){
     state.equipmentDisplayBuild="";
     state.equipmentIconUrls.clear();
     state.choicePlayableIcons={class:{},spec:{}};
-    state.choiceItemDetails.clear();state.choiceItemNames.clear();
+    state.choiceItemDetails.clear();state.choiceItemNames.clear();state.choiceEffectStatus.clear();
     syncSearchChoices();
     return;
   }
@@ -1256,7 +1276,7 @@ async function refreshOfficialEquipmentIcons(gear){
     state.equipmentDisplayBuild=gear.season_build;
     state.equipmentIconUrls.clear();
     state.choicePlayableIcons={class:{},spec:{}};
-    state.choiceItemDetails.clear();state.choiceItemNames.clear();
+    state.choiceItemDetails.clear();state.choiceItemNames.clear();state.choiceEffectStatus.clear();
     syncSearchChoices();
   }
   const params=new URLSearchParams({
@@ -1299,6 +1319,13 @@ async function refreshOfficialEquipmentIcons(gear){
       if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&
          name.trim()===name&&name.length>0&&name.length<=200)
         state.choiceItemNames.set(id,name);
+    }
+    for(const [raw,status] of Object.entries(data.choice_effect_status||{})){
+      const id=Number(raw);
+      if(Number.isSafeInteger(id)&&id>0&&choiceEffectStatuses.has(status)&&
+         !(state.choiceEffectStatus.get(id)==="KOREAN_TEXT_AVAILABLE"&&
+           status!=="KOREAN_TEXT_AVAILABLE"))
+        state.choiceEffectStatus.set(id,status);
     }
     for(const [raw,detail] of Object.entries(data.choice_details||{})){
       const id=Number(raw);
@@ -1550,9 +1577,12 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
       "종, 특수효과 장비 "+specialAdded.length+"종 추가"+
       coverageNote+" · 시즌 전체 목록 완전성 미확인";
     return data;
-  }catch{
-    // Keep the original installed list usable if source refresh is pending.
+  }catch(err){
+    // Keep the original installed list usable; report only a safe reason.
     gear.special_source_refresh_pending=true;
+    return {status:"EQUIPMENT_REFRESH_FAILED",
+      reason:typeof err?.message==="string"&&/^[A-Z][A-Z0-9_]{0,119}$/.test(err.message)?
+        err.message:"EQUIPMENT_SOURCE_REQUEST_FAILED"};
   }finally{
     gear.choiceRefreshInFlight=false;
   }
@@ -1628,6 +1658,12 @@ function equipmentDiagnosticCraftPending(rows){
   }
   return result.sort((a,b)=>a.item_id-b.item_id);
 }
+function visibleLegEnchantIds(){
+  return [...new Set(Array.from($("env-enchant-legs")?.options||[])
+    .filter(o=>!o.disabled&&o.dataset?.historic!=="true")
+    .map(o=>/^legs:(\d+)$/.exec(o.value)).filter(Boolean).map(m=>Number(m[1]))
+    .filter(n=>Number.isSafeInteger(n)&&n>0))].sort((a,b)=>a-b);
+}
 function equipmentDiagnosticSnapshot(){
   const gear=state.seasonGear,level=Number(field("ilevel"));
   const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
@@ -1655,7 +1691,11 @@ function equipmentDiagnosticSnapshot(){
     const eligible=equipmentDiagnosticIds(eligibleEquipment(group));
     const rendered=equipmentDiagnosticIds([...($(grid)?.querySelectorAll("[data-item-id]")||[])]
       .map(node=>({item_id:Number(node.dataset.itemId)})));
+    const scoped=state.equipmentDisplayBuild===gear?.season_build;
     return {catalog_ids:all,eligible_ids:eligible,rendered_ids:rendered,
+      media_url_ids:scoped?eligible.filter(id=>state.equipmentIconUrls.has(id)):[],
+      korean_name_ids:eligible.filter(id=>rows.some(r=>r.item_id===id&&
+        typeof r.name_ko==="string"&&/[가-힣]/.test(r.name_ko))),
       search_active:Boolean(field(search).trim()),
       source_compatibility_groups:[...evidence.values()].map(x=>({
         ...x,item_ids:[...new Set(x.item_ids)].sort((a,b)=>a-b)}))};
@@ -1671,6 +1711,8 @@ function equipmentDiagnosticSnapshot(){
     scope_matches:current,full_season_completeness_confirmed:gear?.full_season_completeness_confirmed===true,
     special_source_refresh_pending:typeof gear?.special_source_refresh_pending==="boolean"?gear.special_source_refresh_pending:null,
     update:previous&&previous.level===level&&previous.build===build?previous:null,
+    visible_leg_enchant_ids:visibleLegEnchantIds(),
+    enchant_diagnostic_status:current?"NOT_REQUESTED":"SCOPE_UNAVAILABLE",
     trinkets:collect("trinket","equipment-trinket-grid","equipment-trinket-search"),
     special_items:collect("special_effect_gear_candidate","equipment-special-grid","equipment-special-search")};
 }
@@ -1683,13 +1725,28 @@ async function copyEquipmentDiagnostic(){
         installed_manifest_sha256:gear.installed_manifest_sha256,
         include_enchant_diagnostic:"true"});
       const doc=await api("/api/v1/season-option-catalog?"+params.toString());
-      if(state.seasonGear===gear&&doc.source_scope==="VERIFIED_INSTALLED_V212_OPTION_CATALOG"&&
-         doc.installed_manifest_sha256===gear.installed_manifest_sha256&&doc.supplemental_enchant_diagnostic){
-        snapshot.enchant_diagnostic=doc.supplemental_enchant_diagnostic;
-        snapshot.visible_leg_enchant_ids=Array.from($("env-enchant-legs")?.options||[])
-          .map(o=>/^legs:(\d+)$/.exec(o.value)).filter(Boolean).map(m=>Number(m[1]));
+      if(state.seasonGear!==gear||Number(field("ilevel"))!==snapshot.requested_ilevel||
+         field("spec")!==snapshot.spec||
+         (field("season-game-build")||state.verifiedInstalledBuildFromThisPage)!==snapshot.requested_build){
+        snapshot.enchant_diagnostic_status="SCOPE_CHANGED";
+      }else if(doc?.source_scope!=="VERIFIED_INSTALLED_V212_OPTION_CATALOG"||
+               doc.installed_manifest_sha256!==gear.installed_manifest_sha256){
+        snapshot.enchant_diagnostic_status="RESPONSE_SCOPE_UNAVAILABLE";
+      }else{
+        const registration=doc.verified_installed_enchant_registrations;
+        snapshot.api_registered_leg_ids=[...new Set((registration?.items||[])
+          .filter(r=>r.slot==="legs"&&Number.isSafeInteger(r.enchant_id)&&r.enchant_id>0)
+          .map(r=>r.enchant_id))].sort((a,b)=>a-b);
+        const report=doc.supplemental_enchant_diagnostic;
+        if(report?.schema==="v1003_supplemental_enchant_diagnostic_v1"&&
+           report.installed_manifest_sha256===gear.installed_manifest_sha256){
+          snapshot.enchant_diagnostic=report;
+          snapshot.enchant_diagnostic_status=equipmentDiagnosticCode(report.status)||"SOURCE_DIAGNOSTIC_UNKNOWN";
+        }else snapshot.enchant_diagnostic_status="SOURCE_DIAGNOSTIC_UNAVAILABLE";
       }
-    }catch{} // Other equipment diagnostics remain copyable.
+    }catch{
+      snapshot.enchant_diagnostic_status="DIAGNOSTIC_REQUEST_FAILED";
+    }
   }
   const safe=JSON.stringify(snapshot,null,2);
   const fallback=$("equipment-diagnostic-fallback");
@@ -6902,6 +6959,13 @@ function renderSeasonOptionCatalog(catalog) {
          (id==="dk_rune_off"&&form&&form!=="dual_one_hand"))continue;
     }
     restoreCatalogueSelection($(id),saved);
+  }
+  // Do not conflate deliberate non-use with an unavailable source.
+  for(const id of ["season_enchant_finger1","season_enchant_finger2",...Object.values(directSlotSelectors)]){
+    const node=$(id),options=Array.from(node.options);
+    const empty=options.find(o=>!o.value);
+    if(empty)empty.textContent=options.some(o=>o.value&&!o.disabled&&o.dataset?.historic!=="true")?
+      "마법부여 미사용":node.value?"선택 해제":"마법부여 확인 필요";
   }
   const active=Object.values(directSlotSelectors).map(id=>$(id).value).filter(Boolean);
   const mirror=$("season_enchant_other");
