@@ -5202,7 +5202,7 @@ const elements={};
 const $=id=>elements[id]??={options:[],children:[],textContent:"",disabled:false,
   replaceChildren(...items){this.options=items;this.children=[];},
   appendChild(item){this.children.push(item);this.options.push(item);}};
-const option=(value,label)=>({value:String(value),textContent:label});
+const option=(value,label)=>({value:String(value),textContent:label,dataset:{}});
 let compatibility=0;
 const runeCompatibility=()=>compatibility++;
 const state={dkRuneIds:new Set([999]),eagleApproved:true};
