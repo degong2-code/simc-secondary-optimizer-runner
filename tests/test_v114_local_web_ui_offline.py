@@ -2060,9 +2060,9 @@ assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION
     def test_simple_korean_product_surface_and_race_value_seal(self):
         page=self.client.get("/").text
         js=self.client.get("/assets/app.js").text
-        self.assertIn('id="race-list"',page)
+        self.assertIn('<select id="race"',page)
+        self.assertNotIn('id="race-list"',page)
         self.assertIn('id="class-choice"',page)
-        self.assertIn('value="드랙티르"',page)
         self.assertIn('id="simc-technical-panel"',page)
         self.assertIn('id="season-setup-details"',page)
         self.assertIn("최적 스탯 찾기",page)
@@ -2070,7 +2070,6 @@ assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION
         self.assertIn("function installClassSpecChoices()",js)
         self.assertIn("function populateSpecializationsForClass(cls,selectedKey",js)
         self.assertIn("function setRaceSuggestions(item)",js)
-        self.assertIn('$("race").value=displayRace(item.race)',js)
         self.assertIn('$("simc-technical-panel").open=true',js)
         self.assertIn("race:resolvedRace",js)
         self.assertIn("이번 시즌 장신구 선택",js)
@@ -2123,6 +2122,11 @@ assert(input.classList.contains("choice-has-icon"));
 input.listeners.focus.slice(-1)[0]();
 assert.equal(input.getAttribute("role"),"combobox");
 assert.equal(menu.children.length,2);
+assert.equal(input.getAttribute("aria-activedescendant"),menu.children[0].id);
+menu.querySelectorAll=()=>menu.children.filter(x=>x.className==="choice-result");
+input.listeners.keydown[0]({key:"ArrowDown",preventDefault(){}});
+assert.equal(input.getAttribute("aria-activedescendant"),menu.children[1].id);
+assert.equal(menu.children[1].classList.contains("choice-active"),true);
 const first=menu.children[0];
 assert.equal(first.children[0].src,url);
 assert.equal(first.children[0].className,"choice-result-icon");
@@ -2132,6 +2136,7 @@ menu.children[1].listeners.click[0]();
 assert.equal(select.value,"token_2");
 assert.equal(selected,1);
 assert.equal(menu.hidden,true);
+assert.equal(input.getAttribute("aria-activedescendant"),null);
 assert.equal(selectedIcon.hidden,true);
 assert(!input.classList.contains("choice-has-icon"));
 state.equipmentIconUrls.set(270002,url);b.dataset.choiceItemId="270002";
@@ -2146,6 +2151,31 @@ assert.equal(cls.picker.children[1].children[0].children[0].src,url);
 assert.equal(cls.value,"mage");
 assert.equal(cls.picker.children[2].src,url);
 assert.equal(cls.picker.children[1].children[0].listeners.pointerenter,undefined);
+const race=document.createElement("select");race.id="race";
+race.replaceChildren(option("인간","인간"),option("드워프","드워프"));race.value="드워프";
+enhanceSelect(race);
+const [raceInput,raceMenu,raceIcon]=race.picker.children;
+race.picker.getBoundingClientRect=()=>({left:260,top:180,bottom:210});
+raceMenu.getBoundingClientRect=()=>({width:240,height:120});
+window.innerWidth=360;window.innerHeight=250;
+raceInput.listeners.focus[0]();
+assert.equal(raceInput.getAttribute("aria-activedescendant"),raceMenu.children[1].id);
+assert.equal(raceIcon.hidden,true);
+assert.equal(raceMenu.children[0].listeners.pointerenter,undefined);
+assert.equal(raceMenu.style.left,"-148px");
+assert.equal(raceMenu.style.top,"auto");
+raceMenu.children[0].listeners.click[0]();
+assert.equal(simcRace(race.value),"human");
+assert.equal(raceInput.value,"인간");
+raceInput.listeners.focus[0]();
+raceInput.value="없는종족";raceInput.listeners.input[0]();
+assert.equal(raceInput.getAttribute("aria-activedescendant"),null);
+raceMenu.querySelectorAll=()=>[];
+let prevented=false;
+raceInput.listeners.keydown[0]({key:"Enter",preventDefault(){prevented=true;}});
+assert(prevented);assert.equal(race.value,"인간");
+raceInput.listeners.keydown[0]({key:"Escape",preventDefault(){}});
+assert.equal(raceInput.value,"인간");
 assert.equal(cleanChoiceEffect("대장기술을 보유한 플레이어가 제작합니다. 경매장에서 거래할 수 있습니다."),"");
 assert.equal(cleanChoiceEffect("유연성 증가. $@spelldesc437127"),"유연성 증가. · 일부 상세 효과 원본 미확인");
 """)
@@ -2227,7 +2257,15 @@ assert.equal(node("spec").options[0].textContent,"생존 확인명");
 assert.equal(node("race").value,"인간 확인명");
 assert.equal(simcRace(node("race").value),"human");
 assert.equal(simcRace("인간"),"human");
-assert.deepEqual(Array.from(node("race-list").options,o=>[o.value,o.label]),[["인간 확인명","human"]]);
+assert.deepEqual(Array.from(node("race").options,o=>[o.value,o.textContent]),[["인간 확인명","인간 확인명"]]);
+assert.equal(node("race").options[0].label,undefined);
+setRaceSelection("dwarf");
+assert.equal(simcRace(node("race").value),"dwarf");
+assert.equal(node("race").options.at(-1).dataset.historic,"true");
+assert.equal(node("race").options.at(-1).disabled,true);
+setRaceSuggestions(f.defaults||state.defaults[0]);
+setRaceSelection("human");
+assert.equal(simcRace(node("race").value),"human");
 assert.equal(classLabel("unknown"),"unknown");
 assert.equal(specLabel("hunter/unknown"),"hunter/unknown");
 assert.equal(displayRace("unknown"),"unknown");

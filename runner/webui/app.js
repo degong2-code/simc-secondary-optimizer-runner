@@ -103,7 +103,7 @@ function applyOfficialGameTerms(doc) {
   const item=state.defaults.find(x=>x.class+"/"+x.spec===field("spec"));
   if(item) {
     setRaceSuggestions(item);
-    $("race").value=before?displayRace(before):displayRace(item.race);
+    setRaceSelection(before||item.race);
     showCharacterDefaultHint();
   }
   return true;
@@ -1015,7 +1015,7 @@ function enhanceSelect(select){
   select.setAttribute("aria-hidden","true");select.tabIndex=-1;
   let shown=false,index=0,selectedSrc="";
   const norm=s=>String(s).normalize("NFKC").toLocaleLowerCase("ko-KR").trim();
-  const kind=select.id==="class-choice"?"class":select.id==="spec"?"spec":null;
+  const kind=select.id==="class-choice"?"class":select.id==="spec"?"spec":select.id==="race"?"race":null;
   const itemIdFor=opt=>{
     const gearItem=select.id==="trinket1"||select.id==="trinket2"||
       (select.dataset.field==="item_id"&&select.closest(".gear-row")?.dataset.group==="special-rows");
@@ -1023,7 +1023,7 @@ function enhanceSelect(select){
   };
   const iconFor=opt=>{
     const id=itemIdFor(opt);
-    return kind?state.choicePlayableIcons?.[kind]?.[opt?.value]:
+    return kind==="race"?null:kind?state.choicePlayableIcons?.[kind]?.[opt?.value]:
       Number.isSafeInteger(id)&&id>0?state.equipmentIconUrls?.get(id):null;
   };
   const detailsFor=opt=>{
@@ -1051,24 +1051,41 @@ function enhanceSelect(select){
     if(equipmentPreviewActive?.card&&box.contains(equipmentPreviewActive.card))
       closeEquipmentPreview(equipmentPreviewActive.card);
     shown=false;menu.hidden=true;
+    input.removeAttribute("aria-activedescendant");
     input.setAttribute("aria-expanded","false");sync();
   }
   function choose(opt){
     select.value=opt.value;select.dispatchEvent(new Event("change",{bubbles:true}));
-    close();input.focus();
+    input.focus();close();
   }
-  function draw(query){
+  function positionMenu(){
+    if(typeof box.getBoundingClientRect!=="function"||typeof menu.getBoundingClientRect!=="function")return;
+    const viewport=window.innerWidth,height=window.innerHeight;
+    if(!Number.isFinite(viewport)||!Number.isFinite(height))return;
+    menu.style.left="0px";menu.style.top="";menu.style.bottom="";menu.style.maxHeight="";
+    const anchor=box.getBoundingClientRect(),rect=menu.getBoundingClientRect();
+    menu.style.left=(Math.max(8,Math.min(anchor.left,viewport-rect.width-8))-anchor.left)+"px";
+    const below=Math.max(0,height-anchor.bottom-11),above=Math.max(0,anchor.top-11);
+    if(below<rect.height&&above>below){
+      menu.style.top="auto";menu.style.bottom="calc(100% + 3px)";
+      menu.style.maxHeight=Math.min(245,above)+"px";
+    }else menu.style.maxHeight=Math.min(245,below)+"px";
+  }
+  function draw(query,preferSelected=false){
     if(equipmentPreviewActive?.card&&menu.contains(equipmentPreviewActive.card))
       closeEquipmentPreview(equipmentPreviewActive.card);
     menu.replaceChildren();
     const q=norm(query);
     const matches=Array.from(select.options).filter(opt=>
-      !opt.disabled&&(!q||norm(opt.textContent).includes(q)||norm(opt.value).includes(q)));
+      !opt.disabled&&(!q||norm(opt.textContent).includes(q)||(kind!=="race"&&norm(opt.value).includes(q))));
     const visible=matches.slice(0,50);
-    index=Math.min(index,Math.max(0,visible.length-1));
+    const selectedIndex=preferSelected?visible.findIndex(opt=>opt.value===select.value):-1;
+    index=selectedIndex>=0?selectedIndex:Math.min(index,Math.max(0,visible.length-1));
+    input.removeAttribute("aria-activedescendant");
     for(const [i,opt] of visible.entries()){
       const b=document.createElement("button");b.type="button";
       b.className="choice-result";b.textContent=opt.textContent;
+      b.id=menu.id+"-"+i;b.tabIndex=-1;
       const icon=iconFor(opt);
       if(icon){
         const img=document.createElement("img"),label=document.createElement("span");
@@ -1080,7 +1097,7 @@ function enhanceSelect(select){
       if(!kind)attachChoiceDetails(b,()=>detailsFor(opt));
       b.setAttribute("role","option");
       b.setAttribute("aria-selected",String(opt.value===select.value));
-      if(i===index)b.classList.add("choice-active");
+      if(i===index){b.classList.add("choice-active");input.setAttribute("aria-activedescendant",b.id);}
       b.addEventListener("mousedown",e=>e.preventDefault());
       b.addEventListener("click",()=>choose(opt));menu.appendChild(b);
     }
@@ -1090,17 +1107,19 @@ function enhanceSelect(select){
         matches.length+"개 중 50개 표시 · 더 구체적으로 검색해 주세요.";
       menu.appendChild(p);
     }
+    positionMenu();
   }
   const open=(query="")=>{
     if(select.disabled)return;
     shown=true;menu.hidden=false;index=0;
-    input.setAttribute("aria-expanded","true");draw(query);
+    input.setAttribute("aria-expanded","true");draw(query,!query);
   };
   if(!kind)attachChoiceDetails(input,()=>{
     if(shown)return null;
     return detailsFor(select.selectedOptions?.[0]);
   });
   input.addEventListener("focus",()=>{closeEquipmentPreview(input);input.select();open();});
+  input.addEventListener("click",()=>{if(!shown)open();});
   input.addEventListener("input",()=>open(input.value));
   input.addEventListener("keydown",e=>{
     if(e.key==="Escape"){e.preventDefault();close();input.blur();}
@@ -1110,12 +1129,13 @@ function enhanceSelect(select){
       if(rows.length){
         index=(index+(e.key==="ArrowDown"?1:-1)+rows.length)%rows.length;
         rows.forEach((r,i)=>r.classList.toggle("choice-active",i===index));
+        input.setAttribute("aria-activedescendant",rows[index].id);
         rows[index].scrollIntoView({block:"nearest"});
       }
     }
     if(e.key==="Enter"&&shown){
       const rows=menu.querySelectorAll(".choice-result");
-      if(rows.length){e.preventDefault();rows[index].click();}
+      e.preventDefault();if(rows.length)rows[index].click();
     }
   });
   input.addEventListener("blur",()=>setTimeout(()=>{
@@ -1131,7 +1151,7 @@ function enhanceSelect(select){
   searchChoices.set(select,{sync});sync();
 }
 function initializeSearchChoices(){
-  for(const id of ["class-choice","spec","trinket1","trinket2","food","potion",
+  for(const id of ["class-choice","spec","race","trinket1","trinket2","food","potion",
     "diamond","omnium","optimizer-oil-loadout","season-verified-flask",
     "season-verified-special-gem","oil-preparation-main","oil-preparation-off","augmentation",
     "season_enchant_finger1","season_enchant_finger2",
@@ -1211,7 +1231,7 @@ async function importSimcCharacter() {
     // Same reset behavior as a manual specialization change.
     fillDefault(parsed.defaults);
   }
-  if(parsed.race)$("race").value=displayRace(parsed.race);
+  if(parsed.race)setRaceSelection(parsed.race);
   $("talents").value=parsed.talents;
   updateBudgetPreview();
   drawClassSpecTiles();
@@ -1964,16 +1984,25 @@ function showCharacterDefaultHint() {
     "비우면 SimC 기본 특성을 사용합니다.";
 }
 function setRaceSuggestions(item) {
-  const roster=$("race-list");
+  const roster=$("race");
   const approved=state.allowedRacesBySpec[item?.class+"/"+item?.spec];
   const allowed=Array.isArray(approved)?new Set(approved):null;
   const entries=Object.keys(raceNames).filter(token=>!allowed||allowed.has(token))
     .map(token=>[token,displayRace(token)])
     .sort((a,b)=>a[1].localeCompare(b[1],"ko-KR"));
-  roster.replaceChildren(...entries.map(([token,name])=>{
-    const opt=document.createElement("option");
-    opt.value=name;opt.label=token;return opt;
-  }));
+  // Retain the existing Korean value -> exact SimC token contract.
+  roster.replaceChildren(...entries.map(([token,name])=>option(name,name)));
+}
+function setRaceSelection(token){
+  const roster=$("race"),value=displayRace(token);
+  if(!Array.from(roster.options).some(opt=>opt.value===value)){
+    // Preserve a restored/imported choice, never silently substitute another race.
+    const prior=option(value,(/[가-힣]/.test(value)?value+" · ":"")+"이전 종족 확인 필요");
+    prior.dataset.historic="true";prior.disabled=true;
+    roster.appendChild(prior);
+  }
+  roster.value=value;
+  searchChoices.get(roster)?.sync();
 }
 function populateSpecializationsForClass(cls,selectedKey=""){
   const available=state.defaults.filter(x=>x.class===cls);
@@ -2001,7 +2030,7 @@ function fillDefault(item) {
   // Explicitly display the SOURCE-approved race instead of letting the
   // server silently choose dwarf (invalid for druid/DH/evoker).
   setRaceSuggestions(item);
-  $("race").value=displayRace(item.race);
+  setRaceSelection(item.race);
   $("talents").value="";
   showCharacterDefaultHint();
   setTrinketSelection("trinket1",item.trinket_ids[0]);
@@ -3424,7 +3453,7 @@ function fillSessionInputs(payload) {
   $("spec").value=spec;
   drawClassSpecTiles();
   setRaceSuggestions(state.defaults.find(x=>x.class+"/"+x.spec===spec));
-  $("race").value=displayRace(c.race);
+  setRaceSelection(c.race);
   $("talents").value=c.talents;
   showCharacterDefaultHint();
   $("ilevel").value=t.ilevel;
