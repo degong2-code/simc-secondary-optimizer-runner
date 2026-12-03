@@ -430,7 +430,7 @@ const funcs=Function("state","field","valueInt","$","oilUseIntent",
  raw.slice(start,end)+"\nreturn {matchingInstalledGemVariants,reuseVerifiedGemVariant,renderVerifiedGemChoices,chooseVerifiedGem};")(
  state,field,valueInt,$,false,()=>true,
  async args=>{calls.push(args.sha);assert(args.stillMatches());return !stale;},
- {getElementById:()=>selector},(value,label)=>({value,label}),()=>{},()=>{},()=>{});
+ {getElementById:()=>selector},(value,label)=>({value,label,dataset:{}}),()=>{},()=>{},()=>{});
 (async()=>{
  assert(await funcs.reuseVerifiedGemVariant());
  assert.deepStrictEqual(calls,[A]);

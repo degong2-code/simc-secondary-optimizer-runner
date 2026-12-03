@@ -560,7 +560,7 @@ const nodes={},$=id=>nodes[id]??={value:"",checked:false,options:[],
  replaceChildren(...xs){this.options=[...xs];this.value=xs[0]?.value||"";},
  appendChild(x){this.options.push(x);}};
 const field=id=>String($(id).value??"").trim(),valueInt=id=>Number(field(id));
-const option=(value,textContent)=>({value:String(value),textContent});
+const option=(value,textContent)=>({value:String(value),textContent,dataset:{}});
 const build="12.1.5.70961",A="a".repeat(64),B="b".repeat(64),C="c".repeat(64),
  D="d".repeat(64),E="e".repeat(64),F="f".repeat(64),X="1".repeat(64);
 const make=(sha,overrides={})=>({installed_manifest_sha256:sha,flask_item_id:241324,

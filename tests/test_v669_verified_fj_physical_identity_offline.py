@@ -494,8 +494,31 @@ class ConsumableDropdownLayoutRegression(unittest.TestCase):
         self.assertIn("white-space:nowrap;overflow:hidden;text-overflow:ellipsis",section)
         self.assertIn("@media(max-width:880px)",section)
         self.assertIn("@media(max-width:540px)",section)
-        self.assertIn("b.title=opt.textContent;",js)
-        self.assertIn('input.title=selected?.textContent||"";',js)
+        # The full description must remain available through the actual
+        # shared tooltip, rather than require a duplicate native title.
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+document.body=node("tooltip-body");
+window.innerWidth=1200;window.innerHeight=800;
+const create=document.createElement;
+document.createElement=tag=>{const n=create(tag);n.offsetWidth=200;n.offsetHeight=90;return n;};
+const control=create("button");
+control.getBoundingClientRect=()=>({left:20,right:180,top:50});
+let info={name:"무모함의 물약",detail:"최고 2차스탯 +1725, 최저 2차스탯 -232"};
+attachChoiceDetails(control,()=>info);
+control.listeners.pointerenter[0]();
+assert.equal(equipmentPreviewPanel.hidden,false);
+assert.equal(equipmentPreviewPanel.children[0].textContent,info.name);
+assert.equal(equipmentPreviewPanel.children[1].textContent,info.detail);
+assert.equal(control.getAttribute("title"),null);
+control.listeners.pointerleave[0]();
+assert.equal(equipmentPreviewPanel.hidden,true);
+info={name:"음식",detail:"체력 +98"};
+control.listeners.focus[0]();
+assert.equal(equipmentPreviewPanel.children[1].textContent,"체력 +98");
+control.listeners.blur[0]();
+assert.equal(equipmentPreviewPanel.hidden,true);
+""")
         # Avoid changing stored SimC identity, verified install selection or
         # option IDs just to improve a narrow dropdown's presentation.
         self.assertIn("item.individually_verified===true",js)

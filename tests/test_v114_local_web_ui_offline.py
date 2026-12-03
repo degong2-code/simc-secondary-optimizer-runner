@@ -1364,7 +1364,7 @@ function make(tag){
 }
 const $=id=>nodes[id]||(nodes[id]=make("node"));
 const document={getElementById:$,createElement:make};
-const option=(v,label)=>({tag:"option",value:String(v),textContent:label});
+const option=(v,label)=>({tag:"option",value:String(v),textContent:label,dataset:{}});
 const field=id=>String($(id).value);
 const A="a".repeat(64),B="b".repeat(64),C="c".repeat(64),D="d".repeat(64);
 const state={seasonGearTargetIlevel:334,seasonGear:{
