@@ -1,0 +1,15 @@
+# Activation candidate: scheduled events require this file on the default branch.
+# Do not merge the development branch or enable without separate user approval.
+name: SimC compatible Windows cache scheduled refresh
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  refresh:
+    if: github.repository == 'degong2-code/simc-secondary-optimizer-runner' && github.ref == 'refs/heads/main'
+    uses: degong2-code/simc-secondary-optimizer-runner/.github/workflows/p3_v999_simc_auto_build.yml@b9f9292ed2a54cd274dea5833077eb35075b1f52
+    with:
+      implementation_ref: b9f9292ed2a54cd274dea5833077eb35075b1f52

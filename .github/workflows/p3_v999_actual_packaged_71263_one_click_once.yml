@@ -1,0 +1,76 @@
+name: P3 v999 actual packaged one-click compatible SimC (one shot)
+on:
+  push:
+    branches: [probe/chat-cache-v035-20261024]
+    paths:
+      - .github/workflows/p3_v999_actual_packaged_71263_one_click_once.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  packaged-windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v181-windows-source-beta-47042649866
+          run-id: 47042649866
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: downloaded
+      - name: Extract exact V999 package and install its runtime
+        shell: pwsh
+        run: |
+          python -c "import pathlib,zipfile,hashlib; p=pathlib.Path('downloaded/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA.zip'); assert hashlib.sha256(p.read_bytes()).hexdigest()=='4cff35e116abd307a61378d7420d9ef07b4c9fc19590ce235cd5c0f9bebd6f0c'; zipfile.ZipFile(p).extractall('program')"
+          if ($LASTEXITCODE -ne 0) { throw "V999_PRODUCT_ZIP_INVALID" }
+          python -m pip install -r program/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA/requirements-web.txt -r requirements-web-test.txt
+          if ($LASTEXITCODE -ne 0) { throw "V999_PRODUCT_DEPENDENCIES_INVALID" }
+      - name: Actual authenticated API, current KR Live, public cache install and automatic preference
+        shell: pwsh
+        run: |
+          @'
+          import os,pathlib,sys,tempfile
+          from unittest import mock
+          from fastapi.testclient import TestClient
+          root=pathlib.Path("program/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA").resolve()
+          os.chdir(root);sys.path.insert(0,str(root/"runner"))
+          import v193_simc_local_updater as upd
+          import v113_local_web_api as web
+          from v289_retail_live_build_source import discover
+          live=discover(region="KR")
+          print("V999_ACTUAL_KR_LIVE",live["game_build"],flush=True)
+          assert live["status"]=="LIVE_RETAIL_BUILD_SOURCE_OBSERVED"
+          if live["game_build"]!="12.1.7.71263":
+              print("V999_71263_SPECIFIC_REAL_TRIAL_NOT_APPLICABLE_LIVE_CHANGED",flush=True)
+              sys.exit(0)
+          with tempfile.TemporaryDirectory() as td:
+              storage=pathlib.Path(td)
+              app=web.create_app(root=storage/"runs",update_root=storage/"managed",
+                                token="v999-test-token",update_platform="win32")
+              client=TestClient(app,base_url="http://127.0.0.1:8765")
+              headers={"x-simc-local-token":"v999-test-token","origin":"http://127.0.0.1:8765"}
+              assert not (storage/"managed").exists()
+              with mock.patch.object(upd,"find_sevenzip",return_value=None):
+                  assert upd.find_extractor()==upd.PY7ZR_TOOL
+                  first=client.post("/api/v1/simc-updates/prepare-auto",headers=headers,json={})
+                  assert first.status_code==200,first.text
+                  data=first.json()
+                  assert data["status"] in ("PUBLIC_SELF_BUILT_BINARY_INSTALLED","OFFICIAL_BINARY_INSTALLED"),data
+                  assert data["game_build"]==live["game_build"]
+                  assert data["connection_preference_saved"] is True
+                  assert data["native_dps_calls_now"]==0
+                  binary=pathlib.Path(data["active_binary"])
+                  assert binary.is_file()
+                  assert upd.sha256(binary)==data["installed"]["sha256"]
+                  assert data["installed"]["source_game_build"]==live["game_build"]
+                  if data["status"]=="PUBLIC_SELF_BUILT_BINARY_INSTALLED":
+                      assert data["installed"]["source_revision_full"]=="97d849844a057a9b8ae7ce947f7cfde994ebd313"
+                  print("V999_REAL_PACKAGED_ONE_CLICK_INSTALL_AND_CONNECTION_PASS",data["status"],data["game_build"],data["installed"]["sha256"],"DPS Native 0",flush=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "V999_REAL_PACKAGED_ONE_CLICK_FAILED" }
