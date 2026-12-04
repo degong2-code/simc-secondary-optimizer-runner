@@ -2809,6 +2809,52 @@ def _retarget_fresh_user_inputs(*,inputs,user,compilation,installed_path):
     return inputs
 
 
+def _request_selected_enchant_source_consumer(*, user, installed_path,
+                                               environment_result, compilation):
+    """Reuse the existing aggregate registration lookup within one preview.
+
+    Final physical slot/ItemID and sealed source masks are still checked
+    independently by v216. Never cache a registration across user requests.
+    """
+    if installed_path is None or SEASON_ENCHANT_FIELD not in user:
+        return None
+    import v216_environment_build_coordinator as source_owner
+    installed_doc,_=installed_manifest.read_json(installed_path)
+    recovered_by_id=None
+    def consume(slot,item_id,enchant_id):
+        nonlocal recovered_by_id
+        if recovered_by_id is None:
+            choices=user.get(SEASON_ENCHANT_FIELD)
+            # The final-row consumer owns per-slot input validation. Do not
+            # let malformed values enter the registration resolver.
+            requested={eid for eid in choices.values()
+                       if type(eid) is int and eid>0} if type(choices) is dict else set()
+            recovered_by_id=installed_manifest.recovered_enchants_for_selection(
+                installed_path,installed_doc,requested)
+        recovered=recovered_by_id.get(enchant_id)
+        selected_environment=environment_result
+        selected_compilation=compilation
+        if recovered is not None:
+            physical=recovered["registry"]["physical_source"]
+            root=pathlib.Path(compilation["stage_root"])
+            selected_environment={**environment_result,
+                "fresh_permanent_enchant_item_source":{
+                    "status":"PERMANENT_ENCHANT_EXACT_WAGO_SIMC_SOURCE_ONLY",
+                    "candidate_path":str(root/physical["relative_path"]),
+                    "source_stage":{"stage_id":physical["stage_id"],
+                        "receipt_sha256":physical["receipt_sha256"],
+                        "output_paths":{"candidate":physical["relative_path"]}}}}
+            if recovered.get("supplemental") is not True:
+                from v241_fresh_source_stage_adapter import generation_paths
+                selected_compilation={**compilation,"source_catalog_path":str(
+                    root/generation_paths(False)["v213"][1])}
+        return source_owner._fresh_first_sealed_representative_enchant_mask_preview(
+            collected=selected_environment,compilation=selected_compilation,
+            selected_user_item={"slot":slot,"item_id":item_id},
+            selected_enchant_id=enchant_id)
+    return consume
+
+
 def preview_from_environment_build(user,folder,binary,revision,*,
                                    environment_result,season_settings=None,
                                    season_controls=None,
@@ -2972,33 +3018,9 @@ def preview_from_environment_build(user,folder,binary,revision,*,
         other_spec_general_source=False
     # Final item/hand must be read AFTER v101 applied user equipment.
     # This callback is internal Python only, never a browser-supplied proof.
-    selected_enchant_consumer=None
-    if installed_path is not None and SEASON_ENCHANT_FIELD in user:
-        import v216_environment_build_coordinator as source_owner
-        installed_doc,_=installed_manifest.read_json(installed_path)
-        def selected_enchant_consumer(slot,item_id,enchant_id):
-            recovered=installed_manifest.recovered_enchant_for_selection(
-                installed_path,installed_doc,enchant_id)
-            selected_environment=environment_result
-            selected_compilation=compilation
-            if recovered is not None:
-                physical=recovered["registry"]["physical_source"]
-                root=pathlib.Path(compilation["stage_root"])
-                selected_environment={**environment_result,
-                    "fresh_permanent_enchant_item_source":{
-                        "status":"PERMANENT_ENCHANT_EXACT_WAGO_SIMC_SOURCE_ONLY",
-                        "candidate_path":str(root/physical["relative_path"]),
-                        "source_stage":{"stage_id":physical["stage_id"],
-                            "receipt_sha256":physical["receipt_sha256"],
-                            "output_paths":{"candidate":physical["relative_path"]}}}}
-                if recovered.get("supplemental") is not True:
-                    from v241_fresh_source_stage_adapter import generation_paths
-                    selected_compilation={**compilation,"source_catalog_path":str(
-                        root/generation_paths(False)["v213"][1])}
-            return source_owner._fresh_first_sealed_representative_enchant_mask_preview(
-                collected=selected_environment,compilation=selected_compilation,
-                selected_user_item={"slot":slot,"item_id":item_id},
-                selected_enchant_id=enchant_id)
+    selected_enchant_consumer=_request_selected_enchant_source_consumer(
+        user=user,installed_path=installed_path,
+        environment_result=environment_result,compilation=compilation)
     refresh_rows,refresh_binding=([],None)
     if installed_path is not None and (user.get("special_items") or user.get("embellishments")):
         refresh_rows,refresh_binding=_selected_refresh_special_source(

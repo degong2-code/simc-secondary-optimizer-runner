@@ -70,6 +70,79 @@ class SelectedSourceProfileBridge(unittest.TestCase):
         validated.assert_called_once()
         return result
 
+    def test_request_mask_consumer_batches_registration_but_checks_each_final_item(self):
+        import v216_environment_build_coordinator as owner
+        from v241_fresh_source_stage_adapter import generation_paths
+        user={"selected_season_enchants":{"head":90001,"feet":90002,
+                                         "finger1":90003,"finger2":90003}}
+        rows={slot:{"item_id":100+i} for i,slot in enumerate(user["selected_season_enchants"])}
+        root=pathlib.Path(self.dir.name)
+        environment={"fresh_permanent_enchant_item_source":{"original":True}}
+        compilation={"stage_root":str(root),"source_catalog_path":"current-catalog"}
+        def registration(name,supplemental):
+            return {"supplemental":supplemental,"registry":{"physical_source":{
+                "relative_path":"source/"+name+".json","stage_id":name,
+                "receipt_sha256":"a"*64}}}
+        recovered={90002:registration("additional",True),
+                   90003:registration("recovered",False)}
+        def mask(*,collected,compilation,selected_user_item,selected_enchant_id):
+            return {"status":"EXACT_SELECTED_ITEM_SOURCE_MASK_MATCH_UNADMITTED",
+                    "actual_user_item_from_v098_final_rows":True,
+                    "selected_representative_item_id":selected_user_item["item_id"],
+                    "selected_slot":selected_user_item["slot"],
+                    "enchant_id":selected_enchant_id,
+                    "ui_selectable":False,"policy_A_product_input_verified":False,
+                    "native_calls":0,"network_calls":0}
+        with mock.patch.object(installed,"read_json",return_value=(self.fx.doc,None)), \\
+             mock.patch.object(installed,"recovered_enchants_for_selection",
+                               return_value=recovered) as lookup, \\
+             mock.patch.object(owner,"_fresh_first_sealed_representative_enchant_mask_preview",
+                               side_effect=mask) as physical:
+            consumer=bootstrap._request_selected_enchant_source_consumer(
+                user=user,installed_path=self.install_file,
+                environment_result=environment,compilation=compilation)
+            lookup.assert_not_called()
+            proof=bootstrap._final_user_enchant_source_mask(
+                user=user,rows=rows,consumer=consumer)
+            lookup.assert_called_once_with(self.install_file,self.fx.doc,{90001,90002,90003})
+            self.assertEqual(set(proof["by_slot"]),set(rows))
+            self.assertEqual(physical.call_count,4)
+            for call in physical.call_args_list:
+                args=call.kwargs
+                slot=args["selected_user_item"]["slot"]
+                eid=user["selected_season_enchants"][slot]
+                self.assertEqual(args["selected_user_item"]["item_id"],rows[slot]["item_id"])
+                self.assertEqual(args["selected_enchant_id"],eid)
+                if eid==90001:
+                    self.assertIs(args["collected"],environment)
+                    self.assertIs(args["compilation"],compilation)
+                else:
+                    expected="additional" if eid==90002 else "recovered"
+                    source=args["collected"]["fresh_permanent_enchant_item_source"]
+                    self.assertEqual(source["source_stage"]["stage_id"],expected)
+                    self.assertEqual(source["candidate_path"],str(root/"source"/(expected+".json")))
+                    catalog=("current-catalog" if eid==90002 else
+                             str(root/generation_paths(False)["v213"][1]))
+                    self.assertEqual(args["compilation"]["source_catalog_path"],catalog)
+            # A different preview resolves a new registration view.
+            lookup.return_value={}
+            second=bootstrap._request_selected_enchant_source_consumer(
+                user=user,installed_path=self.install_file,
+                environment_result=environment,compilation=compilation)
+            second("feet",rows["feet"]["item_id"],90002)
+            self.assertEqual(lookup.call_count,2)
+            self.assertIs(physical.call_args.kwargs["collected"],environment)
+            # Mask mismatch is still rejected, never converted to admission.
+            physical.side_effect=None
+            physical.return_value={"status":"SOURCE_MASK_OR_HAND_NOT_MATCHED",
+                "ui_selectable":False,"policy_A_product_input_verified":False,
+                "native_calls":0,"network_calls":0}
+            with self.assertRaisesRegex(bootstrap.UserScenarioBlocked,"MASK_AND_HAND_MISMATCH"):
+                bootstrap._final_user_enchant_source_mask(
+                    user=user,rows=rows,consumer=second)
+        self.assertEqual(environment,{"fresh_permanent_enchant_item_source":{"original":True}})
+        self.assertEqual(compilation["source_catalog_path"],"current-catalog")
+
     def test_joint_final_item_binding_uses_actual_overlay_and_rejects_conflict(self):
         fx=self.fx
         signed=fx.signed_joint()
