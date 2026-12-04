@@ -964,7 +964,8 @@ function choiceEffectPresentation(opt,itemId){
   const candidates=[cached,linked,opt.dataset?.choiceDetail,opt.dataset?.choiceFallbackDetail]
     .map(cleanChoiceEffect).filter(v=>v&&v!==name);
   // Prefer complete useful source text over a leftover partial reference.
-  const koreanText=v=>/[가-힣]/.test(v.replace(/ · 일부 상세 효과 원본 미확인$/,""));
+  const koreanText=v=>/[가-힣]/.test(v.replace(/ · 일부 상세 효과 원본 미확인$/,"")
+    .replace(/\[수치 미확인\]/g,""));
   const korean=candidates.find(v=>koreanText(v)&&!v.includes("일부 상세 효과 원본 미확인"))
     ||candidates.find(koreanText);
   // Prefer useful Korean source text, not a foreign string labeled as ko_KR.

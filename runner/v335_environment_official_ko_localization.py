@@ -280,16 +280,28 @@ def linked_embellishment_display(root,build,installed_sha,wanted):
                 stamp.get("stage_version")!=version or stamp.get("output_paths")!=pinned.OUTPUTS):
                 continue
             files,_=stages._safe_paths(stage_root,sid,pinned.OUTPUTS)
-            subset={k:files[k] for k in ("manifest","spelltext_data.inc")}
-            actual,_=stages._snapshot(subset)
-            if any(stamp["outputs"].get(k)!=v for k,v in actual.items()):continue
-            manifest=json.loads(files["manifest"][1].read_text("utf8"))
-            if (manifest.get("game_build")!=build or
+            # Read each of the two required outputs only once; the raw
+            # SHA serves both the sealed-stage and Git manifest checks.
+            manifest_rel,manifest_path=files["manifest"]
+            if (not manifest_path.is_file() or manifest_path.is_symlink() or
+                    not 0<manifest_path.stat().st_size<=MAX_FILE):continue
+            manifest_raw=manifest_path.read_bytes()
+            if stamp["outputs"].get("manifest")!={"path":manifest_rel,
+                "size":len(manifest_raw),"sha256":sha(manifest_raw)}:continue
+            manifest=json.loads(manifest_raw)
+            if (manifest.get("schema")!=classifier.FRESH_SOURCE_SCHEMA or
+                manifest.get("game_build")!=build or
                 manifest.get("simc_revision")!=doc["simc_revision"]):continue
             record=manifest["files"]["spelltext_data.inc"]
-            raw=files["spelltext_data.inc"][1].read_bytes()
+            spell_rel,spell_path=files["spelltext_data.inc"]
+            if (not spell_path.is_file() or spell_path.is_symlink() or
+                not 0<spell_path.stat().st_size<=classifier.MAX_SOURCE):continue
+            raw=spell_path.read_bytes()
+            spell_sha=sha(raw)
+            if stamp["outputs"].get("spelltext_data.inc")!={"path":spell_rel,
+                "size":len(raw),"sha256":spell_sha}:continue
             need(len(raw)<=classifier.MAX_SOURCE and len(raw)==record["size_bytes"] and
-                 sha(raw)==record["sha256"] and classifier.git_blob_sha(raw)==record["git_blob_sha1"] and
+                 spell_sha==record["sha256"] and classifier.git_blob_sha(raw)==record["git_blob_sha1"] and
                  record["source_path"]==classifier.FRESH_FIXED_PATHS["spelltext_data.inc"],
                  "LINKED_DISPLAY_SPELLTEXT_SHA")
             text=raw.decode("utf8")

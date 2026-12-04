@@ -56,6 +56,65 @@ class EnvironmentKoTests(unittest.TestCase):
         self.assertIsNone(loc._literal_linked_spell_detail(89,{89:"$@spelldesc90",90:"$@spelldesc89"}))
         self.assertEqual(loc._literal_linked_spell_detail(89,{89:"공격 시 효과 발동."}),"공격 시 효과 발동.")
 
+    def test_linked_display_uses_original_registry_and_sealed_spelltext(self):
+        import v848_embellishment_recipe_source as emb
+        import v217_stage_execution_engine as stages
+        import v275_pinned_simc_compiler_inputs as pinned
+        import v211_enchant_source_effect_classification as classifier
+        build="13.0.0.80001";revision="a"*40;digest="b"*64
+        stage_root=self.root/"_fresh_season_sources"/("wago_"+build)
+        source_identity={"game_build":build,"simc_revision":revision}
+        sid="embellishment-source-"+loc.sha(stages.canonical(
+            source_identity).encode("utf8"))[:24]
+        relative="source/"+sid+".json"
+        family={"preferred_physical_item_id":123,"bonus_types":[23],
+            "bonus_effect_ids":[67],"physical_family":[{"physical":{"item_id":123}}],
+            "simc_rows":[{"name_enUS":"Reagent A","bonus_id":45,
+                         "item_effect_id":67,"spell_id":89}]}
+        source={"schema":emb.SCHEMA,"status":"RECIPE_OUTPUT_SOURCE_PROJECTED",
+                **source_identity,"source_identity":source_identity,"material_options":[family]}
+        source_raw=stages.canonical(source).encode("utf8")
+        proof=stages.execute_stage(root=stage_root,stage_id=sid,
+            stage_version="embellishment-recipe-source-v1",inputs=source_identity,
+            outputs={"candidate":relative},
+            execute=lambda:stages._atomic_write(stage_root/relative,source_raw))
+        row={"name":"Reagent A","effect":"","material_item_id":123,
+             "bonus_id":45,"item_effect_id":67,"item_ids":[456]}
+        registry={"game_build":build,"simc_revision":revision,
+            "source_catalog_manifest_sha256":"c"*64,
+            "source_receipt_sha256":proof["receipt_sha256"],
+            "source_candidate_sha256":loc.sha(source_raw),
+            "options":{"reagent_a":row},"pending":{}}
+        doc={"manifest_sha256":digest,"game_build":build,"simc_revision":revision,
+             "source_catalog_manifest_sha256":"c"*64,"installed_embellishments":registry}
+        raw=(f"// wow build {build}\n"+'  { 89, "$@spelldesc90" },\n'
+             +'  { 90, "Gain $s1 Haste." },\n').encode("utf8")
+        manifest={"schema":classifier.FRESH_SOURCE_SCHEMA,"game_build":build,
+            "simc_revision":revision,"files":{"spelltext_data.inc":{
+                "source_path":classifier.FRESH_FIXED_PATHS["spelltext_data.inc"],
+                "size_bytes":len(raw),"sha256":loc.sha(raw),
+                "git_blob_sha1":classifier.git_blob_sha(raw)}}}
+        def write():
+            for name,rel in pinned.OUTPUTS.items():
+                data=(raw if name=="spelltext_data.inc" else
+                      json.dumps(manifest).encode("utf8") if name=="manifest" else b"unused")
+                stages._atomic_write(stage_root/rel,data)
+        stages.execute_stage(root=stage_root,
+            stage_id="fresh-pinned-v211-and-permanent-inputs",
+            stage_version="v275-git-tree-reuse-v1",inputs={},
+            outputs=pinned.OUTPUTS,execute=write)
+        with mock.patch.object(loc.manifests,"read_json",return_value=(doc,None)):
+            self.assertEqual(loc.linked_embellishment_display(self.root,build,digest,{123}),
+                             {123:"Gain [수치 미확인] Haste."})
+            self.assertEqual(loc.linked_embellishment_display(self.root,build,digest,{124}),{})
+            self.assertEqual(loc.linked_embellishment_display(self.root,build,"d"*64,{123}),{})
+            file=stage_root/pinned.OUTPUTS["spelltext_data.inc"]
+            file.write_bytes(raw+b"tamper")
+            self.assertEqual(loc.linked_embellishment_display(self.root,build,digest,{123}),{})
+            file.write_bytes(raw)
+            (stage_root/relative).write_bytes(source_raw+b"tamper")
+            self.assertEqual(loc.linked_embellishment_display(self.root,build,digest,{123}),{})
+
     def test_incremental_reuses_prior_same_build_only_and_does_not_fetch_again(self):
         build="12.1.5.70783"
         base=install(build)
