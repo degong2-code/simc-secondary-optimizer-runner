@@ -85,8 +85,83 @@ def _physical_leg_trace(physical,classified,registered,projected,rejections):
                      "expansion_id")} for p in match.get("physical_items",[])]})
     return sorted(output,key=lambda row:(row["enchant_id"],row["source_bucket"]))
 
+def _direct_rank_quality(*, family, rank, links, item_owners, physical, source_ref):
+    """Alternative proof for exact Wago effect-53 apply spells.
+
+    v584 independently owns the complete pinned SimC rank family and DBC
+    rank-specific id_spell. Require the actual Wago apply spell to agree
+    for EVERY rank, not a shared name, shared spell, or guessed craft ID.
+    No numerical effect superiority or runtime certification is inferred.
+    """
+    if len(family)<2 or rank.get("source_same_scaling_and_use_conditions") is not True:
+        return None
+    observed=rank.get("by_source_rank",[])
+    if (type(observed) is not list or
+            sorted((r["enchant_id"],r["quality_rank"]) for r in observed)!=
+            sorted((r["enchant_id"],r["quality_rank"]) for r in family)):
+        return None
+    by_rank={r["enchant_id"]:r for r in observed}
+    witness=[]
+    for member in sorted(family,key=lambda r:r["quality_rank"]):
+        eid=member["enchant_id"]
+        linked=links.get(eid,[])
+        if len(linked)!=1:
+            return None
+        match=linked[0]
+        items=match.get("physical_items",[])
+        if (match.get("scope")!="DPS_EQUIPMENT_PERMANENT_CANDIDATE_UNADMITTED"
+                or match.get("simc_source_rows")!=[member] or len(items)!=1):
+            return None
+        item=items[0]
+        iid=item.get("item_id")
+        spell=by_rank[eid].get("id_spell")
+        effect=item.get("item_effect_id")
+        if (item.get("exact_join")!="WAGO_53_DIRECT_TO_SIMC_ID"
+                or any(item.get(k) is not None for k in
+                    ("crafting_data_id","quality_rank_wago","wago_quality_row_id"))
+                or type(iid) is not int or iid<=0
+                or item_owners.get(iid)!={eid}
+                or type(spell) is not int or spell<=0
+                or item.get("apply_spell_id")!=spell
+                or type(effect) is not int or effect<=0
+                or item.get("item_effect_trigger_type")!=0
+                or type(item.get("expansion_id")) is not int
+                or item["expansion_id"]!=physical.get("expansion_id")
+                or any(type(item.get(k)) is not int or item[k]<0 for k in
+                       ("item_class","item_subclass"))):
+            return None
+        witness.append({"enchant_id":eid,"simc_rank":member["quality_rank"],
+                        "physical_item_id":iid,"apply_spell_id":spell,
+                        "item_effect_id":effect,"item_class":item["item_class"],
+                        "item_subclass":item["item_subclass"],
+                        "item_effect_trigger_type":0,
+                        "expansion_id":item["expansion_id"]})
+    if (len({r["physical_item_id"] for r in witness})!=len(witness)
+            or len({r["apply_spell_id"] for r in witness})!=len(witness)
+            or len({r["item_effect_id"] for r in witness})!=len(witness)
+            or len({(r["item_class"],r["item_subclass"]) for r in witness})!=1):
+        return None
+    highest=witness[-1]
+    if highest["enchant_id"] not in physical.get(
+            "additional_dps_gear_highest_source_rank_candidate_ids",[]):
+        return None
+    payload={"source_scope":"SEALED_SAME_BUILD_DIRECT_APPLY_PINNED_RANK_FAMILY",
+             "game_build":physical["game_build"],"simc_revision":physical["simc_revision"],
+             "v583_stage_sha256":source_ref["receipt_sha256"],
+             "family_key":list(_family_key(family[0])),
+             "pinned_rank_evidence":rank,"ranks":witness,
+             "highest_enchant_id":highest["enchant_id"]}
+    return ({"verified_quality_rank":highest["simc_rank"],
+             "quality_source_sha256":stages.digest(stages.canonical(payload).encode("utf8")),
+             "source_quality_family_verified":True,
+             "same_build_physical_join_verified":True,
+             "exact_application_scope_verified":True,
+             "quality_owner":"SEALED_V584_V583_DIRECT_APPLY_RANK_FAMILY_NOT_EFFECT_STRENGTH"},
+            highest["physical_item_id"])
+
+
 def project(doc,physical,source_ref,*,include_diagnostic=False):
-    """Only complete physical same-crafting families, exact armor masks and E0."""
+    """Only complete sealed rank families, exact armor masks and E0."""
     from v216_environment_build_coordinator import (
         _v607_sealed_highest_crafting_quality,
         _v216_reuse_sealed_v584_selected_supplemental)
@@ -114,7 +189,7 @@ def project(doc,physical,source_ref,*,include_diagnostic=False):
         families.setdefault(_family_key(raw),[]).append(raw)
     known_nonchmv={"PRIMARY_ATTRIBUTE","PRIMARY_ATTRIBUTE_HYBRID",
                   "NON_CHMV_STAT","TERTIARY_RATING","NON_CHMV_RESISTANCE"}
-    candidates=[];pending=[];rejections={}
+    candidates=[];pending=[];rejections={};rank_context={}
     def reject(eid,reason):
         pending.append(eid)
         if include_diagnostic:rejections[eid]=reason
@@ -152,6 +227,7 @@ def project(doc,physical,source_ref,*,include_diagnostic=False):
                 rank.get("source_same_scaling_and_use_conditions") is not True or
                 rank.get("status")=="SOURCE_SELECTED_RANK_RAW_COMPONENT_NOT_NONINFERIOR"):
             reject(eid,"RANK_ROSTER_SCOPE_OR_SOURCE_DIRECTION_UNPROVEN");continue
+        rank_context[eid]=(family,rank)
         candidates.append({"enchant_id":eid,"token":exact["simc_token"],
             "quality_rank":exact["quality_rank"],"inventory_type_mask":exact["inventory_type_mask"],
             "slot":slot["slot_group"]})
@@ -165,7 +241,31 @@ def project(doc,physical,source_ref,*,include_diagnostic=False):
         original_v191=original,physical_v583=physical,
         v191_sha=source_ref["receipt_sha256"],v583_sha=source_ref["receipt_sha256"],
         display_item_ids=display,include_supplemental=True,
-        rejection_reasons=quality_rejections if include_diagnostic else None)
+        rejection_reasons=quality_rejections)
+    # Preserve the original v607 proof byte-for-byte. Only its precise
+    # missing-301-link outcome can enter the alternative direct-FK proof;
+    # ambiguous IDs, incomplete ranks, mask drift or conflicting craft
+    # families must never be rescued by this route.
+    direct_candidates=[eid for eid,reason in quality_rejections.items()
+                       if reason=="EXACT_WAGO_301_CRAFTING_QUALITY_LINK_MISSING"]
+    if direct_candidates:
+        links={};item_owners={}
+        for match in physical.get("additional_enchants_unadmitted",[]):
+            links.setdefault(match["enchant_id"],[]).append(match)
+        for match in [*physical["matches"],*physical.get("additional_enchants_unadmitted",[])]:
+            for item in match.get("physical_items",[]):
+                iid=item.get("item_id")
+                if type(iid) is int and iid>0:
+                    item_owners.setdefault(iid,set()).add(match["enchant_id"])
+        for eid in direct_candidates:
+            family,rank=rank_context[eid]
+            direct=_direct_rank_quality(family=family,rank=rank,links=links,
+                item_owners=item_owners,physical=physical,source_ref=source_ref)
+            if direct is not None:
+                quality[eid],display[eid]=direct
+                quality_rejections.pop(eid)
+            else:
+                quality_rejections[eid]="EXACT_WAGO_53_PINNED_RANK_SPELL_LINK_UNPROVEN"
     rows=[]
     for row in candidates:
         eid=row["enchant_id"]

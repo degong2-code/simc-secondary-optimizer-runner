@@ -473,6 +473,55 @@ class OneBuildOptionalChoices(unittest.TestCase):
             "enchant_id":102,
             "status":"EXACT_HIGHEST_PHYSICAL_CRAFTING_RANK_UNPROVEN",
             "quality_rejection_reason":"COMMON_CRAFTING_DATA_ID_MISSING_OR_AMBIGUOUS"}])
+        # V1023: direct effect-53 links carry no CraftingDataID. The
+        # independently pinned DBC spell ID for each rank supplies the
+        # missing exact relationship without comparing spell magnitudes.
+        direct=copy.deepcopy(physical)
+        direct_row=direct["supplemental_gear_effects_source_only"]["rows"][0]
+        direct_rank=direct_row["raw_rank_component_evidence"]
+        for n,match in enumerate(direct["additional_enchants_unadmitted"],1):
+            item=match["physical_items"][0]
+            item.update(exact_join="WAGO_53_DIRECT_TO_SIMC_ID",
+                crafting_data_id=None,quality_rank_wago=None,wago_quality_row_id=None,
+                apply_spell_id=600+n,item_effect_id=700+n,item_effect_trigger_type=0,
+                item_class=8,item_subclass=8)
+            direct_rank["by_source_rank"][n-1]["id_spell"]=600+n
+        # A rank-dependent driver can differ (e.g. mana effect); this is
+        # source family selection, not independent effect certification.
+        direct_rank.update(status="SOURCE_COMPONENT_KIND_OR_SPELL_DRIVER_NEEDS_REVIEW",
+                           source_same_component_types_and_ids=False,
+                           source_id_spell_identical=False)
+        direct_result=extra.project(doc,direct,ref,include_diagnostic=True)
+        self.assertEqual([r["enchant_id"] for r in direct_result["rows"]],[102])
+        self.assertEqual(direct_result["scroll_item_ids"],{"102":202})
+        self.assertEqual(direct_result["rows"][0]["verified_fixed_E"],dict.fromkeys(extra.STATS,0))
+        self.assertNotEqual(direct_result["rows"][0]["quality_source_sha256"],
+                            result["rows"][0]["quality_source_sha256"])
+        self.assertEqual(direct_result["leg_candidates"],[
+            {"enchant_id":102,"status":"PROJECTED_REGISTERABLE"}])
+        for change in ("wrong_spell","missing_rank","mixed_link","shared_item",
+                       "wrong_trigger","wrong_expansion","wrong_class","different_scope",
+                       "ambiguous_rank","alias_other_family","missing_spell_evidence"):
+            with self.subTest(direct_rejection=change):
+                altered=copy.deepcopy(direct)
+                linked=altered["additional_enchants_unadmitted"]
+                p=linked[0]["physical_items"][0]
+                evidence=altered["supplemental_gear_effects_source_only"]["rows"][0]["raw_rank_component_evidence"]
+                if change=="wrong_spell":p["apply_spell_id"]=999
+                elif change=="missing_rank":linked.pop(0)
+                elif change=="mixed_link":linked[0]["physical_items"]=copy.deepcopy(physical["additional_enchants_unadmitted"][0]["physical_items"])
+                elif change=="shared_item":p["item_id"]=202
+                elif change=="wrong_trigger":p["item_effect_trigger_type"]=1
+                elif change=="wrong_expansion":p["expansion_id"]=10
+                elif change=="wrong_class":p["item_subclass"]=9
+                elif change=="different_scope":evidence["source_same_scaling_and_use_conditions"]=False
+                elif change=="ambiguous_rank":linked.append(copy.deepcopy(linked[0]))
+                elif change=="alias_other_family":
+                    alias=copy.deepcopy(linked[0]);alias["enchant_id"]=999
+                    alias["simc_source_rows"][0].update(enchant_id=999,simc_token="other")
+                    linked.append(alias)
+                elif change=="missing_spell_evidence":evidence["by_source_rank"][0].pop("id_spell")
+                self.assertEqual(extra.project(doc,altered,ref)["rows"],[])
         # A physically linked high candidate absent from classification must
         # not be confused with an intentionally omitted lower source rank.
         omitted=copy.deepcopy(physical)
@@ -554,6 +603,30 @@ class OneBuildOptionalChoices(unittest.TestCase):
                 registry_path=next(root.glob("source/supplemental-enchant-install-*.json"))
                 registry_path.write_text("{}",encoding="utf8")
                 self.assertIsNone(manifest.recovered_enchant_for_selection(path,doc,102))
+
+        # The direct-link path must use the same immutable attachment and
+        # selected-enchant consumer, not only a pure projection.
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            sid="fresh-v583-enchant-join-"+"b"*20
+            rel="source/v583_permanent_join_"+"b"*20+".json"
+            source=stage.execute_stage(root=root,stage_id=sid,
+                stage_version="v583-source-only-join-v1",inputs={"test":True},
+                outputs={"candidate":rel},
+                execute=lambda:stage._atomic_write(root/rel,json.dumps(direct).encode("utf8")))
+            path=root/"fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json")
+            path.parent.mkdir();path.write_text(json.dumps(doc),encoding="utf8")
+            original=path.read_bytes()
+            with mock.patch.object(manifest,"verify_fresh_installed_environment",return_value=True):
+                registered=extra.refresh(root,doc,{"source_stage":source})
+                self.assertEqual(registered["status"],"SUPPLEMENTAL_ENCHANTS_REGISTERED",registered)
+                selected=manifest.recovered_enchant_for_selection(path,doc,102)
+                self.assertTrue(selected["supplemental"])
+                self.assertEqual(selected["registry"]["scroll_item_ids"],{"102":202})
+                self.assertEqual(extra.refresh(root,doc,{"source_stage":source})["status"],
+                                 "SUPPLEMENTAL_ENCHANTS_REUSED")
+                self.assertEqual(extra.diagnose(root,doc)["published_supplemental_leg_ids"],[102])
+                self.assertEqual(path.read_bytes(),original)
 
     def test_v995_existing_install_refresh_shared_by_menu_and_runtime(self):
         import v995_optional_consumable_refresh as refresh
