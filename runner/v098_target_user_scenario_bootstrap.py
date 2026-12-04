@@ -1418,7 +1418,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
           season_selected_static_cache_path=None,
           exploration_policy=None,
           selected_user_enchant_source_consumer=None,
-          selected_refresh_rows=None,selected_refresh_binding=None):
+          selected_refresh_rows=None,selected_refresh_binding=None,
+          final_socket_source_consumer=None):
     """Return an already validated internal manifest and v096 plan; no Native."""
     base_accepted=(FIELDS,FIELDS|{IMPORT_FIELD},FIELDS|{CONSUME_FIELD},
                    FIELDS|{IMPORT_FIELD,CONSUME_FIELD})
@@ -1847,6 +1848,42 @@ def build(user,folder,binary,revision,static_cache_path=None,
     else:
         restored_tier_slots,catalyst_origin_rows=common.apply_user_equipment(
             key,rows,groups,user,ilvl,need)
+    final_J_socket_layout=None
+    # The original source plan is still the baseline G/J identity. Replan
+    # only the selected user's final physical equipment, before oil/enchant
+    # checks, serialization and the exact selected static delta.
+    if (season_extra_socket_item_ids is not None and
+            original_selected_baseline_rows is not None and
+            final_socket_source_consumer is not None and
+            any(selected_budget._bare(original_selected_baseline_rows[s],cache_mod.SEASON)!=
+                selected_budget._bare(rows[s],cache_mod.SEASON)
+                for s in season_extra_socket_item_ids)):
+        _assert_season_gem_tokens_unchanged_by_selected_equipment(
+            season_source_gem_tokens,rows,need)
+        import v271_user_socket_gem_layout as socket_layout
+        install,_=installed_manifest.read_json(fresh_installed_environment_path)
+        installed_manifest.verify_fresh_installed_environment(install)
+        scope=install.get("official_J_physical_socket_source")
+        need(type(scope) is dict,
+             "FINAL_SOCKET_INSTALLED_EXACT_J_SOURCE_REQUIRED")
+        metadata,bonus_rows=final_socket_source_consumer(rows)
+        selected_slots={r["slot"] for r in user["special_items"]+user["embellishments"]}
+        rows,season_socket_plan=socket_layout.replan_final_equipment(
+            rows=rows,baseline=original_selected_baseline_rows,
+            plan=season_socket_plan,scope=scope,metadata=metadata,
+            bonus_rows=bonus_rows,selected_slots=selected_slots,need=need)
+        counts=season_socket_plan["socket_counts"]
+        final_J_socket_layout={**season_socket_plan,
+            "physical_item_ids_by_slot":{s:rows[s]["item_id"] for s in counts},
+            "ilevel_by_slot":{s:rows[s]["ilevel"] for s in counts},
+            "J":install["official_J"],
+            "installed_manifest_sha256":install["manifest_sha256"]}
+        # Compare actual rebuilt tokens and physical owners below, not the
+        # stale pre-selection slot map. Baseline rows stay immutable.
+        season_source_gem_tokens={
+            s:r["options"].get("gem_id","") for s,r in rows.items()
+            if not s.startswith("trinket")}
+        season_extra_socket_item_ids={s:rows[s]["item_id"] for s in counts}
     changed_oiled_hands=[]
     if original_selected_baseline_rows is not None:
         for hand in user["oil_hands"]:
@@ -2142,6 +2179,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
             final_measured_oil_binding=final_measured_oil_binding,
             **({"selected_enchant_budget":joint_enchant_budget}
                if joint_enchant_budget is not None else {}))
+        if final_J_socket_layout is not None:
+            selected_result["final_J_socket_layout"]=final_J_socket_layout
         if season_socket_origin is not None:
             selected_result[
                 "v232_final_socket_item_source_comparison_unadmitted"]=(
@@ -3086,7 +3125,37 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             indexed.update({r["item_id"]:r for r in refresh_rows})
             common.validate_combined_inherent_embellishments(
                 user,indexed,need,trinket_limits=limits)
+    def final_socket_source(rows):
+        # Only reached for a changed exact J owner. Authenticate the same
+        # pinned item_data once for all final nontrinket physical IDs.
+        import v230_simc_item_metadata as item_source
+        import v216_environment_build_coordinator as owner
+        seed=environment_result.get("fresh_lazy_full_pinned_simc_item_source") or {}
+        need(bool(seed.get("source_dir")),"FINAL_SOCKET_PINNED_ITEM_SOURCE_REQUIRED")
+        ids=sorted({r["item_id"] for s,r in rows.items()
+                    if not s.startswith("trinket")})
+        try:
+            observed=item_source.from_seed(directory=seed["source_dir"],
+                                           item_ids=ids,allow_missing=True)
+        except (OSError,ValueError,KeyError,TypeError) as exc:
+            raise UserScenarioBlocked("FINAL_SOCKET_PINNED_ITEM_SOURCE_INVALID") from exc
+        need(observed["game_build"]==calc["game_build"] and
+             observed["simc_revision"]==revision and
+             observed["source_sha256"]==one_spec_candidate.get("item_data_sha256") and
+             observed["source_receipt_sha256"]==one_spec_candidate.get(
+                 "source_seed_receipt_sha256"),
+             "FINAL_SOCKET_PINNED_ITEM_SOURCE_SHA_DRIFT")
+        projection=owner._fresh_socket_bonus_source_projection(
+            collected=environment_result,compilation=compilation,final_rows=rows)
+        bonus_rows={}
+        if type(projection) is dict and projection.get("status")==(
+                "SAME_BUILD_SELECTED_SOCKET_BONUS_SOURCE_ONLY"):
+            for row in projection["selected_rows"]:
+                bonus_rows[row["item_id"]]=row["candidate_bonus_lists"]
+        return {r["item_id"]:r for r in observed["items"]},bonus_rows
     result=build(user,folder,binary,revision,
+                 **({"final_socket_source_consumer":final_socket_source}
+                    if installed_path is not None and selected_items else {}),
                  **({"selected_refresh_rows":refresh_rows,
                      "selected_refresh_binding":refresh_binding} if refresh_rows else {}),
                  selected_user_enchant_source_consumer=selected_enchant_consumer,

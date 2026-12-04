@@ -245,9 +245,22 @@ def _signed_installed_user_E0_profile(*,doc,selected,profile,user_final_T,
     return source
 
 
-def _assert_installed_J_socket_profile(*,doc,profile):
-    """Match final physical gem/bonus tokens to exact installed J source."""
+def _assert_installed_J_socket_profile(*,doc,profile,final_layout=None):
+    """Match exact original J or a recomputed selected physical layout."""
     scope=doc.get("official_J_physical_socket_source")
+    if final_layout is not None:
+        need(type(scope) is dict and type(final_layout) is dict and
+             final_layout.get("installed_manifest_sha256")==doc["manifest_sha256"] and
+             final_layout.get("J")==doc["official_J"] and
+             final_layout.get("ordinary_gem_ids")==scope["ordinary_gem_ids"] and
+             final_layout.get("special_gem_id")==scope["special_gem_id"] and
+             sum(final_layout["socket_counts"].values())==scope["socket_total"] and
+             set(final_layout["ilevel_by_slot"])==
+                 set(final_layout["physical_item_ids_by_slot"])==
+                 set(final_layout["socket_counts"]),
+             "FINAL_SOCKET_REPLAY_INSTALLED_J_DRIFT")
+        scope={**final_layout,"target_ilevel":doc["target_ilevel"],
+               "source_socket_bonus_by_slot":final_layout.get("source_socket_bonus_by_slot",{})}
     if scope is None:return
     counts=scope["socket_counts"]
     ordinary=iter(scope["ordinary_gem_ids"])
@@ -268,14 +281,16 @@ def _assert_installed_J_socket_profile(*,doc,profile):
             continue
         need(slot not in seen and gem==["gem_id="+expected[slot]]
              and fields.count("id="+str(scope["physical_item_ids_by_slot"][slot]))==1
-             and fields.count("ilevel="+str(scope["target_ilevel"]))==1,
+             and fields.count("ilevel="+str(
+                 scope.get("ilevel_by_slot",{}).get(slot,scope["target_ilevel"])))==1,
              "FRESH_J_SOCKET_FINAL_PHYSICAL_GEM_DRIFT:"+slot)
         bonus=scope["source_socket_bonus_by_slot"].get(slot)
         if bonus is not None:
             need([x for x in fields if x.startswith("bonus_id=")]==
                  ["bonus_id="+str(bonus["bonus_id"])],
                  "FRESH_J_SOCKET_FINAL_BONUS_DRIFT:"+slot)
-        if scope.get("intrinsic_socket_source_only") is True:
+        if (scope.get("intrinsic_socket_source_only") is True or
+                (final_layout is not None and bonus is None)):
             need(not any(x.startswith("bonus_id=") for x in fields),
                  "FRESH_J_INTRINSIC_UNEXPECTED_BONUS:"+slot)
         seen.add(slot)
@@ -812,7 +827,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
          "B8_SELECTED_V096_EXACT_CACHE_AND_FILLERS_REQUIRED")
     doc,bound=_verified_installed_fresh_v217(
         manifest_path=manifest_path,season=season)
-    _assert_installed_J_socket_profile(doc=doc,profile=profile)
+    # Selected J layouts may differ from the representative receipt.
+    # Validate only after recomputing the exact final source below.
     need(season["selected_replay_file"]=="v436_selected_source_replay.json",
          "B8_SELECTED_V096_REPLAY_FILENAME_FIXED")
     replay_owner,original_scenario=_selected_replay_origin(
@@ -869,6 +885,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
          and computed.get("v435_future_v106_session_key_unadmitted",{}).get(
              "identity_sha256")==season["selected_v435_identity_sha256"],
          "B8_SELECTED_V096_RECOMPUTED_PHYSICAL_PROFILE_OR_BUDGET_DRIFT")
+    _assert_installed_J_socket_profile(doc=doc,profile=profile,
+        final_layout=computed.get("final_J_socket_layout"))
     future=computed["v435_future_v106_session_key_unadmitted"]
     need(type(future.get("session_key_preview")) is str and
          replay_owner.name=="generated" and

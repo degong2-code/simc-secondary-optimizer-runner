@@ -108,5 +108,86 @@ class FivePlusSocketItemIdentity(unittest.TestCase):
         self.assertEqual(rows["head"]["item_id"],244579)
 
 
+
+class FinalSocketReplan(unittest.TestCase):
+    """Production compositor, exact source candidates at the data boundary."""
+    @staticmethod
+    def need(ok,reason):
+        if not ok:
+            raise boot.UserScenarioBlocked(reason)
+
+    def fixture(self):
+        rows={s:{"slot":s,"item_id":i,"ilevel":334,"options":{}}
+              for i,s in enumerate(("head","neck","finger1","finger2","wrists","waist"),100)}
+        plan={"socket_counts":{s:1 for s in list(rows)[:5]},
+              "special_slot":"head","special_gem_id":991,
+              "ordinary_gem_ids":[992,993,994,995],
+              "source_observed_gem_item_ids":[991,992,993,994,995],
+              "source_socket_bonus_by_slot":{"wrists":{
+                   "item_id":104,"bonus_id":900,"added_socket_count":1}}}
+        from v271_user_socket_gem_layout import arrange
+        baseline,_=arrange(rows,plan,self.need)
+        scope={**plan,"target_ilevel":334,"socket_total":5,
+               "physical_item_ids_by_slot":{s:rows[s]["item_id"]
+                                             for s in plan["socket_counts"]}}
+        final=copy.deepcopy(baseline)
+        final["wrists"]={"slot":"wrists","item_id":200,"ilevel":331,
+                         "options":{"gem_id":baseline["wrists"]["options"]["gem_id"],
+                                    "crafted_stats":"49/36","embellishment":"77"}}
+        metadata={r["item_id"]:{"intrinsic_socket_count_from_simc_source":
+                      int(s in ("head","neck","finger1","finger2","waist"))}
+                  for s,r in final.items()}
+        return baseline,final,plan,scope,metadata
+
+    def run_plan(self,baseline,final,plan,scope,metadata,bonus_rows=None):
+        from v271_user_socket_gem_layout import replan_final_equipment
+        return replan_final_equipment(rows=final,baseline=baseline,plan=plan,
+            scope=scope,metadata=metadata,bonus_rows=bonus_rows or {},
+            selected_slots={"wrists"},need=self.need)
+
+    def test_relocates_to_exact_intrinsic_preserves_selected_craft(self):
+        base,rows,plan,scope,metadata=self.fixture()
+        before=copy.deepcopy(rows)
+        final,layout=self.run_plan(base,rows,plan,scope,metadata)
+        self.assertEqual(rows,before)
+        self.assertEqual(final["wrists"]["item_id"],200)
+        self.assertEqual(final["wrists"]["ilevel"],331)
+        self.assertEqual(final["wrists"]["options"],
+                         {"crafted_stats":"49/36","embellishment":"77"})
+        self.assertEqual(layout["ordinary_gem_ids"],plan["ordinary_gem_ids"])
+        self.assertEqual(layout["special_gem_id"],991)
+        self.assertEqual(sum(layout["socket_counts"].values()),5)
+        self.assertEqual(layout["socket_counts"]["waist"],1)
+        self.assertNotIn("source_socket_bonus_by_slot",layout)
+
+    def test_missing_capacity_fails_without_copying_old_bonus(self):
+        base,rows,plan,scope,metadata=self.fixture()
+        metadata[105]["intrinsic_socket_count_from_simc_source"]=0
+        with self.assertRaisesRegex(boot.UserScenarioBlocked,
+                                    "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"):
+            self.run_plan(base,rows,plan,scope,metadata)
+
+    def test_new_exact_pure_bonus_can_replace_old_bonus(self):
+        base,rows,plan,scope,metadata=self.fixture()
+        metadata[105]["intrinsic_socket_count_from_simc_source"]=0
+        bonus={"bonus_id":901,"source_bonus_ids":[901],"bonus_types":[6],
+               "socket_rows":[{"source_bonus_id":901,"Type":"6","Value_0":"1"}]}
+        final,layout=self.run_plan(base,rows,plan,scope,metadata,{200:[bonus]})
+        self.assertEqual(final["wrists"]["options"]["bonus_id"],"901")
+        self.assertEqual(layout["source_socket_bonus_by_slot"]["wrists"]["item_id"],200)
+        self.assertEqual(final["wrists"]["options"]["crafted_stats"],"49/36")
+        rows["wrists"]["options"]["bonus_id"]="999"
+        with self.assertRaisesRegex(boot.UserScenarioBlocked,
+                                    "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"):
+            self.run_plan(base,rows,plan,scope,metadata,{200:[bonus]})
+
+    def test_original_receipt_mismatch_still_blocks(self):
+        base,rows,plan,scope,metadata=self.fixture()
+        scope["physical_item_ids_by_slot"]["wrists"]=200
+        with self.assertRaisesRegex(boot.UserScenarioBlocked,
+                                    "FINAL_SOCKET_ORIGINAL_J_ITEM_DRIFT"):
+            self.run_plan(base,rows,plan,scope,metadata)
+
+
 if __name__=="__main__":
     unittest.main()

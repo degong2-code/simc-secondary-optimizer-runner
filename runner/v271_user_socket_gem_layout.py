@@ -245,7 +245,7 @@ def declared_full_socket_counts(*,available_slots,socket_total,need,
 
 
 def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
-                                      socket_total,need):
+                                      socket_total,need,verified_bonus_by_slot=None):
     """Exact N over intrinsic and source-linked direct bonus capacity.
 
     Type 6 is the socket record; retain a complete list including type 26
@@ -263,6 +263,9 @@ def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
                  for r in selected_rows),"SOCKET_BONUS_SOURCE_ITEM_SCOPE_DRIFT")
     ordered=[slot for slot in FULL_SOCKET_SLOT_ORDER if slot in by_slot]
     need(len(ordered)==len(by_slot),"SOCKET_BONUS_SOURCE_SLOT_INVALID")
+    verified=verified_bonus_by_slot or {}
+    need(type(verified) is dict and set(verified)<=set(by_slot),
+         "SOCKET_VERIFIED_REUSE_SCOPE_DRIFT")
     # Keep one cheapest plan per achievable total, not a combinatorial
     # search over all bonus choices. Prefer intrinsic, then fewer lists.
     states={0:((0,0,0),{}, {})}
@@ -270,6 +273,16 @@ def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
         intrinsic=intrinsic_counts[slot]
         row=by_slot[slot]
         choices={n:(None,0) for n in range(intrinsic+1)}
+        prior=verified.get(slot)
+        if prior is not None:
+            need(type(prior) is dict and set(prior)=={
+                 "item_id","bonus_id","added_socket_count"} and
+                 prior["item_id"]==row["item_id"] and
+                 type(prior["bonus_id"]) is int and prior["bonus_id"]>0 and
+                 type(prior["added_socket_count"]) is int and
+                 1<=prior["added_socket_count"]<=3-intrinsic,
+                 "SOCKET_VERIFIED_REUSE_PHYSICAL_SCOPE_DRIFT")
+            choices[intrinsic+prior["added_socket_count"]]=(dict(prior),0)
         for candidate in sorted(row.get("candidate_bonus_lists",[]),
                                 key=lambda x:x["bonus_id"]):
             b=candidate["bonus_id"]
@@ -510,6 +523,85 @@ def arrange(rows, plan, need, *, observed_rating_per_ordinary=None):
         "native_calls": 0,
     }
 
+
+
+def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
+                           selected_slots,need):
+    """Rebuild exact final layout, not the installed representative J receipt.
+
+    Caller authenticates installed scope and same-build metadata/review.
+    Reuse a measured bonus only on its identical physical variant. New
+    bonuses require a direct, pure socket list on the actual item; mixed
+    lists and existing competing/redirected options are not inferred.
+    The existing selected G delta measures changed physical variants.
+    """
+    counts={s:n for s,n in plan["socket_counts"].items() if n}
+    need(counts==scope["socket_counts"] and
+         plan["ordinary_gem_ids"]==scope["ordinary_gem_ids"] and
+         plan["special_gem_id"]==scope["special_gem_id"] and
+         plan["special_slot"]==scope["special_slot"] and
+         plan.get(SOCKET_BONUS_FIELD,{})==scope["source_socket_bonus_by_slot"] and
+         set(baseline)==set(rows),
+         "FINAL_SOCKET_ORIGINAL_J_LAYOUT_DRIFT")
+    staged=copy.deepcopy(rows)
+    ids=scope["physical_item_ids_by_slot"]
+    prior=scope["source_socket_bonus_by_slot"]
+    for s,n in counts.items():
+        old=baseline[s]
+        need(old["item_id"]==ids[s] and old["ilevel"]==scope["target_ilevel"],
+             "FINAL_SOCKET_ORIGINAL_J_ITEM_DRIFT")
+        if s in prior:
+            need(old["options"].get("bonus_id")==str(prior[s]["bonus_id"]),
+                 "FINAL_SOCKET_ORIGINAL_J_BONUS_DRIFT")
+    reusable={}
+    intrinsic={}
+    source_rows=[]
+    for s,row in staged.items():
+        if s.startswith("trinket"):
+            continue
+        opts=row["options"]
+        old=baseline[s]
+        proof=prior.get(s)
+        # Never remove an explicit user's effect/bonus option. Only the
+        # old automatically placed bonus on an unchanged ordinary row.
+        if (proof is not None and s not in selected_slots and
+                row==old and opts.get("bonus_id")==str(proof["bonus_id"])):
+            opts.pop("bonus_id")
+            reusable[s]=proof
+        item=metadata.get(row["item_id"])
+        # No evidence for a conflicting or redirected physical variant.
+        safe=(item is not None and
+              not set(opts).intersection({"bonus_id","redirected_base_stats"}))
+        n=item["intrinsic_socket_count_from_simc_source"] if safe else 0
+        if not safe:
+            reusable.pop(s,None)
+        intrinsic[s]=n
+        raw=bonus_rows.get(row["item_id"],[]) if safe else []
+        # New type-26/mixed options need a separate existing measured
+        # exact variant, not transfer of the old representative witness.
+        candidates=[b for b in raw if b.get("bonus_types")==[6]]
+        source_rows.append({"slot":s,"item_id":row["item_id"],
+                            "candidate_bonus_lists":candidates})
+    proposed=source_supported_socket_candidate(
+        intrinsic_counts=intrinsic,selected_rows=source_rows,
+        socket_total=sum(counts.values()),need=need,
+        verified_bonus_by_slot=reusable)
+    need(proposed["socket_counts"] is not None,
+         "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING")
+    new_counts={s:n for s,n in proposed["socket_counts"].items() if n}
+    where=plan["special_slot"]
+    if plan["special_gem_id"] is not None and where not in new_counts:
+        where="head" if "head" in new_counts else sorted(new_counts)[0]
+    new_plan={**plan,"socket_counts":new_counts,"special_slot":where}
+    new_plan.pop(SOCKET_BONUS_FIELD,None)
+    if proposed[SOCKET_BONUS_FIELD]:
+        new_plan[SOCKET_BONUS_FIELD]=proposed[SOCKET_BONUS_FIELD]
+    final,receipt=arrange(staged,new_plan,need)
+    need(receipt["ordinary_gem_ids"]==plan["ordinary_gem_ids"] and
+         receipt["special_gem_id"]==plan["special_gem_id"] and
+         receipt["socket_total"]==scope["socket_total"],
+         "FINAL_SOCKET_J_GEM_IDS_OR_TOTAL_DRIFT")
+    return final,new_plan
 
 
 def reconcile_observed_J(layout, per_gem_rating_by_id, need):

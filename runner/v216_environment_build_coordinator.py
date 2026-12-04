@@ -10723,7 +10723,7 @@ def _fresh_declared_four_ordinary_base_compatibility(*, layout, extra):
             and all(type(n) is int and n>0 for n in extra.values()))
 
 
-def _fresh_socket_bonus_source_projection(*,collected,compilation):
+def _fresh_socket_bonus_source_projection(*,collected,compilation,final_rows=None):
     """Reuse the authenticated original v824/v706 review for selected IDs."""
     source=collected.get("fresh_one_spec_simc_representative") or {}
     counts=source.get("intrinsic_socket_counts_by_selected_slot_source_only")
@@ -10759,6 +10759,13 @@ def _fresh_socket_bonus_source_projection(*,collected,compilation):
             original["selected_intrinsic_socket_count_by_slot_source_only"]==counts,
             "V824_SOCKET_PHYSICAL_SOURCE_DRIFT")
         selected=original["selected_G_slot_ids"]
+        if final_rows is not None:
+            need(type(final_rows) is dict and bool(final_rows) and
+                 all(type(s) is str and type(r.get("item_id")) is int
+                     and r["item_id"]>0 for s,r in final_rows.items()),
+                 "FINAL_SOCKET_REVIEW_ITEM_SCOPE_INVALID")
+            selected={s:r["item_id"] for s,r in final_rows.items()
+                      if not s.startswith("trinket")}
         character=original["character"]
         representative_spec=character["class"]+"/"+character["spec"]
         need(simc_representative.chooser.contracts.lookup(
