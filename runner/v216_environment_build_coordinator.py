@@ -7395,9 +7395,6 @@ def _resolve_one_spec_simc_commit_stage(*, stage_root, build, gear, tier,
     # A changed installed/source revision is a new source identity, not
     # a conflicting replacement of the earlier sealed immutable receipt.
     out="source/v257_exact_simc_commit_"+revision_hint+".json"
-    code=stage_engine.module_dependency_fingerprint([
-        pathlib.Path(simc_source.__file__),
-        pathlib.Path(stage_engine.__file__)])
     calls=[0]
     def lookup(req,timeout):
         calls[0]+=1
@@ -7431,12 +7428,36 @@ def _resolve_one_spec_simc_commit_stage(*, stage_root, build, gear, tier,
                 and row.get("G") is None
                 and row.get("environment_ready") is False)
     try:
-        stage=stage_engine.execute_stage(
-            root=root,stage_id="fresh-v257-exact-simc-commit-"+revision_hint,
-            stage_version="source-only-revision-prefix-v1",
-            inputs={"requested_build":build,"revision_hint":revision_hint,
-                    "code_sha256":code["sha256"]},
-            outputs={"resolved":out},execute=execute,validate=validate)
+        sid="fresh-v257-exact-simc-commit-"+revision_hint
+        version="source-only-revision-prefix-v1"
+        outputs={"resolved":out}
+        paths,receipt_path=stage_engine._safe_paths(root,sid,outputs)
+        prior=(stage_engine._read_receipt(receipt_path)
+               if receipt_path.is_file() else None)
+        if prior is not None and prior.get("status")=="COMPLETE":
+            # Same principle as the existing immutable v256 Git source
+            # reader: a COMPLETE prefix -> exact Git commit is a source
+            # fact, not a derived result of today's Python version.
+            # Check original receipt/path/output bytes and exact payload
+            # scope; never overwrite it, or recover RUNNING by this route.
+            fingerprint=prior.get("input_fingerprint")
+            need(type(fingerprint) is str and
+                 season_budget_contract.SHA.fullmatch(fingerprint) is not None,
+                 "V257_ORIGINAL_PIN_FINGERPRINT_INVALID")
+            stage_engine._check_identity(prior,sid,version,fingerprint,paths)
+            total=stage_engine._verify_outputs(prior,paths)
+            need(total<=16_384 and validate({k:p for k,(_,p) in paths.items()}),
+                 "V257_ORIGINAL_PIN_SCOPE_OR_PAYLOAD_DRIFT")
+            stage=stage_engine._summary(prior,"REUSED_VERIFIED",False,False,0,total)
+        else:
+            code=stage_engine.module_dependency_fingerprint([
+                pathlib.Path(simc_source.__file__),
+                pathlib.Path(stage_engine.__file__)])
+            stage=stage_engine.execute_stage(
+                root=root,stage_id=sid,stage_version=version,
+                inputs={"requested_build":build,"revision_hint":revision_hint,
+                        "code_sha256":code["sha256"]},
+                outputs=outputs,execute=execute,validate=validate)
     except (simc_source.SimCSourceBlocked,
             stage_engine.StageExecutionBlocked,
             OSError,ValueError) as exc:

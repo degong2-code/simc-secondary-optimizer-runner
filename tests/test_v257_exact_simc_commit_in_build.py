@@ -7,6 +7,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"runner"))
@@ -113,6 +114,44 @@ class ExactPin(unittest.TestCase):
         self.assertFalse(first["binary_attested"])
         self.assertFalse(first["season_verified"])
         self.assertFalse(first["environment_ready"])
+
+    def test_complete_pin_reuses_original_bytes_after_producer_code_changes(self):
+        first=self.go()
+        sid="fresh-v257-exact-simc-commit-"+self.hint
+        stamp=self.root/".stage_receipts"/(sid+".json")
+        payload=self.root/"source"/("v257_exact_simc_commit_"+self.hint+".json")
+        before=(stamp.read_bytes(),payload.read_bytes())
+        with mock.patch.object(build.stage_engine,"module_dependency_fingerprint",
+                               side_effect=AssertionError("UNNEEDED_CODE_HASH")):
+            second=self.go()
+        self.assertEqual(second["status"],"SIMC_SOURCE_COMMIT_EXACT_PIN_CANDIDATE")
+        self.assertEqual(second["simc_revision"],self.revision)
+        self.assertEqual(second["source_stage"]["receipt_sha256"],
+                         first["source_stage"]["receipt_sha256"])
+        self.assertEqual(second["network_calls_by_stage"],0)
+        self.assertEqual(len(self.urls),1)
+        self.assertEqual((stamp.read_bytes(),payload.read_bytes()),before)
+        self.assertFalse(second["binary_attested"])
+        self.assertFalse(second["environment_ready"])
+
+    def test_original_pin_reuse_rejects_wrong_scope_and_tampered_bytes(self):
+        self.go()
+        sid="fresh-v257-exact-simc-commit-"+self.hint
+        stamp=self.root/".stage_receipts"/(sid+".json")
+        payload=self.root/"source"/("v257_exact_simc_commit_"+self.hint+".json")
+        before=(stamp.read_bytes(),payload.read_bytes())
+        self.build="12.2.0.99998"
+        wrong=self.go()
+        self.assertEqual(wrong["reason"],"V257_ORIGINAL_PIN_SCOPE_OR_PAYLOAD_DRIFT")
+        self.assertIsNone(wrong["simc_revision"])
+        self.assertEqual((stamp.read_bytes(),payload.read_bytes()),before)
+        self.build="12.2.0.99999"
+        payload.write_bytes(before[1]+b" ")
+        bad=self.go()
+        self.assertEqual(bad["reason"],"STAGE_OUTPUT_HASH_MISMATCH")
+        self.assertIsNone(bad["simc_revision"])
+        self.assertEqual(stamp.read_bytes(),before[0])
+        self.assertEqual(len(self.urls),1)
 
     def test_full_40_hex_commit_needs_no_lookup(self):
         got=self.go(hint=self.revision)
