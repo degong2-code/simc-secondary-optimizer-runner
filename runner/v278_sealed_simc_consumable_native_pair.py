@@ -196,7 +196,7 @@ def run_case(*,stage_root,profile,source_identity,binary,binary_sha256,
 
 
 def measure(*,stage_root,source_profile_path,binary,simc_revision,
-            kind,token,timeout_seconds=180):
+            kind,token,timeout_seconds=180,cache_only=False):
     """Run exact shared-baseline/active profile using original v269 schema.
 
     Caller owns source-quality/selection policy. This method does not
@@ -237,7 +237,8 @@ def measure(*,stage_root,source_profile_path,binary,simc_revision,
             source_identity=prepared["source_profile_sha256"],
             binary=binfile,binary_sha256=binary_sha,
             revision=simc_revision,variant=variant,
-            timeout_seconds=timeout_seconds)
+            timeout_seconds=timeout_seconds,
+            **({"cache_only":True} if cache_only else {}))
         calls+=case["new_native_calls"]
         cases.append(case)
         if case["receipt"]["status"]!="NATIVE_JSON2_CAPTURED":

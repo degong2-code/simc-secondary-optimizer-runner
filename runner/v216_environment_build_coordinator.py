@@ -10111,9 +10111,144 @@ def _auto_default_F_from_sealed_v281_worklist(plan):
     return out
 
 
+def _reuse_installed_selected_F_native(*,compilation,source,binary,target_ilevel):
+    """Replay an installed F owner independent of the newly requested profile.
+
+    Exact current v281 identity + authenticated installed v212 source +
+    original v278 pair only. Cache-only replay uses original v269 comparison;
+    no new numerical owner, READY authority, source cache or subprocess.
+    """
+    root=pathlib.Path(compilation["stage_root"])
+    build=source.get("game_build")
+    rev=compilation.get("simc_revision")
+    if (binary is None or type(target_ilevel) is not int
+            or type(build) is not str or not re.fullmatch(r"\d+(?:\.\d+){3}",build)
+            or root.name!="wago_"+build or root.parent.name!="_fresh_season_sources"
+            or root.is_symlink() or root.parent.is_symlink()
+            or source.get("simc_revision")!=rev):
+        return None
+    root=root.resolve()
+    docs,cache=root/"fresh_source",root/"source"
+    if any(p.is_symlink() or not p.is_dir() for p in (docs,cache)):
+        return None
+    candidates={}
+    for path in docs.glob("v212_installed_*.json"):
+        try:
+            if (path.is_symlink() or not path.is_file()
+                    or path.stat().st_size>MAX_RECEIPT_BYTES):
+                continue
+            preview,_=environment_manifest.read_json(path,MAX_RECEIPT_BYTES)
+            key=preview.get("manifest_sha256")
+            meta=preview.get("official_F_physical_source")
+            if (type(key) is not str or not season_budget_contract.SHA.fullmatch(key)
+                    or path.name!="v212_installed_"+key[:20]+".json"
+                    or preview.get("game_build")!=build
+                    or preview.get("simc_revision")!=rev
+                    or preview.get("target_ilevel")!=target_ilevel
+                    or type(meta) is not dict
+                    or meta.get("physical_item_id")!=source["physical_item_id"]
+                    or meta.get("simc_input_token")!=source["simc_input_token"]
+                    or meta.get("crafting_quality")!=source["crafting_quality"]):
+                continue
+            pair=meta.get("v278_native_pair_receipt_sha256")
+            vec=meta.get("static_CHMV_vector")
+            if (type(pair) is not list or len(pair)!=2
+                    or not all(type(v) is str and season_budget_contract.SHA.fullmatch(v)
+                               for v in pair)
+                    or type(vec) is not dict or set(vec)!=set(season_budget_contract.STATS)
+                    or not all(type(v) is int and v>=0 for v in vec.values())
+                    or sum(vec.values())<=0):
+                continue
+            original=_selected_F_source_identity(
+                build=build,revision=rev,item_id=source["physical_item_id"],
+                quality=source["crafting_quality"],token=source["simc_input_token"],
+                candidate_sha=source["source_candidate_sha256"],receipts=pair,vector=vec)
+            original_sha=digest(canonical(original).encode("utf8"))
+            if (meta.get("original_F_source_sha256")!=original_sha
+                    or meta.get("source_verification")!="EXACT_NATIVE"):
+                continue
+            if candidates.get(tuple(pair))==vec:
+                # The same already authenticated F owner is sufficient.
+                continue
+            verified=find_verified_installed_season_environment(
+                root.parent.parent,target_ilevel,expected_game_build=build,
+                expected_installed_manifest_sha256=key,exact_catalog_documents=True)
+            if verified is None:
+                continue
+            doc,_=verified
+            if (doc.get("manifest_sha256")!=key
+                    or doc.get("game_build")!=build
+                    or doc.get("simc_revision")!=rev
+                    or doc.get("target_ilevel")!=target_ilevel
+                    or doc.get("official_F_physical_source")!=meta
+                    or doc.get("official_F")!=sum(vec.values())
+                    or (doc.get("trusted_budget_component_source_identities") or {}).get("F")!={
+                        "source_sha256":original_sha,"source_verification":"EXACT_NATIVE"}):
+                continue
+            if tuple(pair) in candidates and candidates[tuple(pair)]!=vec:
+                return None
+            candidates[tuple(pair)]=dict(vec)
+        except (OSError,ValueError,TypeError,KeyError,
+                environment_manifest.EnvironmentBlocked):
+            continue
+    if not candidates or any(v!=next(iter(candidates.values())) for v in candidates.values()):
+        return None
+    wanted={p[0] for p in candidates}
+    for folder in sorted(cache.glob("v278_baseline_*")):
+        try:
+            receipt=folder/"receipt.json"
+            if (folder.is_symlink() or not folder.is_dir()
+                    or receipt.is_symlink() or not receipt.is_file()
+                    or not 0<receipt.stat().st_size<=native_effect_pair.MAX_RECEIPT):
+                continue
+            raw=receipt.read_bytes()
+            baseline_sha=digest(raw)
+            if baseline_sha not in wanted:
+                continue
+            identity=json.loads(raw)["identity"]
+            profile_sha=identity["source_profile_sha256"]
+            if (identity.get("simc_revision")!=rev or type(profile_sha) is not str
+                    or not season_budget_contract.SHA.fullmatch(profile_sha)):
+                continue
+            for profile in sorted(cache.glob("v278_v233_precombat_*.simc")):
+                if (profile.is_symlink() or not profile.is_file()
+                        or not 0<profile.stat().st_size<=native_effect_pair.MAX_PROFILE
+                        or native_effect_pair.file_sha(profile)!=profile_sha):
+                    continue
+                observation=native_effect_pair.measure(
+                    stage_root=root,source_profile_path=profile,binary=binary,
+                    simc_revision=rev,kind="flask",token=source["simc_input_token"],
+                    cache_only=True)
+                actual=tuple(r["receipt_sha256"] for r in
+                             observation.get("native_case_receipts",[]))
+                if (actual in candidates and actual[0]==baseline_sha
+                        and observation.get("new_native_calls")==0
+                        and observation.get("status")==
+                            "SIMC_STATIC_CHMV_EFFECT_OBSERVED_NOT_ADMITTED"
+                        and observation.get("static_CHMV_candidate")==candidates[actual]):
+                    return observation
+        except (OSError,ValueError,TypeError,KeyError):
+            # Unusable historical proof does not authorize skipping the
+            # current original measurement or mutating the old attempt.
+            continue
+    return None
+
+
+def _selected_F_source_identity(*,build,revision,item_id,quality,token,
+                                candidate_sha,receipts,vector):
+    """The original F owner identity, shared by observation and replay."""
+    return {"kind":"selected_flask_SimC_static_F",
+            "game_build":build,"simc_revision":revision,"physical_item_id":item_id,
+            "crafting_quality":quality,"simc_input_token":token,
+            "source_candidate_sha256":candidate_sha,
+            "native_pair_receipt_sha256":list(receipts),
+            "static_CHMV_vector":dict(vector)}
+
+
 def _auto_F_native_from_sealed_v281(*,collected,compilation,binary,
                                       kind="flask",max_new_native_calls=8,
-                                      selected_item_id=None):
+                                      selected_item_id=None,
+                                      reuse_installed_F_at_ilevel=None):
     """Shared sealed F/O Native opt-in; original F entry point is preserved.
 
     v281 owns exact physical ID/hand/source evidence and v278 owns immutable
@@ -10178,10 +10313,7 @@ def _auto_F_native_from_sealed_v281(*,collected,compilation,binary,
     # Only create a derived profile when at least one physical item will be
     # measured, never for missing IDs / ambiguous-token selections.
     # The original v233 G input and Native G receipts remain unchanged.
-    if worklist and max_new_native_calls>=2:
-        source_profile=_sealed_v233_precombat_F_O_profile(
-            stage_root=compilation["stage_root"],
-            source_profile_path=source_profile)
+    prepared_profile=None
     rows=[];receipts=[];new=0
     for item in worklist:
         # A v278 paired measurement may launch 2 new subprocesses. Reserve
@@ -10204,11 +10336,22 @@ def _auto_F_native_from_sealed_v281(*,collected,compilation,binary,
                      ("source_candidate_sha256","source_stage_receipt_sha256",
                       "flask_use_source_scope") if key in item),
                  "AUTO_"+label+"_EXACT_ITEM_SOURCE_DRIFT")
-            native=native_effect_pair.measure(
-                stage_root=compilation["stage_root"],
-                source_profile_path=source_profile,binary=binary,
-                simc_revision=compilation["simc_revision"],
-                kind=kind,token=source["simc_input_token"])
+            native=(_reuse_installed_selected_F_native(
+                compilation=compilation,source=source,binary=binary,
+                target_ilevel=reuse_installed_F_at_ilevel)
+                if not oil and selected_item_id is not None and
+                   reuse_installed_F_at_ilevel is not None else None)
+            reused_installed_F=native is not None
+            if native is None:
+                if prepared_profile is None:
+                    prepared_profile=_sealed_v233_precombat_F_O_profile(
+                        stage_root=compilation["stage_root"],
+                        source_profile_path=source_profile)
+                native=native_effect_pair.measure(
+                    stage_root=compilation["stage_root"],
+                    source_profile_path=prepared_profile,binary=binary,
+                    simc_revision=compilation["simc_revision"],
+                    kind=kind,token=source["simc_input_token"])
         except (consumable_simc_relation.SimCRelationBlocked,
                 native_effect_pair.NativePairBlocked,
                 OSError,KeyError,ValueError,TypeError) as exc:
@@ -10225,6 +10368,8 @@ def _auto_F_native_from_sealed_v281(*,collected,compilation,binary,
         receipts.append({"physical_item_id":item_id,"selected_hand":hand,
                          "status":native["status"],"new_native_calls":count,
                          "cache_hit":count==0,
+                         **({"reused_installed_F_original_pair":True}
+                            if reused_installed_F else {}),
                          label+"_candidate_unadmitted":
                              native.get(label+"_candidate_unadmitted"),
                          **({"native_error":native.get("native_error"),
@@ -11563,16 +11708,12 @@ def _fresh_source_owner_selected_J_F_numeric(*, preflight, compilation,
                          season_budget_contract.SHA.fullmatch(x) is not None
                          for x in receipts),
                  "V216_JF_OWNER_SELECTED_V278_SIMC_NUMBER_OR_ID_DRIFT")
-            source={"kind":"selected_flask_SimC_static_F",
-                    "game_build":preflight["game_build"],
-                    "simc_revision":preflight["simc_revision"],
-                    "physical_item_id":chosen,
-                    "crafting_quality":observed["crafting_quality"],
-                    "simc_input_token":observed["simc_input_token"],
-                    "source_candidate_sha256":
-                        observed["source_candidate_sha256"],
-                    "native_pair_receipt_sha256":list(receipts),
-                    "static_CHMV_vector":dict(vec)}
+            source=_selected_F_source_identity(
+                build=preflight["game_build"],revision=preflight["simc_revision"],
+                item_id=chosen,quality=observed["crafting_quality"],
+                token=observed["simc_input_token"],
+                candidate_sha=observed["source_candidate_sha256"],
+                receipts=receipts,vector=vec)
             out["F"]={"rating":sum(vec.values()),
                       "source_identity_sha256":
                           digest(canonical(source).encode("utf8")),
@@ -14469,7 +14610,10 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                     # Measure only the selected physical flask when
                     # known; all other qualities remain source candidates.
                     selected_item_id=required_scope[
-                        "selected_physical_sources"]["flask_item_id"])
+                        "selected_physical_sources"]["flask_item_id"],
+                    **({"reuse_installed_F_at_ilevel":fresh_collection_inputs[
+                        "representative_request"]["target_ilevel"]}
+                       if user is None and selected_budget_items is not None else {}))
             effect_observations.extend(auto_rows)
             auto_F_calls=auto_state["new_native_calls"]
             progress["automatic_F_native_measurements_unadmitted"]=auto_state

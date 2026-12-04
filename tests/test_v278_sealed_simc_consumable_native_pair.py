@@ -82,6 +82,98 @@ class TwoNativeOptions(unittest.TestCase):
         self.assertTrue(all(v["cache_reused"]
                             for v in two["native_case_receipts"]))
 
+    def test_cache_only_pair_missing_never_launches(self):
+        with mock.patch.object(pair.subprocess,"run",side_effect=self.execute) as run:
+            kw=dict(stage_root=self.root,source_profile_path=self.profile,
+                    binary=self.binary,simc_revision=REV,kind="flask",token=FLASK)
+            with self.assertRaisesRegex(pair.NativePairBlocked,"CACHED_NATIVE_REQUIRED"):
+                pair.measure(**kw,cache_only=True)
+            self.assertEqual(run.call_count,0)
+            first=pair.measure(**kw)
+            cached=pair.measure(**kw,cache_only=True)
+            self.assertEqual(run.call_count,2)
+            self.assertEqual(cached["new_native_calls"],0)
+            self.assertEqual(cached["static_CHMV_candidate"],first["static_CHMV_candidate"])
+            self.assertEqual([x["receipt_sha256"] for x in cached["native_case_receipts"]],
+                             [x["receipt_sha256"] for x in first["native_case_receipts"]])
+            self.profile.write_text(PROFILE+"\n# changed representative\n",encoding="utf8")
+            with self.assertRaisesRegex(pair.NativePairBlocked,"CACHED_NATIVE_REQUIRED"):
+                pair.measure(**kw,cache_only=True)
+            self.assertEqual(run.call_count,2)
+
+    def test_selected_F_replays_original_installed_pair_across_profile_change(self):
+        season="12.2.0.99999"
+        root=self.root/"_fresh_season_sources"/("wago_"+season)
+        cache=root/"source"
+        cache.mkdir(parents=True)
+        docs=root/"fresh_source"
+        docs.mkdir()
+        profile=cache/"v278_v233_precombat_aaaaaaaaaaaaaaaaaaaaaaaa.simc"
+        profile.write_text(PROFILE,encoding="utf8")
+        with mock.patch.object(pair.subprocess,"run",side_effect=self.execute) as proc:
+            prior=pair.measure(stage_root=root,source_profile_path=profile,
+                binary=self.binary,simc_revision=REV,kind="flask",token=FLASK)
+        self.assertEqual(proc.call_count,2)
+        source={"schema":build.consumable_simc_relation.MEASUREMENT_BINDING_SCHEMA,
+                "game_build":season,"simc_revision":REV,"physical_item_id":123,
+                "crafting_quality":2,"simc_input_token":FLASK,
+                "source_candidate_sha256":"b"*64,"source_stage_receipt_sha256":"c"*64,
+                "selected_hand":None,"source_only":True,"environment_ready":False,
+                "kind":"flask"}
+        vector=prior["static_CHMV_candidate"]
+        hashes=[x["receipt_sha256"] for x in prior["native_case_receipts"]]
+        original={"kind":"selected_flask_SimC_static_F","game_build":season,
+                  "simc_revision":REV,"physical_item_id":123,"crafting_quality":2,
+                  "simc_input_token":FLASK,"source_candidate_sha256":"b"*64,
+                  "native_pair_receipt_sha256":hashes,"static_CHMV_vector":vector}
+        owner_sha=build.digest(build.canonical(original).encode("utf8"))
+        key="d"*64
+        meta={"physical_item_id":123,"crafting_quality":2,"simc_input_token":FLASK,
+              "static_CHMV_vector":vector,"v278_native_pair_receipt_sha256":hashes,
+              "original_F_source_sha256":owner_sha,"source_verification":"EXACT_NATIVE"}
+        doc={"manifest_sha256":key,"game_build":season,"simc_revision":REV,
+             "target_ilevel":334,"official_F":108,"official_F_physical_source":meta,
+             "trusted_budget_component_source_identities":{"F":{
+                 "source_sha256":owner_sha,"source_verification":"EXACT_NATIVE"}}}
+        (docs/("v212_installed_"+key[:20]+".json")).write_text(json.dumps(doc),encoding="utf8")
+        new_profile=root/"new_representative.simc"
+        new_profile.write_text(PROFILE+"\n# new representative\n",encoding="utf8")
+        collected={"expected_game_build":season,"fresh_one_spec_physical_G_probe":{
+            "profile_path":str(new_profile),"source_stage":{"status":"REUSED_VERIFIED"}}}
+        compilation={"stage_root":str(root),"simc_revision":REV,
+                     "status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+                     "automatic_F_O_measurement_candidates_unadmitted":{"flask":[source]}}
+        # Mock the existing authenticated-install and physical relation boundaries;
+        # real v278 files, v269 replay and production caller run unmocked.
+        with mock.patch.object(build,"find_verified_installed_season_environment",
+                               return_value=(doc,{})) as verify, \
+             mock.patch.object(build.consumable_simc_relation,"resolve_native_input",
+                               return_value=source), \
+             mock.patch.object(pair.subprocess,"run",
+                               side_effect=AssertionError("NATIVE_MUST_NOT_RUN")) as proc:
+            rows,status=build._auto_F_native_from_sealed_v281(
+                collected=collected,compilation=compilation,binary=self.binary,
+                selected_item_id=123,reuse_installed_F_at_ilevel=334)
+            self.assertEqual(proc.call_count,0)
+            verify.assert_called_once()
+            self.assertEqual(status["new_native_calls"],0)
+            self.assertTrue(status["per_item"][0]["reused_installed_F_original_pair"])
+            self.assertEqual(rows[0]["static_CHMV_candidate"],vector)
+            self.assertEqual([r["receipt_sha256"] for r in rows[0]["native_case_receipts"]],hashes)
+            self.assertEqual(rows[0]["physical_item_native_source_unadmitted"],source)
+            kw=dict(compilation=compilation,source=source,binary=self.binary,target_ilevel=334)
+            self.assertIsNone(build._reuse_installed_selected_F_native(
+                **{**kw,"source":{**source,"source_candidate_sha256":"e"*64}}))
+            self.assertIsNone(build._reuse_installed_selected_F_native(
+                **{**kw,"target_ilevel":331}))
+            verify.return_value=None
+            self.assertIsNone(build._reuse_installed_selected_F_native(**kw))
+            verify.return_value=(doc,{})
+            native=pathlib.Path(prior["native_case_receipts"][1]["receipt_path"]).parent/"native.json"
+            native.write_bytes(b"tampered")
+            self.assertIsNone(build._reuse_installed_selected_F_native(**kw))
+            self.assertEqual(proc.call_count,0)
+
     def test_flask_and_oil_share_original_disabled_baseline_only_once(self):
         with mock.patch.object(pair.subprocess,"run",
                                side_effect=self.execute) as run:
