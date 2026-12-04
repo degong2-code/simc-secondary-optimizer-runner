@@ -63,6 +63,7 @@ class EnvironmentKoTests(unittest.TestCase):
         import v211_enchant_source_effect_classification as classifier
         build="13.0.0.80001";revision="a"*40;digest="b"*64
         stage_root=self.root/"_fresh_season_sources"/("wago_"+build)
+        stage_root.mkdir(parents=True)
         source_identity={"game_build":build,"simc_revision":revision}
         sid="embellishment-source-"+loc.sha(stages.canonical(
             source_identity).encode("utf8"))[:24]
