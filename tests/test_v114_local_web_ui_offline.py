@@ -126,7 +126,7 @@ next.finish({web_environment_scope:{schema:"v113_web_season_environment_build_sc
  supplemental_enchant_refresh:{status:"SUPPLEMENTAL_ENCHANTS_PENDING"}});
 assert.deepEqual(checklist()[2],["시즌 원본 확보","별도 구축 불필요"]);
 assert.deepEqual(checklist()[3],["장비·티어·SimC 자료","일부 확인"]);
-assert.deepEqual(checklist()[5],["영구 마부","확인 보류"]);
+assert.deepEqual(checklist()[5],["영구 마부","원본 확인 보류"]);
 assert.deepEqual(checklist()[6],["장식","미확인"]);
 assert.deepEqual(checklist()[7],["선택 소모품","미확인"]);
 assert.deepEqual(checklist()[9],["스탯 총량·환경 설치","재사용 확인"]);
@@ -138,11 +138,16 @@ const result={web_environment_scope:{schema:"v113_web_season_environment_build_s
  optional_consumable_refresh:{status:"OPTIONAL_CONSUMABLE_REFRESH_READY",
   new_counts:{food:2,potion:0},category_statuses:{food:"SOURCE_BACKED_OPTIONS_READY",potion:"SOURCE_OPTIONS_UNAVAILABLE"}}};
 beginSeasonBuildActivity().finish(result);
-assert.deepEqual(checklist().slice(5,8),[["영구 마부","일부 확인"],["장식","등록 재사용"],["선택 소모품","일부 확인"]]);
+assert.deepEqual(checklist().slice(5,8),[["영구 마부","추가 등록 2종 · 보류 1종"],["장식","등록 재사용"],["선택 소모품","일부 확인"]]);
+assert.match(node("season-build-checklist").children[5].children[1].title,/보류 마부 ID: 3/);
 beginSeasonBuildActivity().finish({...result,
  published_verified_options:[{enchant_id:10,ui_selectable:true}],
  supplemental_enchant_refresh:{status:"SUPPLEMENTAL_ENCHANTS_PENDING",registered:0,pending_ids:[3]}});
-assert.deepEqual(checklist()[5],["영구 마부","일부 확인"]);
+assert.deepEqual(checklist()[5],["영구 마부","기존 등록 확인 · 보류 1종"]);
+beginSeasonBuildActivity().finish({...result,
+ supplemental_enchant_refresh:{status:"SUPPLEMENTAL_ENCHANTS_PENDING",registered:6,pending_ids:[4,5],reason:"SOURCE_PENDING"}});
+assert.deepEqual(checklist()[5],["영구 마부","추가 등록 6종 · 보류 2종"]);
+assert.match(node("season-build-checklist").children[5].children[1].title,/SOURCE_PENDING/);
 beginSeasonBuildActivity().finish({...result,
  supplemental_enchant_refresh:{status:"SUPPLEMENTAL_ENCHANTS_NOT_REQUIRED",pending_ids:[]},
  optional_consumable_refresh:{status:"OPTIONAL_CONSUMABLE_REFRESH_REUSED",new_counts:{food:2,potion:5}}});
@@ -4179,6 +4184,16 @@ state.choiceEffectStatus.set(270001,"UNRESOLVED_REFERENCE");
 assert.equal(choiceEffectPresentation(opt,270001).detail,"주능력치 증가");
 assert.equal(cleanChoiceEffect("+$k1 Primary Stat"),"");
 assert.equal(cleanChoiceEffect("최대 마나 $1258210s1% 증가"),"");
+state.choiceItemDetails.delete(270001);
+opt.dataset.choiceDetail="";opt.dataset.choiceFallbackDetail="";
+state.choiceLinkedDetails.set(270001,"Your spells grant [수치 미확인] Haste.");
+assert.equal(choiceEffectPresentation(opt,270001).detail,"Your spells grant [수치 미확인] Haste.");
+assert.match(choiceEffectPresentation(opt,270001).notice,/연결된 SimC 주문 원문/);
+state.choiceItemDetails.set(270001,"가속 증가");
+assert.equal(choiceEffectPresentation(opt,270001).detail,"가속 증가");
+state.choiceItemDetails.delete(270001);state.choiceLinkedDetails.clear();
+state.choiceEffectStatus.delete(270001);opt.dataset.choiceDetailExpected="true";
+assert.equal(choiceEffectPresentation(opt,270001).detail,"상세 효과 설명 미확인");
 opt.disabled=true;assert.equal(choiceEffectPresentation(opt,270001),null);
 const legs=node("env-enchant-legs");
 const historical=option("legs:999","이전 선택");historical.disabled=true;

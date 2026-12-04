@@ -5537,6 +5537,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     # One bounded negative-detail retry per build/item during this local
     # server lifetime. No recurring poll and no new persistent cache.
     display_detail_retries={}
+    linked_display_cache={}
     @app.get("/api/v1/season-item-icons")
     def installed_season_item_icons(game_build: str,
                                     target_ilevel: int,
@@ -5682,7 +5683,24 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         # admitted refreshed gear. Use the original v335 store and lock.
         display=official_ko_env.read_display(jobs.root,game_build,ids)
         choice_display=official_ko_env.read_display(jobs.root,game_build,choice_ids) if choice_ids else {}
-        return {**doc,"names_ko":{str(i):row["official_name_ko"] for i,row in display.items()},
+        linked_details={}
+        if include_choices:
+            wanted={i for i in choice_ids
+                if "embellishment_material" in choice_roles[i] and
+                official_ko_env.effect_display_status(choice_display.get(i,{}))!="KOREAN_TEXT_AVAILABLE"}
+            if wanted:
+                # Same exact installed source per server process. One read
+                # of the original sealed spelltext for unresolved materials;
+                # no hover requests or new persistent cache.
+                key=(game_build,installed_manifest_sha256)
+                with jobs.locale_cache_lock:
+                    if key not in linked_display_cache:
+                        if len(linked_display_cache)>=8:
+                            linked_display_cache.pop(next(iter(linked_display_cache)))
+                        linked_display_cache[key]=official_ko_env.linked_embellishment_display(
+                            jobs.root,game_build,installed_manifest_sha256,wanted)
+                    linked_details={str(i):v for i,v in linked_display_cache[key].items() if i in wanted}
+        return {**doc,"choice_linked_effect_details":linked_details,"names_ko":{str(i):row["official_name_ko"] for i,row in display.items()},
                 "choice_names_ko":{str(i):row["official_name_ko"] for i,row in choice_display.items()},
                 "choice_details":{str(i):row["official_effect_ko"] for i,row in choice_display.items()
                                   if official_ko_env.effect_display_status(row)=="KOREAN_TEXT_AVAILABLE"},

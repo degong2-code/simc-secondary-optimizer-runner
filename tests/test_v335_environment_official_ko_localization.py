@@ -35,6 +35,27 @@ class EnvironmentKoTests(unittest.TestCase):
         return {"id":item_id,"name":"공식 테스트 이름 "+str(item_id),
                 "preview_item":{"level":{"value":219},"spells":[{"description":"사용 효과"}]}}
 
+    def test_exact_linked_material_spell_and_literal_text_only(self):
+        row={"name":"Reagent A","material_item_id":123,"bonus_id":45,"item_effect_id":67}
+        family={"preferred_physical_item_id":123,"bonus_types":[23],
+            "bonus_effect_ids":[67],"physical_family":[{"physical":{"item_id":123}}],
+            "simc_rows":[{"name_enUS":"Reagent A","bonus_id":45,
+                         "item_effect_id":67,"spell_id":89}]}
+        source={"material_options":[family]}
+        options={"reagent_a":row}
+        self.assertEqual(loc._linked_material_spell_ids(source,options,{123}),{123:89})
+        self.assertEqual(loc._linked_material_spell_ids(source,options,{124}),{})
+        self.assertEqual(loc._linked_material_spell_ids(source,
+                         {"reagent_a":{**row,"bonus_id":46}},{123}),{})
+        self.assertEqual(loc._linked_material_spell_ids(
+                         {"material_options":[family,family]},options,{123}),{})
+        self.assertEqual(loc._literal_linked_spell_detail(89,{89:"$@spelldesc90",
+                         90:"Gain $s1 Haste for $91d1."}),
+                         "Gain [수치 미확인] Haste for [수치 미확인].")
+        self.assertIsNone(loc._literal_linked_spell_detail(89,{89:"$?a90[Gain $s1][]"}))
+        self.assertIsNone(loc._literal_linked_spell_detail(89,{89:"$@spelldesc90",90:"$@spelldesc89"}))
+        self.assertEqual(loc._literal_linked_spell_detail(89,{89:"공격 시 효과 발동."}),"공격 시 효과 발동.")
+
     def test_incremental_reuses_prior_same_build_only_and_does_not_fetch_again(self):
         build="12.1.5.70783"
         base=install(build)

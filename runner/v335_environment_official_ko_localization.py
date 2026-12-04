@@ -173,6 +173,140 @@ def effect_display_status(row):
     return "KOREAN_TEXT_AVAILABLE"
 
 
+
+def _linked_material_spell_ids(source,options,wanted):
+    """Exact selected material -> sealed bonus/effect -> generated spell ID."""
+    result={}
+    for token,row in options.items():
+        iid=row.get("material_item_id")
+        if iid not in wanted:continue
+        matches=[]
+        for family in source["material_options"]:
+            if family.get("preferred_physical_item_id")!=iid:continue
+            if len(family.get("simc_rows",[]))!=1:continue
+            effect=family["simc_rows"][0]
+            if (effect.get("name_enUS")!=row.get("name") or
+                effect.get("bonus_id")!=row.get("bonus_id") or
+                effect.get("item_effect_id")!=row.get("item_effect_id") or
+                family.get("bonus_effect_ids")!=[row["item_effect_id"]] or
+                family.get("bonus_types")!=[23] or
+                sum(m["physical"]["item_id"]==iid for m in family["physical_family"])!=1):
+                continue
+            sid=effect.get("spell_id")
+            if type(sid) is int and sid>0:matches.append(sid)
+        if len(matches)==1:
+            if iid in result and result[iid]!=matches[0]:return {}
+            result[iid]=matches[0]
+    return result
+
+
+def _literal_linked_spell_detail(spell_id,texts):
+    """Display only; do not evaluate numeric coefficients or conditionals."""
+    import v211_enchant_source_effect_classification as classifier
+    raw=classifier.resolve_spelltext(spell_id,texts)
+    if not isinstance(raw,str):return None
+    # Simple numeric placeholders have no independently verified value.
+    # Leave the surrounding source wording intact, reject other grammar.
+    text=re.sub(r"\$(?:\d+)?(?:[sdmtobahuk])\d+\b","[수치 미확인]",raw,flags=re.I)
+    text=" ".join(text.split())
+    if not text or "$" in text or len(text)>600:return None
+    return text
+
+
+def linked_embellishment_display(root,build,installed_sha,wanted):
+    """Read only existing sealed sources. No arbitrary URLs, DB2, or Native.
+
+    The exact v848 installed registry authenticates the material and original
+    projection. Verify only the v275 manifest and spelltext bytes, not all
+    the large compiler inputs. Failure leaves the original display untouched.
+    """
+    import v848_embellishment_recipe_source as emb
+    import v217_stage_execution_engine as stages
+    import v275_pinned_simc_compiler_inputs as pinned
+    import v211_enchant_source_effect_classification as classifier
+    try:
+        if not wanted or len(wanted)>MAX_IDS:return {}
+        stage_root=pathlib.Path(root)/"_fresh_season_sources"/("wago_"+build)
+        install_path=stage_root/"fresh_source"/("v212_installed_"+installed_sha[:20]+".json")
+        doc,_=manifests.read_json(install_path)
+        manifests.verify_fresh_installed_environment(doc)
+        need(doc["manifest_sha256"]==installed_sha and doc["game_build"]==build,
+             "LINKED_DISPLAY_INSTALL_SCOPE")
+        registry=doc.get("installed_embellishments")
+        if registry is None:registry=emb.read_installed_attachment(stage_root,doc)
+        if not registry:return {}
+        emb.verify_installed_options(registry,game_build=build,
+            simc_revision=doc["simc_revision"],catalog_sha=doc["source_catalog_manifest_sha256"])
+        candidates=sorted((stage_root/".stage_receipts").glob("embellishment-source-*.json"))
+        if len(candidates)>64:return {}
+        source=None
+        for path in candidates:
+            sid=path.stem
+            if not re.fullmatch(r"embellishment-source-[a-f0-9]{24}",sid):continue
+            stamp=stages._read_receipt(path)
+            if stamp.get("receipt_sha256")!=registry["source_receipt_sha256"]:continue
+            rel="source/"+sid+".json"
+            files,_=stages._safe_paths(stage_root,sid,{"candidate":rel})
+            p=files["candidate"][1]
+            need(p.is_file() and not p.is_symlink() and 0<p.stat().st_size<=25_000_000,
+                 "LINKED_DISPLAY_SOURCE_SIZE")
+            raw=p.read_bytes()
+            need(stamp.get("status")=="COMPLETE" and
+                 stamp.get("outputs",{}).get("candidate")=={
+                     "path":rel,"size":len(raw),"sha256":sha(raw)} and
+                 sha(raw)==registry["source_candidate_sha256"],"LINKED_DISPLAY_SOURCE_SHA")
+            source=json.loads(raw)
+            identity=source["source_identity"]
+            need(source["schema"]==emb.SCHEMA and
+                 source["status"]=="RECIPE_OUTPUT_SOURCE_PROJECTED" and
+                 source["game_build"]==build and source["simc_revision"]==doc["simc_revision"] and
+                 identity["game_build"]==build and identity["simc_revision"]==doc["simc_revision"] and
+                 sid=="embellishment-source-"+sha(stages.canonical(identity).encode("utf8"))[:24],
+                 "LINKED_DISPLAY_SOURCE_SCOPE")
+            stages._check_identity(stamp,sid,"embellishment-recipe-source-v1",
+                stages._input_sha(sid,"embellishment-recipe-source-v1",identity),files)
+            break
+        if source is None:return {}
+        links=_linked_material_spell_ids(source,registry["options"],wanted)
+        if not links:return {}
+        variants=(("fresh-pinned-v211-and-permanent-inputs","v275-git-tree-reuse-v1"),
+            ("fresh-pinned-v211-from-four-subclass-consumables","v275-git-tree-reuse-four-class-v1"),
+            ("fresh-pinned-v211-from-other-consumables","v275-git-tree-reuse-real-other-v1"))
+        for sid,version in variants:
+            path=stage_root/".stage_receipts"/(sid+".json")
+            if not path.is_file():continue
+            stamp=stages._read_receipt(path)
+            if (stamp.get("status")!="COMPLETE" or stamp.get("stage_id")!=sid or
+                stamp.get("stage_version")!=version or stamp.get("output_paths")!=pinned.OUTPUTS):
+                continue
+            files,_=stages._safe_paths(stage_root,sid,pinned.OUTPUTS)
+            subset={k:files[k] for k in ("manifest","spelltext_data.inc")}
+            actual,_=stages._snapshot(subset)
+            if any(stamp["outputs"].get(k)!=v for k,v in actual.items()):continue
+            manifest=json.loads(files["manifest"][1].read_text("utf8"))
+            if (manifest.get("game_build")!=build or
+                manifest.get("simc_revision")!=doc["simc_revision"]):continue
+            record=manifest["files"]["spelltext_data.inc"]
+            raw=files["spelltext_data.inc"][1].read_bytes()
+            need(len(raw)<=classifier.MAX_SOURCE and len(raw)==record["size_bytes"] and
+                 sha(raw)==record["sha256"] and classifier.git_blob_sha(raw)==record["git_blob_sha1"] and
+                 record["source_path"]==classifier.FRESH_FIXED_PATHS["spelltext_data.inc"],
+                 "LINKED_DISPLAY_SPELLTEXT_SHA")
+            text=raw.decode("utf8")
+            need(classifier.build_from_header(text,"spelltext_data.inc")==build,
+                 "LINKED_DISPLAY_SPELLTEXT_BUILD")
+            descriptions=classifier.parse_spelltexts(text)
+            result={}
+            for iid,spell in links.items():
+                detail=_literal_linked_spell_detail(spell,descriptions)
+                if detail:result[iid]=detail
+            return result
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError,
+            stages.StageExecutionBlocked):
+        pass
+    return {}
+
+
 def official_description(document):
     """Retain complete compact official text; never parse or scale effects."""
     def localized(value):

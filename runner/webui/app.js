@@ -159,7 +159,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 seasonBuildTargetManualOverride:false,
                 userTargetIlevelManualOverride:false,
                 equipmentIconUrls:new Map(),choicePlayableIcons:{class:{},spec:{}},
-                choiceItemDetails:new Map(),choiceItemNames:new Map(),choiceEffectStatus:new Map(),equipmentDisplayBuild:"",equipmentIconScope:"",
+                choiceItemDetails:new Map(),choiceItemNames:new Map(),choiceEffectStatus:new Map(),choiceLinkedDetails:new Map(),equipmentDisplayBuild:"",equipmentIconScope:"",
                 equipmentIconEpoch:0,
                 autoSeasonTargetEnabled:true, lastVerifiedSeasonTarget:null,
                 pollTimer:null, pollBusy:false, pollEpoch:0,
@@ -960,7 +960,8 @@ function choiceEffectPresentation(opt,itemId){
   const name=opt.textContent.trim();
   const cached=state.choiceItemDetails.get(itemId);
   const status=state.choiceEffectStatus.get(itemId);
-  const candidates=[cached,opt.dataset?.choiceDetail,opt.dataset?.choiceFallbackDetail]
+  const linked=state.choiceLinkedDetails.get(itemId);
+  const candidates=[cached,linked,opt.dataset?.choiceDetail,opt.dataset?.choiceFallbackDetail]
     .map(cleanChoiceEffect).filter(v=>v&&v!==name);
   // Prefer complete useful source text over a leftover partial reference.
   const koreanText=v=>/[가-힣]/.test(v.replace(/ · 일부 상세 효과 원본 미확인$/,""));
@@ -969,14 +970,17 @@ function choiceEffectPresentation(opt,itemId){
   // Prefer useful Korean source text, not a foreign string labeled as ko_KR.
   // A fallback never proves that the official effect description is complete.
   const detail=korean||candidates[0];
-  if(detail)return {name,detail,notice:!korean?"영문 등 한국어 미확인 원문":
+  if(detail)return {name,detail,notice:linked&&detail===cleanChoiceEffect(linked)&&
+    detail!==cleanChoiceEffect(cached)?
+      "연결된 SimC 주문 원문 · 한국어 및 변환 수치 미확인":
+    !korean?"영문 등 한국어 미확인 원문":
     opt.dataset?.choiceFallbackSource==="simc_gem_source"&&
       detail===cleanChoiceEffect(opt.dataset.choiceFallbackDetail)&&
       ![cached,opt.dataset.choiceDetail].some(v=>cleanChoiceEffect(v)===detail)?
       "SimC 원본 기준 · 변환 수치 미표시":
     status&&status!=="KOREAN_TEXT_AVAILABLE"&&detail!==cleanChoiceEffect(cached)?
       "공식 상세 설명 미확인 · 확인된 대체 정보":""};
-  return Number.isSafeInteger(itemId)&&itemId>0&&status?
+  return Number.isSafeInteger(itemId)&&itemId>0&&(status||opt.dataset?.choiceDetailExpected==="true")?
     {name,detail:"상세 효과 설명 미확인",notice:""}:null;
 }
 // Display-only detail from the same verified option; no hover requests.
@@ -1311,6 +1315,7 @@ async function refreshOfficialEquipmentIcons(gear){
     state.equipmentIconEpoch++;
     state.equipmentIconScope="";
     state.equipmentDisplayBuild="";
+    state.choiceLinkedDetails.clear();
     state.equipmentIconUrls.clear();
     state.choicePlayableIcons={class:{},spec:{}};
     state.choiceItemDetails.clear();state.choiceItemNames.clear();state.choiceEffectStatus.clear();
@@ -1319,6 +1324,9 @@ async function refreshOfficialEquipmentIcons(gear){
   }
   if(scope===state.equipmentIconScope)return;
   const epoch=++state.equipmentIconEpoch;
+  // Linked effect text is scoped to the exact installed source, not just
+  // the material ID. Never carry it across distinct same-build installs.
+  state.choiceLinkedDetails.clear();
   state.equipmentIconScope=scope;
   if(state.equipmentDisplayBuild!==gear.season_build){
     state.equipmentDisplayBuild=gear.season_build;
@@ -1367,6 +1375,12 @@ async function refreshOfficialEquipmentIcons(gear){
       if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&
          name.trim()===name&&name.length>0&&name.length<=200)
         state.choiceItemNames.set(id,name);
+    }
+    const materialIds=new Set(Object.values(gear.embellishments||{}).map(r=>r.material_item_id));
+    for(const [raw,detail] of Object.entries(data.choice_linked_effect_details||{})){
+      const id=Number(raw);
+      if(materialIds.has(id)&&typeof detail==="string"&&detail.length<=600&&cleanChoiceEffect(detail))
+        state.choiceLinkedDetails.set(id,detail);
     }
     for(const [raw,status] of Object.entries(data.choice_effect_status||{})){
       const id=Number(raw);
@@ -1970,6 +1984,7 @@ function syncCraftRow(row,preserveSelection=true,matrix=null) {
     opt.dataset.choiceBaseName=name;
     opt.dataset.choiceDetail=typeof effect==="string"?effect:"";
     opt.dataset.choiceFallbackDetail=typeof details.effect==="string"?details.effect:"";
+    opt.dataset.choiceDetailExpected="true";
     const materialId=details.material_item_id||(details.inherent?details.item_ids?.[0]:null);
     if(Number.isSafeInteger(materialId)&&materialId>0)
       opt.dataset.choiceItemId=String(materialId);
@@ -5076,6 +5091,8 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
       status:cleanCode(data.supplemental_enchant_refresh.status),
       reason:cleanCode(data.supplemental_enchant_refresh.reason),
       registered:integer(data.supplemental_enchant_refresh.registered),
+      pending_count:Array.isArray(data.supplemental_enchant_refresh.pending_ids)?
+        new Set(data.supplemental_enchant_refresh.pending_ids.filter(x=>integer(x)!==null&&x>0)).size:null,
       pending_ids:Array.isArray(data.supplemental_enchant_refresh.pending_ids)?
         data.supplemental_enchant_refresh.pending_ids.filter(x=>integer(x)!==null).slice(0,100):null
     }}:{}),
@@ -5692,7 +5709,7 @@ function beginSeasonBuildActivity(initialPhase=null) {
     FINALIZE_ENVIRONMENT:"환경 결과 및 사용자 목록 정리"
   };
   let phase=initialPhase,tracking=!initialPhase,stopped=false,inFlight=false,nextPoll=started+3000;
-  let evidence={},lastChecklistKey=null;
+  let evidence={},lastChecklistKey=null,enchantSummary=null;
   const checklist=$("season-build-checklist"),checklistPanel=$("season-build-checklist-panel");
   const checklistTitle=$("season-build-checklist-title");
   const groups=[
@@ -5719,7 +5736,7 @@ function beginSeasonBuildActivity(initialPhase=null) {
     }
   };
   const renderChecklist=()=>{
-    const key=JSON.stringify([phase,evidence]);
+    const key=JSON.stringify([phase,evidence,enchantSummary]);
     if(key===lastChecklistKey)return;
     lastChecklistKey=key;
     checklist.replaceChildren(...groups.map(([label,phases,proof])=>{
@@ -5731,6 +5748,10 @@ function beginSeasonBuildActivity(initialPhase=null) {
       status.textContent=active?"진행 중":statusLabels[verified]||"미확인";
       if(!active&&proof==="WAGO_SOURCE"&&verified==="VERIFIED")status.textContent="DB2 확보 확인";
       if(!active&&proof==="WAGO_SOURCE"&&verified==="REUSED")status.textContent="DB2 재사용";
+      if(!active&&proof==="OPTIONAL_ENCHANTS"&&enchantSummary){
+        status.textContent=enchantSummary.label;
+        if(enchantSummary.detail)status.title=enchantSummary.detail;
+      }
       row.dataset.status=active?"ACTIVE":verified||"UNKNOWN";
       row.append(name,status);return row;
     }));
@@ -5819,8 +5840,26 @@ function beginSeasonBuildActivity(initialPhase=null) {
       "PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED"].includes(baseEnchant?.status);
     const basePending=["PERMANENT_ENCHANT_SOURCE_PENDING",
       "PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING"].includes(baseEnchant?.status);
-    if(enchant?.status==="SUPPLEMENTAL_ENCHANTS_PENDING"||hasPending(enchant)||basePending)
-      evidence.OPTIONAL_ENCHANTS=enchantSuccess||baseRegistered||installedBaseRegistered?"PARTIAL":"PENDING";
+    const registeredCount=Number.isSafeInteger(enchant?.registered)&&enchant.registered>=0?
+      enchant.registered:null;
+    const pendingIds=Array.isArray(enchant?.pending_ids)?
+      [...new Set(enchant.pending_ids.filter(i=>Number.isSafeInteger(i)&&i>0))]:null;
+    if(enchant?.status==="SUPPLEMENTAL_ENCHANTS_PENDING"||hasPending(enchant)||basePending){
+      const registered=enchantSuccess||baseRegistered||installedBaseRegistered||registeredCount>0;
+      evidence.OPTIONAL_ENCHANTS=registered?"PARTIAL":"PENDING";
+      const countText=pendingIds?.length?"보류 "+pendingIds.length+"종": "원본 확인 보류";
+      // Count is the supplemental subset, not all registered enchants.
+      const parts=[registeredCount>0?"추가 등록 "+registeredCount+"종":
+        registered?"기존 등록 확인":null,countText].filter(Boolean);
+      const reasons=[];
+      if(basePending)reasons.push("기본 마부 원본 또는 등록 확인 보류");
+      if(enchant?.status==="SUPPLEMENTAL_ENCHANTS_PENDING"||pendingIds?.length)
+        reasons.push("추가 마부의 정확한 적용·품질·스탯 근거 또는 등록 확인 보류");
+      if(pendingIds?.length)reasons.push("보류 마부 ID: "+pendingIds.join(", "));
+      for(const reason of [enchant?.reason,baseEnchant?.reason])
+        if(typeof reason==="string"&&/^[A-Z][A-Z0-9_]{0,119}$/.test(reason))reasons.push(reason);
+      enchantSummary={label:parts.join(" · "),detail:reasons.join(" / ")};
+    }
     else if(enchantSuccess)
       evidence.OPTIONAL_ENCHANTS=enchant.status==="SUPPLEMENTAL_ENCHANTS_REUSED"?"OPTIONS_REUSED":"REGISTERED";
     else if(baseRegistered)
