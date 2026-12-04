@@ -78,7 +78,11 @@ def _physical_leg_trace(physical,classified,registered,projected,rejections):
                 "source_quality_ranks":sorted({row["quality_rank"] for row in leg_rows
                                                if type(row.get("quality_rank")) is int}),
                 "physical_item_ids":sorted({row["item_id"] for row in match.get("physical_items",[])
-                                            if type(row.get("item_id")) is int and row["item_id"]>0})})
+                                            if type(row.get("item_id")) is int and row["item_id"]>0}),
+                "physical_rank_links":[{k:p.get(k) for k in
+                    ("item_id","exact_join","crafting_data_id","quality_rank_wago",
+                     "wago_quality_row_id","apply_spell_id","item_effect_trigger_type",
+                     "expansion_id")} for p in match.get("physical_items",[])]})
     return sorted(output,key=lambda row:(row["enchant_id"],row["source_bucket"]))
 
 def project(doc,physical,source_ref,*,include_diagnostic=False):
@@ -156,10 +160,12 @@ def project(doc,physical,source_ref,*,include_diagnostic=False):
     display={}
     # v584's pinned-source comparison and the original v583 receipt own
     # the full supplemental rank roster; use the existing v607 comparator.
+    quality_rejections={}
     quality=_v607_sealed_highest_crafting_quality(catalog=catalog,
         original_v191=original,physical_v583=physical,
         v191_sha=source_ref["receipt_sha256"],v583_sha=source_ref["receipt_sha256"],
-        display_item_ids=display,include_supplemental=True)
+        display_item_ids=display,include_supplemental=True,
+        rejection_reasons=quality_rejections if include_diagnostic else None)
     rows=[]
     for row in candidates:
         eid=row["enchant_id"]
@@ -182,7 +188,9 @@ def project(doc,physical,source_ref,*,include_diagnostic=False):
         "pending_ids":sorted(set(pending)),
         **({"leg_candidates":[{"enchant_id":r["enchant_id"],
              "status":("BASE_REGISTERED" if r["enchant_id"] in registered else
-                       rejections.get(r["enchant_id"],"PROJECTED_REGISTERABLE"))}
+                       rejections.get(r["enchant_id"],"PROJECTED_REGISTERABLE")),
+             **({"quality_rejection_reason":quality_rejections[r["enchant_id"]]}
+                if r["enchant_id"] in quality_rejections else {})}
              for r in supplement["rows"]
              if r.get("source_slot",{}).get("slot_group")=="legs" or
                 (r.get("source_class_and_masks",{}).get("item_class")==4 and
@@ -289,7 +297,13 @@ def refresh(root,doc,source):
         ref=_physical_ref(root,doc,source)
         physical=_physical(root,ref)
         registry=project(doc,physical,ref)
-        need(bool(registry["rows"]),"SUPPLEMENTAL_ENCHANT_NO_EXACT_OPTIONS")
+        if not registry["rows"]:
+            pending=registry["pending_ids"]
+            return {"status":("SUPPLEMENTAL_ENCHANTS_PENDING" if pending else
+                              "SUPPLEMENTAL_ENCHANTS_NOT_REQUIRED"),
+                    "reason":("SUPPLEMENTAL_ENCHANT_NO_EXACT_OPTIONS" if pending else
+                              "NO_ADDITIONAL_UNREGISTERED_CANDIDATES"),
+                    "registered":0,"pending_ids":pending,"native_calls":0,"network_calls":0}
         raw=(stages.canonical(registry)+"\n").encode("utf8")
         need(len(raw)<=MAX_BYTES,"SUPPLEMENTAL_ENCHANT_ATTACHMENT_SIZE")
         dest=root/contract["outputs"]["registry"]

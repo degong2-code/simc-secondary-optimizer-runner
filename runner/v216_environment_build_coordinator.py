@@ -2141,7 +2141,8 @@ def _reuse_v277_G_in_preprofile(*, catalog, target_ilevel, native_G,
 def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
                                           physical_v583, v191_sha, v583_sha,
                                           display_item_ids=None,
-                                          include_supplemental=False):
+                                          include_supplemental=False,
+                                          rejection_reasons=None):
     """Exact same-crafting-family top rank; never spell strength or DPS proof.
 
     Both caller-supplied documents MUST first be authenticated against their
@@ -2223,10 +2224,14 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
                 physical_families.setdefault(item["crafting_data_id"],set()).add(eid)
     ambiguous_ids=ambiguous_source_ids|ambiguous_link_ids
     ready={}
+    def rejected(eid,reason):
+        if rejection_reasons is not None:
+            rejection_reasons[eid]=reason
     for row in catalog["v196_enchant_source"]["rows"]:
         eid=row["enchant_id"]
         source=by_id.get(eid)
         if source is None:
+            rejected(eid,"PINNED_SIMC_RANK_SOURCE_MISSING")
             continue
         key=tuple(source[k] for k in fields)
         family=families[key]
@@ -2237,6 +2242,7 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
                 or source["simc_token"]!=row["token"]
                 or source["inventory_type_mask"]!=row["inventory_type_mask"]
                 or source["quality_rank"]!=row["quality_rank"]):
+            rejected(eid,"SIMC_RANK_FAMILY_AMBIGUOUS_OR_DRIFT")
             continue
         # Every rank must have the same ORIGINAL Wago CraftingDataID,
         # a unique exact physical scroll and a matching SimC source row.
@@ -2265,11 +2271,16 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
                           physical_v583.get("expansion_id")]
             rank_links.append((member,eligible))
         if len(rank_links)!=len(family):
+            rejected(eid,"PHYSICAL_RANK_LINK_MISSING_OR_DRIFT")
+            continue
+        if any(not options for _,options in rank_links):
+            rejected(eid,"EXACT_WAGO_301_CRAFTING_QUALITY_LINK_MISSING")
             continue
         common=set(p["crafting_data_id"] for p in rank_links[0][1])
         for _,options in rank_links[1:]:
             common.intersection_update(p["crafting_data_id"] for p in options)
         if len(common)!=1:
+            rejected(eid,"COMMON_CRAFTING_DATA_ID_MISSING_OR_AMBIGUOUS")
             continue
         crafting_id=next(iter(common))
         # The exact Wago crafting family must contain NO additional
@@ -2277,6 +2288,7 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
         # into another token/class/inventory/subclass family.
         physical_family_ids=physical_families.get(crafting_id,set())
         if physical_family_ids!={member["enchant_id"] for member in family}:
+            rejected(eid,"PHYSICAL_CRAFTING_FAMILY_ROSTER_DRIFT")
             continue
         selected=[]
         for member,options in rank_links:
@@ -2292,6 +2304,7 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
                 or len(set(p["physical_item_id"] for p in selected))!=len(selected)
                 or any(selected[i]["wago_rank"]>=selected[i+1]["wago_rank"]
                        for i in range(len(selected)-1))):
+            rejected(eid,"PHYSICAL_RANK_ITEM_OR_WAGO_ORDER_AMBIGUOUS")
             continue
         payload={"source_scope":"SEALED_SAME_BUILD_SAME_CRAFTING_DATA_FAMILY",
                  **({"v584_rank_roster_owner_v583_stage_sha256":v191_sha}

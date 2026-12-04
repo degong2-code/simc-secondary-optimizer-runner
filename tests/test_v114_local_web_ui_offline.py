@@ -1007,6 +1007,24 @@ assert.equal(Number(only[0].children[1].dataset.itemId),103);
 assert.equal(gear.choices.special_effect_gear_candidate.length,5);
 """)
 
+    def test_group_marker_and_equipment_name_single_line_css(self):
+        css=(ROOT/"runner/webui/styles.css").read_text("utf8")
+        marker=css.rsplit(".equipment-group-marker{",1)[1].split("}",1)[0]
+        self.assertNotIn("border-inline-end",marker)
+        self.assertIn('content:"〃"',css)
+        names=css.rsplit(".gear-section .inline-item-role{",1)[1].split("}",1)[0]
+        for declaration in ("white-space:nowrap","overflow:hidden","text-overflow:ellipsis"):
+            self.assertIn(declaration,names)
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+const name="굴레를 벗어난 원한의 정강이싸개";
+const card=inlineEquipmentCard({item_id:999,name_ko:name,acquisition_categories:["raid"]},
+ {type:"special",selected:false,disabled:false,onSelect:()=>{}});
+assert.equal(card.children[1].children[0].textContent,name);
+assert.match(card.getAttribute("aria-label"),new RegExp(name));
+""")
+
     def test_v994_item_preview_hover_uses_only_preloaded_cache(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

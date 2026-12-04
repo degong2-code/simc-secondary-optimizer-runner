@@ -2079,9 +2079,22 @@ html:has(.user-guide[data-quiet="true"]) .shell{padding-bottom:32px}
 }
 #optimizer-form .gear-section .equipment-group-marker{
  display:flex;flex:0 0 auto;align-items:center;max-width:40%;
- padding:2px 5px 2px 0;color:#D6AA53;font-size:12px;font-weight:650;
- border-inline-end:1px solid #76604B;overflow-wrap:anywhere
+ padding:2px 1px 2px 0;color:#D6AA53;font-size:12px;font-weight:650;
+ white-space:nowrap;overflow:hidden
 }
+#optimizer-form .gear-section .equipment-group-marker::after{
+ content:"〃";margin-inline-start:2px;font-weight:500;color:#B79658
+}
+/* Keep complete names in the DOM and existing preview/accessibility label.
+   Only the visual card label is truncated to one line at available width. */
+#optimizer-form .fixed-gear-panel .gear-section .inline-item-label{
+ min-width:0;flex:1 1 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+#optimizer-form .fixed-gear-panel .gear-section .inline-item-name,
+#optimizer-form .fixed-gear-panel .gear-section .inline-item-role{
+ display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+#optimizer-form .gear-section .inline-item-mark:empty{display:none}
 
 /* V1014: evidence-driven checklist, independent of phase order. */
 .season-build-checklist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 18px;list-style:none;margin:9px 0 3px;padding:0;font-size:12px}

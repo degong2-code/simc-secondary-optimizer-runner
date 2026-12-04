@@ -103,6 +103,25 @@ class SealedCraftingQualityTests(unittest.TestCase):
             (root/v583rel).write_text("{}",encoding="utf8")
             self.assertEqual(loc.verified_enchant_scroll_ids(root,installed,source),{})
 
+    def test_quality_diagnostic_distinguishes_exact_link_from_family_failure(self):
+        altered=copy.deepcopy(self.v583)
+        reasons={}
+        def evaluate():
+            reasons.clear()
+            return build._v607_sealed_highest_crafting_quality(
+                catalog=self.catalog,original_v191=self.v191,
+                physical_v583=altered,v191_sha="a"*64,v583_sha="b"*64,
+                rejection_reasons=reasons)
+        altered["matches"][0]["physical_items"][0]["crafting_data_id"]=90002
+        self.assertEqual(evaluate(),{})
+        self.assertEqual(reasons,{99012:"COMMON_CRAFTING_DATA_ID_MISSING_OR_AMBIGUOUS"})
+        altered["matches"][0]["physical_items"][0]["exact_join"]="WAGO_53_DIRECT_TO_SIMC_ID"
+        self.assertEqual(evaluate(),{})
+        self.assertEqual(reasons,{99012:"EXACT_WAGO_301_CRAFTING_QUALITY_LINK_MISSING"})
+        altered["matches"]=copy.deepcopy(self.v583["matches"])
+        self.assertEqual(list(evaluate()),[99012])
+        self.assertEqual(reasons,{})
+
     def test_different_crafting_data_not_same_quality_family(self):
         altered=copy.deepcopy(self.v583)
         altered["matches"][0]["physical_items"][0]["crafting_data_id"]=90002
