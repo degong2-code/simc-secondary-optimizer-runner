@@ -93,9 +93,9 @@ class SelectedSourceProfileBridge(unittest.TestCase):
                     "enchant_id":selected_enchant_id,
                     "ui_selectable":False,"policy_A_product_input_verified":False,
                     "native_calls":0,"network_calls":0}
-        with mock.patch.object(installed,"read_json",return_value=(self.fx.doc,None)), \\
+        with mock.patch.object(installed,"read_json",return_value=(self.fx.doc,None)), \
              mock.patch.object(installed,"recovered_enchants_for_selection",
-                               return_value=recovered) as lookup, \\
+                               return_value=recovered) as lookup, \
              mock.patch.object(owner,"_fresh_first_sealed_representative_enchant_mask_preview",
                                side_effect=mask) as physical:
             consumer=bootstrap._request_selected_enchant_source_consumer(
