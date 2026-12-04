@@ -2356,6 +2356,13 @@ class LocalJobs:
                     "retail_version_network_calls":version_network_calls,
                     "target_ilevel":target_ilevel,
                     "reference_G_track":reference_G_track,
+                    "reference_G_track_requested":reference_G_track,
+                    **({"selected_flask_item_id":selected_flask_item_id,
+                        "selected_oil_item_ids_by_hand":dict(selected_oils),
+                        "source_target_socket_count":selected_layout["socket_total"],
+                        "existing_special_gem_id":existing_special_gem_id,
+                        "socket_profile_spec":socket_profile_spec}
+                       if selected_reuse else {}),
                     "environment_ready":True,"environment_installed":True,
                     "native_calls":optional_native,"network_calls":total_network,
                     "dps_optimization_started":False,
@@ -2505,6 +2512,7 @@ class LocalJobs:
             "auto_native_O_requested":auto_native_O_requested,
             "selected_flask_item_id":selected_flask_item_id,
             "selected_oil_item_ids_by_hand":dict(selected_oils),
+            "existing_special_gem_id":existing_special_gem_id,
             "explicit_no_oil_with_selected_flask":
                 selected_flask_item_id is not None and not selected_oils,
             "auto_select_observed_F_no_oil":
