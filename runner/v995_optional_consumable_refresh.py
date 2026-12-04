@@ -192,6 +192,8 @@ def refresh(installed_path,installed,snapshot):
     """Called only by explicit existing-environment Build under source lock."""
     counts=lambda registry:{k:len(v["options"]) for k,v in
                              (registry or {}).get("categories",{}).items()}
+    category_statuses=lambda registry:{k:v["status"] for k,v in
+                             (registry or {}).get("categories",{}).items()}
     old=installed.get("installed_optional_consumables")
     network=0
     try:
@@ -204,6 +206,7 @@ def refresh(installed_path,installed,snapshot):
         if existing is not None:
             return {"status":"OPTIONAL_CONSUMABLE_REFRESH_REUSED",
                     "old_counts":counts(old),"new_counts":counts(existing),
+                    "category_statuses":category_statuses(existing),
                     "network_calls":0,"native_calls":0,"budget_rebuilt":False}
         need(type(snapshot) is dict,"OPTIONAL_REFRESH_PROFILE_SOURCE_PENDING")
         root=contract["root"]
@@ -231,9 +234,11 @@ def refresh(installed_path,installed,snapshot):
             execute=lambda:stages._atomic_write(dest,raw),
             validate=lambda files:files["registry"].read_bytes()==raw)
         return {"status":status,"old_counts":counts(old),"new_counts":counts(registry),
+                "category_statuses":category_statuses(registry),
                 "network_calls":network,"native_calls":0,"budget_rebuilt":False}
     except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
         return {"status":"OPTIONAL_CONSUMABLE_REFRESH_PENDING",
                 "reason":str(exc).split(":",1)[0][:160],
                 "old_counts":counts(old),"new_counts":counts(old),
+                "category_statuses":category_statuses(old),
                 "network_calls":network,"native_calls":0,"budget_rebuilt":False}

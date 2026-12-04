@@ -2114,4 +2114,7 @@ html:has(.user-guide[data-quiet="true"]) .shell{padding-bottom:32px}
 .season-build-checklist li:is([data-status=VERIFIED],[data-status=REUSED])>span:first-child::before{content:"✓";border-radius:50%;background:#8CBAA4;color:#202925;font-size:11px}
 .season-build-checklist li[data-status=ACTIVE]>span:first-child::before{content:"◌";color:#E8B34B}
 .season-build-checklist li:is([data-status=PARTIAL],[data-status=OBSERVED],[data-status=PENDING])>span:first-child::before{content:"◐";color:#D6AA53}
-.season-build-checklist li[data-status=NOT_REQUIRED]>span:first-child::before{content:"–";color:#A39E97}
+.season-build-checklist li:is([data-status=NOT_REQUIRED],[data-status=NO_ADDITIONAL],[data-status=NO_REFRESH])>span:first-child::before{content:"–";color:#A39E97}
+.season-build-checklist li:is([data-status=REGISTERED],[data-status=OPTIONS_REUSED])>span:first-child::before{content:"✓";border-radius:50%;background:#8CBAA4;color:#202925;font-size:11px}
+.season-build-checklist li:is([data-status=REGISTERED],[data-status=OPTIONS_REUSED])>span:last-child{color:#A8C6A4}
+.season-build-checklist li[data-status=SOURCE_CHECKED]>span:first-child::before{content:"◐";color:#D6AA53}

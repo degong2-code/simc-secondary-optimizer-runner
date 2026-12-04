@@ -94,8 +94,8 @@ resolve({phase:"VERIFY_J",evidence:{WAGO_SOURCE:"REUSED",VERIFY_G:"OBSERVED",REC
 assert.deepEqual(checklist()[2],["시즌 원본 확보","DB2 재사용"]);
 assert.deepEqual(checklist()[3],["장비·티어·SimC 자료","미확인"]);
 assert.deepEqual(checklist()[4],["보석·영약·기름","진행 중"]);
-assert.deepEqual(checklist()[6],["대표 장비 스탯 확인","수치 관측"]);
-assert.deepEqual(checklist()[7],["스탯 총량·환경 설치","미확인"]);
+assert.deepEqual(checklist()[8],["대표 장비 스탯 확인","수치 관측"]);
+assert.deepEqual(checklist()[9],["스탯 총량·환경 설치","미확인"]);
 assert.match(node("season-build-elapsed").textContent,/보석 품질·소켓·예산 J 확인/);
 now=14000;tick();assert.equal(calls.length,3);
 stop();stop();
@@ -114,9 +114,9 @@ stop.finish({web_environment_scope:{schema:"v113_web_season_environment_build_sc
 assert.equal(node("season-build-checklist-panel").hidden,false);
 assert.match(node("season-build-checklist-title").textContent,/설치 보류.*12.1.7.71263.*334/);
 assert.deepEqual(checklist()[4],["보석·영약·기름","일부 확인"]);
-assert.deepEqual(checklist()[6],["대표 장비 스탯 확인","확인 완료"]);
-assert.deepEqual(checklist()[7],["스탯 총량·환경 설치","확인 보류"]);
-assert.deepEqual(checklist()[8],["한국어 표시 정보","일부 확인"]);
+assert.deepEqual(checklist()[8],["대표 장비 스탯 확인","확인 완료"]);
+assert.deepEqual(checklist()[9],["스탯 총량·환경 설치","확인 보류"]);
+assert.deepEqual(checklist()[10],["한국어 표시 정보","일부 확인"]);
 stop.stale();
 assert.equal(node("season-build-checklist-panel").hidden,true);
 const next=beginSeasonBuildActivity();
@@ -126,8 +126,26 @@ next.finish({web_environment_scope:{schema:"v113_web_season_environment_build_sc
  supplemental_enchant_refresh:{status:"SUPPLEMENTAL_ENCHANTS_PENDING"}});
 assert.deepEqual(checklist()[2],["시즌 원본 확보","별도 구축 불필요"]);
 assert.deepEqual(checklist()[3],["장비·티어·SimC 자료","일부 확인"]);
-assert.deepEqual(checklist()[5],["마부·장식·소모품","확인 보류"]);
-assert.deepEqual(checklist()[7],["스탯 총량·환경 설치","재사용 확인"]);
+assert.deepEqual(checklist()[5],["영구 마부","확인 보류"]);
+assert.deepEqual(checklist()[6],["장식","미확인"]);
+assert.deepEqual(checklist()[7],["선택 소모품","미확인"]);
+assert.deepEqual(checklist()[9],["스탯 총량·환경 설치","재사용 확인"]);
+const result={web_environment_scope:{schema:"v113_web_season_environment_build_scope_v1",
+ game_build:"12.1.7.71263",target_ilevel:334,environment_ready:true,environment_installed:true,
+ reused_verified_installed_season:true},
+ supplemental_enchant_refresh:{status:"SUPPLEMENTAL_ENCHANTS_REUSED",registered:2,pending_ids:[3]},
+ optional_embellishment_refresh:{status:"EMBELLISHMENT_ATTACHMENT_REUSED",option_count:4},
+ optional_consumable_refresh:{status:"OPTIONAL_CONSUMABLE_REFRESH_READY",
+  new_counts:{food:2,potion:0},category_statuses:{food:"SOURCE_BACKED_OPTIONS_READY",potion:"SOURCE_OPTIONS_UNAVAILABLE"}}};
+beginSeasonBuildActivity().finish(result);
+assert.deepEqual(checklist().slice(5,8),[["영구 마부","일부 확인"],["장식","등록 재사용"],["선택 소모품","일부 확인"]]);
+beginSeasonBuildActivity().finish({...result,
+ supplemental_enchant_refresh:{status:"SUPPLEMENTAL_ENCHANTS_NOT_REQUIRED",pending_ids:[]},
+ optional_consumable_refresh:{status:"OPTIONAL_CONSUMABLE_REFRESH_REUSED",new_counts:{food:2,potion:5}}});
+assert.deepEqual(checklist().slice(5,8),[["영구 마부","추가 등록 불필요"],["장식","등록 재사용"],["선택 소모품","등록 재사용"]]);
+beginSeasonBuildActivity().finish({web_environment_scope:{...result.web_environment_scope,
+ selected_profile_reused_without_optional_refresh:true}});
+assert.deepEqual(checklist().slice(5,8),[["영구 마부","별도 갱신 불필요"],["장식","별도 갱신 불필요"],["선택 소모품","별도 갱신 불필요"]]);
 const failing=beginSeasonBuildActivity();failing.fail();
 assert.match(node("season-build-checklist-title").textContent,/실패/);
 assert(checklist().every(row=>row[1]==="미확인"));

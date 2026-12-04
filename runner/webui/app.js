@@ -5054,6 +5054,20 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
       pending_ids:Array.isArray(data.supplemental_enchant_refresh.pending_ids)?
         data.supplemental_enchant_refresh.pending_ids.filter(x=>integer(x)!==null).slice(0,100):null
     }}:{}),
+    optional_maintenance:{
+      permanent_enchants:cleanCode(data?.optional_permanent_enchant_refresh?.status),
+      permanent_enchants_reason:cleanCode(data?.optional_permanent_enchant_refresh?.reason),
+      embellishments:cleanCode(data?.optional_embellishment_refresh?.status),
+      embellishments_reason:cleanCode(data?.optional_embellishment_refresh?.reason),
+      embellishment_count:integer(data?.optional_embellishment_refresh?.option_count),
+      consumables:cleanCode(data?.optional_consumable_refresh?.status),
+      consumables_reason:cleanCode(data?.optional_consumable_refresh?.reason),
+      consumable_counts:Object.fromEntries(["food","potion","augmentation"].map(k=>
+        [k,integer(data?.optional_consumable_refresh?.new_counts?.[k])])),
+      consumable_category_statuses:Object.fromEntries(["food","potion","augmentation"].map(k=>
+        [k,cleanCode(data?.optional_consumable_refresh?.category_statuses?.[k])])),
+      selected_profile_reuse:seenBoolean(scope.selected_profile_reused_without_optional_refresh)
+    },
     installed_manifest_sha256:sha(installed.manifest_sha256||
       data?.installed_manifest_sha256),
     verified_budget:ready?stats:null,
@@ -5662,13 +5676,17 @@ function beginSeasonBuildActivity(initialPhase=null) {
     ["시즌 원본 확보",["DISCOVER_SEASON","WAGO_SOURCE","JOIN_SEASON_SOURCE"],"WAGO_SOURCE"],
     ["장비·티어·SimC 자료",["TIER_SOURCE","SIMC_SOURCE","REPRESENTATIVE_GEAR"],"REPRESENTATIVE_GEAR"],
     ["보석·영약·기름",["CONSUMABLE_SOURCE","VERIFY_J","VERIFY_F_O"],"VERIFY_F_O"],
-    ["마부·장식·소모품",["ENCHANT_EMBELLISHMENT_SOURCE","REGISTER_CONSUMABLES"],"REGISTER_CONSUMABLES"],
+    ["영구 마부",["ENCHANT_EMBELLISHMENT_SOURCE"],"OPTIONAL_ENCHANTS"],
+    ["장식",["ENCHANT_EMBELLISHMENT_SOURCE"],"OPTIONAL_EMBELLISHMENTS"],
+    ["선택 소모품",["REGISTER_CONSUMABLES"],"OPTIONAL_CONSUMABLES"],
     ["대표 장비 스탯 확인",["VERIFY_G"],"VERIFY_G"],
     ["스탯 총량·환경 설치",["COMPILE_ENVIRONMENT","RECONCILE_BUDGET","FINALIZE_ENVIRONMENT"],"RECONCILE_BUDGET"],
     ["한국어 표시 정보",["LOCALIZE_ENVIRONMENT"],"LOCALIZE_ENVIRONMENT"]
   ];
   const statusLabels={VERIFIED:"확인 완료",REUSED:"재사용 확인",OBSERVED:"수치 관측",PENDING:"확인 보류",
-    PARTIAL:"일부 확인",NOT_REQUIRED:"별도 구축 불필요"};
+    PARTIAL:"일부 확인",NOT_REQUIRED:"별도 구축 불필요",
+    REGISTERED:"등록 확인",OPTIONS_REUSED:"등록 재사용",SOURCE_CHECKED:"원본 확인",
+    NO_ADDITIONAL:"추가 등록 불필요",NO_REFRESH:"별도 갱신 불필요"};
   const mergeServerEvidence=data=>{
     for(const key of ["CHECK_BUILD","CHECK_EXISTING","WAGO_SOURCE","VERIFY_G","RECONCILE_BUDGET"]){
       const status=data?.[key];
@@ -5760,17 +5778,54 @@ function beginSeasonBuildActivity(initialPhase=null) {
     else if(raw==="EXECUTED_AND_SEALED")evidence.WAGO_SOURCE="VERIFIED";
     if(!ready&&report?.source_compilation?.status==="FRESH_V191_V211_V213_COMPILED_UNADMITTED")
       evidence.REPRESENTATIVE_GEAR="PARTIAL";
-    const optional=[
-      report?.supplemental_enchant_refresh?.status,
-      report?.optional_consumable_refresh?.status,
-      report?.optional_embellishment_refresh?.status].filter(Boolean);
-    const optionProof=new Set(["SUPPLEMENTAL_ENCHANTS_REGISTERED","SUPPLEMENTAL_ENCHANTS_REUSED",
-      "OPTIONAL_CONSUMABLE_REFRESH_READY","OPTIONAL_CONSUMABLE_REFRESH_REUSED",
-      "OPTIONAL_CONSUMABLE_REFRESH_UNCHANGED","EMBELLISHMENT_INSTALLED_OPTIONS_REUSED",
-      "EMBELLISHMENT_ATTACHMENT_REUSED"]);
-    if(optional.some(s=>optionProof.has(s)))evidence.REGISTER_CONSUMABLES="PARTIAL";
-    else if(optional.some(s=>["SUPPLEMENTAL_ENCHANTS_PENDING","OPTIONAL_CONSUMABLE_REFRESH_PENDING",
-      "EMBELLISHMENT_SOURCE_PENDING"].includes(s)))evidence.REGISTER_CONSUMABLES="PENDING";
+    // Optional maintenance reports describe the observed registration,
+    // not completeness of every in-game item or a new optimizer gate.
+    const enchant=report?.supplemental_enchant_refresh;
+    const baseEnchant=report?.optional_permanent_enchant_refresh;
+    const emb=report?.optional_embellishment_refresh;
+    const cons=report?.optional_consumable_refresh;
+    const hasPending=x=>Array.isArray(x?.pending_ids)&&x.pending_ids.length>0;
+    const enchantSuccess=["SUPPLEMENTAL_ENCHANTS_REGISTERED",
+      "SUPPLEMENTAL_ENCHANTS_REUSED"].includes(enchant?.status);
+    const baseRegistered=["PERMANENT_ENCHANT_RECOVERED_OPTIONS_REGISTERED",
+      "PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED"].includes(baseEnchant?.status);
+    const basePending=["PERMANENT_ENCHANT_SOURCE_PENDING",
+      "PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING"].includes(baseEnchant?.status);
+    if(enchant?.status==="SUPPLEMENTAL_ENCHANTS_PENDING"||hasPending(enchant)||basePending)
+      evidence.OPTIONAL_ENCHANTS=enchantSuccess||baseRegistered?"PARTIAL":"PENDING";
+    else if(enchantSuccess)
+      evidence.OPTIONAL_ENCHANTS=enchant.status==="SUPPLEMENTAL_ENCHANTS_REUSED"?"OPTIONS_REUSED":"REGISTERED";
+    else if(baseRegistered)
+      evidence.OPTIONAL_ENCHANTS=baseEnchant.status==="PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED"?"OPTIONS_REUSED":"REGISTERED";
+    else if(enchant?.status==="SUPPLEMENTAL_ENCHANTS_NOT_REQUIRED")
+      evidence.OPTIONAL_ENCHANTS="NO_ADDITIONAL";
+    else if(baseEnchant?.status==="PERMANENT_ENCHANT_SOURCE_ALREADY_COMPLETE")
+      evidence.OPTIONAL_ENCHANTS="SOURCE_CHECKED";
+    if(emb?.status==="EMBELLISHMENT_SOURCE_PENDING")evidence.OPTIONAL_EMBELLISHMENTS="PENDING";
+    else if(["EMBELLISHMENT_INSTALLED_OPTIONS_REUSED","EMBELLISHMENT_ATTACHMENT_REUSED",
+      "EMBELLISHMENT_ATTACHMENT_READY"].includes(emb?.status)){
+      evidence.OPTIONAL_EMBELLISHMENTS=emb.option_count===0?"PENDING":
+        emb.status==="EMBELLISHMENT_ATTACHMENT_READY"?"REGISTERED":"OPTIONS_REUSED";
+    }
+    if(cons?.status==="OPTIONAL_CONSUMABLE_REFRESH_PENDING")
+      evidence.OPTIONAL_CONSUMABLES="PENDING";
+    else if(["OPTIONAL_CONSUMABLE_REFRESH_READY","OPTIONAL_CONSUMABLE_REFRESH_REUSED",
+      "OPTIONAL_CONSUMABLE_REFRESH_UNCHANGED"].includes(cons?.status)){
+      // A sealed projection can still lack one of the ordinary DPS food or
+      // potion menus. Do not equate sealing a registry with full coverage.
+      const states=cons.category_statuses;
+      const counts=cons.new_counts;
+      const available=["food","potion"].map(k=>states?.[k]===undefined?
+        (Number.isInteger(counts?.[k])?counts[k]>0:null):
+        states[k]==="SOURCE_BACKED_OPTIONS_READY");
+      evidence.OPTIONAL_CONSUMABLES=available.includes(false)?
+        (available.includes(true)?"PARTIAL":"PENDING"):
+        cons.status==="OPTIONAL_CONSUMABLE_REFRESH_REUSED"?"OPTIONS_REUSED":"REGISTERED";
+    }
+    if(scope.selected_profile_reused_without_optional_refresh===true){
+      for(const key of ["OPTIONAL_ENCHANTS","OPTIONAL_EMBELLISHMENTS","OPTIONAL_CONSUMABLES"])
+        if(!evidence[key])evidence[key]="NO_REFRESH";
+    }
     const names=report?.official_ko_localization,terms=report?.official_ko_terms;
     if(names?.status==="VERIFIED_OFFICIAL_NAMES_COMPLETE"&&terms?.status==="COMPLETE")
       evidence.LOCALIZE_ENVIRONMENT="VERIFIED";

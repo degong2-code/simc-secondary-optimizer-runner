@@ -292,6 +292,7 @@ def refresh(root,doc,source):
         old=read(root,doc)
         if old is not None:
             return {"status":"SUPPLEMENTAL_ENCHANTS_REUSED","registered":len(old["rows"]),
+                    "pending_ids":old["registry"]["pending_ids"],
                     "native_calls":0,"network_calls":0}
         root=contract["root"]
         ref=_physical_ref(root,doc,source)
