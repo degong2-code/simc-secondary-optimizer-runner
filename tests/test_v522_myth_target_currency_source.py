@@ -61,6 +61,9 @@ class Source(unittest.TestCase):
             self.folder,BUILD,active_season_scope=SCOPE)
         self.assertEqual(proof["target_ilevel"],334)
         self.assertEqual(proof["myth_range_low"],321)
+        self.assertEqual(proof["crafted_default_ilevel"],331)
+        self.assertEqual(proof["crafted_range_low"],318)
+        self.assertEqual(proof["crafted_currency_ids"],[3446])
         self.assertIsNone(proof["currency_id"])
         self.assertEqual(proof["currency_ids"],[3441,3446])
         self.assertEqual(proof["candidate_count"],2)
@@ -72,6 +75,7 @@ class Source(unittest.TestCase):
     def test_new_season_number_is_read_from_new_source_not_assumed_334(self):
         other=CSV.replace(b"Midnight Season 2",b"Other Expansion Season 4")
         other=other.replace(b"321-334",b"352-365")
+        other=other.replace(b"318-331",b"349-360")
         other=other.replace(b"The Venomous Abyss",b"New Raid")
         fetch,_=self.get(other)
         target.collect(self.folder,BUILD,fetch=fetch)
@@ -79,7 +83,26 @@ class Source(unittest.TestCase):
             self.folder,BUILD,active_season_scope={**SCOPE,
                 "raid_zone":"New Raid"})
         self.assertEqual(proof["target_ilevel"],365)
+        self.assertEqual(proof["crafted_default_ilevel"],360)
         self.assertEqual(proof["season_label"],"Other Expansion Season 4")
+
+    def test_conflicting_craft_range_does_not_block_normal_target(self):
+        other=CSV+(
+            '3447,Myth Other,"Used to upgrade Myth equipment in Midnight Season 2 '
+            'up to item levels 321-334. When used for crafting, sets the item level '
+            'to 319-332. Mythic The Venomous Abyss."\n').encode()
+        target.collect(self.folder,BUILD,fetch=self.get(other)[0])
+        proof=target.myth_target_candidate(self.folder,BUILD,active_season_scope=SCOPE)
+        self.assertEqual(proof["target_ilevel"],334)
+        self.assertIsNone(proof["crafted_default_ilevel"])
+        self.assertEqual(proof["crafted_default_status"],"CRAFTING_RANGE_AMBIGUOUS")
+
+    def test_missing_craft_range_is_not_target_minus_three(self):
+        target.collect(self.folder,BUILD,fetch=self.get(CSV.replace(
+            b"When used for crafting, sets the item level to 318-331. ",b""))[0])
+        proof=target.myth_target_candidate(self.folder,BUILD,active_season_scope=SCOPE)
+        self.assertEqual(proof["target_ilevel"],334)
+        self.assertIsNone(proof["crafted_default_ilevel"])
 
     def test_absent_matching_active_raid_needs_user_level(self):
         target.collect(self.folder,BUILD,fetch=self.get()[0])

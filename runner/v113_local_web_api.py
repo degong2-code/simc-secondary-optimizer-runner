@@ -3357,6 +3357,21 @@ class LocalJobs:
     def _effective_user(self,params):
         user=sessions.user_scenario(params.controls,
             allow_inherent_variable=params.current_season_product)
+        # Normalize blank crafted levels before any new current-season
+        # session/cache identity, without modifying explicit user levels.
+        if (params.current_season_product and params.installed_manifest_sha256
+                and params.installed_season_game_build and
+                any("ilevel" not in r for r in user["embellishments"])):
+            craft=myth_target_source.installed_crafting_default(
+                self.root,params.installed_season_game_build)
+            level=(craft or {}).get("crafted_default_ilevel")
+            sessions.need(type(level) is int and 1<=level<=1000,
+                          "SEASON_CRAFTED_DEFAULT_ILEVEL_UNCONFIRMED_ENTER_EXPLICIT")
+            user["embellishments"]=[{**r,"ilevel":r.get("ilevel",level)}
+                                     for r in user["embellishments"]]
+            params=params.model_copy(update={"controls":{**params.controls,
+                "embellishments":[{**r,"ilevel":r.get("ilevel",level)}
+                                  for r in params.controls.get("embellishments",[])]}})
         # Only normal installed-season new calculations. The historical
         # source-backed API/CLI paths and explicit/saved talents keep their
         # original contract. No source IO for an explicit code.
@@ -5144,6 +5159,11 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 # This is the already verified v212 receipt, not a new read.
                 base["reference_G_track"]=installed.get(
                     "official_G_reference_track","general")
+                # Read-only presentation metadata, independent of target ilvl.
+                crafted_default=myth_target_source.installed_crafting_default(
+                    jobs.root,game_build)
+                if crafted_default is not None:
+                    base["season_crafting_default"]=crafted_default
                 if not include_refresh:return base
                 # Restore verified source-only selectable additions on GET,
                 # including after server restart. Never mutate v213/v212.
@@ -5895,6 +5915,16 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         **scope,"auto_myth_target_source_csv_sha256":
                         request.auto_myth_target_source_sha256,
                         "auto_myth_target_source_sha_verified":True}}
+            # The explicit season preparation owns consent for the optional
+            # one CurrencyTypes fetch. Existing verified source is reused.
+            # Missing crafting metadata does not block G/J/F/O or DPS.
+            scope=result.get("web_environment_scope") or {}
+            build=scope.get("game_build")
+            if type(build) is str and result.get("environment_ready") is True:
+                with jobs.season_source_lock:
+                    craft=myth_target_source.installed_crafting_default(
+                        jobs.root,build,allow_collect=True)
+                if craft is not None:result={**result,"season_crafting_default":craft}
             # Short requests may finish between polls. Preserve only the
             # bounded request-local observations on the POST response.
             if tracked_id is not None:

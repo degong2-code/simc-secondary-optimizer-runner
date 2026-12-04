@@ -4071,6 +4071,22 @@ node("ilevel").value=335;assert.equal(equipmentDiagnosticSnapshot().update,null)
 state.seasonGear=null;assert.deepEqual(equipmentDiagnosticSnapshot().trinkets.catalog_ids,[]);
 """)
 
+    def test_v1027_crafted_default_is_season_bound_not_user_target(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+const build=state.seasonGear.season_build;
+state.seasonGear.season_crafting_default={game_build:build,
+ crafted_default_status:"MATCHED_MYTH_CURRENCY_CRAFTING_RANGE",crafted_default_ilevel:331};
+node("ilevel").value="320";
+assert.equal(currentCraftedDefaultIlevel(),331);
+node("ilevel").value="350";
+assert.equal(currentCraftedDefaultIlevel(),331);
+state.seasonGear.season_crafting_default={...state.seasonGear.season_crafting_default,
+ game_build:"99.0.0.1"};
+assert.equal(currentCraftedDefaultIlevel(),null);
+""")
+
     def test_v1026_special_gem_render_preserves_exact_source_fallback(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

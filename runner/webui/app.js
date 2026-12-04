@@ -3268,11 +3268,23 @@ function craftMetadata() {
   }
   return result;
 }
+function currentCraftedDefaultIlevel(){
+  const gear=state.seasonGear,proof=gear?.season_crafting_default;
+  const level=proof?.crafted_default_ilevel;
+  return proof?.game_build===gear?.season_build&&
+    proof?.crafted_default_status==="MATCHED_MYTH_CURRENCY_CRAFTING_RANGE"&&
+    Number.isSafeInteger(level)&&level>=1&&level<=1000?level:null;
+}
 function refreshCraftChoices(){
   const rows=Array.from($("crafted-rows")?.querySelectorAll(".gear-row")||[]);
   if(!rows.length)return;
   const matrix=craftChoiceMatrix();
-  for(const row of rows)syncCraftRow(row,true,matrix);
+  for(const row of rows){
+    syncCraftRow(row,true,matrix);
+    const level=row.querySelector('[data-field="ilevel"]');
+    const cap=currentCraftedDefaultIlevel();
+    if(level)level.placeholder=cap===null?"시즌 제작 레벨 확인 필요":"미입력 시 "+cap;
+  }
 }
 function chosenCraft(slot,exactItemId=null,token=null,metadata=null) {
   const family=classArmor[field("spec").split("/")[0]];
@@ -3395,7 +3407,7 @@ function gearInputs(nodeId, config) {
           input.appendChild(option(value,labelName));
       }else if(name==="ilevel") {
         input.type="number";input.min="1";input.max="1000";input.step="1";
-        input.placeholder="비우면 목표 아이템 레벨";
+        input.placeholder=isSpecial?"비우면 목표 아이템 레벨":"시즌 제작 기본 레벨";
       }else if(name==="item_id"&&!isSpecial) {
         input.type="number";input.min="1";input.max="999999999";
         input.step="1";input.placeholder="미입력 시 시즌 목록에서 자동 선택";
@@ -3679,8 +3691,9 @@ function selectedGear(nodeId, group) {
     for(const input of row.querySelectorAll("[data-field]"))
       fields[input.dataset.field]=input.value.trim();
     if(!Object.values(fields).some(Boolean))continue;
-    const selectedLevel=fields.ilevel?Number(fields.ilevel):null;
-    if(selectedLevel!==null&&(!/^[1-9][0-9]{0,3}$/.test(fields.ilevel)||
+    const defaultCraftLevel=isCraft?currentCraftedDefaultIlevel():null;
+    const selectedLevel=fields.ilevel?Number(fields.ilevel):defaultCraftLevel;
+    if(selectedLevel!==null&&((fields.ilevel&&!/^[1-9][0-9]{0,3}$/.test(fields.ilevel))||
         !Number.isSafeInteger(selectedLevel)||selectedLevel>1000))
       throw Error("장비 아이템 레벨은 1~1000의 정수여야 합니다.");
     const levelField=selectedLevel===null?{}:{ilevel:selectedLevel};
@@ -3695,6 +3708,8 @@ function selectedGear(nodeId, group) {
           String(selectedLevel??field("ilevel")))))
       throw Error("이전 시즌/레벨의 장비 옵션이 남아 있습니다. 해당 장비의 ‘이 장비 선택 해제’ 후 현재 조건으로 다시 선택하세요.");
     if(isCraft) {
+      if(selectedLevel===null&&state.seasonGear?.source_scope==="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES")
+        throw Error("시즌 제작 장비 기본 레벨을 확인하지 못했습니다. 제작 장비 아이템레벨을 직접 입력하세요.");
       if(!fields.slot||!fields.embellishment||!fields.stat_a||!fields.stat_b)
         throw Error("적용 부위·장식 종류·제작 스탯 2개를 선택해 주세요.");
       const meta=craftMetadata()[fields.embellishment];

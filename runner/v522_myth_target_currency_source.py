@@ -42,6 +42,12 @@ UPGRADE=re.compile(
     r"up to item levels? (?P<low>\d{2,4})\s*[-–]\s*"
     r"(?P<high>\d{2,4})\b",re.IGNORECASE)
 
+# Separate explicit crafting range in the SAME matched Myth currency.
+# Never derive this from the normal upgrade cap or the user's target.
+CRAFTING=re.compile(
+    r"\bWhen used for crafting,\s*sets the item level to\s+"
+    r"(?P<low>\d{2,4})\s*[-–]\s*(?P<high>\d{2,4})\b",re.IGNORECASE)
+
 class TargetSourceBlocked(ValueError):
     pass
 
@@ -202,7 +208,10 @@ def myth_target_candidate(folder,build,*,active_season_scope):
             need(type(item_id) is str and item_id.isdecimal() and
                  int(item_id)>0 and 1<=low<=high<=1000,
                  "TARGET_CURRENCY_MATCH_NUMERIC_INVALID")
+            craft_ranges={(int(m["low"]),int(m["high"]))
+                          for m in CRAFTING.finditer(normalized)}
             matches.append({
+                "craft_ranges":sorted(craft_ranges),
                 "currency_id":int(item_id),"currency_name":row["Name_lang"],
                 "season_label":parsed["season"].strip(),
                 "myth_range_low":low,"target_ilevel":high})
@@ -227,7 +236,9 @@ def myth_target_candidate(folder,build,*,active_season_scope):
         "original_v161_receipt_sha256":doc["original_v161_receipt_sha256"],
         "candidate_count":len(matches),
         "distinct_season_myth_range_count":len(groups),
-        "target_ilevel":None,"native_calls":0,"network_calls":0,
+        "target_ilevel":None,"crafted_default_ilevel":None,
+        "crafted_range_low":None,"crafted_default_status":"CRAFTING_RANGE_UNCONFIRMED",
+        "native_calls":0,"network_calls":0,
         "environment_ready":False,
         "needs_user_target_ilevel":len(groups)!=1}
     if len(groups)==1:
@@ -248,8 +259,68 @@ def myth_target_candidate(folder,build,*,active_season_scope):
             "equivalent_id_count":len(ids),
             "duplicate_myth_ranges_deduplicated":len(unique)>1})
         result["status"]="MYTH_TRACK_TARGET_SOURCE_MATCH_UNADMITTED"
+        craft_ranges={pair for row in unique for pair in row["craft_ranges"]}
+        if len(craft_ranges)==1:
+            craft_low,craft_high=next(iter(craft_ranges))
+            if 1<=craft_low<=craft_high<=1000:
+                result.update(crafted_default_ilevel=craft_high,
+                    crafted_range_low=craft_low,
+                    crafted_default_status="MATCHED_MYTH_CURRENCY_CRAFTING_RANGE",
+                    crafted_currency_ids=sorted({r["currency_id"] for r in unique
+                        if r["craft_ranges"]}))
+        elif craft_ranges:
+            result["crafted_default_status"]="CRAFTING_RANGE_AMBIGUOUS"
     else:
         result["reason"]=(
             "TARGET_MYTH_CURRENCY_NOT_LINKED_TO_ACTIVE_RAID"
             if not matches else "TARGET_MYTH_CURRENCY_AMBIGUOUS")
     return result
+
+def installed_crafting_default(root,build,*,allow_collect=False):
+    """Reuse the sealed same-build v163 scope and optional CurrencyTypes.
+
+    No new required DB2 table, no historical cap fallback, no Native.
+    GET callers are read-only; explicit environment preparation may collect
+    the one optional CSV if absent. No re-discovery of all season tables.
+    """
+    if type(build) is not str or not re.fullmatch(r"\d+(?:\.\d+){3}",build):
+        return None
+    try:
+        try:
+            from . import v217_stage_execution_engine as stage
+        except ImportError:
+            import v217_stage_execution_engine as stage
+        root=pathlib.Path(root)/"_fresh_season_sources"/("wago_"+build)
+        sid="fresh-v163-token-provenance"
+        rel="source/v163_unapproved_candidates_token_provenance.json"
+        paths,receipt_path=stage._safe_paths(root,sid,{"candidate":rel})
+        receipt=stage._read_receipt(receipt_path)
+        need(receipt.get("stage_id")==sid and receipt.get("status")=="COMPLETE"
+             and receipt.get("stage_version")=="live-unique-scope-token-provenance-1"
+             and receipt.get("output_paths")=={"candidate":rel},
+             "CRAFTING_ACTIVE_SEASON_SOURCE_RECEIPT_DRIFT")
+        path=root/rel
+        need(path.is_file() and 0<path.stat().st_size<=25_000_000,
+             "CRAFTING_ACTIVE_SEASON_SOURCE_SIZE")
+        raw=path.read_bytes()
+        record=receipt["outputs"]["candidate"]
+        need(record["path"]==rel and record["size"]==len(raw)
+             and record["sha256"]==hashlib.sha256(raw).hexdigest(),
+             "CRAFTING_ACTIVE_SEASON_SOURCE_SHA_DRIFT")
+        joined=json.loads(raw)
+        scope=joined["auto_source_scope"]
+        need(joined["schema"]==season_join.SCHEMA and joined["build"]==build
+             and joined["db2_display_season_id"]==scope["db2_display_season_id"],
+             "CRAFTING_ACTIVE_SEASON_SOURCE_SCOPE_DRIFT")
+        folder=root/"wago"
+        calls=0
+        if allow_collect and not (folder/FILE).exists() and not (folder/RECEIPT).exists():
+            calls=collect(folder,build)["network_calls_now"]
+        target=myth_target_candidate(folder,build,active_season_scope=scope)
+        return {k:target[k] for k in ("game_build","crafted_default_ilevel",
+                    "crafted_range_low","crafted_default_status",
+                    "currency_csv_sha256","selected_db2_display_season_id")}|{
+                "crafted_currency_ids":target.get("crafted_currency_ids",[]),
+                "network_calls_now":calls,"native_calls":0}
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+        return None
