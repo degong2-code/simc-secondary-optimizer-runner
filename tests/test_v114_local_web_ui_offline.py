@@ -2818,6 +2818,42 @@ assert.equal(f.calls[0].payload.source_target_socket_count,5);
 assert.equal(f.calls[0].payload.refresh_reason,null);
 """)
 
+    def test_v1032_common_source_observation_does_not_grant_selected_run_authority(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+state.seasonGear=f.gear;state.seasonGearTargetIlevel=null;
+state.verifiedInstalledBuildFromThisPage=f.build;
+state.oilCatalog={schema:"v113_verified_installed_oil_loadouts_v1",
+ game_build:f.build,target_ilevel:334,verified_gem_installs:[
+ {installed_manifest_sha256:f.sha,reference_G_track:"general",socket_total:4,
+ special_gem_id:null,flask_item_id:241324,selected_oil_item_ids_by_hand:{}}]};
+setFields({"season-target-socket-count":"5","season-existing-special-gem-id":"12345",
+ "season-selected-flask-id":"241324"});
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,334),false);
+assert.equal(observedCommonSeasonForPreparation(f.build,334,"general"),true);
+assert.equal(observedCommonSeasonForPreparation(f.build,334,"fury_dual_2h"),false);
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+let prompt="";
+window.confirm=message=>{prompt=message;return false;};
+assert.equal(await buildSeasonEnvironment(true),null);
+assert.match(prompt,/기존 시즌 환경 확인 완료/);
+assert.equal(f.calls.length,0);
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,334),false);
+node("ilevel").value="335";
+assert.equal(observedCommonSeasonForPreparation(f.build,335,"general"),false);
+assert.equal(craftedLevelPlaceholder(331),"자동 331");
+assert.equal(craftedLevelPlaceholder(null),"직접 입력");
+const receipt=JSON.parse(compactSeasonBuildReceipt({web_environment_scope:{
+ game_build:f.build,target_ilevel:334,selected_flask_item_id:241324,
+ source_target_socket_count:5,existing_special_gem_id:12345,
+ selected_oil_item_ids_by_hand:{main_hand:9876,secret:"NO"},
+ socket_profile_spec:"hunter/survival",reference_G_track_requested:"general"}},true));
+assert.deepEqual(receipt.requested_layout,{flask_item_id:241324,socket_total:5,
+ special_gem_id:12345,oil_item_ids_by_hand:{main_hand:9876},
+ socket_profile_spec:"hunter/survival",reference_G_track:"general"});
+""")
+
     def test_v350_approved_common_season_vs_individual_inputs_separation(self):
         """Keep actual common and individual build payloads distinct."""
         page=self.client.get("/").text

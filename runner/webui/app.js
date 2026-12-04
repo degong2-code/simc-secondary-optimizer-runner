@@ -3284,6 +3284,9 @@ function craftMetadata() {
   }
   return result;
 }
+function craftedLevelPlaceholder(cap){
+  return cap===null?"직접 입력":"자동 "+cap;
+}
 function currentCraftedDefaultIlevel(){
   const gear=state.seasonGear,proof=gear?.season_crafting_default;
   const level=proof?.crafted_default_ilevel;
@@ -3299,7 +3302,11 @@ function refreshCraftChoices(){
     syncCraftRow(row,true,matrix);
     const level=row.querySelector('[data-field="ilevel"]');
     const cap=currentCraftedDefaultIlevel();
-    if(level)level.placeholder=cap===null?"시즌 제작 레벨 확인 필요":"미입력 시 "+cap;
+    if(level){
+      level.placeholder=craftedLevelPlaceholder(cap);
+      level.title=cap===null?"시즌 제작 기본 레벨 미확인 · 아이템 레벨 직접 입력":
+        "비우면 검증된 시즌 제작 레벨 "+cap+" 적용";
+    }
   }
 }
 function chosenCraft(slot,exactItemId=null,token=null,metadata=null) {
@@ -3423,7 +3430,7 @@ function gearInputs(nodeId, config) {
           input.appendChild(option(value,labelName));
       }else if(name==="ilevel") {
         input.type="number";input.min="1";input.max="1000";input.step="1";
-        input.placeholder=isSpecial?"비우면 목표 아이템 레벨":"시즌 제작 기본 레벨";
+        input.placeholder=isSpecial?"목표 ilvl":craftedLevelPlaceholder(currentCraftedDefaultIlevel());
       }else if(name==="item_id"&&!isSpecial) {
         input.type="number";input.min="1";input.max="999999999";
         input.step="1";input.placeholder="미입력 시 시즌 목록에서 자동 선택";
@@ -3764,6 +3771,19 @@ function selectedGear(nodeId, group) {
   }
   if(result.length>(isCraft?2:8))throw Error("선택한 장비 수가 제한을 초과했습니다.");
   return result;
+}
+// Presentation-only common source availability. A pending new F/J/O
+// selection clears the run-level gear binding, not previously observed
+// same-season source availability. Never use this to authorize a run.
+function observedCommonSeasonForPreparation(build,ilevel,track){
+  if(verifiedInstalledGearScopeMatchesRun(build,ilevel))return true;
+  const data=state.oilCatalog;
+  return !selectedSimcBuildMismatch(build)&&
+    installedConsumableScopeMatches(data)&&data.game_build===build&&
+    Number(data.target_ilevel)===ilevel&&
+    (data.verified_gem_installs||[]).some(row=>
+      /^[a-f0-9]{64}$/.test(row.installed_manifest_sha256||"")&&
+      (row.reference_G_track||"general")===track);
 }
 function verifiedInstalledGearScopeMatchesRun(build,ilevel) {
   if(state.simcBuildObservation&&selectedSimcBuildMismatch(build))return false;
@@ -5050,6 +5070,20 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
     outcome:cleanCode(data?.status),
     game_build:build(scope.game_build||data?.installed_source_game_build),
     target_ilevel:integer(scope.target_ilevel),
+    requested_layout:forUserVariant?{
+      flask_item_id:integer(scope.selected_flask_item_id),
+      socket_total:integer(scope.source_target_socket_count),
+      special_gem_id:integer(scope.existing_special_gem_id),
+      oil_item_ids_by_hand:scope.selected_oil_item_ids_by_hand&&
+        typeof scope.selected_oil_item_ids_by_hand==="object"?
+        Object.fromEntries(["main_hand","off_hand"].filter(k=>
+          integer(scope.selected_oil_item_ids_by_hand[k])!==null).map(k=>
+            [k,integer(scope.selected_oil_item_ids_by_hand[k])])):null,
+      socket_profile_spec:typeof scope.socket_profile_spec==="string"&&
+        /^[a-z_]+\/[a-z_]+$/.test(scope.socket_profile_spec)?scope.socket_profile_spec:null,
+      reference_G_track:["general","fury_dual_2h"].includes(scope.reference_G_track_requested)?
+        scope.reference_G_track_requested:null
+    }:null,
     source_mode:{
       auto_initial_core:seenBoolean(scope.auto_initial_core_build_requested),
       native_G:seenBoolean(scope.local_native_G_requested),
@@ -6137,7 +6171,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   // evidence that the common season source must be rebuilt.
   const verifiedBuild=game_build||state.verifiedInstalledBuildFromThisPage;
   const selectedScopeReady=forUserVariant&&
-    verifiedInstalledGearScopeMatchesRun(verifiedBuild,target_ilevel);
+    observedCommonSeasonForPreparation(verifiedBuild,target_ilevel,reference_G_track);
   const preparationPrompt=forUserVariant?
     (selectedScopeReady?
       "기존 시즌 환경 확인 완료. 선택한 보석·영약·기름 구성을 준비할까요? ":
