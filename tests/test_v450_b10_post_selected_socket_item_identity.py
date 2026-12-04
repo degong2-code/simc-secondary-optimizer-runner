@@ -181,6 +181,37 @@ class FinalSocketReplan(unittest.TestCase):
                                     "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"):
             self.run_plan(base,rows,plan,scope,metadata,{200:[bonus]})
 
+    def test_recomputed_mixed_level_profile_has_exact_J_and_rejects_tamper(self):
+        import v096_unified_product_entry as entry
+        base,rows,plan,scope,metadata=self.fixture()
+        # A new final item has an actual intrinsic socket. Same J, lower
+        # crafted ilevel, and no inherited old bonus.
+        metadata[105]["intrinsic_socket_count_from_simc_source"]=0
+        metadata[200]["intrinsic_socket_count_from_simc_source"]=1
+        final,layout=self.run_plan(base,rows,plan,scope,metadata)
+        doc={"manifest_sha256":"a"*64,"official_J":92,"target_ilevel":334,
+             "official_J_physical_socket_source":scope}
+        layout={**layout,"installed_manifest_sha256":doc["manifest_sha256"],
+                "J":92,"physical_item_ids_by_slot":{
+                    s:final[s]["item_id"] for s in layout["socket_counts"]},
+                "ilevel_by_slot":{s:final[s]["ilevel"] for s in layout["socket_counts"]}}
+        profile="\n".join(s+"="+",".join(
+            ["id="+str(r["item_id"]),"ilevel="+str(r["ilevel"])]+
+            [k+"="+v for k,v in r["options"].items()])
+            for s,r in final.items())
+        entry._assert_installed_J_socket_profile(doc=doc,profile=profile,
+                                                final_layout=layout)
+        with self.assertRaises(entry.EntryBlocked):
+            entry._assert_installed_J_socket_profile(doc=doc,profile=profile)
+        for bad in (profile.replace("ilevel=331","ilevel=334"),
+                    profile.replace("gem_id=995","gem_id=996")):
+            with self.assertRaises(entry.EntryBlocked):
+                entry._assert_installed_J_socket_profile(doc=doc,profile=bad,
+                                                        final_layout=layout)
+        with self.assertRaises(entry.EntryBlocked):
+            entry._assert_installed_J_socket_profile(doc=doc,profile=profile,
+                final_layout={**layout,"J":93})
+
     def test_original_receipt_mismatch_still_blocks(self):
         base,rows,plan,scope,metadata=self.fixture()
         scope["physical_item_ids_by_slot"]["wrists"]=200

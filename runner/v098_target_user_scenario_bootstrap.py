@@ -1941,9 +1941,12 @@ def build(user,folder,binary,revision,static_cache_path=None,
     # crit-effectiveness bonus. These are real SimC gem IDs, not locked CHMV.
     # Existing 240983 profiles and already-four-color source rows stay intact.
     choice=user.get(CONSUME_FIELD) or {}
-    gem_choice=choice.get("diamond_id") or int(
-        rows["head"]["options"].get("gem_id","0"))
     if season_profile_inputs is None:
+        # Only the legacy single-head-diamond path owns this scalar.
+        # The source-backed v271 layout can contain multiple head gems or
+        # move the special gem to another slot.
+        gem_choice=choice.get("diamond_id") or int(
+            rows["head"]["options"].get("gem_id","0"))
         common.ensure_representative_gem_colors(rows,gem_choice,need)
     else:
         # Socket legality is owned by the actual season source and v271.
