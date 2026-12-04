@@ -161,6 +161,39 @@ class TwoNativeOptions(unittest.TestCase):
             self.assertEqual(rows[0]["static_CHMV_candidate"],vector)
             self.assertEqual([r["receipt_sha256"] for r in rows[0]["native_case_receipts"]],hashes)
             self.assertEqual(rows[0]["physical_item_native_source_unadmitted"],source)
+            # Existing production owners must consume the replay, not merely
+            # expose a cache hit to diagnostics. Use the unchanged original
+            # numeric, quality and F owner functions with real receipt bytes.
+            numeric=build._zero_history_F_O_native_component_candidates(
+                observations=rows,game_build=season,simc_revision=REV)
+            choices=build._zero_history_quality_weapon_candidate_join(
+                numeric=numeric,weapon_source=None,game_build=season,simc_revision=REV)
+            selected={"flask_item_id":123,"oil_item_ids_by_hand":{}}
+            linked=build._zero_history_selected_F_O_v222_reconcile(
+                selected=selected,numeric=numeric,choices=choices,
+                existing_budget=None,budget_evidence=None)
+            preflight={"schema":build.FRESH_SOURCE_PREFLIGHT_SCHEMA,
+                       "game_build":season,"simc_revision":REV,
+                       "source_catalog_manifest_sha256":"f"*64,"environment_ready":False}
+            owner_compilation={**compilation,
+                "selected_physical_F_O_budget_link_unadmitted":linked,
+                "observed_quality_weapon_choices_unadmitted":choices}
+            owner_numeric=build._fresh_source_owner_selected_J_F_numeric(
+                preflight=preflight,compilation=owner_compilation,
+                selected_physical_items=selected)
+            quality=build._fresh_source_owner_observed_J_F_quality(
+                preflight=preflight,compilation=owner_compilation,owner_numeric=owner_numeric)
+            staged={"status":"FRESH_SEASON_ENVIRONMENT_STAGED_NOT_INSTALLED",
+                    "stage_status":"REUSED_VERIFIED","stage_receipt_sha256":"1"*64}
+            owners=build._fresh_source_owner_original_J_F_components(
+                preflight=preflight,compilation=owner_compilation,staged=staged,
+                owner_numeric=owner_numeric,quality_scope=quality,effect_observations=rows)
+            self.assertEqual(owners["F"]["source_sha256"],owner_sha)
+            self.assertEqual(owners["F"]["rating"],108)
+            self.assertEqual(owners["F"]["static_CHMV_vector"],vector)
+            self.assertEqual(owners["F"]["native_pair_receipt_sha256"],hashes)
+            self.assertEqual(owners["F"]["source_catalog_manifest_sha256"],"f"*64)
+            self.assertNotIn("J",owners)
             kw=dict(compilation=compilation,source=source,binary=self.binary,target_ilevel=334)
             self.assertIsNone(build._reuse_installed_selected_F_native(
                 **{**kw,"source":{**source,"source_candidate_sha256":"e"*64}}))
