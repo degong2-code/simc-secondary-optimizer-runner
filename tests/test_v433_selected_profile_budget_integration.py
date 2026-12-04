@@ -85,7 +85,8 @@ class SelectedSourceProfileBridge(unittest.TestCase):
                 "receipt_sha256":"a"*64}}}
         recovered={90002:registration("additional",True),
                    90003:registration("recovered",False)}
-        def mask(*,collected,compilation,selected_user_item,selected_enchant_id):
+        def mask(*,collected,compilation,selected_user_item,selected_enchant_id,
+                 metadata_view=None):
             return {"status":"EXACT_SELECTED_ITEM_SOURCE_MASK_MATCH_UNADMITTED",
                     "actual_user_item_from_v098_final_rows":True,
                     "selected_representative_item_id":selected_user_item["item_id"],
@@ -107,8 +108,11 @@ class SelectedSourceProfileBridge(unittest.TestCase):
             lookup.assert_called_once_with(self.install_file,self.fx.doc,{90001,90002,90003})
             self.assertEqual(set(proof["by_slot"]),set(rows))
             self.assertEqual(physical.call_count,4)
+            view=physical.call_args_list[0].kwargs["metadata_view"]
+            self.assertEqual(view.item_ids,tuple(sorted(r["item_id"] for r in rows.values())))
             for call in physical.call_args_list:
                 args=call.kwargs
+                self.assertIs(args["metadata_view"],view)
                 slot=args["selected_user_item"]["slot"]
                 eid=user["selected_season_enchants"][slot]
                 self.assertEqual(args["selected_user_item"]["item_id"],rows[slot]["item_id"])
@@ -132,6 +136,7 @@ class SelectedSourceProfileBridge(unittest.TestCase):
             second("feet",rows["feet"]["item_id"],90002)
             self.assertEqual(lookup.call_count,2)
             self.assertIs(physical.call_args.kwargs["collected"],environment)
+            self.assertNotIn("metadata_view",physical.call_args.kwargs)
             # Mask mismatch is still rejected, never converted to admission.
             physical.side_effect=None
             physical.return_value={"status":"SOURCE_MASK_OR_HAND_NOT_MATCHED",

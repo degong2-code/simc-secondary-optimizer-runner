@@ -1210,6 +1210,8 @@ def _final_user_enchant_source_mask(*,user,rows,consumer):
         need(2<=len(choice)<=len(SIGNED_E0_SINGLE_SLOTS) and
              set(choice)<=SIGNED_E0_SINGLE_SLOTS,
              "FRESH_MULTI_ENCHANT_ONLY_PHYSICAL_GEAR_SLOTS")
+        if isinstance(consumer,_RequestSelectedEnchantSourceConsumer):
+            consumer.prepare_final_rows(rows,choice)
         by_slot={}
         for slot in sorted(choice):
             single=dict(user)
@@ -2809,6 +2811,29 @@ def _retarget_fresh_user_inputs(*,inputs,user,compilation,installed_path):
     return inputs
 
 
+class _RequestSelectedEnchantSourceConsumer:
+    """Internal callable; batch scope is populated only from final v098 rows."""
+    def __init__(self,consume,metadata_factory):
+        self.consume=consume
+        self.metadata_factory=metadata_factory
+        self.metadata_view=None
+
+    def prepare_final_rows(self,rows,choice):
+        need(type(rows) is dict,"FRESH_FINAL_USER_ENCHANT_PHYSICAL_ITEM_REQUIRED")
+        ids=set()
+        for slot,eid in choice.items():
+            item=rows.get(slot)
+            need(type(slot) is str and type(eid) is int and eid>0
+                 and type(item) is dict and type(item.get("item_id")) is int
+                 and item["item_id"]>0,
+                 "FRESH_FINAL_USER_ENCHANT_PHYSICAL_ITEM_REQUIRED")
+            ids.add(item["item_id"])
+        self.metadata_view=self.metadata_factory(ids)
+
+    def __call__(self,slot,item_id,enchant_id):
+        return self.consume(slot,item_id,enchant_id,self.metadata_view)
+
+
 def _request_selected_enchant_source_consumer(*, user, installed_path,
                                                environment_result, compilation):
     """Reuse the existing aggregate registration lookup within one preview.
@@ -2821,7 +2846,7 @@ def _request_selected_enchant_source_consumer(*, user, installed_path,
     import v216_environment_build_coordinator as source_owner
     installed_doc,_=installed_manifest.read_json(installed_path)
     recovered_by_id=None
-    def consume(slot,item_id,enchant_id):
+    def consume(slot,item_id,enchant_id,metadata_view):
         nonlocal recovered_by_id
         if recovered_by_id is None:
             choices=user.get(SEASON_ENCHANT_FIELD)
@@ -2851,8 +2876,10 @@ def _request_selected_enchant_source_consumer(*, user, installed_path,
         return source_owner._fresh_first_sealed_representative_enchant_mask_preview(
             collected=selected_environment,compilation=selected_compilation,
             selected_user_item={"slot":slot,"item_id":item_id},
-            selected_enchant_id=enchant_id)
-    return consume
+            selected_enchant_id=enchant_id,
+            **({"metadata_view":metadata_view} if metadata_view is not None else {}))
+    return _RequestSelectedEnchantSourceConsumer(
+        consume,source_owner._SelectedEnchantMetadataView)
 
 
 def preview_from_environment_build(user,folder,binary,revision,*,

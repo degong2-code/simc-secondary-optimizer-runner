@@ -3148,15 +3148,15 @@ class FirstSealedEnchantScopeBridgeTests(unittest.TestCase):
             with (mock.patch.object(v216.stage_engine,"_read_receipt",
                                     side_effect=read_receipt),
                   mock.patch.object(v216.simc_item_metadata,"from_seed",
-                                    side_effect=lambda directory,item_ids:{
+                                    side_effect=lambda directory,item_ids,allow_missing=False:{
                                         **metadata,"items":[{
                                             **metadata["items"][0],
-                                            "item_id":item_ids[0],
+                                            "item_id":iid,
                                             "inventory_type":(
-                                                7 if item_ids[0]==268268 else 11),
+                                                7 if iid==268268 else 11),
                                             "subclass_id":(
-                                                4 if item_ids[0]==268268 else 0)
-                                        }]}) as parsed,
+                                                4 if iid==268268 else 0)
+                                        } for iid in item_ids if iid!=999998]}) as parsed,
                   mock.patch.object(v216.environment_manifest,"read_json",
                                     return_value=(source,"hash")),
                   mock.patch.object(v216.user_catalog.source_bridge,
@@ -3181,8 +3181,45 @@ class FirstSealedEnchantScopeBridgeTests(unittest.TestCase):
                     collected=collected,compilation=compiled,
                     selected_user_item={"slot":"legs","item_id":268268},
                     selected_enchant_id=7939)
-            # Missing physical enchant never triggers an extra v230 scan.
-            self.assertEqual(parsed.call_count,4)
+                # Four different checks, including a missing physical ID,
+                # share one scan; each still uses the actual final item.
+                batch=v216._SelectedEnchantMetadataView([268267,268268,999998])
+                before=parsed.call_count
+                batched=[]
+                for slot,iid,eid in (("finger1",268267,8025),("feet",268267,8025),
+                                    ("legs",268268,7939),("finger2",999998,8025)):
+                    batched.append(v216._fresh_first_sealed_representative_enchant_mask_preview(
+                        collected=collected,compilation=compiled,
+                        selected_user_item={"slot":slot,"item_id":iid},
+                        selected_enchant_id=eid,metadata_view=batch))
+                self.assertEqual(parsed.call_count-before,1)
+                self.assertEqual(parsed.call_args.kwargs["item_ids"],[268267,268268,999998])
+                self.assertTrue(parsed.call_args.kwargs["allow_missing"])
+                self.assertEqual(batched[:3],[actual,wrong,supplemental])
+                self.assertEqual(batched[3]["reason"],
+                                 "V230_GENERATED_ITEM_DATA_INCOMPLETE_OR_REQUEST_MISSING")
+                # A different request must authenticate its source afresh.
+                next_view=v216._SelectedEnchantMetadataView([268267])
+                repeat=v216._fresh_first_sealed_representative_enchant_mask_preview(
+                    collected=collected,compilation=compiled,
+                    selected_user_item={"slot":"finger1","item_id":268267},
+                    selected_enchant_id=8025,metadata_view=next_view)
+                self.assertEqual(repeat,actual)
+                self.assertEqual(parsed.call_count-before,2)
+                # Source identity check remains mandatory even for a view.
+                stale=copy.deepcopy(metadata)
+                stale["source_sha256"]="0"*64
+                parsed.side_effect=None
+                parsed.return_value=stale
+                rejected=v216._fresh_first_sealed_representative_enchant_mask_preview(
+                    collected=collected,compilation=compiled,
+                    selected_user_item={"slot":"finger1","item_id":268267},
+                    selected_enchant_id=8025,
+                    metadata_view=v216._SelectedEnchantMetadataView([268267]))
+                self.assertEqual(rejected["reason"],"V216_SELECTED_ENCHANT_V230_SOURCE_SHA_DRIFT")
+            # The original four comparisons, one batch, fresh view and
+            # stale-source rejection; the missing enchant did not scan.
+            self.assertEqual(parsed.call_count,7)
             self.assertTrue(supplemental["matched"],supplemental)
             self.assertTrue(supplemental["supplemental_v583_v584_source_only"])
             self.assertEqual(supplemental["selected_slot"],"legs")

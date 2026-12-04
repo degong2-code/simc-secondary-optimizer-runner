@@ -2759,10 +2759,32 @@ def _v216_reuse_sealed_v584_selected_supplemental(join, selected_id,
             "supplemental_source":row}
 
 
+class _SelectedEnchantMetadataView:
+    """One authenticated v230 scan of exact final IDs per source directory.
+
+    Request-local only. The v216 consumer still validates the representative
+    receipt, source SHA/build/revision and each physical item/slot separately.
+    Missing IDs remain missing; no default metadata is synthesized.
+    """
+    def __init__(self,item_ids):
+        self.item_ids=tuple(sorted(set(item_ids)))
+        self._by_directory={}
+
+    def read(self,directory,selected_ids):
+        need(bool(self.item_ids) and set(selected_ids)<=set(self.item_ids),
+             "V216_SELECTED_ENCHANT_BATCH_SCOPE_DRIFT")
+        key=pathlib.Path(directory).resolve()
+        if key not in self._by_directory:
+            self._by_directory[key]=simc_item_metadata.from_seed(
+                directory=directory,item_ids=list(self.item_ids),allow_missing=True)
+        return self._by_directory[key]
+
+
 def _fresh_first_sealed_representative_enchant_mask_preview(*, collected,
                                                             compilation,
                                                             selected_user_item=None,
-                                                            selected_enchant_id=None):
+                                                            selected_enchant_id=None,
+                                                            metadata_view=None):
     """Connect actual sealed v232 + v230 + Wago/SimC v583 into v196/v220.
 
     Source-only comparison against either the selected G reference or
@@ -2851,8 +2873,13 @@ def _fresh_first_sealed_representative_enchant_mask_preview(*, collected,
             # The actual final user slot was read from v098 rows AFTER
             # applying selected gear. The reference G spec may differ.
             ids={selected_user_item["slot"]:selected_user_item["item_id"]}
-        metadata=simc_item_metadata.from_seed(
-            directory=seed["source_dir"],item_ids=sorted(ids.values()))
+        if metadata_view is not None:
+            need(user_selected and isinstance(metadata_view,_SelectedEnchantMetadataView),
+                 "V216_SELECTED_ENCHANT_BATCH_SCOPE_DRIFT")
+            metadata=metadata_view.read(seed["source_dir"],ids.values())
+        else:
+            metadata=simc_item_metadata.from_seed(
+                directory=seed["source_dir"],item_ids=sorted(ids.values()))
         need(metadata["game_build"]==build and
              metadata["simc_revision"]==revision and
              metadata["source_sha256"]==
@@ -2861,6 +2888,8 @@ def _fresh_first_sealed_representative_enchant_mask_preview(*, collected,
                  representative["source_seed_receipt_sha256"],
              "V216_SELECTED_ENCHANT_V230_SOURCE_SHA_DRIFT")
         physical_by_id={row["item_id"]:row for row in metadata["items"]}
+        need(set(ids.values())<=set(physical_by_id),
+             "V230_GENERATED_ITEM_DATA_INCOMPLETE_OR_REQUEST_MISSING")
         source,_=environment_manifest.read_json(
             compilation["source_catalog_path"])
         need(source["game_build"]==build and
