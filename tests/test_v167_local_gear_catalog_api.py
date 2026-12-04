@@ -86,6 +86,9 @@ const gear={...state.seasonGear,selected_slot_inventory:{two_hand:{neck:[2]}},
  {item_id:202,name:"Craft B",class_id:4,subclass_id:3,slot_hint:"head"}],
  plain_representative_candidate:[{item_id:999,name:"Ordinary"}]}};
 gear.embellishments={arcanoweave_lining:{slots:["head"],name:"Lining"}};
+// Synthetic same-build cap observation; not a real season receipt.
+gear.season_crafting_default={game_build:gear.season_build,
+ crafted_default_status:"MATCHED_MYTH_CURRENCY_CRAFTING_RANGE",crafted_default_ilevel:331};
 refreshOfficialEquipmentIcons=async()=>{};
 installSeasonGearHints(gear);
 state.seasonGearTargetIlevel=334;
@@ -106,6 +109,10 @@ let request=buildRequest();
 assert.deepEqual(request.controls.trinket_ids,[270175,270173]);
 assert.equal(request.controls.special_items[0].item_id,100);
 assert.equal(request.controls.embellishments[0].item_id,202);
+assert.equal(request.controls.embellishments[0].ilevel,331);
+g.fieldOf(craft,"ilevel").value="329";
+assert.equal(buildRequest().controls.embellishments[0].ilevel,329);
+g.fieldOf(craft,"ilevel").value="";
 assert.equal(Object.hasOwn(request.controls,"season_gear"),false);
 exact.value="999";assert.throws(buildRequest,/다른 장비로 대체하지 않습니다/);exact.value="202";
 special.value="999";assert.throws(buildRequest,/시즌 특수장비/);special.value="100";

@@ -86,6 +86,37 @@ class Source(unittest.TestCase):
         self.assertEqual(proof["crafted_default_ilevel"],360)
         self.assertEqual(proof["season_label"],"Other Expansion Season 4")
 
+    def test_installed_sealed_scope_automatic_and_read_only_reuse(self):
+        import v217_stage_execution_engine as stage
+        root=self.folder/"_fresh_season_sources"/("wago_"+BUILD)
+        folder=root/"wago";folder.mkdir(parents=True)
+        (folder/"receipt.json").write_bytes(self.original)
+        rel="source/v163_unapproved_candidates_token_provenance.json"
+        sid="fresh-v163-token-provenance"
+        joined={"schema":target.season_join.SCHEMA,"build":BUILD,
+            "db2_display_season_id":SCOPE["db2_display_season_id"],
+            "auto_source_scope":SCOPE}
+        stage.execute_stage(root=root,stage_id=sid,
+            stage_version="live-unique-scope-token-provenance-1",
+            inputs={"test":True},outputs={"candidate":rel},
+            execute=lambda:stage._atomic_write(root/rel,json.dumps(joined).encode()))
+        self.assertIsNone(target.installed_crafting_default(self.folder,BUILD))
+        from unittest import mock
+        fetch,calls=self.get()
+        original_collect=target.collect
+        with mock.patch.object(target,"collect",
+                side_effect=lambda f,b:original_collect(f,b,fetch=fetch)):
+            first=target.installed_crafting_default(self.folder,BUILD,allow_collect=True)
+            self.assertEqual(first["crafted_default_ilevel"],331)
+            self.assertEqual(first["network_calls_now"],1)
+            self.assertEqual(len(calls),1)
+            second=target.installed_crafting_default(self.folder,BUILD,allow_collect=True)
+            self.assertEqual(second["network_calls_now"],0)
+            self.assertEqual(second["crafted_default_ilevel"],331)
+            self.assertEqual(len(calls),1)
+        (root/rel).write_text("{}")
+        self.assertIsNone(target.installed_crafting_default(self.folder,BUILD))
+
     def test_conflicting_craft_range_does_not_block_normal_target(self):
         other=CSV+(
             '3447,Myth Other,"Used to upgrade Myth equipment in Midnight Season 2 '

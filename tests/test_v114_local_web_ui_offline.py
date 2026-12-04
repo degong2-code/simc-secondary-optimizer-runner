@@ -3588,7 +3588,7 @@ state.seasonGear.choices.selectable_stat_craft=[
 node("spec").value="mage/frost";
 const row=g.rows("crafted-rows")[0],input=g.fieldOf(row,"item_id");
 assert.equal(input.type,"number");assert.equal(input.min,"1");assert.equal(input.max,"999999999");assert.equal(input.step,"1");
-g.assign(row,{slot:"head",embellishment:"arcanoweave_lining",stat_a:"crit",stat_b:"haste"});
+g.assign(row,{slot:"head",embellishment:"arcanoweave_lining",stat_a:"crit",stat_b:"haste",ilevel:"331"});
 const get=()=>selectedGear("crafted-rows","embellishments");
 for(const [id,expected,bonus] of [["",246001,undefined],["246002",246002,"777"]]){
  g.assign(row,{item_id:id,bonus_id:"777"});syncGearOptionOwnership(row,true);
@@ -3600,7 +3600,7 @@ for(const [id,expected,bonus] of [["",246001,undefined],["246002",246002,"777"]]
 for(const id of ["246003","246004","999999","-1","abc","1000000000"]){
  input.value=id;assert.throws(get);
 }
-fillGearRows("crafted-rows",[{slot:"head",item_id:246002,options:{
+fillGearRows("crafted-rows",[{slot:"head",item_id:246002,ilevel:331,options:{
  embellishment:"arcanoweave_lining",crafted_stats:"32/36",bonus_id:"777"}}]);
 assert.equal(input.value,"246002");assert.equal(get()[0].item_id,246002);
 assert.equal(get()[0].options.bonus_id,"777");
