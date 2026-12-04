@@ -4737,17 +4737,18 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             # recovered choices; JS already reads that list.
                     except (OSError,ValueError,TypeError,KeyError,AttributeError):
                         pass
-                    from v996_supplemental_enchant_registration import optional_read,diagnose
-                    additional=optional_read(source_path.parent.parent,doc)
+                    from v996_supplemental_enchant_registration import optional_registrations,diagnose
+                    additions=optional_registrations(source_path.parent.parent,doc)
                     if include_enchant_diagnostic:
                         snapshot=None
-                        if additional is None:
+                        if not additions:
                             try:snapshot=jobs._read_verified_fresh_profile_snapshot(doc)
                             except (OSError,ValueError,TypeError,KeyError,environment_manifest.EnvironmentBlocked):
                                 pass
                         supplemental_diagnostic=diagnose(source_path.parent.parent,doc,
-                            (snapshot or {}).get("fresh_permanent_enchant_item_source"),existing=additional)
-                    if additional is not None:
+                            (snapshot or {}).get("fresh_permanent_enchant_item_source"),
+                            existing_registrations=additions)
+                    for additional in additions:
                         confirmed=confirmed+additional["rows"]
                         scroll_ids.update({int(k):v for k,v in additional["registry"]["scroll_item_ids"].items()})
                     scroll_display=(official_ko_env.read_display(jobs.root,game_build,

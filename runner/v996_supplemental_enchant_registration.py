@@ -15,6 +15,7 @@ import v212_environment_manifest as manifests
 
 VERSION="v996-supplemental-armor-enchant-v1"
 MAX_BYTES=1_000_000
+ADDITION_VERSION="v1024-supplemental-direct-rank-addition-v1"
 STATS=("crit_rating","haste_rating","mastery_rating","versatility_rating")
 def need(ok,code):
     if not ok:raise ValueError(code)
@@ -300,8 +301,17 @@ def project(doc,physical,source_ref,*,include_diagnostic=False):
                 registered,{r["enchant_id"] for r in rows},rejections)}
            if include_diagnostic else {})}
 
-def read(root,doc):
-    contract=_contract(root,doc);path=contract["root"]/contract["outputs"]["registry"]
+def _addition_contract(root,doc,base):
+    """One policy revision, bound to the exact immutable original attachment."""
+    contract=_contract(root,doc)
+    sid=contract["stage_id"]+"-add-v1024"
+    return dict(root=contract["root"],stage_id=sid,stage_version=ADDITION_VERSION,
+        inputs={"installed_manifest_sha256":doc["manifest_sha256"],
+                "base_registration_sha256":base["registry_sha256"]},
+        outputs={"registry":"source/"+sid+".json"})
+
+def _read_registration(doc,contract,*,base=None):
+    path=contract["root"]/contract["outputs"]["registry"]
     if not path.exists():return None
     need(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=MAX_BYTES,
          "SUPPLEMENTAL_ENCHANT_ATTACHMENT_SIZE")
@@ -311,6 +321,15 @@ def read(root,doc):
          registry.get("installed_manifest_sha256")==doc["manifest_sha256"] and
          registry.get("game_build")==doc["game_build"] and registry.get("simc_revision")==doc["simc_revision"],
          "SUPPLEMENTAL_ENCHANT_ATTACHMENT_SCOPE")
+    if base is None:
+        need("base_registration_sha256" not in registry,
+             "SUPPLEMENTAL_ENCHANT_BASE_SHAPE")
+    else:
+        need(registry.get("base_registration_sha256")==base["registry_sha256"] and
+             registry["physical_source"]==base["registry"]["physical_source"] and
+             not ({r["enchant_id"] for r in registry["rows"]}&
+                  {r["enchant_id"] for r in base["rows"]}),
+             "SUPPLEMENTAL_ENCHANT_ADDITION_BASE_OR_ID_DRIFT")
     # Recheck compact source-owner receipt identity, not raw DB2 on reads.
     ref=registry["physical_source"]
     sid=ref["stage_id"];rel=ref["relative_path"]
@@ -342,9 +361,77 @@ def read(root,doc):
     return {"registry":registry,"registry_sha256":stages.digest(raw),
             "rows":rows,"supplemental":True}
 
+def read(root,doc):
+    return _read_registration(doc,_contract(root,doc))
+
 def optional_read(root,doc):
     try:return read(root,doc)
     except (OSError,ValueError,KeyError,TypeError,AttributeError):return None
+
+def _read_addition(root,doc,base,*,retry_incomplete=False):
+    contract=_addition_contract(root,doc,base)
+    if retry_incomplete:
+        _,receipt=stages._safe_paths(contract["root"],contract["stage_id"],
+                                    contract["outputs"])
+        if receipt.is_file() and stages._read_receipt(receipt).get("status")=="RUNNING":
+            # execute_stage owns exact identity checks and crash recovery.
+            return None
+    return _read_registration(doc,contract,base=base)
+
+def optional_registrations(root,doc):
+    """Separate immutable owners; a bad addition never hides the base."""
+    base=optional_read(root,doc)
+    if base is None:return []
+    if not base["registry"].get("pending_ids"):return [base]
+    try:
+        addition=_read_addition(root,doc,base)
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+        addition=None
+    return [base]+([addition] if addition is not None else [])
+
+def _refresh_addition(root,doc,base):
+    """Reproject the already sealed original source once for this policy.
+
+    Never replace the base receipt or change the old per-item SHA identity.
+    Even a zero-addition evaluation may be sealed, to avoid repeatedly
+    reading the large original source on subsequent preparations.
+    """
+    old_pending=base["registry"]["pending_ids"]
+    if not old_pending:
+        return {"status":"SUPPLEMENTAL_ENCHANTS_REUSED","registered":len(base["rows"]),
+                "pending_ids":old_pending,"native_calls":0,"network_calls":0}
+    try:
+        addition=_read_addition(root,doc,base,retry_incomplete=True)
+        status="SUPPLEMENTAL_ENCHANTS_REUSED"
+        if addition is None:
+            ref=base["registry"]["physical_source"]
+            physical=_physical(root,ref)
+            registry=project(doc,physical,ref)
+            prior={r["enchant_id"] for r in base["rows"]}
+            registry["rows"]=[r for r in registry["rows"] if r["enchant_id"] not in prior]
+            registry["scroll_item_ids"]={str(r["enchant_id"]):
+                registry["scroll_item_ids"][str(r["enchant_id"])] for r in registry["rows"]}
+            added={r["enchant_id"] for r in registry["rows"]}
+            pending=(set(old_pending)|set(registry["pending_ids"]))-prior-added
+            pending-={r["enchant_id"] for r in doc["published_verified_options"]}
+            registry["pending_ids"]=sorted(pending)
+            registry["base_registration_sha256"]=base["registry_sha256"]
+            contract=_addition_contract(root,doc,base)
+            raw=(stages.canonical(registry)+"\n").encode("utf8")
+            need(len(raw)<=MAX_BYTES,"SUPPLEMENTAL_ENCHANT_ATTACHMENT_SIZE")
+            dest=contract["root"]/contract["outputs"]["registry"]
+            stages.execute_stage(**contract,execute=lambda:stages._atomic_write(dest,raw),
+                validate=lambda files:files["registry"].read_bytes()==raw)
+            addition=_read_addition(root,doc,base)
+            need(addition is not None,"SUPPLEMENTAL_ENCHANT_ADDITION_NOT_SEALED")
+            if addition["rows"]:status="SUPPLEMENTAL_ENCHANTS_REGISTERED"
+        return {"status":status,"registered":len(base["rows"])+len(addition["rows"]),
+                "pending_ids":addition["registry"]["pending_ids"],"native_calls":0,"network_calls":0}
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
+        # Retain published old rows and report only the addition as pending.
+        return {"status":"SUPPLEMENTAL_ENCHANTS_PENDING","registered":len(base["rows"]),
+                "pending_ids":old_pending,"reason":str(exc).split(":",1)[0][:150],
+                "native_calls":0,"network_calls":0}
 
 def _physical_ref(root,doc,source):
     stage=(source or {}).get("source_stage")
@@ -359,7 +446,7 @@ def _physical_ref(root,doc,source):
              "receipt_sha256":stage["receipt_sha256"]}
     return ref
 
-def diagnose(root,doc,source=None,*,existing=None):
+def diagnose(root,doc,source=None,*,existing_registrations=None):
     """Explicit read-only explanation of an empty leg menu; no new approval."""
     base=sorted(r["enchant_id"] for r in doc["published_verified_options"]
                 if r.get("slot")=="legs")
@@ -367,12 +454,14 @@ def diagnose(root,doc,source=None,*,existing=None):
             "installed_manifest_sha256":doc["manifest_sha256"],
             "published_base_leg_ids":base,"native_calls":0,"network_calls":0}
     try:
-        old=existing if existing is not None else read(root,doc)
-        installed=sorted(r["enchant_id"] for r in (old or {}).get("rows",[])
+        registrations=(existing_registrations if existing_registrations is not None
+                       else optional_registrations(root,doc))
+        installed=sorted(r["enchant_id"] for item in registrations for r in item["rows"]
                          if r.get("slot")=="legs")
         result["published_supplemental_leg_ids"]=installed
-        result["attachment_present"]=old is not None
-        ref=old["registry"]["physical_source"] if old is not None else _physical_ref(root,doc,source)
+        result["attachment_present"]=bool(registrations)
+        ref=(registrations[0]["registry"]["physical_source"] if registrations
+             else _physical_ref(root,doc,source))
         projected=project(doc,_physical(root,ref),ref,include_diagnostic=True)
         return {**result,"status":"SOURCE_DIAGNOSTIC_COMPLETE",
                 "projected_leg_ids":sorted(r["enchant_id"] for r in projected["rows"]
@@ -391,9 +480,7 @@ def refresh(root,doc,source):
         contract=_contract(root,doc)
         old=read(root,doc)
         if old is not None:
-            return {"status":"SUPPLEMENTAL_ENCHANTS_REUSED","registered":len(old["rows"]),
-                    "pending_ids":old["registry"]["pending_ids"],
-                    "native_calls":0,"network_calls":0}
+            return _refresh_addition(root,doc,old)
         root=contract["root"]
         ref=_physical_ref(root,doc,source)
         physical=_physical(root,ref)

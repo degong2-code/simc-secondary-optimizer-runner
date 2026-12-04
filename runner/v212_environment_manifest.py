@@ -1400,15 +1400,15 @@ def recovered_enchants_for_selection(installed_path,document,enchant_ids):
     path=Path(installed_path)
     if path.name!="v212_installed_"+document["manifest_sha256"][:20]+".json":
         return {}
-    from v996_supplemental_enchant_registration import optional_read
+    from v996_supplemental_enchant_registration import optional_registrations
     resolved={}
-    additional=optional_read(path.parent.parent,document)
-    if additional is not None:
+    for additional in optional_registrations(path.parent.parent,document):
         for row in additional["rows"]:
             eid=row["enchant_id"]
             if eid in remaining:
                 resolved[eid]=additional
                 remaining.remove(eid)
+        if not remaining:return resolved
     if not remaining:return resolved
     registration=read_recovered_enchant_registration(path.parent.parent,document)
     if registration is None:return resolved

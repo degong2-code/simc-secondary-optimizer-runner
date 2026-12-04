@@ -628,6 +628,75 @@ class OneBuildOptionalChoices(unittest.TestCase):
                 self.assertEqual(extra.diagnose(root,doc)["published_supplemental_leg_ids"],[102])
                 self.assertEqual(path.read_bytes(),original)
 
+        # Simulate a pre-V1023 partial attachment. Keep the already
+        # registered 301 family and add only the newly provable 53 family.
+        combined=copy.deepcopy(physical)
+        second=copy.deepcopy(direct)
+        for match in second["additional_enchants_unadmitted"]:
+            match["enchant_id"]+=10
+            rank=match["simc_source_rows"][0]
+            rank.update(enchant_id=match["enchant_id"],simc_token="other_direct_family")
+            item=match["physical_items"][0]
+            item.update(item_id=item["item_id"]+10)
+        second_row=second["supplemental_gear_effects_source_only"]["rows"][0]
+        second_row.update(enchant_id=112,simc_token="other_direct_family",
+                          physical_item_ids=[212])
+        for evidence in second_row["raw_rank_component_evidence"]["by_source_rank"]:
+            evidence["enchant_id"]+=10
+        combined["additional_enchants_unadmitted"]+=second["additional_enchants_unadmitted"]
+        combined["supplemental_gear_effects_source_only"]["rows"].append(second_row)
+        combined["supplemental_gear_effects_source_only"]["candidate_count"]=2
+        combined["additional_dps_gear_highest_source_rank_candidate_ids"]=[102,112]
+        combined["additional_dps_gear_highest_source_rank_candidate_count"]=2
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            sid="fresh-v583-enchant-join-"+"c"*20
+            rel="source/v583_permanent_join_"+"c"*20+".json"
+            source=stage.execute_stage(root=root,stage_id=sid,
+                stage_version="v583-source-only-join-v1",inputs={"test":True},
+                outputs={"candidate":rel},
+                execute=lambda:stage._atomic_write(root/rel,json.dumps(combined).encode("utf8")))
+            path=root/"fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json")
+            path.parent.mkdir();path.write_text(json.dumps(doc),encoding="utf8")
+            with mock.patch.object(manifest,"verify_fresh_installed_environment",return_value=True):
+                with mock.patch.object(extra,"_direct_rank_quality",return_value=None):
+                    first=extra.refresh(root,doc,{"source_stage":source})
+                self.assertEqual(first["registered"],1)
+                self.assertEqual(first["pending_ids"],[112])
+                original=extra.read(root,doc)
+                base_path=root/extra._contract(root,doc)["outputs"]["registry"]
+                base_bytes=base_path.read_bytes()
+                installed_bytes=path.read_bytes()
+                refreshed=extra.refresh(root,doc,{"source_stage":source})
+                self.assertEqual(refreshed["status"],"SUPPLEMENTAL_ENCHANTS_REGISTERED")
+                self.assertEqual(refreshed["registered"],2)
+                self.assertEqual(refreshed["pending_ids"],[])
+                registrations=extra.optional_registrations(root,doc)
+                self.assertEqual(len(registrations),2)
+                self.assertEqual(registrations[0],original)
+                self.assertEqual([r["enchant_id"] for r in registrations[1]["rows"]],[112])
+                self.assertEqual(registrations[1]["registry"]["scroll_item_ids"],{"112":212})
+                self.assertNotEqual(original["registry_sha256"],registrations[1]["registry_sha256"])
+                selected=manifest.recovered_enchants_for_selection(path,doc,{102,112})
+                self.assertEqual(selected[102],original)
+                self.assertEqual(selected[112],registrations[1])
+                self.assertEqual(extra.diagnose(root,doc)["published_supplemental_leg_ids"],[102,112])
+                with mock.patch.object(extra,"_physical",side_effect=AssertionError("no repeat source parse")):
+                    reused=extra.refresh(root,doc,{"source_stage":source})
+                self.assertEqual(reused["status"],"SUPPLEMENTAL_ENCHANTS_REUSED")
+                self.assertEqual(reused["registered"],2)
+                self.assertEqual(base_path.read_bytes(),base_bytes)
+                self.assertEqual(path.read_bytes(),installed_bytes)
+                addition_path=root/extra._addition_contract(root,doc,original)["outputs"]["registry"]
+                addition_path.write_text("{}",encoding="utf8")
+                self.assertEqual(extra.optional_registrations(root,doc),[original])
+                self.assertEqual(manifest.recovered_enchants_for_selection(path,doc,{102,112}),{102:original})
+                pending=extra.refresh(root,doc,{"source_stage":source})
+                self.assertEqual(pending["status"],"SUPPLEMENTAL_ENCHANTS_PENDING")
+                self.assertEqual(pending["registered"],1)
+                self.assertEqual(pending["pending_ids"],[112])
+                self.assertEqual(base_path.read_bytes(),base_bytes)
+
     def test_v1023_exact_six_leg_rank_families_replay(self):
         """Source tuple regression, not an installed PC receipt or Native run.
 
