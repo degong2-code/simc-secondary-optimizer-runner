@@ -456,12 +456,23 @@ class OneBuildOptionalChoices(unittest.TestCase):
         diagnostic=extra.project(doc,physical,ref,include_diagnostic=True)
         self.assertEqual(diagnostic["rows"],result["rows"])
         self.assertEqual(diagnostic["physical_leg_candidates"],[
-            {"enchant_id":101,"source_bucket":"SUPPLEMENTAL_SOURCE",
-             "status":"NOT_IN_HIGHEST_SOURCE_ROSTER","source_quality_ranks":[1],
-             "physical_item_ids":[201]},
-            {"enchant_id":102,"source_bucket":"SUPPLEMENTAL_SOURCE",
-             "status":"PROJECTED_REGISTERABLE","source_quality_ranks":[2],
-             "physical_item_ids":[202]}])
+            {"enchant_id":100+n,"source_bucket":"SUPPLEMENTAL_SOURCE",
+             "status":("NOT_IN_HIGHEST_SOURCE_ROSTER" if n==1 else
+                       "PROJECTED_REGISTERABLE"),"source_quality_ranks":[n],
+             "physical_item_ids":[200+n],
+             "physical_rank_links":[{
+                 "item_id":200+n,"exact_join":"WAGO_301_CRAFTDATA_QUALITY_TO_SIMC_ID",
+                 "crafting_data_id":500,"quality_rank_wago":12+n,
+                 "wago_quality_row_id":300+n,"apply_spell_id":None,
+                 "item_effect_trigger_type":None,"expansion_id":11}]} for n in (1,2)])
+        split=copy.deepcopy(physical)
+        split["additional_enchants_unadmitted"][0]["physical_items"][0]["crafting_data_id"]=501
+        trace=extra.project(doc,split,ref,include_diagnostic=True)
+        self.assertEqual(trace["rows"],[])
+        self.assertEqual(trace["leg_candidates"],[{
+            "enchant_id":102,
+            "status":"EXACT_HIGHEST_PHYSICAL_CRAFTING_RANK_UNPROVEN",
+            "quality_rejection_reason":"COMMON_CRAFTING_DATA_ID_MISSING_OR_AMBIGUOUS"}])
         # A physically linked high candidate absent from classification must
         # not be confused with an intentionally omitted lower source rank.
         omitted=copy.deepcopy(physical)
