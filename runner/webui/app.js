@@ -970,6 +970,10 @@ function choiceEffectPresentation(opt,itemId){
   // A fallback never proves that the official effect description is complete.
   const detail=korean||candidates[0];
   if(detail)return {name,detail,notice:!korean?"영문 등 한국어 미확인 원문":
+    opt.dataset?.choiceFallbackSource==="simc_gem_source"&&
+      detail===cleanChoiceEffect(opt.dataset.choiceFallbackDetail)&&
+      ![cached,opt.dataset.choiceDetail].some(v=>cleanChoiceEffect(v)===detail)?
+      "SimC 원본 기준 · 변환 수치 미표시":
     status&&status!=="KOREAN_TEXT_AVAILABLE"&&detail!==cleanChoiceEffect(cached)?
       "공식 상세 설명 미확인 · 확인된 대체 정보":""};
   return Number.isSafeInteger(itemId)&&itemId>0&&status?
@@ -3117,6 +3121,7 @@ function renderVerifiedGemChoices(){
     const opt=option("gem:"+id,row.name);
     opt.dataset.choiceBaseName=row.name;
     opt.dataset.choiceDetail=row.effect;opt.dataset.choiceFallbackDetail=row.fallback||"";
+    if(row.fallback)opt.dataset.choiceFallbackSource="simc_gem_source";
     opt.dataset.choiceItemId=String(id);
     selector.appendChild(opt);
   }

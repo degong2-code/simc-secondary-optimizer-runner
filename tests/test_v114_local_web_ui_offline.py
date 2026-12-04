@@ -4071,6 +4071,29 @@ node("ilevel").value=335;assert.equal(equipmentDiagnosticSnapshot().update,null)
 state.seasonGear=null;assert.deepEqual(equipmentDiagnosticSnapshot().trinkets.catalog_ids,[]);
 """)
 
+    def test_v1026_special_gem_render_preserves_exact_source_fallback(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+const select=node("season-verified-special-gem");
+state.oilCatalog={gem_preparation_source:{status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",items:[
+ {physical_item_id:240983,official_name_ko:"불가해의 영원노래 다이아몬드",
+  official_effect_ko:"경매장에서 거래할 수 있습니다.",source_effect_display:"주능력치 증가",
+  status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false}]}};
+installedConsumableScopeMatches=()=>true;
+matchingInstalledGemVariants=()=>[{special_gem_id:240983,official_name_ko:"불가해의 영원노래 다이아몬드"}];
+renderVerifiedGemChoices();
+const opt=Array.from(select.children).find(x=>x.value==="gem:240983");
+assert(opt);assert.equal(opt.dataset.choiceFallbackDetail,"주능력치 증가");
+assert.deepEqual(choiceEffectPresentation(opt,240983),
+ {name:"불가해의 영원노래 다이아몬드",detail:"주능력치 증가",
+  notice:"SimC 원본 기준 · 변환 수치 미표시"});
+state.choiceItemDetails.set(240983,"주능력치 +23");
+state.choiceEffectStatus.set(240983,"KOREAN_TEXT_AVAILABLE");
+assert.equal(choiceEffectPresentation(opt,240983).detail,"주능력치 +23");
+assert.equal(choiceEffectPresentation(opt,240983).notice,"");
+""")
+
     def test_v1010_effect_fallback_and_leg_diagnostic_scope(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
