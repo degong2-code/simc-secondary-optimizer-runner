@@ -163,11 +163,13 @@ def effect_display_status(row):
     if not DETAIL_FIELDS<=set(row):return "NOT_OBSERVED"
     text=row.get("official_effect_ko","")
     if not text.strip():return "EMPTY"
-    if re.search(r"\$@|\$(?:s|d|t|m|o|a|b|h|u)\d+",text,re.I):
+    if re.search(r"\$@|\$(?:s|d|t|m|o|a|b|h|u|k)\d+|\$\d+s\d+",text,re.I):
         return "UNRESOLVED_REFERENCE"
     if not re.search(r"[가-힣]",text):return "KOREAN_UNCONFIRMED"
-    rest=re.sub(r"경매장에서 거래할 수 있습니다[.!]?","",text).strip()
-    if not rest:return "BOILERPLATE_ONLY"
+    rest=re.sub(r"경매장에서 거래할 수 있습니다[.!]?","",text)
+    rest=re.sub(r"[가-힣]+[을를] 보유한 플레이어가 제작합니다[.!]?","",rest).strip()
+    if not rest or rest==row.get("official_name_ko",row.get("name_ko")):
+        return "BOILERPLATE_ONLY"
     return "KOREAN_TEXT_AVAILABLE"
 
 

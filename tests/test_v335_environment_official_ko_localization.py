@@ -279,6 +279,9 @@ class EnvironmentKoTests(unittest.TestCase):
         self.assertEqual(loc.read_display(self.root,build,{item})[item]["official_effect_ko"],"가속 증가")
         self.assertEqual(collect("",retry_incomplete_ids={item})[1],0)
         for text,status in [("","EMPTY"),("가속 $@spelldesc123","UNRESOLVED_REFERENCE"),
+                            ("+$k1 Primary Stat","UNRESOLVED_REFERENCE"),
+                            ("최대 마나 $1258210s1% 증가","UNRESOLVED_REFERENCE"),
+                            ("대장기술을 보유한 플레이어가 제작합니다. 경매장에서 거래할 수 있습니다.","BOILERPLATE_ONLY"),
                             ("경매장에서 거래할 수 있습니다.","BOILERPLATE_ONLY")]:
             self.assertEqual(loc.effect_display_status(loc.official_description({"description":text})),status)
 

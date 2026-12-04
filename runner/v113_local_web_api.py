@@ -172,6 +172,41 @@ def _static_cache_bytes_equal(stored, requested):
         return (hashlib.file_digest(source,"sha256").digest()==
                 hashlib.file_digest(candidate,"sha256").digest())
 
+def _special_gem_source_display(enc,direct):
+    """Display-only description of already classified exact source components.
+
+    Do not resolve coefficients or spell variables into in-game amounts.
+    For linked spell gems, only a literal, fully matched source description
+    pattern is translated; otherwise retain the verified primary stat and
+    explicitly mark the additional description as incomplete.
+    """
+    primary={3:"민첩성",4:"힘",5:"지능",71:"주능력치",
+             72:"힘 또는 민첩성",73:"민첩성 또는 지능",74:"힘 또는 지능"}
+    labels=[]
+    for typ,arg,amount,coefficient in zip(enc["ench_type"],enc["ench_prop"],
+                                         enc["ench_amount"],enc["ench_coeff"]):
+        label=(primary.get(arg) if typ==5 else "방어도" if typ==4 and arg==0 else None)
+        if label and (amount>0 or coefficient>0) and label not in labels:
+            labels.append(label)
+    if not labels:return {}
+    detail=" 및 ".join(labels)+" 증가"
+    linked=direct.get("linked_equip_spell_ids_source_only") or []
+    if linked:
+        # Translate source text, not effect behavior. The literal percent
+        # in the first pattern is retained as written; no coefficient math.
+        raw=enc.get("dbc_name","")
+        match=re.fullmatch(r"\+\$k1 Primary Stat and \+(\d+(?:\.\d+)?)% critical strike effectiveness per unique Midnight gem color",raw)
+        mana=re.fullmatch(r"\+\$k1 Primary Stat and \+\$(\d+)s1% Maximum Mana per unique Midnight gem color",raw)
+        if match:
+            detail+=" · 장착한 한밤 보석의 서로 다른 색상 하나당 치명타 효과 "+match.group(1)+"% 증가"
+        elif mana and int(mana.group(1)) in linked:
+            detail+=" · 장착한 한밤 보석의 서로 다른 색상 하나당 최대 마나 증가"
+        else:
+            detail+=" · 추가 효과 상세 원본 미확인"
+    return {"source_effect_display":detail,
+            "source_effect_display_basis":"SIMC_EXACT_GEM_ENCHANT_SOURCE_UNSCALED"}
+
+
 def _special_gem_preparation_rows(rank,*,game_build,simc_revision,target_ilevel):
     """Source names and preferred direct-zero candidates, never runtime admission."""
     if (type(rank) is not dict or rank.get("status")!=
@@ -212,6 +247,7 @@ def _special_gem_preparation_rows(rank,*,game_build,simc_revision,target_ilevel)
                 continue
             out.append({"physical_item_id":i,"source_name":meta["item_name"],
                         "crafting_quality":meta["crafting_quality"],
+                        **_special_gem_source_display(enc,direct),
                         **({"selected_static_pair_required":True} if linked else {}),
                         "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY",
                         "user_selectable":False})
@@ -2840,7 +2876,12 @@ class LocalJobs:
         for row in preparation["items"]:
             row.update(official_display.get(row["physical_item_id"],{}))
         for entry in result["verified_gem_installs"]:
-            entry.update(official_display.get(entry["special_gem_id"],{}))
+            i=entry["special_gem_id"]
+            preparation_row=prep_by_id.get(i,{})
+            if "source_effect_display" in preparation_row:
+                entry.update({k:preparation_row[k] for k in
+                              ("source_effect_display","source_effect_display_basis")})
+            entry.update(official_display.get(i,{}))
         result["verified_gem_installs"].sort(
             key=lambda x:(x["special_gem_id"] or 0,x["socket_total"],
                           x["installed_manifest_sha256"]))

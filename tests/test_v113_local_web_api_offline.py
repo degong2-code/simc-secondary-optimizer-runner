@@ -1482,6 +1482,16 @@ class LocalWebAPIOffline(unittest.TestCase):
                           if x.get("selected_static_pair_required")},{240967,240969})
         self.assertTrue(all(x["source_name"] and x["user_selectable"] is False and
             x["status"]=="SOURCE_IDENTIFIED_PREPARATION_ONLY" for x in rows))
+        by_id={x["physical_item_id"]:x for x in rows}
+        self.assertEqual(by_id[240983]["source_effect_display"],"주능력치 증가")
+        self.assertEqual(by_id[240971]["source_effect_display"],"주능력치 및 방어도 증가")
+        self.assertIn("치명타 효과",by_id[240967]["source_effect_display"])
+        self.assertIn("최대 마나",by_id[240969]["source_effect_display"])
+        self.assertTrue(all(x["source_effect_display_basis"]==
+            "SIMC_EXACT_GEM_ENCHANT_SOURCE_UNSCALED" for x in rows))
+        self.assertNotIn("rating",by_id[240983])
+        # Unresolved source variables are never emitted as numeric values.
+        self.assertNotIn("$",by_id[240969]["source_effect_display"])
         self.assertEqual(web._special_gem_preparation_rows(rank,**{**args,"game_build":"12.1.5.0"}),[])
         self.assertEqual(web._special_gem_preparation_rows({**rank,"v221_stage_receipt_sha256":"bad"},**args),[])
 

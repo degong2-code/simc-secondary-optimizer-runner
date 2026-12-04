@@ -4086,6 +4086,16 @@ assert.equal(choiceEffectPresentation(opt,270001).notice,"영문 등 한국어 �
 state.choiceItemDetails.set(270001,"가속 +50");
 state.choiceEffectStatus.set(270001,"KOREAN_TEXT_AVAILABLE");
 assert.equal(choiceEffectPresentation(opt,270001).detail,"가속 +50");
+state.choiceItemDetails.set(270001,"경매장에서 거래할 수 있습니다.");
+state.choiceEffectStatus.set(270001,"BOILERPLATE_ONLY");
+opt.dataset.choiceDetail="보석";
+opt.dataset.choiceFallbackDetail="주능력치 증가";
+assert.equal(choiceEffectPresentation(opt,270001).detail,"주능력치 증가");
+state.choiceItemDetails.set(270001,"일부 설명 $@spelldesc123");
+state.choiceEffectStatus.set(270001,"UNRESOLVED_REFERENCE");
+assert.equal(choiceEffectPresentation(opt,270001).detail,"주능력치 증가");
+assert.equal(cleanChoiceEffect("+$k1 Primary Stat"),"");
+assert.equal(cleanChoiceEffect("최대 마나 $1258210s1% 증가"),"");
 opt.disabled=true;assert.equal(choiceEffectPresentation(opt,270001),null);
 const legs=node("env-enchant-legs");
 const historical=option("legs:999","이전 선택");historical.disabled=true;

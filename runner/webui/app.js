@@ -950,7 +950,7 @@ function cleanChoiceEffect(value){
     .replace(/경매장에서 거래할 수 있습니다[.!]?/g,"")
     .replace(/[가-힣]+[을를] 보유한 플레이어가 제작합니다[.!]?/g,"")
     .replace(/\s+/g," ").trim();
-  if(!detail||/\$@/.test(detail))return "";
+  if(!detail||/\$@|\$(?:s|d|t|m|o|a|b|h|u|k)\d+|\$\d+s\d+/i.test(detail))return "";
   return detail+(unresolved?" · 일부 상세 효과 원본 미확인":"");
 }
 const choiceEffectStatuses=new Set(["NOT_OBSERVED","EMPTY","UNRESOLVED_REFERENCE",
@@ -962,7 +962,10 @@ function choiceEffectPresentation(opt,itemId){
   const status=state.choiceEffectStatus.get(itemId);
   const candidates=[cached,opt.dataset?.choiceDetail,opt.dataset?.choiceFallbackDetail]
     .map(cleanChoiceEffect).filter(v=>v&&v!==name);
-  const korean=candidates.find(v=>/[가-힣]/.test(v.replace(/ · 일부 상세 효과 원본 미확인$/,"")));
+  // Prefer complete useful source text over a leftover partial reference.
+  const koreanText=v=>/[가-힣]/.test(v.replace(/ · 일부 상세 효과 원본 미확인$/,""));
+  const korean=candidates.find(v=>koreanText(v)&&!v.includes("일부 상세 효과 원본 미확인"))
+    ||candidates.find(koreanText);
   // Prefer useful Korean source text, not a foreign string labeled as ko_KR.
   // A fallback never proves that the official effect description is complete.
   const detail=korean||candidates[0];
@@ -3101,18 +3104,20 @@ function renderVerifiedGemChoices(){
       const id=row.physical_item_id,name=row.official_name_ko||row.source_name;
       if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&name.trim()&&
          row.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&row.user_selectable===false)
-        names.set(id,{name,effect:row.official_effect_ko||""});
+        names.set(id,{name,effect:row.official_effect_ko||"",fallback:row.source_effect_display||""});
     }
   for(const row of matchingInstalledGemVariants({allowPendingOil:true})){
     const id=row.special_gem_id,name=row.official_name_ko;
     if(Number.isSafeInteger(id)&&id>0&&typeof name==="string"&&name.trim())
-      names.set(id,{name,effect:row.official_effect_ko||""});
+      names.set(id,{name,effect:row.official_effect_ko||names.get(id)?.effect||"",
+        fallback:row.source_effect_display||names.get(id)?.fallback||""});
   }
   selector.replaceChildren(option("none","특수보석 미사용"));
   for(const [id,row] of [...names].sort((a,b)=>a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
     const opt=option("gem:"+id,row.name);
     opt.dataset.choiceBaseName=row.name;
-    opt.dataset.choiceDetail=row.effect;opt.dataset.choiceItemId=String(id);
+    opt.dataset.choiceDetail=row.effect;opt.dataset.choiceFallbackDetail=row.fallback||"";
+    opt.dataset.choiceItemId=String(id);
     selector.appendChild(opt);
   }
   if(special&&!names.has(Number(special))){
