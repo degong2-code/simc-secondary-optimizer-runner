@@ -2769,6 +2769,50 @@ for(const report of [
 }
 """)
 
+    def test_v1029_preparation_consent_distinguishes_existing_core_and_new_season(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupSeasonBuildFixture();
+setFields({"season-target-socket-count":5,"season-existing-special-gem-id":12345,
+ "season-selected-flask-id":241324});
+state.seasonGear=f.gear;state.seasonGearTargetIlevel=334;
+state.verifiedInstalledBuildFromThisPage=f.build;
+let prompts=[],consent=false;
+window.confirm=message=>{prompts.push(message);return consent;};
+assert.equal(await buildSeasonEnvironment(true),null);
+assert.equal(f.calls.length,0);
+assert.match(prompts.at(-1),/기존 시즌 환경 확인 완료.*보석·영약·기름/);
+assert.match(prompts.at(-1),/우선 재사용.*정적 SimC.*DPS 계산은 아직 시작하지 않습니다/);
+assert(!prompts.at(-1).includes("원본 구축도 필요"));
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+node("ilevel").value="330";
+assert.equal(await buildSeasonEnvironment(true),null);
+assert.match(prompts.at(-1),/기존 환경이 없으면 시즌 원본 구축도 필요/);
+assert.equal(f.calls.length,0);
+node("ilevel").value="334";
+assert.equal(await buildSeasonEnvironment(false),null);
+assert.match(prompts.at(-1),/기존 검증 시즌 환경을 우선 재사용하고, 없으면 원본 구축/);
+assert.equal(f.calls.length,0);
+// Actual caller with an exact matching installed variant returns before
+// entering expensive preparation. No consent prompt or new POST.
+const originalBuild=buildSeasonEnvironment;
+reuseVerifiedGemVariant=async()=>true;
+buildSeasonEnvironment=async()=>{throw Error("UNEXPECTED_BUILD");};
+assert.equal(await prepareUserSelectedEnvironment(),true);
+assert.equal(prompts.length,3);assert.equal(f.calls.length,0);
+buildSeasonEnvironment=originalBuild;
+consent=true;f.report=f.pending;
+f.onPost=async()=>{
+ assert.match(node("season-build-stage").textContent,/기존 시즌 자료 확인.*선택 구성/);
+ assert.match(node("user-variant-status").textContent,/기존 자료 우선 재사용/);
+};
+await buildSeasonEnvironment(true);
+assert.equal(f.calls.length,1);
+assert.equal(f.calls[0].payload.prefer_installed_variant,true);
+assert.equal(f.calls[0].payload.source_target_socket_count,5);
+assert.equal(f.calls[0].payload.refresh_reason,null);
+""")
+
     def test_v350_approved_common_season_vs_individual_inputs_separation(self):
         """Keep actual common and individual build payloads distinct."""
         page=self.client.get("/").text

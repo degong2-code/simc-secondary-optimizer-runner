@@ -6092,10 +6092,22 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   const revision=field("revision");
   if(revision&&!/^(?:[a-f0-9]{7,12}|[a-f0-9]{40})$/.test(revision))
     throw Error("SimC revision은 7~12자리 또는 40자리 소문자 16진수여야 합니다.");
-  if(!window.confirm((refresh_reason?
+  // Exact installed variants are already handled by the read-only caller.
+  // This action is a cache miss for the requested F/J/O layout, not
+  // evidence that the common season source must be rebuilt.
+  const verifiedBuild=game_build||state.verifiedInstalledBuildFromThisPage;
+  const selectedScopeReady=forUserVariant&&
+    verifiedInstalledGearScopeMatchesRun(verifiedBuild,target_ilevel);
+  const preparationPrompt=forUserVariant?
+    (selectedScopeReady?
+      "기존 시즌 환경 확인 완료. 선택한 보석·영약·기름 구성을 준비할까요? ":
+      "선택한 보석·영약·기름 구성을 준비할까요? 기존 환경이 없으면 시즌 원본 구축도 필요합니다. ")+
+      "같은 시즌의 기존 원본과 측정값을 우선 재사용합니다. 필요한 경우 외부 원본 조회 및 정적 SimC 측정이 발생할 수 있습니다. DPS 계산은 아직 시작하지 않습니다.":
+    (refresh_reason?
       "선택한 시즌/콘텐츠 갱신 요청을 시작할까요? 기존 봉인 자료는 보존됩니다. ":
       "기존 검증 시즌 환경을 우선 재사용하고, 없으면 원본 구축을 시작할까요? ")+
-      "필요 시 외부 네트워크를 사용할 수 있습니다."+
+      "필요 시 외부 네트워크를 사용할 수 있습니다.";
+  if(!window.confirm(preparationPrompt+
       (auto_initial_core_build?
        " 동일 시즌·ilvl 검증 프로필이 있으면 SimC 경로 없이 Native 0회로 재사용합니다. 없으면 실행 파일 경로가 필요하며, 신규 시즌 G 최대 1회와 대표 영약 F 최대 2회만 측정할 수 있습니다. 원본 검증이 부족하면 설치하지 않습니다.":
        (nativeRequested?" 기존 G Native 최대 1회 실행될 수 있습니다.":" Native는 기본적으로 실행하지 않습니다."))+
@@ -6180,15 +6192,18 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   // A failed/PENDING response must never reuse an earlier READY build.
   state.verifiedInstalledBuildFromThisPage=null;
   state.flaskPreparationBuildFromThisPage=null;
-  $("season-build-stage").textContent="시즌 환경 요청 처리 중 · 응답을 받으면 원본 단계 결과를 구분해서 표시합니다…";
+  $("season-build-stage").textContent=selectedScopeReady?
+    "기존 시즌 자료 확인 · 선택 구성 준비 중…":
+    "시즌 환경 요청 처리 중 · 응답을 받으면 원본 단계 결과를 구분해서 표시합니다…";
   if(forUserVariant) $("user-variant-status").textContent=
-    "선택한 개별 구성의 시즌 원본·J/F/O 예산 재검증 요청 중…";
+    "선택한 보석·영약·기름 구성의 예산 확인 중 · 기존 자료 우선 재사용…";
   lastSeasonDiagnosticReceipt=null;
   displaySeasonBuildRecovery(null);
   $("season-diagnostic-copy-btn").disabled=true;
   $("season-build-pending").hidden=true;
   $("season-build-summary").textContent="검증 진행 중 · 결과 미확정 (READY 아님)";
-  displaySeasonEnvironmentAttempt("pending","시즌 환경 확인 중",
+  displaySeasonEnvironmentAttempt("pending",forUserVariant?
+    "선택 구성 확인 중":"시즌 환경 확인 중",
     game_build,target_ilevel);
   requestedInputScope=seasonBuildInputScope(forUserVariant,optimizerEntry);
   stopSeasonActivity.trackBuild?.();
