@@ -501,6 +501,25 @@ class OneBuildOptionalChoices(unittest.TestCase):
         weaker=copy.deepcopy(physical)
         weaker["supplemental_gear_effects_source_only"]["rows"][0]["raw_rank_component_evidence"]["status"]="SOURCE_SELECTED_RANK_RAW_COMPONENT_NOT_NONINFERIOR"
         self.assertEqual(extra.project(doc,weaker,ref)["rows"],[])
+        # No additional registration is needed only with a complete source
+        # roster that is already covered; a missing classifier is not proof.
+        no_classification=copy.deepcopy(physical)
+        no_classification["additional_dps_gear_highest_source_rank_candidate_count"]=1
+        no_classification["supplemental_gear_effects_source_only"].update(rows=[],candidate_count=0)
+        with (mock.patch.object(manifest,"verify_fresh_installed_environment",return_value=True),
+              mock.patch.object(extra,"_contract",return_value={"root":pathlib.Path(".")}),
+              mock.patch.object(extra,"read",return_value=None),
+              mock.patch.object(extra,"_physical_ref",return_value=ref),
+              mock.patch.object(extra,"_physical",return_value=no_classification)):
+            pending=extra.refresh(pathlib.Path("."),doc,{})
+            self.assertEqual(pending["status"],"SUPPLEMENTAL_ENCHANTS_PENDING")
+            self.assertEqual(pending["pending_ids"],[102])
+            covered={**doc,"published_verified_options":result["rows"]}
+            self.assertEqual(extra.refresh(pathlib.Path("."),covered,{})["status"],
+                             "SUPPLEMENTAL_ENCHANTS_NOT_REQUIRED")
+            no_classification.pop("additional_dps_gear_highest_source_rank_candidate_ids")
+            self.assertEqual(extra.refresh(pathlib.Path("."),covered,{})["reason"],
+                             "SUPPLEMENTAL_ENCHANT_HIGHEST_SOURCE_ROSTER_UNAVAILABLE")
         # Exercise the original sealed source, v217 attachment and v212
         # selected-registration consumer, not just the pure projector.
         import v217_stage_execution_engine as stage

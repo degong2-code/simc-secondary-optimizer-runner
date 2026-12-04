@@ -298,12 +298,24 @@ def refresh(root,doc,source):
         physical=_physical(root,ref)
         registry=project(doc,physical,ref)
         if not registry["rows"]:
-            pending=registry["pending_ids"]
-            return {"status":("SUPPLEMENTAL_ENCHANTS_PENDING" if pending else
-                              "SUPPLEMENTAL_ENCHANTS_NOT_REQUIRED"),
-                    "reason":("SUPPLEMENTAL_ENCHANT_NO_EXACT_OPTIONS" if pending else
-                              "NO_ADDITIONAL_UNREGISTERED_CANDIDATES"),
-                    "registered":0,"pending_ids":pending,"native_calls":0,"network_calls":0}
+            pending=set(registry["pending_ids"])
+            highest=physical.get("additional_dps_gear_highest_source_rank_candidate_ids")
+            roster_known=(type(highest) is list and
+                all(type(eid) is int and eid>0 for eid in highest) and
+                len(set(highest))==len(highest) and
+                physical.get("additional_dps_gear_highest_source_rank_candidate_count")==len(highest))
+            if roster_known:
+                pending.update(set(highest)-{r["enchant_id"] for r in
+                                            doc["published_verified_options"]})
+            # An empty classifier result is not an empty verified source roster.
+            # Never display a missing/legacy roster as completed coverage.
+            not_required=roster_known and not pending
+            return {"status":("SUPPLEMENTAL_ENCHANTS_NOT_REQUIRED" if not_required else
+                              "SUPPLEMENTAL_ENCHANTS_PENDING"),
+                    "reason":("NO_ADDITIONAL_UNREGISTERED_CANDIDATES" if not_required else
+                              "SUPPLEMENTAL_ENCHANT_NO_EXACT_OPTIONS" if pending else
+                              "SUPPLEMENTAL_ENCHANT_HIGHEST_SOURCE_ROSTER_UNAVAILABLE"),
+                    "registered":0,"pending_ids":sorted(pending),"native_calls":0,"network_calls":0}
         raw=(stages.canonical(registry)+"\n").encode("utf8")
         need(len(raw)<=MAX_BYTES,"SUPPLEMENTAL_ENCHANT_ATTACHMENT_SIZE")
         dest=root/contract["outputs"]["registry"]
