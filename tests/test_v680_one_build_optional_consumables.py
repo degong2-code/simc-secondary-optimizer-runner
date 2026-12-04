@@ -628,6 +628,87 @@ class OneBuildOptionalChoices(unittest.TestCase):
                 self.assertEqual(extra.diagnose(root,doc)["published_supplemental_leg_ids"],[102])
                 self.assertEqual(path.read_bytes(),original)
 
+    def test_v1023_exact_six_leg_rank_families_replay(self):
+        """Source tuple regression, not an installed PC receipt or Native run.
+
+        The 12 relevant generated rows in the existing historical fixture
+        were independently compared with the exact 71263 pinned upstream
+        tables and found identical. Reuse the excerpt instead of duplicating
+        it. Physical tuples are public item/apply-spell IDs from the actual
+        71263 effect-53 source; only the surrounding v584/v212 seal and
+        E0 classification envelope here are a test fixture.
+        """
+        import v211_enchant_source_effect_classification as classify
+        import v996_supplemental_enchant_registration as extra
+        fixture=json.loads((ROOT/"tests"/"fixtures"/
+            "p1_v585_70783_linked_enchant_quality_pinned_source_excerpt.json").read_text("utf8"))
+        rows=classify.parse_permanent("\n".join(fixture["permanent_enchant_rows"])+"\n")
+        physical_tuples={
+            7934:(240094,1229437,208457),7935:(240133,1229442,208542),
+            7936:(240154,1229453,208607),7937:(240155,1229454,208608),
+            7938:(240156,1229456,208609),7939:(240157,1229457,208610),
+            8158:(244640,1243975,211474),8159:(244641,1243976,211475),
+            8160:(244644,1243977,211478),8161:(244645,1243978,211479),
+            8162:(244642,1243979,211476),8163:(244643,1243980,211477)}
+        dbc=classify.parse_dbc_rows(
+            "\n".join(fixture["spell_item_enchantment_rows"])+"\n",set(physical_tuples))
+        masks=("item_class","inventory_type_mask","item_subclass_mask")
+        families={};links=[]
+        for eid,(iid,spell,effect) in physical_tuples.items():
+            self.assertEqual(len(rows[eid]),1)
+            row=rows[eid][0]
+            families.setdefault((row["token"],*(row[k] for k in masks)),[]).append(row)
+            self.assertEqual(dbc[eid]["id_spell"],spell)
+            links.append({"enchant_id":eid,
+                "scope":"DPS_EQUIPMENT_PERMANENT_CANDIDATE_UNADMITTED",
+                "simc_source_rows":[{"enchant_id":eid,"quality_rank":row["quality_rank"],
+                    "simc_token":row["token"],**{k:row[k] for k in masks}}],
+                "physical_items":[{"item_id":iid,"expansion_id":11,
+                    "apply_spell_id":spell,"item_effect_id":effect,
+                    "item_class":8,"item_subclass":8,"item_effect_trigger_type":0,
+                    "crafting_data_id":None,"quality_rank_wago":None,
+                    "wago_quality_row_id":None,"exact_join":"WAGO_53_DIRECT_TO_SIMC_ID"}]})
+        high=[];classified=[]
+        for family in families.values():
+            ordered=sorted(family,key=lambda row:-row["quality_rank"])
+            top=ordered[0];eid=top["enchant_id"];high.append(eid)
+            evidence=classify.source_rank_component_comparison(
+                ordered,dbc,eid,{"ITEM_ENCHANTMENT_STAT":5,"ITEM_ENCHANTMENT_RESISTANCE":4})
+            classified.append({"enchant_id":eid,"simc_token":top["token"],
+                "quality_rank_simc":top["quality_rank"],
+                "source_class_and_masks":{k:top[k] for k in masks},
+                "source_slot":{"slot_group":"legs","status":"SOURCE_MASK_RESOLVED"},
+                "physical_item_ids":[physical_tuples[eid][0]],
+                "static_E_source_status":"NO_STATIC_CHMV_COMPONENT_IN_SIMC_DBC",
+                "static_chmv_present":False,"unknown_components":[],
+                "static_components":[{"category":"PRIMARY_ATTRIBUTE"}],"spell_effects":[],
+                "selection_status":"SUPPLEMENTAL_SOURCE_ONLY_NOT_USER_PUBLISHED",
+                "ui_selectable":False,"raw_rank_component_evidence":evidence})
+        build="12.1.7.71263";rev="97d849844a057a9b8ae7ce947f7cfde994ebd313"
+        physical={"game_build":build,"simc_revision":rev,"expansion_id":11,
+            "status":"PERMANENT_ENCHANT_EXACT_WAGO_SIMC_SOURCE_ONLY",
+            "source_only":True,"automatic_ui_promotion":False,"matches":[],
+            "additional_enchants_unadmitted":links,
+            "additional_dps_gear_highest_source_rank_candidate_ids":sorted(high),
+            "additional_dps_gear_highest_source_rank_candidate_count":len(high),
+            "supplemental_gear_effects_source_only":{
+                "status":"SUPPLEMENTAL_DPS_ENCHANT_EFFECTS_CLASSIFIED_UNADMITTED",
+                "game_build":build,"simc_revision":rev,"source_only":True,"ui_selectable":False,
+                "candidate_count":len(classified),"rows":classified}}
+        doc={"game_build":build,"simc_revision":rev,"manifest_sha256":"c"*64,
+             "published_verified_options":[]}
+        result=extra.project(doc,physical,{"receipt_sha256":SHA},include_diagnostic=True)
+        expected=[7935,7937,7939,8159,8161,8163]
+        self.assertEqual([r["enchant_id"] for r in result["rows"]],expected)
+        self.assertEqual(result["pending_ids"],[])
+        self.assertEqual(result["scroll_item_ids"],{str(eid):physical_tuples[eid][0] for eid in expected})
+        self.assertTrue(all(r["verified_fixed_E"]==dict.fromkeys(extra.STATS,0)
+                            and r["highest_verified_quality_rank"]==2 for r in result["rows"]))
+        # The Arcanoweave family has rank-dependent spell drivers; the
+        # direct-apply source proof does not falsely require identical ones.
+        mana=next(r for r in classified if r["enchant_id"]==7937)
+        self.assertFalse(mana["raw_rank_component_evidence"]["source_id_spell_identical"])
+
     def test_v995_existing_install_refresh_shared_by_menu_and_runtime(self):
         import v995_optional_consumable_refresh as refresh
         import v217_stage_execution_engine as stage
