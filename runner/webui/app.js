@@ -5787,12 +5787,15 @@ function beginSeasonBuildActivity(initialPhase=null) {
     const hasPending=x=>Array.isArray(x?.pending_ids)&&x.pending_ids.length>0;
     const enchantSuccess=["SUPPLEMENTAL_ENCHANTS_REGISTERED",
       "SUPPLEMENTAL_ENCHANTS_REUSED"].includes(enchant?.status);
+    const installedBaseRegistered=ready&&Array.isArray(report?.published_verified_options)&&
+      report.published_verified_options.some(row=>row?.ui_selectable===true&&
+        Number.isSafeInteger(row.enchant_id)&&row.enchant_id>0);
     const baseRegistered=["PERMANENT_ENCHANT_RECOVERED_OPTIONS_REGISTERED",
       "PERMANENT_ENCHANT_RECOVERED_OPTIONS_REUSED"].includes(baseEnchant?.status);
     const basePending=["PERMANENT_ENCHANT_SOURCE_PENDING",
       "PERMANENT_ENCHANT_SOURCE_RECOVERED_POLICY_A_PENDING"].includes(baseEnchant?.status);
     if(enchant?.status==="SUPPLEMENTAL_ENCHANTS_PENDING"||hasPending(enchant)||basePending)
-      evidence.OPTIONAL_ENCHANTS=enchantSuccess||baseRegistered?"PARTIAL":"PENDING";
+      evidence.OPTIONAL_ENCHANTS=enchantSuccess||baseRegistered||installedBaseRegistered?"PARTIAL":"PENDING";
     else if(enchantSuccess)
       evidence.OPTIONAL_ENCHANTS=enchant.status==="SUPPLEMENTAL_ENCHANTS_REUSED"?"OPTIONS_REUSED":"REGISTERED";
     else if(baseRegistered)
@@ -5820,6 +5823,8 @@ function beginSeasonBuildActivity(initialPhase=null) {
         states[k]==="SOURCE_BACKED_OPTIONS_READY");
       evidence.OPTIONAL_CONSUMABLES=available.includes(false)?
         (available.includes(true)?"PARTIAL":"PENDING"):
+        available.every(x=>x===null)?"SOURCE_CHECKED":
+        available.includes(null)?"PARTIAL":
         cons.status==="OPTIONAL_CONSUMABLE_REFRESH_REUSED"?"OPTIONS_REUSED":"REGISTERED";
     }
     if(scope.selected_profile_reused_without_optional_refresh===true){

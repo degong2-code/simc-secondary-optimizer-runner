@@ -140,6 +140,10 @@ const result={web_environment_scope:{schema:"v113_web_season_environment_build_s
 beginSeasonBuildActivity().finish(result);
 assert.deepEqual(checklist().slice(5,8),[["영구 마부","일부 확인"],["장식","등록 재사용"],["선택 소모품","일부 확인"]]);
 beginSeasonBuildActivity().finish({...result,
+ published_verified_options:[{enchant_id:10,ui_selectable:true}],
+ supplemental_enchant_refresh:{status:"SUPPLEMENTAL_ENCHANTS_PENDING",registered:0,pending_ids:[3]}});
+assert.deepEqual(checklist()[5],["영구 마부","일부 확인"]);
+beginSeasonBuildActivity().finish({...result,
  supplemental_enchant_refresh:{status:"SUPPLEMENTAL_ENCHANTS_NOT_REQUIRED",pending_ids:[]},
  optional_consumable_refresh:{status:"OPTIONAL_CONSUMABLE_REFRESH_REUSED",new_counts:{food:2,potion:5}}});
 assert.deepEqual(checklist().slice(5,8),[["영구 마부","추가 등록 불필요"],["장식","등록 재사용"],["선택 소모품","등록 재사용"]]);
