@@ -38,6 +38,100 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
         self.assertEqual(len(set(x["item_id"] for x in rows.values())),
                          len(rows))
 
+    def test_actual_overlay_replans_J_before_exact_delta_and_profile(self):
+        # Real packaged representative and v101 overlay. Only source/Native
+        # boundary values below are synthetic; no claim of new game evidence.
+        import v098_target_user_scenario_bootstrap as boot
+        import v271_user_socket_gem_layout as gems
+        import v212_environment_manifest as installed
+        import v432_selected_4pc_budget_bridge as bridge
+        import v096_unified_product_entry as entry
+        import v055_simc_item_selection as items
+        from tests.test_v432_selected_4pc_budget_bridge import B8BudgetPreflight,vec
+        user,rows,groups=self.setup_rows()
+        user["oil_hands"]=[]
+        need=lambda ok,why:self.fail(why) if not ok else None
+        plan={"socket_counts":{s:1 for s in
+                    ("head","chest","neck","finger1","wrists")},
+              "special_slot":"head","special_gem_id":991,
+              "ordinary_gem_ids":[992,993,994,995],
+              "source_observed_gem_item_ids":[991,992,993,994,995],
+              "source_socket_bonus_by_slot":{s:{"item_id":rows[s]["item_id"],
+                    "bonus_id":900,"added_socket_count":1}
+                    for s in ("head","chest","wrists")}}
+        baseline,_=gems.arrange(rows,plan,need)
+        rows=copy.deepcopy(baseline)
+        user["embellishments"]=[{"slot":"head","item_id":239652,"ilevel":331,
+            "options":{"crafted_stats":"32/36","embellishment":"arcanoweave_lining"}}]
+        restored,catalyst=self.apply(user,rows,groups)
+        self.assertEqual(restored,["chest"])
+        self.assert_four(rows,groups)
+        self.assertEqual(rows["head"]["ilevel"],331)
+        owners={s:baseline[s]["item_id"] for s in plan["socket_counts"]}
+        tokens={s:r["options"].get("gem_id","") for s,r in baseline.items()
+                if not s.startswith("trinket")}
+        scope={**plan,"target_ilevel":334,"socket_total":5,
+               "physical_item_ids_by_slot":owners}
+        fx=B8BudgetPreflight()
+        fx.setUp()
+        fx.doc["official_J_physical_socket_source"]=scope
+        meta={r["item_id"]:{"intrinsic_socket_count_from_simc_source":
+                    int(s in ("neck","finger1","finger2","waist","feet"))}
+              for s,r in rows.items() if not s.startswith("trinket")}
+        with mock.patch.object(installed,"read_json",return_value=(fx.doc,None)), \
+             mock.patch.object(installed,"verify_fresh_installed_environment",
+                               return_value=True):
+            source=mock.Mock(return_value=(meta,{}))
+            final,layout,witness=boot._replan_selected_J_socket_layout(
+                rows=rows,baseline=baseline,plan=plan,owners=owners,
+                gem_tokens=tokens,user=user,installed_path="synthetic",
+                source_consumer=source)
+            source.assert_called_once_with(rows)
+            # Unaffected wrist retains exact verified bonus; no extra
+            # static cache variant simply to use an available intrinsic slot.
+            self.assertEqual(final["wrists"],baseline["wrists"])
+            self.assertEqual(final["head"]["ilevel"],331)
+            self.assertEqual(final["head"]["options"]["embellishment"],"arcanoweave_lining")
+            self.assertEqual(layout["ordinary_gem_ids"],plan["ordinary_gem_ids"])
+            self.assertEqual(sum(layout["socket_counts"].values()),5)
+            self.assertNotIn("head",layout["socket_counts"])
+            self.assertNotIn("chest",layout["socket_counts"])
+            self.assertEqual(witness["J"],92)
+            changed=[s for s in baseline if not s.startswith("trinket") and
+                bridge._bare(baseline[s],fx.cache["season"])!=
+                bridge._bare(final[s],fx.cache["season"])]
+            self.assertEqual(set(changed),{"head","chest"})
+            for slot in changed:
+                fx.add(baseline[slot],vec(crit_rating=100))
+                fx.add(final[slot],vec(haste_rating=110))
+            args=dict(baseline_rows=baseline,final_rows=final,final_groups=groups,
+                user=user,class_tier_five=self.map,baseline_slot_ids={
+                    s:r["item_id"] for s,r in baseline.items() if not s.startswith("trinket")},
+                installed_document=fx.doc,original_v191_link=fx.link,
+                native_cache=fx.cache,expected_cache_season=fx.cache["season"])
+            proof=bridge.reconcile(**args)
+            self.assertEqual(proof["missing_exact_native_variants"],[])
+            self.assertEqual(proof["J"],92)
+            self.assertEqual(proof["base_B"],3127)
+            self.assertEqual(proof["fixed_L_in_G_once"],vec())
+            user["target"]["final_T"]=3200
+            self.assertEqual(bridge.reconcile(**args)["final_T"],3200)
+            profile="\n".join(items.equipment_line(s,r["item_id"],r["ilevel"],r["options"])
+                               for s,r in final.items())
+            entry._assert_installed_J_socket_profile(doc=fx.doc,profile=profile,
+                                                    final_layout=witness)
+            with self.assertRaises(entry.EntryBlocked):
+                entry._assert_installed_J_socket_profile(doc=fx.doc,profile=profile)
+            unchanged=mock.Mock(side_effect=AssertionError("UNNEEDED_SOURCE_SCAN"))
+            same,same_plan,none=boot._replan_selected_J_socket_layout(
+                rows=baseline,baseline=baseline,plan=plan,owners=owners,
+                gem_tokens=tokens,user=user,installed_path="synthetic",
+                source_consumer=unchanged)
+            self.assertIs(same,baseline)
+            self.assertIs(same_plan,plan)
+            self.assertIsNone(none)
+            unchanged.assert_not_called()
+
     def test_new_build_source_injection_accepts_only_its_own_selected_id(self):
         import v167_product_season_gear_adapter as product_gear
         gear=copy.deepcopy(product_gear.read())

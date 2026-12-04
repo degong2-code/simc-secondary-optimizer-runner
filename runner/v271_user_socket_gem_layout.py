@@ -245,7 +245,8 @@ def declared_full_socket_counts(*,available_slots,socket_total,need,
 
 
 def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
-                                      socket_total,need,verified_bonus_by_slot=None):
+                                      socket_total,need,verified_bonus_by_slot=None,
+                                      preferred_counts=None):
     """Exact N over intrinsic and source-linked direct bonus capacity.
 
     Type 6 is the socket record; retain a complete list including type 26
@@ -266,9 +267,17 @@ def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
     verified=verified_bonus_by_slot or {}
     need(type(verified) is dict and set(verified)<=set(by_slot),
          "SOCKET_VERIFIED_REUSE_SCOPE_DRIFT")
-    # Keep one cheapest plan per achievable total, not a combinatorial
-    # search over all bonus choices. Prefer intrinsic, then fewer lists.
-    states={0:((0,0,0),{}, {})}
+    # The environment builder retains its original ranking. A selected
+    # replan instead minimizes changed bonus variants (static cache keys)
+    # and moved sockets before the original intrinsic/list tie breakers.
+    # One best plan per count keeps the same bounded dynamic program.
+    selected_replan=preferred_counts is not None
+    need(not selected_replan or
+         (type(preferred_counts) is dict and set(preferred_counts)<=set(by_slot)
+          and all(type(n) is int and 0<=n<=3 for n in preferred_counts.values())
+          and sum(preferred_counts.values())==socket_total),
+         "SOCKET_PREFERRED_LAYOUT_SCOPE_DRIFT")
+    states={0:((0,0,0,0,0) if selected_replan else (0,0,0),{}, {})}
     for slot in ordered:
         intrinsic=intrinsic_counts[slot]
         row=by_slot[slot]
@@ -312,7 +321,13 @@ def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
                 total=used+n
                 if total>socket_total:continue
                 added=0 if bonus is None else bonus["added_socket_count"]
-                cost=(score[0]+added,score[1]+int(bonus is not None),score[2]+mixed)
+                if selected_replan:
+                    cost=(score[0]+int(bonus!=prior),
+                          score[1]+abs(n-preferred_counts.get(slot,0)),
+                          score[2]+added,score[3]+int(bonus is not None),
+                          score[4]+mixed)
+                else:
+                    cost=(score[0]+added,score[1]+int(bonus is not None),score[2]+mixed)
                 if total in next_states and next_states[total][0]<=cost:continue
                 next_states[total]=(cost,{**counts,slot:n},
                     {**bonuses,**({slot:bonus} if bonus is not None else {})})
@@ -585,7 +600,7 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
     proposed=source_supported_socket_candidate(
         intrinsic_counts=intrinsic,selected_rows=source_rows,
         socket_total=sum(counts.values()),need=need,
-        verified_bonus_by_slot=reusable)
+        verified_bonus_by_slot=reusable,preferred_counts=counts)
     need(proposed["socket_counts"] is not None,
          "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING")
     new_counts={s:n for s,n in proposed["socket_counts"].items() if n}

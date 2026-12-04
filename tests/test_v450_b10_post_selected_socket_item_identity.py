@@ -160,6 +160,22 @@ class FinalSocketReplan(unittest.TestCase):
         self.assertEqual(layout["socket_counts"]["waist"],1)
         self.assertNotIn("source_socket_bonus_by_slot",layout)
 
+    def test_selected_replan_keeps_verified_bonus_over_new_intrinsic_when_possible(self):
+        base,rows,plan,scope,metadata=self.fixture()
+        # An additional original verified bonus is still usable on neck.
+        base["neck"]["options"]["bonus_id"]="902"
+        rows["neck"]["options"]["bonus_id"]="902"
+        plan["source_socket_bonus_by_slot"]["neck"]={
+            "item_id":101,"bonus_id":902,"added_socket_count":1}
+        scope["source_socket_bonus_by_slot"]=copy.deepcopy(plan["source_socket_bonus_by_slot"])
+        metadata[101]["intrinsic_socket_count_from_simc_source"]=0
+        metadata[200]["intrinsic_socket_count_from_simc_source"]=1
+        final,layout=self.run_plan(base,rows,plan,scope,metadata)
+        self.assertEqual(final["neck"]["options"]["bonus_id"],"902")
+        self.assertEqual(layout["socket_counts"],plan["socket_counts"])
+        self.assertEqual(final["wrists"]["ilevel"],331)
+        self.assertNotIn("bonus_id",final["wrists"]["options"])
+
     def test_missing_capacity_fails_without_copying_old_bonus(self):
         base,rows,plan,scope,metadata=self.fixture()
         metadata[105]["intrinsic_socket_count_from_simc_source"]=0

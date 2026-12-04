@@ -1124,6 +1124,38 @@ def _assert_season_extra_socket_items_unchanged_by_selected_equipment(
          "SEASON_V271_USER_EQUIPMENT_SOCKET_ITEM_CHANGED_AFTER_J")
 
 
+def _replan_selected_J_socket_layout(*,rows,baseline,plan,owners,gem_tokens,
+                                     user,installed_path,source_consumer):
+    """One production boundary between selected gear and final J/SimC input.
+
+    No source lookup on unchanged owners. The original installed J and
+    baseline remain immutable; callers still own exact G deltas and replay.
+    """
+    if (owners is None or baseline is None or source_consumer is None or
+            not any(selected_budget._bare(baseline[s],cache_mod.SEASON)!=
+                    selected_budget._bare(rows[s],cache_mod.SEASON)
+                    for s in owners)):
+        return rows,plan,None
+    _assert_season_gem_tokens_unchanged_by_selected_equipment(
+        gem_tokens,rows,need)
+    import v271_user_socket_gem_layout as socket_layout
+    install,_=installed_manifest.read_json(installed_path)
+    installed_manifest.verify_fresh_installed_environment(install)
+    scope=install.get("official_J_physical_socket_source")
+    need(type(scope) is dict,"FINAL_SOCKET_INSTALLED_EXACT_J_SOURCE_REQUIRED")
+    metadata,bonus_rows=source_consumer(rows)
+    selected_slots={r["slot"] for r in user["special_items"]+user["embellishments"]}
+    final,layout=socket_layout.replan_final_equipment(
+        rows=rows,baseline=baseline,plan=plan,scope=scope,metadata=metadata,
+        bonus_rows=bonus_rows,selected_slots=selected_slots,need=need)
+    counts=layout["socket_counts"]
+    return final,layout,{**layout,
+        "physical_item_ids_by_slot":{s:final[s]["item_id"] for s in counts},
+        "ilevel_by_slot":{s:final[s]["ilevel"] for s in counts},
+        "J":install["official_J"],
+        "installed_manifest_sha256":install["manifest_sha256"]}
+
+
 def _v232_final_socket_item_source_comparison(*, candidate, plan,
                                               rows, game_build, ilevel):
     """Classify each selected socket against the ORIGINAL source ItemID.
@@ -1848,42 +1880,18 @@ def build(user,folder,binary,revision,static_cache_path=None,
     else:
         restored_tier_slots,catalyst_origin_rows=common.apply_user_equipment(
             key,rows,groups,user,ilvl,need)
-    final_J_socket_layout=None
-    # The original source plan is still the baseline G/J identity. Replan
-    # only the selected user's final physical equipment, before oil/enchant
-    # checks, serialization and the exact selected static delta.
-    if (season_extra_socket_item_ids is not None and
-            original_selected_baseline_rows is not None and
-            final_socket_source_consumer is not None and
-            any(selected_budget._bare(original_selected_baseline_rows[s],cache_mod.SEASON)!=
-                selected_budget._bare(rows[s],cache_mod.SEASON)
-                for s in season_extra_socket_item_ids)):
-        _assert_season_gem_tokens_unchanged_by_selected_equipment(
-            season_source_gem_tokens,rows,need)
-        import v271_user_socket_gem_layout as socket_layout
-        install,_=installed_manifest.read_json(fresh_installed_environment_path)
-        installed_manifest.verify_fresh_installed_environment(install)
-        scope=install.get("official_J_physical_socket_source")
-        need(type(scope) is dict,
-             "FINAL_SOCKET_INSTALLED_EXACT_J_SOURCE_REQUIRED")
-        metadata,bonus_rows=final_socket_source_consumer(rows)
-        selected_slots={r["slot"] for r in user["special_items"]+user["embellishments"]}
-        rows,season_socket_plan=socket_layout.replan_final_equipment(
-            rows=rows,baseline=original_selected_baseline_rows,
-            plan=season_socket_plan,scope=scope,metadata=metadata,
-            bonus_rows=bonus_rows,selected_slots=selected_slots,need=need)
-        counts=season_socket_plan["socket_counts"]
-        final_J_socket_layout={**season_socket_plan,
-            "physical_item_ids_by_slot":{s:rows[s]["item_id"] for s in counts},
-            "ilevel_by_slot":{s:rows[s]["ilevel"] for s in counts},
-            "J":install["official_J"],
-            "installed_manifest_sha256":install["manifest_sha256"]}
-        # Compare actual rebuilt tokens and physical owners below, not the
-        # stale pre-selection slot map. Baseline rows stay immutable.
+    rows,season_socket_plan,final_J_socket_layout=_replan_selected_J_socket_layout(
+        rows=rows,baseline=original_selected_baseline_rows,
+        plan=season_socket_plan,owners=season_extra_socket_item_ids,
+        gem_tokens=season_source_gem_tokens,user=user,
+        installed_path=fresh_installed_environment_path,
+        source_consumer=final_socket_source_consumer)
+    if final_J_socket_layout is not None:
+        # The final verified source layout, not the stale pre-overlay map.
         season_source_gem_tokens={
             s:r["options"].get("gem_id","") for s,r in rows.items()
             if not s.startswith("trinket")}
-        season_extra_socket_item_ids={s:rows[s]["item_id"] for s in counts}
+        season_extra_socket_item_ids=final_J_socket_layout["physical_item_ids_by_slot"]
     changed_oiled_hands=[]
     if original_selected_baseline_rows is not None:
         for hand in user["oil_hands"]:
