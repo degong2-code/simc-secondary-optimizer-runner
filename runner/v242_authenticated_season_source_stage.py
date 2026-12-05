@@ -205,6 +205,48 @@ def collect(*, stage_root, expected_game_build, credentials,
             outputs={"report":relative},execute=execute,validate=validate)
     except stages.StageExecutionBlocked as exc:
         raise DiscoveryBlocked("V242_SOURCE_RECEIPT_BLOCKED:"+str(exc)) from exc
+    return _project_report(path,stage)
+
+
+def reuse_complete(*,stage_root,expected_game_build):
+    """Read the exact prior v242 report without credentials or collection.
+
+    For selected installed-source preparation only. Retain the exact
+    current stage identity and original provider projection; incomplete
+    or changed report bytes never qualify.
+    """
+    if type(expected_game_build) is not str or not BUILD_RE.fullmatch(expected_game_build):
+        return None
+    try:
+        base=pathlib.Path(stage_root)
+        relative="source/season_api_report.json"
+        path=base/relative
+        if (base.is_symlink() or base.name!="wago_"+expected_game_build
+                or path.is_symlink() or not path.is_file()):
+            return None
+        fingerprint=stages.module_dependency_fingerprint(
+            [pathlib.Path(probe.__file__),pathlib.Path(stages.__file__)])
+        stage=stages.verify_stage(root=base,stage_id="fresh-v155",stage_version="1",
+            inputs={"expected_game_build":expected_game_build,
+                    "provider_contract":"v155-blizzard-wcl-fixed-bounded",
+                    "code_sha256":fingerprint["sha256"]},outputs={"report":relative})
+        doc=json.loads(path.read_text(encoding="utf8"))
+        if (doc.get("schema")!=probe.SCHEMA
+                or doc.get("mode")!="LIVE_AUTHENTICATED_BOUNDED"
+                or doc.get("native_simc_calls")!=0
+                or doc.get("item_catalog_generated") is not False
+                or doc.get("season_loot_complete") is not False
+                or doc.get("blizzard",{}).get("requests")!=4
+                or doc.get("wcl",{}).get("requests")!=2
+                or "access_token" in json.dumps(doc)):
+            return None
+        result=_project_report(path,stage)
+        return result if result["season_join_ready"] is True else None
+    except (OSError,ValueError,KeyError,TypeError):
+        return None
+
+
+def _project_report(path,stage):
     doc=json.loads(path.read_text(encoding="utf8"))
     joined=(doc.get("wcl",{}).get("status")
             =="ZONES_WITH_JOURNAL_IDS_RETURNED"

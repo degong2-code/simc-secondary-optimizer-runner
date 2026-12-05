@@ -3546,13 +3546,57 @@ def preflight_new_season_source(*, source_catalog_path, expected_game_build,
 def _join_authenticated_season_source(*,stage_root,output_dir,
                                       expected_game_build,discovered,
                                       wago_stage_receipt,
-                                      verified_tables=None):
+                                      verified_tables=None,
+                                      reuse_sealed_scope=False):
     if not discovered.get("season_join_ready"):
         return {"status":"AUTHENTICATED_SEASON_JOIN_NOT_READY",
                 "candidate_path":None,"stage":None,
                 "season_membership_verified":False}
     report_path=pathlib.Path(discovered["source_report_path"])
     report=json.loads(report_path.read_text(encoding="utf8"))
+    rel="source/v163_unapproved_candidates_token_provenance.json"
+    path=pathlib.Path(stage_root)/rel
+    code=stage_engine.module_dependency_fingerprint(
+        [pathlib.Path(season_join.__file__),
+         pathlib.Path(stage_engine.__file__)])
+    report_sha=digest(report_path.read_bytes())
+    def inputs(scope):
+        return {"game_build":expected_game_build,
+                "wago_receipt_sha256":wago_stage_receipt,
+                "v155_sha256":report_sha,
+                "scope":scope,"code_sha256":code["sha256"]}
+    def project(stage,scope):
+        return {"status":"DB2_WCL_CANDIDATES_JOINED_SEASON_CONDITIONS_PENDING",
+                "candidate_path":str(path.resolve()),
+                "stage":{k:v for k,v in stage.items() if k!="result"},
+                "source_scope":scope,"season_membership_verified":False,
+                "G":None,"J":None,"F":None,"O":None}
+    if reuse_sealed_scope:
+        try:
+            # Prior scope is a locator only. Verify its exact original
+            # current v163 input identity and actual sealed output bytes.
+            need(not path.is_symlink() and path.is_file()
+                 and path.stat().st_size<=25_000_000,
+                 "V216_ORIGINAL_SEASON_JOIN_PATH_INVALID")
+            doc=json.loads(path.read_text("utf8"))
+            scope=doc["auto_source_scope"]
+            need(doc.get("schema")==season_join.SCHEMA
+                 and doc.get("build")==expected_game_build
+                 and doc.get("source_provider")=="WAGO_TOOLS_PINNED_DB2_WCL_LIVE"
+                 and doc.get("snapshot_receipt_sha256")==
+                     digest((output_dir/"receipt.json").read_bytes())
+                 and doc.get("db2_display_season_id")==scope["db2_display_season_id"]
+                 and doc.get("full_season_completeness_confirmed") is False
+                 and doc.get("old_item_catalog_imported") is False
+                 and doc.get("simc_native_calls")==0,
+                 "V216_ORIGINAL_SEASON_JOIN_SCOPE_DRIFT")
+            stage=stage_engine.verify_stage(root=stage_root,
+                stage_id="fresh-v163-token-provenance",
+                stage_version="live-unique-scope-token-provenance-1",
+                inputs=inputs(scope),outputs={"candidate":rel})
+            return {**project(stage,scope),"installed_common_scope_reused":True}
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
     try:
         scope=season_join.discover_unique_live_scope(output_dir,report)
     except season_join.JoinBlocked as exc:
@@ -3560,11 +3604,6 @@ def _join_authenticated_season_source(*,stage_root,output_dir,
                 "reason":str(exc).split(":",1)[0],
                 "candidate_path":None,"stage":None,
                 "season_membership_verified":False}
-    rel="source/v163_unapproved_candidates_token_provenance.json"
-    path=pathlib.Path(stage_root)/rel
-    code=stage_engine.module_dependency_fingerprint(
-        [pathlib.Path(season_join.__file__),
-         pathlib.Path(stage_engine.__file__)])
     def execute():
         result=season_join.build_index(
             output_dir,report,raid_zone=scope["raid_zone"],
@@ -3589,20 +3628,12 @@ def _join_authenticated_season_source(*,stage_root,output_dir,
         stage=stage_engine.execute_stage(
             root=stage_root,stage_id="fresh-v163-token-provenance",
             stage_version="live-unique-scope-token-provenance-1",
-            inputs={"game_build":expected_game_build,
-                    "wago_receipt_sha256":wago_stage_receipt,
-                    "v155_sha256":digest(report_path.read_bytes()),
-                    "scope":scope,"code_sha256":code["sha256"]},
+            inputs=inputs(scope),
             outputs={"candidate":rel},execute=execute,validate=validate)
     except stage_engine.StageExecutionBlocked as exc:
         raise EnvironmentBuildBlocked(
             "V216_FRESH_V163_STAGE_BLOCKED:"+str(exc)) from exc
-    return {"status":"DB2_WCL_CANDIDATES_JOINED_SEASON_CONDITIONS_PENDING",
-            "candidate_path":str(path.resolve()),
-            "stage":{k:v for k,v in stage.items() if k!="result"},
-            "source_scope":scope,"season_membership_verified":False,
-            "G":None,"J":None,"F":None,"O":None}
-
+    return project(stage,scope)
 
 
 def _derived_source_generation(family,inputs):
@@ -8320,6 +8351,32 @@ def _collect_consumable_relation_from_existing_temp_source(*,stage_root,build,
     return collect(direct)
 
 
+def _reuse_complete_wago_snapshot(*,root,outputs,validate):
+    """Reuse original immutable v161 bytes after existing scope validation.
+
+    Keep the sealed original fingerprint for raw same-build acquisition;
+    verify actual output hashes and the existing downloader receipt contract.
+    The generic v217 behavior, interrupted stages and all derived producers
+    remain unchanged.
+    """
+    try:
+        sid="fresh-wago-db2"
+        version="v161-normal-collector-1"
+        paths,receipt_path=stage_engine._safe_paths(root,sid,outputs)
+        prior=stage_engine._read_receipt(receipt_path)
+        fingerprint=prior.get("input_fingerprint")
+        if (prior.get("status")!="COMPLETE" or type(fingerprint) is not str
+                or not season_budget_contract.SHA.fullmatch(fingerprint)):
+            return None
+        stage_engine._check_identity(prior,sid,version,fingerprint,paths)
+        total=stage_engine._verify_outputs(prior,paths)
+        if validate({k:p for k,(_,p) in paths.items()}) is not True:
+            return None
+        return stage_engine._summary(prior,"REUSED_VERIFIED",False,False,0,total)
+    except (OSError,ValueError,TypeError,KeyError):
+        return None
+
+
 def collect_wago_new_season_source(*, sessions_root, expected_game_build,
                                    fetch=None, credentials=None,
                                    discovery_transport=None,
@@ -8342,7 +8399,8 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
                                    simc_compiler_transport=None,
                                    auto_four_stat_gems=False,
                                    myth_target_source_only=False,
-                                   embellishment_transport=None, stage_observer=None):
+                                   embellishment_transport=None, stage_observer=None,
+                                   installed_common_source_reuse=False):
     """First real normal-source acquisition inside the SAME Environment Build.
 
     Explicit build is only a request identity, not independent season or tier
@@ -8410,6 +8468,8 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
     need(not stage_root.is_symlink(),
          "V216_FRESH_SOURCE_BUILD_SYMLINK_BLOCKED")
     stage_root.mkdir(exist_ok=True)
+    need(type(installed_common_source_reuse) is bool,
+         "V216_INSTALLED_COMMON_SOURCE_REUSE_BOOL_REQUIRED")
     # Authenticated Blizzard/WCL discovery is attempted BEFORE the large
     # Wago snapshot whenever both credential pairs are configured.
     # Missing credentials do not imply an empty season or block raw Wago.
@@ -8417,9 +8477,14 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
         credentials={k:os.environ.get(k,"") for k in discovery_stage.FIELDS}
     notify("DISCOVER_SEASON")
     try:
-        discovered=discovery_stage.collect(
-            stage_root=stage_root,expected_game_build=expected_game_build,
-            credentials=credentials,transport=discovery_transport)
+        discovered=(discovery_stage.reuse_complete(
+            stage_root=stage_root,expected_game_build=expected_game_build)
+            if installed_common_source_reuse else None)
+        common_discovery_reused=discovered is not None
+        if discovered is None:
+            discovered=discovery_stage.collect(
+                stage_root=stage_root,expected_game_build=expected_game_build,
+                credentials=credentials,transport=discovery_transport)
     except discovery_stage.DiscoveryBlocked as exc:
         raise EnvironmentBuildBlocked(str(exc).split(":",1)[0]) from exc
     except TimeoutError as exc:
@@ -8470,14 +8535,19 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
                 receipt.get("total_csv_bytes") ==
                     sum(entries[t]["bytes"] for t in wago_snapshot.TABLES))
     try:
-        stage=stage_engine.execute_stage(
-            root=stage_root,stage_id="fresh-wago-db2",
-            stage_version="v161-normal-collector-1",
-            inputs={"game_build":expected_game_build,"locale":"enUS",
-                    "tables":list(wago_snapshot.TABLES),
-                    "source":"https://wago.tools/db2",
-                    "code_sha256":code["sha256"]},
-            outputs=outputs,execute=execute,validate=validate)
+        stage=(_reuse_complete_wago_snapshot(root=stage_root,
+                    outputs=outputs,validate=validate)
+               if installed_common_source_reuse else None)
+        common_wago_reused=stage is not None
+        if stage is None:
+            stage=stage_engine.execute_stage(
+                root=stage_root,stage_id="fresh-wago-db2",
+                stage_version="v161-normal-collector-1",
+                inputs={"game_build":expected_game_build,"locale":"enUS",
+                        "tables":list(wago_snapshot.TABLES),
+                        "source":"https://wago.tools/db2",
+                        "code_sha256":code["sha256"]},
+                outputs=outputs,execute=execute,validate=validate)
     except stage_engine.StageExecutionBlocked as exc:
         raise EnvironmentBuildBlocked(
             "V216_FRESH_WAGO_STAGE_BLOCKED:"+str(exc)) from exc
@@ -8541,7 +8611,9 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
         expected_game_build=expected_game_build,
         discovered=discovered,
         wago_stage_receipt=stage["receipt_sha256"],
-        verified_tables=verified_wago_tables)
+        verified_tables=verified_wago_tables,
+        **({"reuse_sealed_scope":True}
+           if installed_common_source_reuse and common_discovery_reused and common_wago_reused else {}))
     # Season default target discovery only needs the already authenticated
     # active raid + same-build v161 CSV receipt. Do not spend extra tier,
     # SimC source, effect, gem, profile or Native work before a target ilvl
@@ -8807,6 +8879,10 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
         "simc_source_collection_context":source_context,
         "fresh_lazy_full_pinned_simc_item_source":full_seed,
         "tier_discovery_mode":"DB2_FIRST_NO_PUBLISHER_NAME_LOOKUP",
+        **({"installed_common_source_prefix_reuse":{
+            "discovery":common_discovery_reused,"wago":common_wago_reused,
+            "season_scope":linked.get("installed_common_scope_reused") is True}}
+            if installed_common_source_reuse else {}),
         "network_calls_by_stage":(len(wago_snapshot.TABLES)
             if stage["executed"] else 0)+discovered["network_calls_by_stage"]+
             fresh_gear["network_calls_by_stage"]+
@@ -9525,6 +9601,52 @@ def _reuse_installed_reference_G(*,sessions_root,compilation,game_build,
     # Equal rounded reference amounts are interchangeable for G arithmetic,
     # not for full runtime layouts; retain one original verified provenance.
     return owners[min(owners)]
+
+
+def _selected_installed_common_reference(*,sessions_root,game_build,request,
+                                         revision_hint):
+    """Resolve the common owner before selected source acquisition.
+
+    Same-build/target/track and exact source revision hint; use only the
+    existing authenticated installed G/catalog owner. Competing generations
+    remain ambiguous. No inferred revision, selected J/F/O or READY claim.
+    """
+    if (type(revision_hint) is not str or
+            not re.fullmatch(r"[a-f0-9]{7,12}|[a-f0-9]{40}",revision_hint)
+            or type(game_build) is not str
+            or not re.fullmatch(r"\d+(?:\.\d+){3}",game_build)
+            or type(request) is not dict):
+        return None
+    root=pathlib.Path(sessions_root)/"_fresh_season_sources"/("wago_"+game_build)
+    if root.is_symlink() or root.parent.is_symlink():
+        return None
+    track=("fury_dual_2h" if (request.get("class"),request.get("spec"))==
+           ("warrior","fury") else "general")
+    found=[]
+    for partial in (False,True):
+        path=root/fresh_stage.generation_paths(partial)["v213"][1]
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            catalog,_=environment_manifest.read_json(path)
+            revision=catalog.get("simc_revision")
+            if (catalog.get("game_build")!=game_build or
+                    type(revision) is not str or
+                    not simc_source.REV.fullmatch(revision) or
+                    not revision.startswith(revision_hint)):
+                continue
+            owner=_reuse_installed_reference_G(
+                sessions_root=sessions_root,
+                compilation={"status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+                             "source_catalog_path":str(path),"simc_revision":revision},
+                game_build=game_build,target_ilevel=request["target_ilevel"],
+                reference_track=track)
+            if owner is not None:
+                found.append({"owner":owner,"catalog_path":str(path.resolve()),
+                              "revision":revision})
+        except (OSError,ValueError,TypeError,KeyError):
+            continue
+    return found[0] if len(found)==1 else None
 
 
 def _reference_G_numeric_input(*,reference,preflight,target_ilevel):
@@ -14004,10 +14126,25 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                          "default_auto_core_build_requested")}
         if auto_four_stat_default or auto_four_stat_source_requested:
             source_inputs["auto_four_stat_gems"]=True
+        # Only selected installed-source preparation opts in. Never bypass
+        # injected transports, cold start or explicit source refresh.
+        common_reference=(_selected_installed_common_reference(
+            sessions_root=sessions_root,
+            game_build=fresh_collection_inputs["expected_game_build"],
+            request=fresh_collection_inputs["representative_request"],
+            revision_hint=fresh_collection_inputs["simc_revision_hint"])
+            if reuse_reference and not any(
+                (k=="fetch" or k.endswith("_transport")) and v is not None
+                for k,v in source_inputs.items()) else None)
         collected=collect_wago_new_season_source(
             sessions_root=sessions_root,**source_inputs,
+            **({"installed_common_source_reuse":True}
+               if common_reference is not None else {}),
             **({"stage_observer":stage_observer} if stage_observer is not None else {}))
         progress=_zero_history_source_progress(collected)
+        if common_reference is not None:
+            progress["installed_common_source_prefix_reuse"]=collected.get(
+                "installed_common_source_prefix_reuse",{})
         # A consumer-defined scope, not every raw loot/quality/WSE row,
         # controls the remaining *needed* work. This is a collection plan
         # only; no evidence is authenticated by computing it.
@@ -14107,13 +14244,17 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                            ("warrior","fury") else "general")
                     original_path=pathlib.Path(inputs["stage_root"])/(
                         fresh_stage.generation_paths(False)["v213"][1])
-                    owner=_reuse_installed_reference_G(
-                        sessions_root=sessions_root,
-                        compilation={"status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
-                                     "source_catalog_path":str(original_path),
-                                     "simc_revision":inputs["expected_simc_revision"]},
-                        game_build=collected["expected_game_build"],
-                        target_ilevel=request["target_ilevel"],reference_track=track)
+                    owner=(common_reference["owner"]
+                           if common_reference is not None
+                           and common_reference["catalog_path"]==str(original_path.resolve())
+                           and common_reference["revision"]==inputs["expected_simc_revision"]
+                           else _reuse_installed_reference_G(
+                            sessions_root=sessions_root,
+                            compilation={"status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+                                         "source_catalog_path":str(original_path),
+                                         "simc_revision":inputs["expected_simc_revision"]},
+                            game_build=collected["expected_game_build"],
+                            target_ilevel=request["target_ilevel"],reference_track=track))
                     if owner is not None:
                         compiled=source_wiring.reuse_installed_compiler_outputs(
                             **inputs,verified_catalog_artifact_sha256=

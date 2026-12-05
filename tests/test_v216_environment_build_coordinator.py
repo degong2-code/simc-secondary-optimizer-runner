@@ -2165,6 +2165,88 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
         self.assertTrue(report.is_file())
 
 
+    def test_installed_common_source_prefix_replays_original_seals(self):
+        import io
+        from urllib.parse import urlsplit
+        source=v216.discovery_stage
+        game_build="12.2.0.99999"
+        sessions=self.root/"prefix_reuse"
+        root=sessions/"_fresh_season_sources"/("wago_"+game_build)
+        root.mkdir(parents=True)
+        report={"schema":source.probe.SCHEMA,"mode":"LIVE_AUTHENTICATED_BOUNDED",
+                "native_simc_calls":0,"item_catalog_generated":False,
+                "season_loot_complete":False,
+                "blizzard":{"requests":4,"endpoints":{
+                    "keystone_season_index":{"status":"HTTP_200"}}},
+                "wcl":{"requests":2,"status":"ZONES_WITH_JOURNAL_IDS_RETURNED"}}
+        path=root/"source/season_api_report.json"
+        fingerprint=v216.stage_engine.module_dependency_fingerprint([
+            pathlib.Path(source.probe.__file__),pathlib.Path(v216.stage_engine.__file__)])
+        def emit():
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text(json.dumps(report),encoding="utf8")
+        stamp=v216.stage_engine.execute_stage(root=root,stage_id="fresh-v155",
+            stage_version="1",inputs={"expected_game_build":game_build,
+                "provider_contract":"v155-blizzard-wcl-fixed-bounded",
+                "code_sha256":fingerprint["sha256"]},
+            outputs={"report":"source/season_api_report.json"},execute=emit)
+        with mock.patch.object(source.probe,"run_probe",
+                               side_effect=AssertionError("NO_PROVIDER_CALL")):
+            replay=source.reuse_complete(stage_root=root,expected_game_build=game_build)
+            self.assertIsNotNone(replay)
+            self.assertEqual(replay["stage"]["receipt_sha256"],stamp["receipt_sha256"])
+            self.assertEqual(replay["network_calls_by_stage"],0)
+            self.assertIsNone(source.reuse_complete(
+                stage_root=root,expected_game_build="12.2.0.99998"))
+        class Response(io.BytesIO):
+            status=200
+            def __enter__(self):return self
+            def __exit__(self,*args):self.close()
+        def fetch(req,timeout):
+            return Response(("ID,Name\n1,"+urlsplit(req.full_url).path.split("/")[-2]+"\n").encode())
+        with mock.patch.object(v216.discovery_stage,"collect",return_value={
+                "season_join_ready":False,"network_calls_by_stage":0}):
+            first=v216.collect_wago_new_season_source(sessions_root=sessions,
+                expected_game_build=game_build,fetch=fetch,credentials={})
+        wago=root/"wago"
+        output={"receipt":"wago/receipt.json",**{
+            k:"wago/"+k+".csv" for k in v216.wago_snapshot.TABLES}}
+        receipt=root/".stage_receipts/fresh-wago-db2.json"
+        old=receipt.read_bytes()
+        prior=v216._reuse_complete_wago_snapshot(root=root,outputs=output,
+                 validate=lambda paths:json.loads(paths["receipt"].read_text())["build"]==game_build)
+        self.assertEqual(prior["receipt_sha256"],first["source_stage"]["receipt_sha256"])
+        self.assertFalse(prior["executed"])
+        self.assertEqual(receipt.read_bytes(),old)
+        scope={"db2_display_season_id":37,"raid_zone":"Synthetic Raid",
+               "mplus_zone":"Synthetic Mplus","expansion_id":11}
+        candidate={"schema":v216.season_join.SCHEMA,"build":game_build,
+            "source_provider":"WAGO_TOOLS_PINNED_DB2_WCL_LIVE",
+            "snapshot_receipt_sha256":v216.digest((wago/"receipt.json").read_bytes()),
+            "db2_display_season_id":37,"auto_source_scope":scope,
+            "full_season_completeness_confirmed":False,
+            "old_item_catalog_imported":False,"simc_native_calls":0}
+        with (mock.patch.object(v216.season_join,"discover_unique_live_scope",return_value=scope),
+              mock.patch.object(v216.season_join,"build_index",return_value=candidate)):
+            original=v216._join_authenticated_season_source(stage_root=root,
+                output_dir=wago,expected_game_build=game_build,discovered=replay,
+                wago_stage_receipt=prior["receipt_sha256"])
+        with (mock.patch.object(v216.season_join,"discover_unique_live_scope",
+                               side_effect=AssertionError("NO_SCOPE_SCAN")),
+              mock.patch.object(v216.season_join,"build_index",
+                               side_effect=AssertionError("NO_JOIN_REPLAY"))):
+            reused=v216._join_authenticated_season_source(stage_root=root,
+                output_dir=wago,expected_game_build=game_build,discovered=replay,
+                wago_stage_receipt=prior["receipt_sha256"],reuse_sealed_scope=True)
+            self.assertTrue(reused["installed_common_scope_reused"])
+            self.assertEqual(reused["stage"]["receipt_sha256"],original["stage"]["receipt_sha256"])
+            self.assertFalse(reused["stage"]["executed"])
+        csv=wago/"Item.csv";csv.write_bytes(csv.read_bytes()+b" ")
+        self.assertIsNone(v216._reuse_complete_wago_snapshot(
+            root=root,outputs=output,validate=lambda paths:True))
+        path.write_bytes(path.read_bytes()+b" ")
+        self.assertIsNone(source.reuse_complete(stage_root=root,expected_game_build=game_build))
+
     def test_unique_authenticated_scope_executes_v163_once_and_reuses(self):
         import csv
         import io
