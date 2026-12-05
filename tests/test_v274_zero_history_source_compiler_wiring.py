@@ -199,7 +199,8 @@ class ZeroHistorySourceCompilerWiring(unittest.TestCase):
         Actual compiler file/receipt replay is tested in v240.
         """
         self.complete_producer_outputs()
-        path=self.emit("fresh_source/v213_candidate_catalog.json",{})
+        path=self.emit("fresh_source/v213_candidate_catalog.json",{
+            "game_build":self.build,"simc_revision":self.original_revision})
         owner={"component":{"rating":2850},"source_catalog_artifact_sha256":"a"*64}
         compiled={"source_catalog_path":str(path),
                   "v191_stage":{"status":"REUSED_VERIFIED"},
@@ -209,7 +210,7 @@ class ZeroHistorySourceCompilerWiring(unittest.TestCase):
         binary=self.root/"simc";binary.write_bytes(b"not executed")
         inputs={"expected_game_build":self.build,
                 "representative_request":{"class":"mage","spec":"frost","target_ilevel":334},
-                "g_probe_character":{"race":"dwarf"},"simc_revision_hint":None,
+                "g_probe_character":{"race":"dwarf"},"simc_revision_hint":self.original_revision[:7],
                 "auto_native_G_requested":True,"reuse_installed_reference_G":True,
                 "selected_budget_items":{"flask_item_id":123,"oil_item_ids_by_hand":{}},
                 "source_selected_gem_roles":{"special_gem_id":None,"ordinary_gem_ids":None},
@@ -230,7 +231,9 @@ class ZeroHistorySourceCompilerWiring(unittest.TestCase):
                     fresh_collection_inputs=inputs)
         collect.assert_called_once()
         self.assertNotIn("reuse_installed_reference_G",collect.call_args.kwargs)
+        self.assertTrue(collect.call_args.kwargs["installed_common_source_reuse"])
         lookup.assert_called_once()
+        self.assertEqual(lookup.call_args.kwargs["compilation"]["source_catalog_path"],str(path))
         self.assertEqual(lookup.call_args.kwargs["reference_track"],"general")
         self.assertEqual(lookup.call_args.kwargs["target_ilevel"],334)
         reuse.assert_called_once()

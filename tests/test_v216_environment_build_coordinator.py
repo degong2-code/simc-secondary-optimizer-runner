@@ -2241,6 +2241,24 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
             self.assertTrue(reused["installed_common_scope_reused"])
             self.assertEqual(reused["stage"]["receipt_sha256"],original["stage"]["receipt_sha256"])
             self.assertFalse(reused["stage"]["executed"])
+        # The normal collector, not just the helpers, dispatches directly
+        # through all three original seals. Stop at the next real producer.
+        with (mock.patch.object(v216.discovery_stage,"collect",
+                               side_effect=AssertionError("NO_DISCOVERY")),
+              mock.patch.object(v216.wago_snapshot,"snapshot",
+                               side_effect=AssertionError("NO_WAGO_DOWNLOAD")),
+              mock.patch.object(v216.season_join,"discover_unique_live_scope",
+                               side_effect=AssertionError("NO_SCOPE_SCAN")),
+              mock.patch.object(v216.season_join,"build_index",
+                               side_effect=AssertionError("NO_JOIN_REPLAY")),
+              mock.patch.object(v216,"_db2_first_tier_stage",
+                               side_effect=AssertionError("REACHED_NEXT_SOURCE_OWNER")) as tier):
+            with self.assertRaisesRegex(AssertionError,"REACHED_NEXT_SOURCE_OWNER"):
+                v216.collect_wago_new_season_source(sessions_root=sessions,
+                    expected_game_build=game_build,fetch=fetch,credentials={},
+                    installed_common_source_reuse=True)
+            self.assertTrue(tier.call_args.kwargs["linked"]["installed_common_scope_reused"])
+            self.assertEqual(tier.call_args.kwargs["wago_receipt_sha256"],prior["receipt_sha256"])
         csv=wago/"Item.csv";csv.write_bytes(csv.read_bytes()+b" ")
         self.assertIsNone(v216._reuse_complete_wago_snapshot(
             root=root,outputs=output,validate=lambda paths:True))
