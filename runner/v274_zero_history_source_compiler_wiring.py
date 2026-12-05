@@ -15,6 +15,9 @@ import v191_unified_season_data_update as season_compiler
 import v168_current_season_tier_discovery as tier_compiler
 import v211_enchant_source_effect_classification as enchant_classifier
 import v286_representative_oil_source_binding as representative_oil
+import v241_fresh_source_stage_adapter as adapter
+import v217_stage_execution_engine as stages
+import v213_source_to_catalog as source_catalog
 
 SCHEMA = "v274_v216_collected_to_v241_fresh_compile_inputs_v1"
 STAGED = frozenset(("EXECUTED_AND_SEALED", "REUSED_VERIFIED",
@@ -289,6 +292,90 @@ def discover(collected):
     }
 
 
+def reuse_installed_compiler_outputs(*, verified_catalog_artifact_sha256,
+                                     stage_root, simc_source_dir,
+                                     simc_manifest_path, expected_game_build,
+                                     expected_simc_revision, fresh_v191_inputs,
+                                     partial_shared_dbc_receipt=None):
+    """Read the already installed full compiler generation for selected prep.
+
+    The artifact SHA is supplied ONLY by the caller's authenticated v212/v217
+    install lookup, not by a user or this function's own hash. All current
+    compiler source bytes must match original embedded provenance. Preserve
+    original COMPLETE receipts and source-only output flags; no compilation,
+    writes, new cache, or selected F/J/O admission. Partial generations and
+    changed/missing inputs use the existing compiler path.
+    """
+    if partial_shared_dbc_receipt is not None:
+        return None
+    try:
+        root=Path(stage_root).resolve()
+        generation=adapter.generation_paths(False)
+        catalog_path=root/generation["v213"][1]
+        raw=adapter.raw_file(catalog_path,adapter.MAX_V191_BYTES)
+        if adapter.sha(raw)!=verified_catalog_artifact_sha256:
+            return None
+        catalog=json.loads(raw)
+        source_catalog.verify_catalog(catalog)
+        if (catalog["game_build"]!=expected_game_build or
+                catalog["simc_revision"]!=expected_simc_revision or
+                "optional_permanent_enchants_status" in catalog):
+            return None
+        provenance=catalog["source_provenance"]
+        original=provenance["v191"]
+        season,manifest,identity=adapter.source_inputs(
+            root/generation["v191"][1],simc_source_dir,simc_manifest_path,
+            expected_game_build=expected_game_build,
+            expected_simc_revision=expected_simc_revision)
+        if (identity["v191_sha256"]!=original["sha256"] or
+                season.get("update_event")!=fresh_v191_inputs["event"] or
+                original["sha256_by_input"]!=season["sha256_by_input"] or
+                original["simc_generated_sources"]!=season["simc_generated_sources"] or
+                catalog["enchant_classification"]["source_manifest_sha256"]!=
+                    enchant_classifier.sha256(
+                        enchant_classifier.canonical(manifest).encode("utf8"))):
+            return None
+        for key in ("gear","tier","v189","v190"):
+            if adapter.sha(adapter.raw_file(
+                    fresh_v191_inputs[key],season_compiler.MAX_FILE))!=original[
+                        "sha256_by_input"][key]:
+                return None
+        generated=Path(fresh_v191_inputs["simc_generated_folder"])
+        for key,name in season_compiler.GENERATED.items():
+            if adapter.sha(adapter.raw_file(
+                    generated/name,season_compiler.MAX_FILE))!=original[
+                        "simc_generated_sources"][key]["sha256"]:
+                return None
+        expected={"v191":original["sha256"],
+                  "v211":provenance["v211"]["sha256"],
+                  "v213":verified_catalog_artifact_sha256}
+        result={}
+        for name in ("v191","v211","v213"):
+            sid,relative=generation[name]
+            output="classification" if name=="v211" else "candidate"
+            paths,receipt_path=stages._safe_paths(root,sid,{output:relative})
+            receipt=stages._read_receipt(receipt_path)
+            fingerprint=receipt.get("input_fingerprint")
+            if (receipt.get("status")!="COMPLETE" or
+                    not isinstance(fingerprint,str) or len(fingerprint)!=64 or
+                    any(c not in "0123456789abcdef" for c in fingerprint)):
+                return None
+            stages._check_identity(receipt,sid,"1",fingerprint,paths)
+            if receipt["outputs"][output]["sha256"]!=expected[name]:
+                return None
+            total=stages._verify_outputs(receipt,paths)
+            result[name+"_stage"]=stages._summary(
+                receipt,"REUSED_VERIFIED",False,False,0,total)
+        return {**result,"source_catalog_path":str(catalog_path),
+                "status":"FRESH_SOURCE_CANDIDATE_UNAPPROVED_GJFO_PENDING",
+                "network_calls_by_adapter":0,"native_calls_by_adapter":0,
+                "environment_installed":False,
+                "upstream_fetch_authenticated_by_adapter":False,
+                "installed_common_compiler_outputs_reused":True}
+    except (OSError,ValueError,TypeError,KeyError):
+        return None
+
+
 def compile_collected(collected, *, compiler):
     """Run the EXISTING v241 once only when all original source types exist."""
     plan = discover(collected)
@@ -321,6 +408,8 @@ def compile_collected(collected, *, compiler):
             "v191_stage": compiled["v191_stage"],
             "v211_stage": compiled["v211_stage"],
             "v213_stage": compiled["v213_stage"],
+            **({"installed_common_compiler_outputs_reused":True}
+               if compiled.get("installed_common_compiler_outputs_reused") is True else {}),
             "simc_revision": plan["inputs"]["expected_simc_revision"],
             "environment_ready": False,
             "environment_installed": False,

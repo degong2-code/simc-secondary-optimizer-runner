@@ -14096,17 +14096,47 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         notify("COMPILE_ENVIRONMENT")
         compiler_phase="SOURCE_COMPILER"
         try:
+            def compile_selected_common(**inputs):
+                nonlocal reference_G
+                # Ordinary selected-variant preparation can consume its
+                # original installed compiler generation without replay.
+                # Fresh/refresh/explicit compiler callers keep v241 behavior.
+                if inputs.get("partial_shared_dbc_receipt") is None:
+                    request=fresh_collection_inputs["representative_request"]
+                    track=("fury_dual_2h" if (request["class"],request["spec"])==
+                           ("warrior","fury") else "general")
+                    original_path=pathlib.Path(inputs["stage_root"])/(
+                        fresh_stage.generation_paths(False)["v213"][1])
+                    owner=_reuse_installed_reference_G(
+                        sessions_root=sessions_root,
+                        compilation={"status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+                                     "source_catalog_path":str(original_path),
+                                     "simc_revision":inputs["expected_simc_revision"]},
+                        game_build=collected["expected_game_build"],
+                        target_ilevel=request["target_ilevel"],reference_track=track)
+                    if owner is not None:
+                        compiled=source_wiring.reuse_installed_compiler_outputs(
+                            **inputs,verified_catalog_artifact_sha256=
+                                owner["source_catalog_artifact_sha256"])
+                        if compiled is not None:
+                            reference_G=owner
+                            return compiled
+                return fresh_stage.compile_fresh_candidate(**inputs)
             source_compilation=source_wiring.compile_collected(
-                collected,compiler=fresh_stage.compile_fresh_candidate)
+                collected,compiler=(compile_selected_common if reuse_reference
+                                    else fresh_stage.compile_fresh_candidate))
+            if source_compilation.get("installed_common_compiler_outputs_reused") is True:
+                progress["installed_common_compiler_outputs_reused"]=True
             if reuse_reference and source_compilation.get("status")==(
                     "FRESH_V191_V211_V213_COMPILED_UNADMITTED"):
                 request=fresh_collection_inputs["representative_request"]
                 track=("fury_dual_2h" if (request["class"],request["spec"])==
                        ("warrior","fury") else "general")
-                reference_G=_reuse_installed_reference_G(
-                    sessions_root=sessions_root,compilation=source_compilation,
-                    game_build=collected["expected_game_build"],
-                    target_ilevel=request["target_ilevel"],reference_track=track)
+                if reference_G is None:
+                    reference_G=_reuse_installed_reference_G(
+                        sessions_root=sessions_root,compilation=source_compilation,
+                        game_build=collected["expected_game_build"],
+                        target_ilevel=request["target_ilevel"],reference_track=track)
                 if reference_G is None:
                     ensure_physical_G()
                 else:

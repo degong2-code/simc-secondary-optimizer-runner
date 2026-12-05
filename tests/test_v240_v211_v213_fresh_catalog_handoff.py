@@ -657,6 +657,45 @@ class SameFreshCatalogChain(unittest.TestCase):
                              first["source_catalog_path"])
             self.assertEqual(before,{p.relative_to(stage_root):p.read_bytes()
                              for p in stage_root.rglob("*") if p.is_file()})
+            # Selected preparation may directly consume this previously
+            # installed exact generation, using the authenticated artifact
+            # SHA supplied by its existing v212/v217 owner. Here the fixture
+            # supplies that SHA, and real compiler output receipts are used.
+            from runner import v274_zero_history_source_compiler_wiring as wiring
+            artifact=pathlib.Path(first["source_catalog_path"])
+            sha=adapter.sha(artifact.read_bytes())
+            with (patch.object(adapter.v191,"main",side_effect=AssertionError("NO_V191")),
+                  patch.object(adapter.v211,"compile_fresh_season",
+                               side_effect=AssertionError("NO_V211")),
+                  patch.object(adapter.v213,"compile_catalog",
+                               side_effect=AssertionError("NO_V213")),
+                  patch.object(adapter.stages,"module_dependency_fingerprint",
+                               side_effect=AssertionError("NO_FINGERPRINT_REPLAY"))):
+                reused=wiring.reuse_installed_compiler_outputs(
+                    **request,verified_catalog_artifact_sha256=sha)
+                self.assertIsNotNone(reused)
+                self.assertTrue(reused["installed_common_compiler_outputs_reused"])
+                for name in ("v191_stage","v211_stage","v213_stage"):
+                    self.assertEqual(reused[name]["receipt_sha256"],first[name]["receipt_sha256"])
+                    self.assertEqual(reused[name]["receipt_writes"],0)
+                self.assertIsNone(wiring.reuse_installed_compiler_outputs(
+                    **request,verified_catalog_artifact_sha256="0"*64))
+                self.assertIsNone(wiring.reuse_installed_compiler_outputs(
+                    **{**request,"fresh_v191_inputs":{**paths,"event":"mid_patch"}},
+                    verified_catalog_artifact_sha256=sha))
+                gear_raw=paths["gear"].read_bytes()
+                paths["gear"].write_bytes(gear_raw+b" ")
+                self.assertIsNone(wiring.reuse_installed_compiler_outputs(
+                    **request,verified_catalog_artifact_sha256=sha))
+                paths["gear"].write_bytes(gear_raw)
+                v211_file=stage_root/adapter.generation_paths(False)["v211"][1]
+                v211_raw=v211_file.read_bytes()
+                v211_file.write_bytes(v211_raw+b" ")
+                self.assertIsNone(wiring.reuse_installed_compiler_outputs(
+                    **request,verified_catalog_artifact_sha256=sha))
+                v211_file.write_bytes(v211_raw)
+            self.assertEqual(before,{p.relative_to(stage_root):p.read_bytes()
+                             for p in stage_root.rglob("*") if p.is_file()})
             # Changed classification under a new code fingerprint must not
             # overwrite the original catalog or publish an installation.
             compile_original=adapter.v211.compile_fresh_season
