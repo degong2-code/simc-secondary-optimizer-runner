@@ -193,6 +193,53 @@ class ZeroHistorySourceCompilerWiring(unittest.TestCase):
         self.assertFalse(result["zero_history_build"]["user_session_created"])
         self.assertFalse((self.root/"sessions").exists())
 
+    def test_selected_build_consumes_common_compiler_without_duplicate_G_lookup(self):
+        """Production selected entry -> original wiring -> common compiler.
+        Stop at the next downstream owner, not a fabricated READY install.
+        Actual compiler file/receipt replay is tested in v240.
+        """
+        self.complete_producer_outputs()
+        path=self.emit("fresh_source/v213_candidate_catalog.json",{})
+        owner={"component":{"rating":2850},"source_catalog_artifact_sha256":"a"*64}
+        compiled={"source_catalog_path":str(path),
+                  "v191_stage":{"status":"REUSED_VERIFIED"},
+                  "v211_stage":{"status":"REUSED_VERIFIED"},
+                  "v213_stage":{"status":"REUSED_VERIFIED"},
+                  "installed_common_compiler_outputs_reused":True}
+        binary=self.root/"simc";binary.write_bytes(b"not executed")
+        inputs={"expected_game_build":self.build,
+                "representative_request":{"class":"mage","spec":"frost","target_ilevel":334},
+                "g_probe_character":{"race":"dwarf"},"simc_revision_hint":None,
+                "auto_native_G_requested":True,"reuse_installed_reference_G":True,
+                "selected_budget_items":{"flask_item_id":123,"oil_item_ids_by_hand":{}},
+                "source_selected_gem_roles":{"special_gem_id":None,"ordinary_gem_ids":None},
+                "source_target_socket_count":4}
+        with (mock.patch.object(build,"collect_wago_new_season_source",return_value=self.source) as collect,
+              mock.patch.object(build,"_reuse_installed_reference_G",return_value=owner) as lookup,
+              mock.patch.object(wiring,"reuse_installed_compiler_outputs",return_value=compiled) as reuse,
+              mock.patch.object(build.fresh_stage,"compile_fresh_candidate",
+                                side_effect=AssertionError("UNNEEDED_COMPILER")) as replay,
+              mock.patch.object(build.zero_history_G_native,"collect",
+                                side_effect=AssertionError("UNNEEDED_PHYSICAL_G")) as native,
+              mock.patch.object(build,"_fresh_v788_profile_default_observation",
+                                side_effect=AssertionError("REACHED_SELECTED_CONSUMER")) as consume):
+            with self.assertRaisesRegex(AssertionError,"REACHED_SELECTED_CONSUMER"):
+                build.build_environment(sessions_root=self.stage.parent.parent,
+                    session_folder=None,user=None,binary=binary,revision=None,
+                    static_cache=None,source_catalog_path=None,bootstrap_result=None,
+                    fresh_collection_inputs=inputs)
+        collect.assert_called_once()
+        self.assertNotIn("reuse_installed_reference_G",collect.call_args.kwargs)
+        lookup.assert_called_once()
+        self.assertEqual(lookup.call_args.kwargs["reference_track"],"general")
+        self.assertEqual(lookup.call_args.kwargs["target_ilevel"],334)
+        reuse.assert_called_once()
+        self.assertEqual(reuse.call_args.kwargs["verified_catalog_artifact_sha256"],"a"*64)
+        self.assertTrue(consume.call_args.kwargs["compilation"]["installed_common_compiler_outputs_reused"])
+        self.assertFalse(consume.call_args.kwargs["allow_new"])
+        replay.assert_not_called()
+        native.assert_not_called()
+
     def test_weapon_mask_successor_is_passed_to_original_v191(self):
         self.complete_producer_outputs()
         derived=self.emit("source/v285_weapon_masks.json",{
