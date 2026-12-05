@@ -2441,6 +2441,8 @@ class LocalJobs:
                     "auto_native_F_requested":auto_native_F_requested,
                     "auto_native_O_requested":auto_native_O_requested,
                     "auto_native_G_requested":native_G_binary is not None,
+                    **({"reuse_installed_reference_G":True}
+                       if selected_reuse and native_G_binary is not None else {}),
                     # Only this ordinary USER default mode may defer G
                     # Native if the original source compiler is incomplete.
                     # Advanced explicit G+F probes retain their authority.

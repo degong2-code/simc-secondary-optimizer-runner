@@ -9438,6 +9438,111 @@ def _zero_history_quality_weapon_candidate_join(*, numeric, weapon_source,
 
 
 
+def _reuse_installed_reference_G(*,sessions_root,compilation,game_build,
+                                 target_ilevel,reference_track):
+    """Read an already authenticated common G, not a selected physical probe.
+
+    Require the exact same compiled catalogue bytes and build/level/track.
+    The original v212/v217 installed owner is authoritative; the current
+    v277 probe remains separate evidence for selected socket/gem comparisons.
+    Never relabel a prior revision, borrow a Fury track or choose between
+    conflicting observed reference amounts. No new source collection.
+    """
+    if (compilation.get("status")!="FRESH_V191_V211_V213_COMPILED_UNADMITTED"
+            or reference_track not in ("general","fury_dual_2h")):
+        return None
+    try:
+        root=pathlib.Path(sessions_root)/"_fresh_season_sources"/("wago_"+game_build)
+        docs=root/"fresh_source"
+        path=pathlib.Path(compilation["source_catalog_path"])
+        if (root.is_symlink() or root.parent.is_symlink() or docs.is_symlink()
+                or not docs.is_dir() or path.is_symlink()
+                or not path.is_file() or not path.resolve().is_relative_to(root.resolve())):
+            return None
+        catalog,artifact=environment_manifest.read_json(path)
+        source_to_catalog.verify_catalog(catalog)
+        if (catalog.get("game_build")!=game_build or
+                catalog.get("simc_revision")!=compilation.get("simc_revision")):
+            return None
+    except (OSError,ValueError,TypeError,KeyError):
+        return None
+    owners={}
+    for path in sorted(docs.glob("v212_installed_*.json")):
+        try:
+            if (path.is_symlink() or not path.is_file()
+                    or path.stat().st_size>MAX_RECEIPT_BYTES):
+                continue
+            doc,_=environment_manifest.read_json(path,MAX_RECEIPT_BYTES)
+            key=doc.get("manifest_sha256")
+            if (type(key) is not str or not season_budget_contract.SHA.fullmatch(key)
+                    or path.name!="v212_installed_"+key[:20]+".json"
+                    or doc.get("game_build")!=game_build
+                    or doc.get("simc_revision")!=catalog["simc_revision"]
+                    or doc.get("target_ilevel")!=target_ilevel
+                    or doc.get("official_G_reference_track","general")!=reference_track
+                    or doc.get("source_catalog_manifest_sha256")!=catalog["manifest_sha256"]
+                    or doc.get("source_catalog_artifact_sha256")!=artifact):
+                continue
+            budget=doc["v222_reconciled_budget"]
+            source=doc["trusted_budget_component_source_identities"]["G"]
+            standard=budget.get("G_standardization")
+            if (source.get("source_verification")!="EXACT_NATIVE"
+                    or type(standard) is not dict
+                    or type(doc.get("official_G")) is not int
+                    or budget.get("reference_G")!=doc["official_G"]
+                    or budget.get("G_reference_excludes_selected_E") is not True
+                    or standard!=season_budget_contract.standardize_representative_G(
+                        observed_G_total=standard["observed_G_total"],
+                        target_ilevel=target_ilevel,
+                        source_observation_sha256=source["source_sha256"])
+                    or standard["standardized_G"]!=doc["official_G"]):
+                continue
+            component={"rating":doc["official_G"],"game_build":game_build,
+                "source_catalog_manifest_sha256":catalog["manifest_sha256"],
+                "source_sha256":source["source_sha256"],
+                "source_verification":"EXACT_NATIVE","standardization":dict(standard)}
+            if reference_track=="fury_dual_2h":
+                profile=doc.get("official_G_profile_receipt_sha256")
+                if type(profile) is not str or not season_budget_contract.SHA.fullmatch(profile):
+                    continue
+                component.update(reference_G_track=reference_track,
+                                 reference_G_profile_receipt_sha256=profile)
+            identity=canonical(component)
+            if identity in owners:
+                continue
+            verified=find_verified_installed_season_environment(
+                sessions_root,target_ilevel,expected_game_build=game_build,
+                expected_installed_manifest_sha256=key,exact_catalog_documents=True)
+            if verified is None or verified[0]!=doc or verified[1]!=catalog:
+                continue
+            owners[identity]={"component":component,
+                              "source_catalog_artifact_sha256":artifact}
+        except (OSError,ValueError,TypeError,KeyError,
+                environment_manifest.EnvironmentBlocked):
+            continue
+    if not owners or len({v["component"]["rating"] for v in owners.values()})!=1:
+        return None
+    # Equal rounded reference amounts are interchangeable for G arithmetic,
+    # not for full runtime layouts; retain one original verified provenance.
+    return owners[min(owners)]
+
+
+def _reference_G_numeric_input(*,reference,preflight,target_ilevel):
+    """Use common G only for arithmetic, never for the physical v277 proof."""
+    component=reference["component"]
+    standard=component["standardization"]
+    need(component["game_build"]==preflight["game_build"]
+         and component["source_catalog_manifest_sha256"]==
+             preflight["source_catalog_manifest_sha256"]
+         and reference["source_catalog_artifact_sha256"]==preflight["source_artifact_sha256"]
+         and standard["target_ilevel"]==target_ilevel,
+         "V216_REUSED_REFERENCE_G_PREFLIGHT_SCOPE_DRIFT")
+    return {"status":"V222_SAME_SEASON_REFERENCE_G_NUMERIC_UNADMITTED",
+            "standardized_G":component["rating"],
+            "native_json2_sha256":component["source_sha256"],
+            "standardization":standard,"target_ilevel":target_ilevel}
+
+
 def _zero_history_G_numeric_input_from_preflight(*, preflight,
                                                  target_ilevel=None):
     """Reuse Native G or a previously reconciled same-season v222 G source.
@@ -9691,7 +9796,8 @@ def _zero_history_selected_F_O_v222_reconcile(*, selected, numeric,
 def _zero_history_auto_v222_numeric_preview(*, preflight, native_numeric,
                                            source_choices, selected, gem_ratings,
                                            target_ilevel, manual_final_T,
-                                           no_oil_is_preview_assumption=False):
+                                           no_oil_is_preview_assumption=False,
+                                           reference_G=None):
     """Original v222 B/T over already observed G/J/selected physical F/O.
 
     Deliberately unadmitted and not executable by v098/v094. It reuses
@@ -9716,8 +9822,11 @@ def _zero_history_auto_v222_numeric_preview(*, preflight, native_numeric,
     if preflight is None:
         out["requires"].append("CURRENT_V213_PREFLIGHT_PENDING")
         return out
-    g = _zero_history_G_numeric_input_from_preflight(
-        preflight=preflight,target_ilevel=target_ilevel)
+    g = (_reference_G_numeric_input(reference=reference_G,
+             preflight=preflight,target_ilevel=target_ilevel)
+         if reference_G is not None else
+         _zero_history_G_numeric_input_from_preflight(
+             preflight=preflight,target_ilevel=target_ilevel))
     j = preflight.get("physical_gem_J_arithmetic_unadmitted")
     # Policy: J is the ordinary-gem NOMINAL secondary-rating budget.
     # No special is needed for the four ordinary gem default.
@@ -13695,6 +13804,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                    "auto_four_stat_source_requested",
                    "source_ordinary_nominal_by_stat",
                  "default_auto_core_build_requested",
+                 "reuse_installed_reference_G",
                  "source_only_reference_enchant_scope_requested"},
              "V216_ZERO_HISTORY_SOURCE_INPUT_FIELDS")
         # A trusted internal source-owner adapter can provide independently
@@ -13869,6 +13979,13 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
              session_folder is None and
              bootstrap_result is None,
              "V216_ZERO_HISTORY_MUST_NOT_USE_INSTALLED_SESSION_OR_BUDGET")
+        reuse_reference=fresh_collection_inputs.get("reuse_installed_reference_G",False)
+        need(type(reuse_reference) is bool and
+             (not reuse_reference or (user is None and auto_native_G
+                 and selected_budget_items is not None and source_selected_gem_roles is not None
+                 and not default_auto_core and verified_install_provider is None
+                 and zero_history_budget_evidence is None and effect_probe_requests is None)),
+             "V216_REUSE_REFERENCE_G_SELECTED_PREPARATION_SCOPE_REQUIRED")
         source_inputs={
             k:v for k,v in fresh_collection_inputs.items()
             if k not in ("effect_probe_requests",
@@ -13883,6 +14000,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                          "auto_four_stat_source_requested",
                          "source_ordinary_nominal_by_stat",
                          "verified_install_input_provider",
+                         "reuse_installed_reference_G",
                          "default_auto_core_build_requested")}
         if auto_four_stat_default or auto_four_stat_source_requested:
             source_inputs["auto_four_stat_gems"]=True
@@ -13930,32 +14048,47 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         # configured local binary and existing v233 source profile may trigger
         # one real G probe. The content-addressed v236 output folder forbids
         # repeat executions on cache hits, failures and interrupted runs.
-        notify("VERIFY_G")
-        try:
-            native_G=zero_history_G_native.collect(
-                sessions_root=sessions_root,collected=collected,
-                binary=(binary if auto_native_G and
-                        not skip_default_G_native else None))
-        except (zero_history_G_native.GNativeStageBlocked,
-                OSError,ValueError,KeyError,TypeError) as exc:
-            raise EnvironmentBuildBlocked(
-                "V216_ZERO_HISTORY_NATIVE_G_INVALID:"
-                +str(exc).split(":",1)[0]) from exc
+        reference_G=None
+        native_G={"schema":zero_history_G_native.SCHEMA,
+                  "status":"G_NATIVE_SOURCE_PROFILE_OR_BINARY_PENDING",
+                  "observed_G_total":None,"standardized_G":None,
+                  "new_native_calls":0,"environment_ready":False}
+        physical_G_attempted=False
+        progress["new_native_calls"]=0
         progress["native_G_status"]=native_G["status"]
-        progress["new_native_calls"]=native_G["new_native_calls"]
-        getattr(notify,"evidence",lambda phase,status:None)(
-            "VERIFY_G","OBSERVED" if native_G.get("standardized_G") is not None else "PENDING")
-        if native_G.get("standardized_G") is not None:
-            progress["G_numeric_reference_observed_unadmitted"]=(
-                native_G["standardized_G"])
-            progress["requires"]=[
-                x for x in progress["requires"]
-                if x!="G_NATIVE_RATING_OBSERVATION_PENDING"]
-            progress["requires"].append(
-                "G_NATIVE_NUMERIC_REFERENCE_REUSE_REQUIRES_J_F_O")
-        elif native_G.get("native_log_excerpt") is not None:
-            progress["requires"].append(
-                "G_NATIVE_SIMC_ERROR_INSPECT_OR_CHANGE_SOURCE_BINARY")
+        def ensure_physical_G():
+            nonlocal native_G,physical_G_attempted
+            if physical_G_attempted:
+                return
+            physical_G_attempted=True
+            notify("VERIFY_G")
+            try:
+                native_G=zero_history_G_native.collect(
+                    sessions_root=sessions_root,collected=collected,
+                    binary=(binary if auto_native_G and
+                            not skip_default_G_native else None))
+            except (zero_history_G_native.GNativeStageBlocked,
+                    OSError,ValueError,KeyError,TypeError) as exc:
+                raise EnvironmentBuildBlocked(
+                    "V216_ZERO_HISTORY_NATIVE_G_INVALID:"
+                    +str(exc).split(":",1)[0]) from exc
+            progress["native_G_status"]=native_G["status"]
+            progress["new_native_calls"]+=native_G["new_native_calls"]
+            getattr(notify,"evidence",lambda phase,status:None)(
+                "VERIFY_G","OBSERVED" if native_G.get("standardized_G") is not None else "PENDING")
+            if native_G.get("standardized_G") is not None:
+                progress["G_numeric_reference_observed_unadmitted"]=(
+                    native_G["standardized_G"])
+                progress["requires"]=[
+                    x for x in progress["requires"]
+                    if x!="G_NATIVE_RATING_OBSERVATION_PENDING"]
+                progress["requires"].append(
+                    "G_NATIVE_NUMERIC_REFERENCE_REUSE_REQUIRES_J_F_O")
+            elif native_G.get("native_log_excerpt") is not None:
+                progress["requires"].append(
+                    "G_NATIVE_SIMC_ERROR_INSPECT_OR_CHANGE_SOURCE_BINARY")
+        if not reuse_reference:
+            ensure_physical_G()
         preflight=None
         # Reuse v241's already tested v191 -> v211 -> v213 compilers, not
         # another source builder. A missing original input is a specific
@@ -13965,6 +14098,22 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         try:
             source_compilation=source_wiring.compile_collected(
                 collected,compiler=fresh_stage.compile_fresh_candidate)
+            if reuse_reference and source_compilation.get("status")==(
+                    "FRESH_V191_V211_V213_COMPILED_UNADMITTED"):
+                request=fresh_collection_inputs["representative_request"]
+                track=("fury_dual_2h" if (request["class"],request["spec"])==
+                       ("warrior","fury") else "general")
+                reference_G=_reuse_installed_reference_G(
+                    sessions_root=sessions_root,compilation=source_compilation,
+                    game_build=collected["expected_game_build"],
+                    target_ilevel=request["target_ilevel"],reference_track=track)
+                if reference_G is None:
+                    ensure_physical_G()
+                else:
+                    progress["reused_installed_reference_G"]=reference_G["component"]
+                    progress["requires"]=[x for x in progress["requires"]
+                                         if x!="G_NATIVE_RATING_OBSERVATION_PENDING"]
+                    getattr(notify,"evidence",lambda phase,status:None)("VERIFY_G","REUSED")
             if (default_auto_core and source_compilation.get("status")==
                     "FRESH_V191_V211_V213_COMPILED_UNADMITTED"):
                 try:
@@ -14215,6 +14364,8 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                               "PINNED_SIMC_DBC_FOUR_STAT_J_STATIC_UNADMITTED")):
                         # v548 remains a bounded fallback, never all-gem
                         # Native fanout when stat families are ambiguous.
+                        if reference_G is not None:
+                            ensure_physical_G()
                         native_j_preview=_fresh_four_stat_simc_observed_j_preview(
                             candidates=source_compilation.get(
                                 "ordinary_gem_v221_v230_source_candidates_unadmitted"),
@@ -14377,6 +14528,15 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                             enchant_mask_preview)
                     progress["sealed_reference_enchant_mask_status"]=(
                         enchant_mask_preview["status"])
+                # A common budget G is not a v277 baseline for a new
+                # physical socket or linked special-gem comparison.
+                if reference_G is not None and type(zero_history_gem_layout) is dict and (
+                        zero_history_gem_layout.get(physical_gems.SOCKET_BONUS_FIELD)
+                        or (zero_history_gem_layout.get("special_gem_id") is not None
+                            and (source_compilation.get(
+                                "selected_special_gem_direct_CHMV_source_only") or {}).get(
+                                    "linked_equip_spell_ids_source_only"))):
+                    ensure_physical_G()
                 compiler_phase="SOURCE_PREFLIGHT"
                 preflight=preflight_new_season_source(
                     source_catalog_path=source_compilation["source_catalog_path"],
@@ -14423,7 +14583,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                         fresh_collection_inputs[
                             "representative_request"]["target_ilevel"]
                         if (zero_history_budget_evidence is not None or
-                            native_G.get("status")==
+                            reference_G is not None or native_G.get("status")==
                             "G_NATIVE_NUMERIC_REFERENCE_OBSERVED_JFO_PENDING")
                         else None),
                     manual_final_T=(
@@ -14872,7 +15032,8 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                     "representative_request"]["target_ilevel"],
                 manual_final_T=manual_T,
                 no_oil_is_preview_assumption=(
-                    selected_budget_items is None))
+                    selected_budget_items is None),
+                **({"reference_G":reference_G} if reference_G is not None else {}))
             progress["selected_auto_v222_numeric_preview_unadmitted"]=selected_numeric
             source_compilation["selected_auto_v222_numeric_preview_unadmitted"]=selected_numeric
             if selected_numeric["calculation"] is None:
@@ -14959,16 +15120,23 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
             # G owner reuses the SAME original v277 sealed Native result.
             # A source-only preview or mock without its original receipt
             # stays pending, and none of this implies complete G/J/F/O.
-            owner_G=_fresh_source_owner_native_G_component(
-                native_G=native_G,preflight=preflight,
-                compilation=source_compilation,staged=staged,
-                target_ilevel=fresh_collection_inputs[
-                    "representative_request"]["target_ilevel"],
-                physical_G_probe=collected.get("fresh_one_spec_physical_G_probe"))
+            if reference_G is not None:
+                _reference_G_numeric_input(reference=reference_G,preflight=preflight,
+                    target_ilevel=fresh_collection_inputs["representative_request"]["target_ilevel"])
+                owner_G=reference_G["component"]
+            else:
+                owner_G=_fresh_source_owner_native_G_component(
+                    native_G=native_G,preflight=preflight,
+                    compilation=source_compilation,staged=staged,
+                    target_ilevel=fresh_collection_inputs[
+                        "representative_request"]["target_ilevel"],
+                    physical_G_probe=collected.get("fresh_one_spec_physical_G_probe"))
             if owner_G is not None:
                 source_compilation[
                     "native_G_source_owner_component_not_full_environment"]=owner_G
                 progress["native_G_source_owner_status"]=(
+                    "EXACT_INSTALLED_REFERENCE_G_REUSED_J_F_O_PENDING"
+                    if reference_G is not None else
                     "EXACT_GENERIC_G_NATIVE_PROVENANCE_REUSED_J_F_O_PENDING")
             # Original source owner may now supply J from v221/v230/v232
             # nominal/socket evidence and F from exact verified v278 JSON2

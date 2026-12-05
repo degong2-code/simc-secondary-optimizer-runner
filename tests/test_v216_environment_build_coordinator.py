@@ -82,6 +82,68 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
 
 
 
+    def test_reuse_common_G_owner_exact_catalog_track_and_conflict(self):
+        season="12.2.0.99999"
+        root=self.root/"_fresh_season_sources"/("wago_"+season)
+        docs=root/"fresh_source"
+        docs.mkdir(parents=True)
+        catalog_path=root/"catalog.json"
+        catalog={"game_build":season,"simc_revision":self.revision,
+                 "manifest_sha256":"a"*64}
+        catalog_path.write_text(json.dumps(catalog),encoding="utf8")
+        artifact=v216.digest(catalog_path.read_bytes())
+        compilation={"status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+                     "source_catalog_path":str(catalog_path),"simc_revision":self.revision}
+        def installed(key,raw,source_sha,track="general"):
+            standard=v216.season_budget_contract.standardize_representative_G(
+                observed_G_total=raw,target_ilevel=334,source_observation_sha256=source_sha)
+            doc={"manifest_sha256":key,"game_build":season,"simc_revision":self.revision,
+                 "target_ilevel":334,"source_catalog_manifest_sha256":catalog["manifest_sha256"],
+                 "source_catalog_artifact_sha256":artifact,"official_G":standard["standardized_G"],
+                 "official_G_reference_track":track,
+                 "trusted_budget_component_source_identities":{"G":{
+                    "source_verification":"EXACT_NATIVE","source_sha256":source_sha}},
+                 "v222_reconciled_budget":{"reference_G":standard["standardized_G"],
+                    "G_reference_excludes_selected_E":True,"G_standardization":standard}}
+            if track=="fury_dual_2h":doc["official_G_profile_receipt_sha256"]="9"*64
+            (docs/("v212_installed_"+key[:20]+".json")).write_text(json.dumps(doc),encoding="utf8")
+            return doc
+        a=installed("b"*64,2849,"c"*64)
+        fury=installed("d"*64,3051,"e"*64,"fury_dual_2h")
+        lookup={a["manifest_sha256"]:a,fury["manifest_sha256"]:fury}
+        def verify(*args,**kw):
+            return lookup[kw["expected_installed_manifest_sha256"]],catalog
+        kw=dict(sessions_root=self.root,compilation=compilation,game_build=season,
+                target_ilevel=334,reference_track="general")
+        # The existing v212/v217 authentication boundary is mocked;
+        # actual manifest selection, scope and rounding checks run.
+        with mock.patch.object(v216.source_to_catalog,"verify_catalog"), \
+             mock.patch.object(v216,"find_verified_installed_season_environment",
+                               side_effect=verify) as auth:
+            common=v216._reuse_installed_reference_G(**kw)
+            self.assertEqual(common["component"]["rating"],2850)
+            self.assertEqual(common["component"]["source_sha256"],"c"*64)
+            self.assertEqual(auth.call_count,1)
+            physical=v216._reuse_installed_reference_G(**{**kw,"reference_track":"fury_dual_2h"})
+            self.assertEqual(physical["component"]["rating"],3050)
+            self.assertEqual(physical["component"]["reference_G_profile_receipt_sha256"],"9"*64)
+            self.assertIsNone(v216._reuse_installed_reference_G(**{**kw,"target_ilevel":331}))
+            preflight={"game_build":season,"source_catalog_manifest_sha256":"a"*64,
+                       "source_artifact_sha256":artifact,
+                       "v277_native_G_preprofile_unadmitted":{"standardized_G":3000}}
+            numeric=v216._reference_G_numeric_input(reference=common,preflight=preflight,target_ilevel=334)
+            self.assertEqual(numeric["standardized_G"],2850)
+            self.assertEqual(preflight["v277_native_G_preprofile_unadmitted"]["standardized_G"],3000)
+            with self.assertRaisesRegex(v216.EnvironmentBuildBlocked,"PREFLIGHT_SCOPE_DRIFT"):
+                v216._reference_G_numeric_input(reference=common,
+                    preflight={**preflight,"source_artifact_sha256":"f"*64},target_ilevel=334)
+            conflict=installed("f"*64,2900,"8"*64)
+            lookup[conflict["manifest_sha256"]]=conflict
+            self.assertIsNone(v216._reuse_installed_reference_G(**kw))
+            # A changed catalogue cannot authorize reuse of an older owner.
+            catalog_path.write_text(json.dumps(catalog)+"\n",encoding="utf8")
+            self.assertIsNone(v216._reuse_installed_reference_G(**kw))
+
     def test_auto_j_source_candidates_reuse_v221_and_v230_without_native(self):
         """75 same-build raw-unresolved gems yield bounded metadata, not J."""
         build="12.2.0.99999"
