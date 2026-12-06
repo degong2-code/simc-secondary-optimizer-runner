@@ -1666,6 +1666,73 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(web._special_gem_preparation_rows(rank,**{**args,"game_build":"12.1.5.0"}),[])
         self.assertEqual(web._special_gem_preparation_rows({**rank,"v221_stage_receipt_sha256":"bad"},**args),[])
 
+    def test_v1053_special_gem_common_source_no_install_needed(self):
+        # Real v217 seal + actual HTTP, historical source rows only.
+        # This fixture does NOT claim fresh live Wago/SimC verification.
+        source=ROOT/"docs/development/research_receipts/p1_v821_70961_primary_gem_enchant_compact.json"
+        original=json.loads(source.read_text("utf8"))
+        build=original["game_build"]
+        root=self.app.state.jobs.root/"_fresh_season_sources"/("wago_"+build)
+        root.mkdir(parents=True)
+        rank={"status":"PRIMARY_GEM_RANK_SOURCE_PROJECTED_UNADMITTED",
+              "game_build":build,"simc_revision":original["simc_revision"],
+              "candidate_rows":original["candidate_rows"],
+              "v221_stage_receipt_sha256":"a"*64,
+              "v230_stage_receipt_sha256":"b"*64,
+              "enchant_source_sha256":"c"*64}
+        owner=web.environment_build
+        self.assertEqual(owner.seal_primary_gem_preparation_source(root,rank),
+                         "EXECUTED_AND_SEALED")
+        def files():
+            return {p:p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        before=files()
+        self.assertEqual(owner.seal_primary_gem_preparation_source(root,rank),
+                         "REUSED_VERIFIED")
+        self.assertEqual(files(),before)
+        self.assertFalse((root/"fresh_source").exists())
+        url="/api/v1/verified-oil-loadouts?ilevel=333&game_build="+build
+        with (mock.patch.object(owner,"find_verified_installed_season_environment",
+                                side_effect=AssertionError("NO_INSTALL_LOOKUP")),
+              mock.patch.object(web,"_verified_saved_profile_snapshot",
+                                side_effect=AssertionError("NO_PROFILE_LOOKUP")),
+              mock.patch.object(web.subprocess,"Popen",
+                                side_effect=AssertionError("NO_NATIVE"))):
+            data=self.client.get(url,headers=self.headers).json()
+            rows=data["gem_preparation_source"]["items"]
+            self.assertEqual({r["physical_item_id"] for r in rows},
+                             {240967,240969,240971,240983})
+            self.assertTrue(all(r["user_selectable"] is False for r in rows))
+            for key in ("verified_gem_installs","verified_base_flask_installs",
+                        "verified_flasks","items"):
+                self.assertEqual(data[key],[])
+            self.assertEqual((data["native_calls"],data["network_calls"]),(0,0))
+            self.assertEqual(files(),before)
+            low=self.client.get(url.replace("ilevel=333","ilevel=79"),
+                                headers=self.headers).json()
+            self.assertEqual(low["gem_preparation_source"]["items"],[])
+            path=next((root/"source").glob("v1053_primary_gem_source_*.json"))
+            raw=path.read_bytes()
+            path.write_bytes(raw+b" ")
+            rejected=self.client.get(url,headers=self.headers).json()
+            self.assertEqual(rejected["gem_preparation_source"]["items"],[])
+            path.write_bytes(raw)
+            other=self.client.get(url.replace(build,"12.1.5.0"),
+                                  headers=self.headers).json()
+            self.assertEqual(other["gem_preparation_source"]["items"],[])
+            # A second original cohort whose metadata conflicts for one
+            # preferred ID cannot silently replace that physical choice.
+            changed=json.loads(json.dumps(rank))
+            changed["simc_revision"]="d"*40
+            for row in changed["candidate_rows"]:
+                if row["item_id"]==240983:
+                    row["metadata"]["item_name"]+=" changed"
+            self.assertEqual(owner.seal_primary_gem_preparation_source(root,changed),
+                             "EXECUTED_AND_SEALED")
+            merged=self.client.get(url,headers=self.headers).json()
+            self.assertEqual({r["physical_item_id"] for r in
+                merged["gem_preparation_source"]["items"]},
+                {240967,240969,240971})
+
     def test_v1052_special_gem_preparation_cross_level_without_runtime_reuse(self):
         # Historical source cohort, synthetic installation/authentication.
         # Exercise the actual HTTP projection and target-level DBC bounds.

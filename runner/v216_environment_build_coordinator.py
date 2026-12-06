@@ -980,6 +980,90 @@ def _fresh_primary_gem_rank_source(*, candidates, observed, collected,
             "candidate_rows":cohort}
 
 
+# A compact projection of the existing authenticated v221/v230/v296
+# source cohort, NOT a new source collector or runtime admission stage.
+_PRIMARY_GEM_MENU_MAX_BYTES=512_000
+_PRIMARY_GEM_MENU_VERSION="v1053-primary-gem-preparation-source-v1"
+_PRIMARY_GEM_MENU_KEYS=("status","game_build","simc_revision",
+    "v221_stage_receipt_sha256","v230_stage_receipt_sha256",
+    "enchant_source_sha256","candidate_rows")
+
+
+def _primary_gem_menu_contract(root,rank):
+    need(type(rank) is dict and set(rank)==set(_PRIMARY_GEM_MENU_KEYS)
+         and rank["status"]=="PRIMARY_GEM_RANK_SOURCE_PROJECTED_UNADMITTED"
+         and type(rank["game_build"]) is str
+         and re.fullmatch(r"\d+(?:\.\d+){3}",rank["game_build"])
+         and root.name=="wago_"+rank["game_build"]
+         and type(rank["simc_revision"]) is str
+         and re.fullmatch(r"[a-f0-9]{40}",rank["simc_revision"])
+         and all(type(rank[k]) is str and re.fullmatch(r"[a-f0-9]{64}",rank[k])
+                 for k in _PRIMARY_GEM_MENU_KEYS[3:6])
+         and type(rank["candidate_rows"]) is list
+         and 0<len(rank["candidate_rows"])<=128,
+         "V1053_PRIMARY_GEM_SOURCE_IDENTITY_INVALID")
+    raw=(stage_engine.canonical(rank)+"\n").encode("utf8")
+    need(len(raw)<=_PRIMARY_GEM_MENU_MAX_BYTES,
+         "V1053_PRIMARY_GEM_SOURCE_TOO_LARGE")
+    sha=stage_engine.digest(raw)
+    return raw,dict(root=root,stage_id="fresh-v1053-primary-gem-"+sha[:24],
+        stage_version=_PRIMARY_GEM_MENU_VERSION,
+        inputs={"game_build":rank["game_build"],
+                "simc_revision":rank["simc_revision"],
+                "source_cohort_sha256":sha},
+        outputs={"cohort":"source/v1053_primary_gem_source_"+sha[:24]+".json"})
+
+
+def seal_primary_gem_preparation_source(stage_root,rank):
+    """Persist the existing trusted in-build source projection, optionally.
+
+    Called at the v221/v230/v296 producer, before v212 installation.
+    Do not use this as a validator of external or user-submitted rows.
+    The original rank projection and budget path remain authoritative.
+    """
+    try:
+        root=pathlib.Path(stage_root)
+        compact={k:rank[k] for k in _PRIMARY_GEM_MENU_KEYS}
+        raw,contract=_primary_gem_menu_contract(root,compact)
+        path=root/contract["outputs"]["cohort"]
+        def execute():
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(raw)
+        return stage_engine.execute_stage(**contract,execute=execute,
+            validate=lambda files:files["cohort"].stat().st_size==len(raw)
+                and files["cohort"].read_bytes()==raw)["status"]
+    except (OSError,ValueError,TypeError,KeyError):
+        # Optional browsing evidence must not block G/J/F/O or Native.
+        return "OPTIONAL_SOURCE_PROJECTION_PENDING"
+
+
+def iter_primary_gem_preparation_sources(stage_root,game_build):
+    """Read complete sealed compact cohorts; no installation/profile needed."""
+    root=pathlib.Path(stage_root)
+    folder=root/"source"
+    if (root.name!="wago_"+game_build or root.is_symlink()
+            or folder.is_symlink() or not folder.is_dir()):
+        return
+    for path in sorted(folder.glob("v1053_primary_gem_source_*.json")):
+        try:
+            if (not re.fullmatch(r"v1053_primary_gem_source_[a-f0-9]{24}\.json",path.name)
+                    or path.is_symlink() or not path.is_file()):
+                continue
+            with path.open("rb") as stream:
+                raw=stream.read(_PRIMARY_GEM_MENU_MAX_BYTES+1)
+            if not 0<len(raw)<=_PRIMARY_GEM_MENU_MAX_BYTES:
+                continue
+            rank=json.loads(raw.decode("utf8"))
+            expected,contract=_primary_gem_menu_contract(root,rank)
+            if (expected!=raw or path!=root/contract["outputs"]["cohort"]
+                    or rank["game_build"]!=game_build):
+                continue
+            stage_engine.verify_stage(**contract)
+            yield rank
+        except (OSError,ValueError,TypeError,KeyError):
+            continue
+
+
 def _gem_reference_ilevel_allowed(row,source,target_ilevel):
     """Only actual enchant DBC bounds on representative gear.
 
@@ -14798,6 +14882,9 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                             read_dbc=read_gem_dbc)
                         source_compilation["primary_gem_rank_source_unadmitted"]=rank_source
                         progress["primary_gem_rank_source_status"]=rank_source["status"]
+                        if rank_source["status"]=="PRIMARY_GEM_RANK_SOURCE_PROJECTED_UNADMITTED":
+                            progress["primary_gem_common_source_status"]=seal_primary_gem_preparation_source(
+                                source_compilation["stage_root"],rank_source)
                         # Bind selected direct-static accounting to the exact
                         # already-authenticated source cohort, not a historic
                         # item list or a guessed zero for a spell effect.

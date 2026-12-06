@@ -2895,6 +2895,28 @@ class LocalJobs:
         conflicting_flasks=set()
         prep_by_id={}
         conflicting_gems=set()
+        # The compact source cohort is produced before installation. Use
+        # the existing rank policy and current target bounds, independent
+        # of all prior target-level F/J/O and runtime profile receipts.
+        direct_gem_source=False
+        common_rows={}
+        for rank in environment_build.iter_primary_gem_preparation_sources(stage_root,build):
+            raw_rows={row["item_id"]:row for row in rank["candidate_rows"]
+                      if type(row) is dict and type(row.get("item_id")) is int}
+            rows={row["physical_item_id"]:(row,raw_rows[row["physical_item_id"]])
+                  for row in _special_gem_preparation_rows(rank,game_build=build,
+                      simc_revision=rank["simc_revision"],target_ilevel=ilevel)}
+            if not direct_gem_source:
+                common_rows=rows
+                direct_gem_source=True
+            else:
+                # Different verified cohorts are not interchangeable just
+                # because their display names match. Withhold disagreements
+                # (including changed preferred-rank membership) per ID.
+                common_rows={i:row for i,row in common_rows.items()
+                             if rows.get(i)==row}
+        if direct_gem_source:
+            prep_by_id={i:row[0] for i,row in common_rows.items()}
         other_level_gem_locators=[]
         verified_layout_inputs={}
 
@@ -2940,7 +2962,8 @@ class LocalJobs:
                 if origin_level!=ilevel:
                     # Locate optional SAME-BUILD gem source only. No old
                     # level supplies an install, budget, oil or flask here.
-                    other_level_gem_locators.append((origin_level,key,snapshot))
+                    if not direct_gem_source:
+                        other_level_gem_locators.append((origin_level,key,snapshot))
                     continue
                 matched=environment_build.find_verified_installed_season_environment(
                     self.root,ilevel,expected_game_build=build,
@@ -2970,7 +2993,8 @@ class LocalJobs:
                              if type(runtime) is dict else None)
                 layout=(compilation.get("physical_gem_layout_unadmitted")
                         if type(compilation) is dict else None)
-                project_gem_preparation(doc,profile_doc)
+                if not direct_gem_source:
+                    project_gem_preparation(doc,profile_doc)
                 if type(layout) is dict and type(flask) is dict:
                     special=layout.get("special_gem_id")
                     sockets=layout.get("socket_total")
@@ -3093,7 +3117,7 @@ class LocalJobs:
         # existing same-build source cohort from its own authenticated level.
         # Compare all usable fallback projections; never pick a conflicting
         # item by receipt recency. No other-level runtime variant is published.
-        if not prep_by_id and not conflicting_gems:
+        if not direct_gem_source and not prep_by_id and not conflicting_gems:
             for origin_level,key,snapshot in other_level_gem_locators:
                 try:
                     # Only a locator hint, never approval: an old profile
