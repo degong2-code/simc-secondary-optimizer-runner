@@ -990,9 +990,9 @@ const exact={source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",
   official_name_ko:"특급 전투 물약",official_effect_ko:"가속 증가 / 받는 피해 증가"}]}};
 syncInstalledOptionalConsumables(exact);
 assert.deepEqual(Array.from(node("food").options,x=>x.value),["source_default","food_3"]);
-assert.equal(node("food").options[1].textContent,"영웅의 식사");
+assert.equal(node("food").options[1].textContent,"영웅의 식사 · 기본값");
 assert.equal(node("food").options[1].dataset.choiceDetail,"주능력치 +50");
-assert.equal(node("potion").options[1].textContent,"특급 전투 물약");
+assert.equal(node("potion").options[1].textContent,"특급 전투 물약 · 기본값");
 assert.equal(node("potion").options[1].dataset.choiceDetail,"가속 증가 / 받는 피해 증가");
 assert.equal(node("food").value,"food_3");
 assert.equal(node("potion").value,"potion_3");
@@ -1004,7 +1004,7 @@ tradeoff.installed_optional_consumable_choices.items.push({...p,simc_token:"poti
 syncInstalledOptionalConsumables(tradeoff);
 assert.deepEqual(Array.from(node("potion").options,x=>x.value),["source_default","potion_2","potion_3"]);
 assert.equal(node("potion").options[1].textContent,"특급 전투 물약 · 품질 2");
-assert.equal(node("potion").options[2].textContent,"특급 전투 물약 · 품질 3");
+assert.equal(node("potion").options[2].textContent,"특급 전투 물약 · 품질 3 · 기본값");
 assert.equal(node("potion").options[1].dataset.choiceDetail,"가속 증가 / 받는 피해 증가");
 assert.equal(node("potion").options[2].dataset.choiceDetail,"가속 증가 / 받는 피해 증가");
 const fallback=JSON.parse(JSON.stringify(exact));
@@ -1012,8 +1012,8 @@ fallback.installed_optional_consumable_choices.items=[
  {kind:"food",simc_token:"food_3",label:"English food",official_name_ko:" "},
  {kind:"potion",simc_token:"potion_3",label:"English potion"}];
 syncInstalledOptionalConsumables(fallback);
-assert.equal(node("food").options[1].textContent,"English food");
-assert.equal(node("potion").options[1].textContent,"English potion");
+assert.equal(node("food").options[1].textContent,"English food · 기본값");
+assert.equal(node("potion").options[1].textContent,"English potion · 기본값");
 state.optionalAuto.food=false;node("food").value="source_default";
 syncInstalledOptionalConsumables(exact);
 assert.equal(node("food").value,"source_default");
