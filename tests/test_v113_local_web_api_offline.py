@@ -2438,7 +2438,9 @@ class LocalWebAPIOffline(unittest.TestCase):
                 selected_flask_item_id=241326,expected_installed_manifest_sha256=sha,
                 required_gem_layout={"socket_total":4,"special_gem_id":None})
             files={p:p.read_bytes() for p in root.rglob("*") if p.is_file()}
-            with (mock.patch.object(web.environment_manifest,"verify_fresh_installed_environment"),
+            with (mock.patch.object(web.environment_manifest,"verify_fresh_installed_environment") as installed_verify,
+                  mock.patch.object(web.environment_manifest,"read_json",
+                      wraps=web.environment_manifest.read_json) as read_json,
                   mock.patch.object(web.environment_manifest,"verify_fresh_source_environment"),
                   mock.patch.object(web.source_to_catalog,"verify_catalog"),
                   mock.patch.object(web.environment_build,"find_verified_installed_season_environment",
@@ -2448,6 +2450,25 @@ class LocalWebAPIOffline(unittest.TestCase):
                 first=jobs.load_fresh_profile_for_user(**args)
                 self.assertEqual(finder.call_count,1)
                 self.assertEqual(verify.call_count,3)
+                self.assertEqual(installed_verify.call_count,3)
+                self.assertEqual(sum(pathlib.Path(x.args[0])==root/install_rel
+                                     for x in read_json.call_args_list),3)
+                # A changed installation between snapshot validation and
+                # remember still fails on actual raw bytes, with no second
+                # semantic parse. The published in-memory selection survives.
+                saved_install=(root/install_rel).read_bytes()
+                snapshot_reader=jobs._read_verified_fresh_profile_snapshot
+                def drift_after_snapshot(document):
+                    observed=snapshot_reader(document)
+                    (root/install_rel).write_bytes(saved_install+b" ")
+                    return observed
+                with mock.patch.object(jobs,"_read_verified_fresh_profile_snapshot",
+                                       side_effect=drift_after_snapshot):
+                    with self.assertRaisesRegex(web.environment_manifest.EnvironmentBlocked,
+                                               "WEB_FRESH_PROFILE_INSTALLED_DOCUMENT_DRIFT"):
+                        jobs.load_fresh_profile_for_user(**args)
+                self.assertIs(jobs._verified_fresh_profile_result,first)
+                (root/install_rel).write_bytes(saved_install)
                 self.assertEqual(first["verified_target_ilevel"],334)
                 self.assertEqual(first["source_compilation"]["verified_environment_install"]["manifest_sha256"],sha)
                 # Ordinary season preparation uses the same authenticated
