@@ -5245,6 +5245,75 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(target.read_bytes(),source_bytes)
         self.assertEqual(pointer.read_bytes(),pointer_bytes)
 
+    def test_v1061_actual_static_hydration_keeps_same_season_old_revision_hits(self):
+        """Real v046/v208 cache and receipt, current probe misses still pinned."""
+        h=web.exact_L
+        root=self.app.state.jobs.root
+        old_revision="abcdef1"
+        revision="1234567"+"b"*33
+        row={"slot":"back","item_id":12345,"ilevel":334,"options":{}}
+        def native(rev):
+            return json.dumps({"report_version":"2.0.0","git_revision":rev,
+                "sim":{"players":[{"gear":{"back":{
+                    "encoded_item":"fixture,id=12345,ilevel=334,source=local",
+                    "ilevel":334,"crit_rating":10,"haste_rating":5,
+                    "mastery_rating":0,"versatility_rating":0}}}]}}).encode()
+        raw=native(old_revision)
+        old=h.item_cache.empty_cache()
+        h.item_cache.merge_native(old,h.item_cache.native_records(raw))
+        target=h.snapshot(root,old)
+        old_bytes=target.read_bytes()
+        pointer=target.parent/"latest.json"
+        pointer_bytes=pointer.read_bytes()
+        staged={"schema":"v208_exact_current_special_static_source_v1",
+                "native_calls":0,"special_rows":[row]}
+        with (mock.patch.object(h.bootstrap,"preview_from_environment_build",
+                                return_value=staged),
+              mock.patch.object(h.subprocess,"run",side_effect=AssertionError("NO_NATIVE"))):
+            hydrated=h.hydrate({"special_items":[row]},root,self.binary,revision,
+                               existing=target,environment_result={})
+        receipt=hydrated["start_receipt"]
+        hit=receipt["selected_specials"][0]
+        self.assertEqual(receipt["simc"]["revision"],revision)
+        self.assertEqual(hit["native_json2"]["revision"],old_revision)
+        self.assertEqual(hit["native_json2"]["sha256"],h.sha(raw))
+        self.assertEqual(hit["cache_status"],"HIT")
+        self.assertEqual(hydrated["native_new_calls"],0)
+        self.assertEqual(hydrated["cache_reused"],1)
+        self.assertEqual(target.read_bytes(),old_bytes)
+        self.assertEqual(pointer.read_bytes(),pointer_bytes)
+        # Both types of actual miss must use the executing revision.
+        for calls in (0,1):
+            result={"native_new_calls":calls,"cache_reused":0,
+                    "native_json2_sha256":h.sha(raw)}
+            with self.assertRaisesRegex(h.StaticLBlocked,
+                                        "V208_RECEIPT_NATIVE_JSON2_REVISION_MISMATCH"):
+                h.build_start_receipt(staged,h.item_cache.empty_cache(),old,
+                                      result,target,self.binary,revision)
+        current=h.item_cache.empty_cache()
+        current_raw=native(revision)
+        h.item_cache.merge_native(current,h.item_cache.native_records(current_raw))
+        current_path=root.parent/"current-native-fixture.json"
+        h.item_cache.write_atomic(current_path,current)
+        for calls in (0,1):
+            result={"native_new_calls":calls,"cache_reused":0,
+                    "native_json2_sha256":h.sha(current_raw)}
+            fresh=h.build_start_receipt(staged,h.item_cache.empty_cache(),current,
+                                        result,current_path,self.binary,revision)
+            self.assertEqual(fresh["selected_specials"][0]["cache_status"],
+                "MISS_NEW_NATIVE_JSON2" if calls else "MISS_REUSED_NATIVE_JSON2")
+        # Do not manufacture missing provenance for an older cache.
+        for field,value in (("native_revision","invalid"),("native_json_sha256",None),
+                            ("artifact","")):
+            invalid=copy.deepcopy(old)
+            next(iter(invalid["variants"].values()))["metadata"][field]=value
+            path=root.parent/"invalid-native-fixture.json"
+            h.item_cache.write_atomic(path,invalid)
+            with self.assertRaisesRegex(h.StaticLBlocked,
+                                        "V208_RECEIPT_NATIVE_JSON2_PROVENANCE_MISSING"):
+                h.build_start_receipt(staged,invalid,invalid,
+                    {"native_new_calls":0,"cache_reused":1},path,self.binary,revision)
+
     def test_v893_plain_start_checks_optional_inputs_once_before_profile(self):
         jobs=self.app.state.jobs
         params=web.UserRequest(controls=copy.deepcopy(self.controls),
