@@ -7507,7 +7507,8 @@ async function repairSelectedOptionalBeforeStart(){
      result.season_build!==build||result.target_ilevel!==level||
      result.installed_manifest_sha256!==sha||choices?.installed_manifest_sha256!==sha||
      choices.schema!=="v113_current_season_optional_consumables_v1"||
-     choices.source_default_simc_token!=="disabled")return;
+     choices.source_default_simc_token!=="disabled"||
+     !Object.entries(selected).every(([name,token])=>choices[name]?.includes(token)))return;
   // Do not clear, downgrade or re-render unrelated gear/enchant choices.
   // If the exact source remains incomplete, buildRequest keeps blocking
   // the preserved explicit token. Never pretend an absent effect is off.
