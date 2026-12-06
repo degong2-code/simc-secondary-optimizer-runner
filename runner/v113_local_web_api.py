@@ -5430,32 +5430,52 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         require the same unique sealed generation used by v098's selected
         source connection; no provisional crafted/bonus-only promotion.
         """
-        base=_current_season_gear(game_build,target_ilevel,installed_manifest_sha256,
-                                  include_refresh=False)
         result={"schema":"season_selectable_gear_refresh_v1",
                 "status":"SEASON_SELECTABLE_GEAR_REFRESH_PENDING",
                 "season_build":game_build,"target_ilevel":target_ilevel,
                 "installed_manifest_sha256":installed_manifest_sha256,
-                "source_catalog_manifest_sha256":base.get("source_catalog_manifest_sha256"),
+                "source_catalog_manifest_sha256":None,
                 "new_trinkets":[],"new_special_items":[],"new_special_pending_count":None,
                 "native_calls_now":0,"network_calls_now":0,
                 "budget_rebuilt":False,"full_season_completeness_confirmed":False}
-        if (base.get("source_scope")!="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"
-            or base.get("installed_manifest_sha256")!=installed_manifest_sha256):
-            return result
         # A ready exact variant may bypass the normal Build POST, including
-        # its optional CurrencyTypes collection. Resolve only that source
-        # when the optimizer needs a blank crafted level, not gear/G/J/F/O.
+        # its optional CurrencyTypes collection. Verify the original v212
+        # and linked v213 once, but do not construct the unrelated gear UI
+        # projection (localization, gear rows, enchant/embellishment options).
         if crafting_default_only:
-            proof=base.get("season_crafting_default")
-            if proof is None:
-                with jobs.season_source_lock:
-                    proof=myth_target_source.installed_crafting_default(
-                        jobs.root,game_build,allow_collect=True)
+            if (re.fullmatch(r"\d+(?:\.\d+){3}",game_build) is None or
+                    re.fullmatch(r"[a-f0-9]{64}",installed_manifest_sha256) is None or
+                    not 1<=target_ilevel<=1000):
+                raise HTTPException(422,detail={
+                    "code":"SEASON_GEAR_EXACT_INSTALLED_SCOPE_REQUIRED"})
+            matched=environment_build.find_verified_installed_season_environment(
+                jobs.root,target_ilevel,expected_game_build=game_build,
+                expected_installed_manifest_sha256=installed_manifest_sha256,
+                exact_catalog_documents=True)
+            if matched is None:return result
+            installed,catalog=matched
+            catalog_sha=installed.get("source_catalog_manifest_sha256")
+            if (installed.get("manifest_sha256")!=installed_manifest_sha256 or
+                    installed.get("game_build")!=game_build or
+                    installed.get("target_ilevel")!=target_ilevel or
+                    type(catalog_sha) is not str or
+                    re.fullmatch(r"[a-f0-9]{64}",catalog_sha) is None or
+                    catalog.get("manifest_sha256")!=catalog_sha):
+                return result
+            with jobs.season_source_lock:
+                proof=myth_target_source.installed_crafting_default(
+                    jobs.root,game_build,allow_collect=True)
             result["status"]="SEASON_CRAFTING_DEFAULT_SOURCE_CHECKED"
+            result["source_catalog_manifest_sha256"]=catalog_sha
             result["season_crafting_default"]=proof
             if proof is not None:
                 result["network_calls_now"]=proof.get("network_calls_now",0)
+            return result
+        base=_current_season_gear(game_build,target_ilevel,installed_manifest_sha256,
+                                  include_refresh=False)
+        result["source_catalog_manifest_sha256"]=base.get("source_catalog_manifest_sha256")
+        if (base.get("source_scope")!="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"
+            or base.get("installed_manifest_sha256")!=installed_manifest_sha256):
             return result
         # Existing variant preparation may not invoke normal Build at all.
         # Use the same optional source owner; a failed trinket refresh must
