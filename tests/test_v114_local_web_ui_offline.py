@@ -2617,6 +2617,30 @@ assert.equal(state.verifiedInstalledBuildFromThisPage,null);
 assert(f.gearInstalls.slice(before).every(x=>x.gear===null));
 """)
 
+    def test_v1047_level_edit_keeps_same_build_choices_without_old_run_authority(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();
+buttonState=()=>{};
+const calls=[];
+renderSeasonOptionCatalog=x=>calls.push(x);
+refreshDefaultConsumableSummaries=()=>{};
+state.seasonOptionCatalogScope={build:f.build,level:334,sha:f.sha};
+node("season-game-build").value=f.build;
+node("ilevel").value="333";
+const epoch=state.seasonOptionRequestEpoch;
+await emitControlEvent("ilevel","input");
+assert.equal(field("ilevel"),"333");
+assert.equal(state.seasonOptionRequestEpoch,epoch+1);
+assert.deepEqual(calls,[]);
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,333),false);
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+node("season-game-build").value="12.9.1.99999";
+await emitControlEvent("ilevel","input");
+assert.deepEqual(calls,[null]);
+""")
+
     def test_m1_m2_default_season_build_level_tracks_user_target_without_overriding_advanced(self):
         """Actual input, default and restore paths keep the intended build level."""
         from tests.webui_behavior import run_web_behavior

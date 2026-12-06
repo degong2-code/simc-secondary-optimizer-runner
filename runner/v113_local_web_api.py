@@ -555,7 +555,12 @@ def _persist_common_preparation_extension(docs,installed,snapshot,context):
 def _verified_common_preparation_sources(root,reference,request):
     """Authenticate the existing v212/v113 source metadata, not old user state."""
     try:
-        owner=reference["owner"];build=owner["component"]["game_build"]
+        owner=reference.get("owner")
+        source_only=owner is None
+        anchor=(reference["source_anchor"] if source_only else {
+            "game_build":owner["component"]["game_build"],
+            "source_catalog_artifact_sha256":owner["source_catalog_artifact_sha256"]})
+        build=anchor["game_build"]
         docs=pathlib.Path(root)/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
         if docs.is_symlink() or docs.parent.is_symlink() or not docs.is_dir():return None
         track=("fury_dual_2h" if (request["class"],request["spec"])==
@@ -568,19 +573,25 @@ def _verified_common_preparation_sources(root,reference,request):
                 context=(preview.get("environment_result") or {}).get("common_preparation_sources")
                 key=preview.get("installed_manifest_sha256")
                 if (type(key) is not str or not re.fullmatch(r"[a-f0-9]{64}",key)
-                        or preview.get("source_catalog_artifact_sha256")!=owner["source_catalog_artifact_sha256"]):
+                        or preview.get("source_catalog_artifact_sha256")!=anchor["source_catalog_artifact_sha256"]):
                     continue
+                # A source-only locator never borrows the old G. Authenticate
+                # that snapshot at ITS original level, not the requested one.
+                level=request["target_ilevel"]
+                if source_only:
+                    level=(preview.get("environment_result") or {}).get("verified_target_ilevel")
+                    if type(level) is not int or not 1<=level<=1000:continue
                 # Legacy snapshots without embedded metadata only need
                 # authentication if their exact optional extension exists.
                 extension=docs/("v113_common_sources_"+key[:20]+".json")
                 if type(context) is not dict and not extension.is_file():continue
                 verified=environment_build.find_verified_installed_season_environment(
-                    root,request["target_ilevel"],expected_game_build=build,
+                    root,level,expected_game_build=build,
                     expected_installed_manifest_sha256=key,exact_catalog_documents=True)
                 if verified is None:continue
                 installed,_=verified
-                if (installed.get("official_G_reference_track","general")!=track or
-                        installed.get("source_catalog_artifact_sha256")!=owner["source_catalog_artifact_sha256"]
+                if ((not source_only and installed.get("official_G_reference_track","general")!=track) or
+                        installed.get("source_catalog_artifact_sha256")!=anchor["source_catalog_artifact_sha256"]
                         or installed.get("simc_revision")!=reference["revision"]):continue
                 snap=_verified_saved_profile_snapshot(docs,installed,snap_path)
                 if snap is None:continue

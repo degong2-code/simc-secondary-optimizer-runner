@@ -9673,10 +9673,13 @@ def prepare_selected_from_saved_common_sources(*,sessions_root,reference,
             "v216_common_preparation_source_references_v1"):return None
     try:
         build=context["game_build"];revision=context["simc_revision"]
-        owner=reference["owner"]
+        owner=reference.get("owner")
+        anchor=(reference.get("source_anchor") if owner is None else {
+            "game_build":owner["component"]["game_build"],
+            "source_catalog_artifact_sha256":owner["source_catalog_artifact_sha256"]})
         root=pathlib.Path(sessions_root).resolve()/"_fresh_season_sources"/("wago_"+build)
-        need(build==owner["component"]["game_build"] and revision==reference["revision"]
-             and context["catalog_artifact_sha256"]==owner["source_catalog_artifact_sha256"]
+        need(type(anchor) is dict and build==anchor["game_build"] and revision==reference["revision"]
+             and context["catalog_artifact_sha256"]==anchor["source_catalog_artifact_sha256"]
              and not root.is_symlink() and not root.parent.is_symlink() and root.is_dir(),
              "V216_COMMON_PREPARATION_SCOPE_DRIFT")
         source=copy.deepcopy(context["sources"])
@@ -9751,12 +9754,15 @@ def prepare_selected_from_saved_common_sources(*,sessions_root,reference,
 
 
 def _selected_installed_common_reference(*,sessions_root,game_build,request,
-                                         revision_hint):
-    """Resolve the common owner before selected source acquisition.
+                                         revision_hint,allow_source_only=False):
+    """Resolve exact G separately from a reusable source-catalogue locator.
 
-    Same-build/target/track and exact source revision hint; use only the
-    existing authenticated installed G/catalog owner. Competing generations
-    remain ambiguous. No inferred revision, selected J/F/O or READY claim.
+    An exact target/track G owner is preferred. If absent, a unique verified
+    catalogue of this build/revision may locate an older sealed source
+    snapshot regardless of its target level or G track. This locator has no
+    numeric authority: the provider must authenticate the original install
+    and source seals before compiler reuse; current G still needs its own
+    exact owner or physical probe. Competing generations remain ambiguous.
     """
     if (type(revision_hint) is not str or
             not re.fullmatch(r"[a-f0-9]{7,12}|[a-f0-9]{40}",revision_hint)
@@ -9770,12 +9776,13 @@ def _selected_installed_common_reference(*,sessions_root,game_build,request,
     track=("fury_dual_2h" if (request.get("class"),request.get("spec"))==
            ("warrior","fury") else "general")
     found=[]
+    source_only=[]
     for partial in (False,True):
         path=root/fresh_stage.generation_paths(partial)["v213"][1]
         try:
             if path.is_symlink() or not path.is_file():
                 continue
-            catalog,_=environment_manifest.read_json(path)
+            catalog,artifact=environment_manifest.read_json(path)
             revision=catalog.get("simc_revision")
             if (catalog.get("game_build")!=game_build or
                     type(revision) is not str or
@@ -9791,9 +9798,16 @@ def _selected_installed_common_reference(*,sessions_root,game_build,request,
             if owner is not None:
                 found.append({"owner":owner,"catalog_path":str(path.resolve()),
                               "revision":revision})
+            elif allow_source_only:
+                source_to_catalog.verify_catalog(catalog)
+                source_only.append({"owner":None,"catalog_path":str(path.resolve()),
+                    "revision":revision,"source_anchor":{"game_build":game_build,
+                        "source_catalog_artifact_sha256":artifact}})
         except (OSError,ValueError,TypeError,KeyError):
             continue
-    return found[0] if len(found)==1 else None
+    if found:
+        return found[0] if len(found)==1 else None
+    return source_only[0] if len(source_only)==1 else None
 
 
 def _reference_G_numeric_input(*,reference,preflight,target_ilevel):
@@ -14400,7 +14414,8 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
             sessions_root=sessions_root,
             game_build=fresh_collection_inputs["expected_game_build"],
             request=fresh_collection_inputs["representative_request"],
-            revision_hint=fresh_collection_inputs["simc_revision_hint"])
+            revision_hint=fresh_collection_inputs["simc_revision_hint"],
+            allow_source_only=common_provider is not None)
             if reuse_reference and not any(
                 (k=="fetch" or k.endswith("_transport")) and v is not None
                 for k,v in source_inputs.items()) else None)
@@ -14417,7 +14432,8 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
             collected=collect_wago_new_season_source(
                 sessions_root=sessions_root,**source_inputs,
                 **({"installed_common_source_reuse":True}
-                   if common_reference is not None else {}),
+                   if common_reference is not None and
+                      common_reference.get("owner") is not None else {}),
                 **({"stage_observer":stage_observer} if stage_observer is not None else {}))
             saved_compilation=None
         progress=_zero_history_source_progress(collected)
@@ -14527,6 +14543,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                         fresh_stage.generation_paths(False)["v213"][1])
                     owner=(common_reference["owner"]
                            if common_reference is not None
+                           and common_reference.get("owner") is not None
                            and common_reference["catalog_path"]==str(original_path.resolve())
                            and common_reference["revision"]==inputs["expected_simc_revision"]
                            else _reuse_installed_reference_G(

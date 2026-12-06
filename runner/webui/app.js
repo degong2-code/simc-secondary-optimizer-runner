@@ -2364,6 +2364,9 @@ function currentSeasonOptionalUseStatus(name) {
   if(selected?.dataset?.historic==="true" ||
      !approved[name].includes(chosen))
     return "현재 설치본에서 검증되지 않은 기존 "+label+" 선택입니다. 환경을 재확인하거나 다른 선택(미사용 포함)을 지정해 주세요.";
+  if(state.seasonOptionCatalogScope&&
+     Number(field("ilevel"))!==state.seasonOptionCatalogScope.level)
+    return "선택 유지 · 목표 아이템레벨의 실행 구성은 계산 전에 확인합니다.";
   // A future signed registration must be checked by the server's original
   // v218/v212 profile owner; rendering cannot authorize the SimC token.
   return "선택한 "+label+"으로 계산합니다. SimulationCraft에서 지원하지 않으면 실행 시 안내합니다.";
@@ -7348,6 +7351,7 @@ async function restoreInstalledSeasonOptionCatalog(inputs,stillMatches=()=>true)
        catalog.installed_manifest_sha256!==sha||
        catalog.season_build!==build)
       throw Error("RESTORED_SEASON_OPTION_SOURCE_NOT_VERIFIED");
+    state.seasonOptionCatalogScope={build,level,sha};
     renderSeasonOptionCatalog(catalog);
   }catch(error){
     if(requestEpoch===state.seasonOptionRequestEpoch&&stillMatches())
@@ -7576,6 +7580,9 @@ function restoreCatalogueSelection(node,prior){
   node.disabled=false;
 }
 function renderSeasonOptionCatalog(catalog) {
+  if(!catalog||catalog.source_scope!=="VERIFIED_INSTALLED_V212_OPTION_CATALOG"||
+     catalog.installed_manifest_sha256!==state.seasonOptionCatalogScope?.sha)
+    state.seasonOptionCatalogScope=null;
   const directSlotSelectors=Object.fromEntries([["head","env-enchant-helm"],["neck","env-enchant-neck"],
     ["shoulders","env-enchant-shoulders"],["back","env-enchant-back"],
     ["chest","env-enchant-chest"],["wrists","env-enchant-wrists"],
@@ -8943,9 +8950,14 @@ function registerHandlers() {
   $("ilevel").addEventListener("input",()=>{
     state.userTargetIlevelManualOverride=true;
     syncSeasonTargetIlevel();
-    // Slot masks and enchant source approval also belong to target ilvl.
+    // Editing a target does not delete the user's same-build choices.
+    // These are selection drafts until the exact new profile/catalogue is
+    // bound by preparation. An old level still cannot authorize buildRequest.
     state.seasonOptionRequestEpoch++;
-    renderSeasonOptionCatalog(null);
+    const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+    if(!build||state.seasonOptionCatalogScope?.build!==build)
+      renderSeasonOptionCatalog(null);
+    else refreshDefaultConsumableSummaries();
     buttonState(state.running,state.longrunResultReady);
   });
   $("ilevel").addEventListener("change",showRepresentativeScope);

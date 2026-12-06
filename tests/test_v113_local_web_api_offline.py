@@ -47,6 +47,50 @@ class LocalWebAPIOffline(unittest.TestCase):
 
 
 
+    def test_v1047_source_only_reference_authenticates_original_level_not_new_G(self):
+        build="12.9.1.99999"
+        revision="a"*40
+        root=self.root/"runs"
+        stage=root/"_fresh_season_sources"/("wago_"+build)
+        docs=stage/"fresh_source"
+        docs.mkdir(parents=True)
+        coordinator=web.environment_build
+        path=stage/coordinator.fresh_stage.generation_paths(False)["v213"][1]
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(json.dumps({"game_build":build,"simc_revision":revision}),"utf8")
+        request={"class":"mage","spec":"fire","target_ilevel":333}
+        with mock.patch.object(coordinator,"_reuse_installed_reference_G",return_value=None), \
+             mock.patch.object(coordinator.source_to_catalog,"verify_catalog"):
+            self.assertIsNone(coordinator._selected_installed_common_reference(
+                sessions_root=root,game_build=build,request=request,revision_hint=revision[:7]))
+            ref=coordinator._selected_installed_common_reference(
+                sessions_root=root,game_build=build,request=request,revision_hint=revision[:7],
+                allow_source_only=True)
+        self.assertIsNone(ref["owner"])  # no old G may enter current arithmetic
+        artifact=ref["source_anchor"]["source_catalog_artifact_sha256"]
+        key="b"*64
+        context={"schema":"v216_common_preparation_source_references_v1",
+                 "game_build":build,"simc_revision":revision,
+                 "catalog_artifact_sha256":artifact,"sources":{}}
+        snapshot={"installed_manifest_sha256":key,"source_catalog_artifact_sha256":artifact,
+                  "environment_result":{"verified_target_ilevel":334,
+                                        "common_preparation_sources":context}}
+        (docs/("v113_profile_"+key[:20]+".json")).write_text(json.dumps(snapshot),"utf8")
+        installed={"manifest_sha256":key,"game_build":build,"target_ilevel":334,
+                   "official_G_reference_track":"fury_dual_2h","simc_revision":revision,
+                   "source_catalog_artifact_sha256":artifact}
+        with mock.patch.object(coordinator,"find_verified_installed_season_environment",
+                               return_value=(installed,{})) as authenticate, \
+             mock.patch.object(web,"_verified_saved_profile_snapshot",return_value=snapshot):
+            self.assertEqual(web._verified_common_preparation_sources(root,ref,request),context)
+            authenticate.assert_called_once_with(root,334,expected_game_build=build,
+                expected_installed_manifest_sha256=key,exact_catalog_documents=True)
+            self.assertIsNone(web._verified_common_preparation_sources(root,
+                {**ref,"revision":"c"*40},request))
+        with mock.patch.object(coordinator,"find_verified_installed_season_environment",
+                               return_value=None):
+            self.assertIsNone(web._verified_common_preparation_sources(root,ref,request))
+
     def test_v970_workspace_reset_restore_preserves_old_data_and_blocks_requests(self):
         import v970_local_workspace as workspace
         manager=workspace.WorkspaceManager(self.root/"home")
