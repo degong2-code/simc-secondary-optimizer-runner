@@ -247,6 +247,31 @@ class B8BudgetPreflight(unittest.TestCase):
                          vec(crit_rating=70,mastery_rating=75))
         self.assertEqual(out["final_T"],3162)
         self.assertEqual(out["native_calls"],0)
+        # v101 may automatically redirect an original physical selection
+        # to the exact class tier item. Both paths must own the same final L.
+        explicit = copy.deepcopy(self.user["special_items"][0])
+        self.user["special_items"]=[{"slot":"legs","item_id":290201,
+                                     "options":{}}]
+        auto=self.run_bridge()
+        self.assertEqual(auto["fixed_L_in_G_once"],out["fixed_L_in_G_once"])
+        self.assertEqual(auto["final_T"],out["final_T"])
+        self.assertEqual(auto["changed_slots_exact_static_delta"],55)
+        # Wrong original ID is not a valid redirect, even with cached ratings.
+        self.user["special_items"][0]["item_id"]=290203
+        with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,
+                                    "B8_SELECTED_SPECIAL_PHYSICAL_PROFILE_DRIFT"):
+            self.run_bridge()
+        self.user["special_items"]=[explicit]
+        self.user["special_items"][0]["options"]["redirected_base_stats"]="290203"
+        with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,
+                                    "B8_SELECTED_SPECIAL_PHYSICAL_PROFILE_DRIFT"):
+            self.run_bridge()
+        self.user["special_items"]=[copy.deepcopy(explicit)]
+        del self.user["special_items"][0]["options"]["redirected_base_stats"]
+        with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,
+                                    "B8_SELECTED_SPECIAL_PHYSICAL_PROFILE_DRIFT"):
+            self.run_bridge()
+        self.user["special_items"]=[{"slot":"legs","item_id":290201,"options":{}}]
         self.user["target"]["final_T"]=3500
         self.assertEqual(self.run_bridge()["final_T"],3500)
         del self.cache["variants"][cache_mod.digest(

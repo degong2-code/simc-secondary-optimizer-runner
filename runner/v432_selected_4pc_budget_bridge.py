@@ -86,6 +86,42 @@ def _final_levels_match_user(final_rows, user, target_ilevel):
                for slot,row in final_rows.items())
 
 
+def _selected_special_matches(chosen, row, group, tier_map):
+    """Match v101's final physical row, including its verified tier redirect.
+
+    The profile composer already validates catalyst eligibility and options.
+    Here the original selection must identify that exact final row, not an
+    arbitrary tier item, and L must be looked up on the final variant.
+    """
+    if type(chosen) is not dict or type(row) is not dict:
+        return False
+    slot = chosen.get("slot")
+    selected_id = chosen.get("item_id")
+    opts = chosen.get("options")
+    final_opts = row.get("options")
+    if (row.get("slot") != slot or group not in ("special", "tier")
+            or type(selected_id) is not int or type(opts) is not dict
+            or type(final_opts) is not dict):
+        return False
+    selected_origin = opts.get("redirected_base_stats")
+    final_origin = final_opts.get("redirected_base_stats")
+    if group == "special":
+        return (row["item_id"] == selected_id and selected_origin is None
+                and final_origin is None)
+    if slot not in tier_map or row["item_id"] != tier_map[slot]:
+        return False
+    if selected_origin is not None:
+        # Explicit catalyst selection already names the tier ID and origin.
+        return (selected_id == row["item_id"] and
+                selected_origin == final_origin and
+                type(final_origin) is str and final_origin.isascii() and
+                final_origin.isdecimal() and int(final_origin) > 0 and
+                int(final_origin) != row["item_id"])
+    # Automatic v101 conversion: final tier ID + exact original physical ID.
+    return (selected_id > 0 and selected_id != row["item_id"] and
+            final_origin == str(selected_id))
+
+
 def _verified_direct_oil_for_changed_weapon(binding, hand, row, installed_document):
     """Consume v098 final physical mask check, not a new O number owner."""
     source=installed_document.get("official_O_physical_source")
@@ -304,9 +340,9 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
         need(type(chosen) is dict and
              chosen.get("slot") in final_rows and
              chosen["slot"] not in seen and
-             final_rows[chosen["slot"]]["item_id"] ==
-                 chosen.get("item_id") and
-             final_groups.get(chosen["slot"]) in ("special", "tier"),
+             _selected_special_matches(
+                 chosen, final_rows[chosen["slot"]],
+                 final_groups.get(chosen["slot"]), class_tier_five),
              "B8_SELECTED_SPECIAL_PHYSICAL_PROFILE_DRIFT")
         seen.add(chosen["slot"])
         fixed = lookup(final_rows[chosen["slot"]])
