@@ -11267,16 +11267,53 @@ def _fresh_declared_four_ordinary_base_compatibility(*, layout, extra):
             and all(type(n) is int and n>0 for n in extra.values()))
 
 
-def _fresh_socket_bonus_source_projection(*,collected,compilation,final_rows=None):
-    """Reuse the authenticated original v824/v706 review for selected IDs."""
+def _fresh_socket_bonus_source_projection(*,collected,compilation,final_rows=None,
+                                          installed_socket_scope=None):
+    """Reuse the authenticated original v824/v706 review for selected IDs.
+
+    Final v098 rows may come from a compact v113 runtime snapshot, which
+    does not retain the top-level bonus review. Its verified v212 J scope
+    already pins the exact original review receipt when bonuses were used.
+    Recover that receipt only; never select by recency or rerun collection.
+    """
     source=collected.get("fresh_one_spec_simc_representative") or {}
     counts=source.get("intrinsic_socket_counts_by_selected_slot_source_only")
-    if (type(counts) is not dict or not counts or
-            not (collected.get("fresh_selectable_bonus_effect_review") or {}).get("candidate_path")):
-        return None
+    if type(counts) is not dict or not counts:return None
     try:
-        review=collected["fresh_selectable_bonus_effect_review"]
+        review=collected.get("fresh_selectable_bonus_effect_review") or {}
         stage_root=pathlib.Path(compilation["stage_root"]).resolve()
+        expected_review=None
+        if final_rows is not None and installed_socket_scope is not None:
+            scope=installed_socket_scope
+            need(scope.get("game_build")==collected.get("expected_game_build")
+                 and scope.get("simc_revision")==compilation.get("simc_revision")
+                 and scope.get("v232_stage_receipt_sha256")==
+                     source.get("source_stage",{}).get("receipt_sha256"),
+                 "FINAL_SOCKET_REVIEW_INSTALLED_SCOPE_DRIFT")
+            expected_review=scope.get("source_review_sha256")
+            if not review.get("candidate_path"):
+                context=collected.get("common_preparation_sources") or {}
+                review=(context.get("sources") or {}).get(
+                    "fresh_selectable_bonus_effect_review") or {}
+            if expected_review is not None and (
+                    (review.get("source_stage") or {}).get("receipt_sha256")!=expected_review):
+                # Legacy v113 snapshots omitted the locator. The original
+                # installed J proof, not a guessed path, selects the seal.
+                review={}
+                receipts=sorted((stage_root/".stage_receipts").glob(
+                    "season-bonus-effect-review-*.json"))
+                need(len(receipts)<=64,"FINAL_SOCKET_REVIEW_RECEIPTS_LIMIT")
+                for receipt_path in receipts:
+                    try:
+                        stamp=stage_engine._read_receipt(receipt_path)
+                    except (OSError,ValueError,TypeError):
+                        continue
+                    if (stamp.get("status")=="COMPLETE" and
+                            stamp.get("receipt_sha256")==expected_review):
+                        review={"source_stage":stamp,"candidate_path":str(
+                            stage_root/"source"/(receipt_path.stem+".json"))}
+                        break
+        if not review.get("candidate_path"):return None
         ref=review["source_stage"]
         sid=ref["stage_id"]
         rel="source/"+sid+".json"
@@ -11291,6 +11328,13 @@ def _fresh_socket_bonus_source_projection(*,collected,compilation,final_rows=Non
              inputs["game_build"]==collected["expected_game_build"] and
              sid==_derived_source_generation("season-bonus-effect-review",inputs),
              "V824_SOCKET_REVIEW_SCOPE_DRIFT")
+        if final_rows is not None and installed_socket_scope is not None:
+            need((expected_review is None or ref["receipt_sha256"]==expected_review)
+                 and inputs.get("gear_receipt_sha256")==
+                    (collected.get("fresh_ordinary_gear") or {}).get(
+                        "source_stage",{}).get("receipt_sha256")
+                 and isinstance(inputs.get("gear_receipt_sha256"),str),
+                 "FINAL_SOCKET_REVIEW_ORIGINAL_GEAR_SCOPE_DRIFT")
         verified=stage_engine.verify_stage(root=stage_root,stage_id=sid,
             stage_version="bonus-effect-source-only-v1",inputs=inputs,outputs={"review":rel})
         need(verified["receipt_sha256"]==ref["receipt_sha256"],

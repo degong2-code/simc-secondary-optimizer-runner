@@ -1143,7 +1143,7 @@ def _replan_selected_J_socket_layout(*,rows,baseline,plan,owners,gem_tokens,
     installed_manifest.verify_fresh_installed_environment(install)
     scope=install.get("official_J_physical_socket_source")
     need(type(scope) is dict,"FINAL_SOCKET_INSTALLED_EXACT_J_SOURCE_REQUIRED")
-    metadata,bonus_rows=source_consumer(rows)
+    metadata,bonus_rows=source_consumer(rows,scope)
     selected_slots={r["slot"] for r in user["special_items"]+user["embellishments"]}
     final,layout=socket_layout.replan_final_equipment(
         rows=rows,baseline=baseline,plan=plan,scope=scope,metadata=metadata,
@@ -3136,7 +3136,7 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             indexed.update({r["item_id"]:r for r in refresh_rows})
             common.validate_combined_inherent_embellishments(
                 user,indexed,need,trinket_limits=limits)
-    def final_socket_source(rows):
+    def final_socket_source(rows,scope):
         # Only reached for a changed exact J owner. Authenticate the same
         # pinned item_data once for all final nontrinket physical IDs.
         import v230_simc_item_metadata as item_source
@@ -3157,7 +3157,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                  "source_seed_receipt_sha256"),
              "FINAL_SOCKET_PINNED_ITEM_SOURCE_SHA_DRIFT")
         projection=owner._fresh_socket_bonus_source_projection(
-            collected=environment_result,compilation=compilation,final_rows=rows)
+            collected=environment_result,compilation=compilation,final_rows=rows,
+            installed_socket_scope=scope)
         bonus_rows={}
         if type(projection) is dict and projection.get("status")==(
                 "SAME_BUILD_SELECTED_SOCKET_BONUS_SOURCE_ONLY"):

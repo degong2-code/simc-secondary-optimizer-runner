@@ -228,6 +228,106 @@ class FinalSocketReplan(unittest.TestCase):
             entry._assert_installed_J_socket_profile(doc=doc,profile=profile,
                 final_layout={**layout,"J":93})
 
+    def test_compact_snapshot_replays_exact_installed_bonus_review_to_final_profile(self):
+        """Actual v217 seal -> v216 projection -> v271 -> v096.
+        Synthetic physical source and J scope, not Native/season proof.
+        The v113 compact snapshot intentionally has no top-level review.
+        """
+        import json
+        import tempfile
+        import v216_environment_build_coordinator as owner
+        import v212_environment_manifest as manifest
+        import v096_unified_product_entry as entry
+        base,rows,plan,scope,metadata=self.fixture()
+        metadata[105]["intrinsic_socket_count_from_simc_source"]=0
+        build="12.2.0.99999"
+        revision="a"*40
+        gear_sha="d"*64
+        rep_sha="b"*64
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d)
+            (root/"source").mkdir()
+            counts={s:int(s in ("head","neck","finger1","finger2")) for s in base}
+            rep={"game_build":build,"simc_revision":revision,
+                 "character":{"class":"mage","spec":"fire"},
+                 "selected_G_slot_ids":{s:r["item_id"] for s,r in base.items()},
+                 "selected_intrinsic_socket_count_by_slot_source_only":counts}
+            rep["receipt_sha256"]=owner.simc_source.digest(
+                owner.simc_source.canonical(rep).encode("utf8"))
+            rep_path=root/"source/representative.json"
+            rep_path.write_text(json.dumps(rep),encoding="utf8")
+            inputs={"game_build":build,"gear_receipt_sha256":gear_sha}
+            sid=owner._derived_source_generation("season-bonus-effect-review",inputs)
+            rel="source/"+sid+".json"
+            path=root/rel
+            bonus={"bonus_id":901,"source_bonus_ids":[901],"bonus_types":[6],
+                   "socket_rows":[{"source_bonus_id":901,"Type":"6","Value_0":"1"}]}
+            doc={"schema":owner.bonus_effect_review.SCHEMA,"game_build":build,
+                 "source_identity":inputs,
+                 "socket_bonus_source_only":{"items":[{"item_id":200,
+                     "candidate_bonus_list_ids":[901]}],"bonus_lists":[bonus]}}
+            stamp=owner.stage_engine.execute_stage(root=root,stage_id=sid,
+                stage_version="bonus-effect-source-only-v1",inputs=inputs,
+                outputs={"review":rel},
+                execute=lambda:path.write_text(json.dumps(doc),encoding="utf8"))
+            runtime={"expected_game_build":build,
+                "fresh_one_spec_simc_representative":{"candidate_path":str(rep_path),
+                    "intrinsic_socket_counts_by_selected_slot_source_only":counts,
+                    "source_stage":{"receipt_sha256":rep_sha}},
+                "fresh_ordinary_gear":{"source_stage":{"receipt_sha256":gear_sha}}}
+            scope.update(schema="v830_exact_representative_socket_J_source_v1",
+                game_build=build,simc_revision=revision,J=92,
+                representative_spec="mage/fire",game_socket_legal_verified=False,
+                source_review_sha256=stamp["receipt_sha256"],
+                v232_stage_receipt_sha256=rep_sha,original_G_native_sha256="c"*64,
+                active_native_sha256="e"*64,native_binary_sha256="f"*64)
+            manifest.verify_exact_J_socket_source(scope,game_build=build,
+                simc_revision=revision,target_ilevel=334,J=92)
+            args={"collected":runtime,"compilation":{"stage_root":str(root),
+                "simc_revision":revision},"final_rows":rows,
+                "installed_socket_scope":scope}
+            receipt_path=root/".stage_receipts"/(sid+".json")
+            before={p:p.read_bytes() for p in (rep_path,path,receipt_path)}
+            def project(**updates):
+                return owner._fresh_socket_bonus_source_projection(**{**args,**updates})
+            projection=project()
+            self.assertEqual(projection["review_receipt_sha256"],stamp["receipt_sha256"])
+            bonuses={r["item_id"]:r["candidate_bonus_lists"] for r in projection["selected_rows"]}
+            final,layout=self.run_plan(base,rows,plan,scope,metadata,bonuses)
+            self.assertEqual(final["wrists"]["options"]["bonus_id"],"901")
+            self.assertEqual(final["wrists"]["options"]["embellishment"],"77")
+            self.assertEqual(final["wrists"]["options"]["crafted_stats"],"49/36")
+            self.assertEqual(final["wrists"]["ilevel"],331)
+            self.assertEqual(layout["ordinary_gem_ids"],plan["ordinary_gem_ids"])
+            self.assertEqual(layout["special_gem_id"],991)
+            self.assertEqual(sum(layout["socket_counts"].values()),5)
+            installed={"manifest_sha256":"a"*64,"official_J":92,"target_ilevel":334,
+                       "official_J_physical_socket_source":scope}
+            exact={**layout,"installed_manifest_sha256":installed["manifest_sha256"],
+                "J":92,"physical_item_ids_by_slot":{s:final[s]["item_id"]
+                    for s in layout["socket_counts"]},
+                "ilevel_by_slot":{s:final[s]["ilevel"] for s in layout["socket_counts"]}}
+            profile="\n".join(s+"="+",".join(
+                ["id="+str(r["item_id"]),"ilevel="+str(r["ilevel"])]+
+                [k+"="+v for k,v in r["options"].items()]) for s,r in final.items())
+            entry._assert_installed_J_socket_profile(doc=installed,profile=profile,final_layout=exact)
+            # New snapshots may already retain the same locator in metadata.
+            review={"candidate_path":str(path),"source_stage":stamp}
+            self.assertEqual(project(collected={**runtime,"common_preparation_sources":{
+                "sources":{"fresh_selectable_bonus_effect_review":review}}}),projection)
+            for changed in ({"source_review_sha256":"0"*64},
+                            {"v232_stage_receipt_sha256":"0"*64},
+                            {"simc_revision":"0"*40}):
+                rejected=project(installed_socket_scope={**scope,**changed})
+                self.assertNotEqual((rejected or {}).get("status"),
+                                    "SAME_BUILD_SELECTED_SOCKET_BONUS_SOURCE_ONLY")
+            self.assertEqual({p:p.read_bytes() for p in before},before)
+            path.write_bytes(before[path]+b" ")
+            rejected=project()
+            self.assertNotEqual((rejected or {}).get("status"),
+                                "SAME_BUILD_SELECTED_SOCKET_BONUS_SOURCE_ONLY")
+            self.assertEqual(receipt_path.read_bytes(),before[receipt_path])
+
     def test_original_receipt_mismatch_still_blocks(self):
         base,rows,plan,scope,metadata=self.fixture()
         scope["physical_item_ids_by_slot"]["wrists"]=200
