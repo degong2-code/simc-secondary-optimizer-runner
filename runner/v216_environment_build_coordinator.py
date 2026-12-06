@@ -623,7 +623,37 @@ def _fresh_gem_item_source_stage(*, stage_root, wago_folder,
     code = stage_engine.module_dependency_fingerprint([
         pathlib.Path(gem_item_join.__file__),
         pathlib.Path(stage_engine.__file__)])
-    output = "fresh_source/v221_new_season_gem_item_candidates.json"
+    # v221 is a derived join, not the immutable seasonal DB2 acquisition.
+    # Use the actual input identity for its output/receipt, just as v266
+    # does downstream. An old generation must not be a prerequisite for
+    # independently compiling the current authenticated catalogue + DB2.
+    base_stage_id="fresh-v221-gem-item-source"
+    version="source-only-same-build-v1"
+    inputs={"source_artifact_sha256":source_sha,
+            "game_build":expected_game_build,
+            "wago_receipt_sha256":receipt_sha,
+            "wago_core_db2_sha256":db2,
+            "code_sha256":code["sha256"]}
+    fingerprint=stage_engine._input_sha(base_stage_id,version,inputs)
+    suffix="-g"+fingerprint[:20]
+    stage_id=base_stage_id+suffix
+    legacy_output="fresh_source/v221_new_season_gem_item_candidates.json"
+    output="fresh_source/v221_new_season_gem_item_candidates"+suffix+".json"
+    receipts=root/".stage_receipts"
+    # Reuse an exact legacy generation if it exists and no current-keyed
+    # generation has been established. A mismatched/invalid legacy locator
+    # supplies no bytes or authority, and is never rewritten or removed.
+    if (not receipts.is_symlink() and
+            not (receipts/(stage_id+".json")).exists()):
+        prior_path=receipts/(base_stage_id+".json")
+        if prior_path.is_file() and not prior_path.is_symlink():
+            try:
+                prior=stage_engine._read_receipt(prior_path)
+            except (stage_engine.StageExecutionBlocked,OSError):
+                prior=None
+            if prior is not None and prior.get("input_fingerprint")==fingerprint:
+                stage_id=base_stage_id
+                output=legacy_output
     path = root / output
     def execute():
         # The original _verify_db2 above has already checked both files.
@@ -652,14 +682,8 @@ def _fresh_gem_item_source_stage(*, stage_root, wago_folder,
                         for x in row.get("joins", [])))
     try:
         stage = stage_engine.execute_stage(
-            root=root, stage_id="fresh-v221-gem-item-source",
-            stage_version="source-only-same-build-v1",
-            inputs={"source_artifact_sha256":source_sha,
-                    "game_build":expected_game_build,
-                    "wago_receipt_sha256":receipt_sha,
-                    "wago_core_db2_sha256":db2,
-                    "code_sha256":code["sha256"]},
-            outputs={"candidate":output},
+            root=root, stage_id=stage_id, stage_version=version,
+            inputs=inputs,outputs={"candidate":output},
             execute=execute, validate=validate)
     except (gem_item_join.GemJoinBlocked,
             stage_engine.StageExecutionBlocked, ValueError, OSError) as exc:
@@ -837,8 +861,18 @@ def _fresh_same_build_ordinary_gem_metadata_candidates(*, compiled,
         return pending
     root=pathlib.Path(compiled["stage_root"]).resolve()
     candidate=pathlib.Path(candidate_path).resolve()
-    need(candidate==root/"fresh_source"/
-         "v221_new_season_gem_item_candidates.json",
+    # Consume the path of the same-invocation v221 producer, not a fixed
+    # previous generation. Both historical and current keyed receipts use
+    # the existing v217 stage/output contract.
+    stage_info=gem_source["source_stage"]
+    match=re.fullmatch(r"fresh-v221-gem-item-source(-g[a-f0-9]{20})?",
+                       stage_info.get("stage_id",""))
+    relative=("fresh_source/v221_new_season_gem_item_candidates"+
+              (match.group(1) or "")+".json") if match else None
+    need(relative is not None and
+         stage_info.get("output_paths")=={"candidate":relative} and
+         not pathlib.Path(candidate_path).is_symlink() and
+         candidate==root/relative,
          "V216_GEM_SOURCE_METADATA_V221_STAGE_PATH_DRIFT")
     original,_=environment_manifest.read_json(candidate)
     game_build=collected["expected_game_build"]
