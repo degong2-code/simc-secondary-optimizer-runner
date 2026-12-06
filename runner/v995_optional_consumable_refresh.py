@@ -80,6 +80,77 @@ def effective_registry(installed_path,installed):
         except (OSError,ValueError,KeyError,TypeError,AttributeError):pass
     return installed.get("installed_optional_consumables")
 
+def iter_sealed_optional_registries(root,game_build,simc_revision=None):
+    """One compact v680 source reader shared by preparation and exact refresh.
+
+    Recheck the original sealed bytes, not previous install menus. A build
+    match is sufficient for display intent; an exact revision is required
+    by the caller that wants to attach runtime choices.
+    """
+    root=pathlib.Path(root)
+    folder=root/"source"
+    receipts=root/".stage_receipts"
+    if (root.name!="wago_"+game_build or root.is_symlink() or
+            folder.is_symlink() or receipts.is_symlink() or not folder.is_dir()):
+        return
+    for path in sorted(folder.glob("v680_source_owned_options_*.json")):
+        try:
+            match=re.fullmatch(r"v680_source_owned_options_([a-f0-9]{16})\.json",path.name)
+            if (match is None or path.is_symlink() or not path.is_file()
+                    or not 0<path.stat().st_size<=2_000_000):
+                continue
+            sid="fresh-v680-simc-consumable-options-"+match[1]
+            receipt=stages._read_receipt(receipts/(sid+".json"))
+            relative="source/"+path.name
+            if (receipt.get("status")!="COMPLETE" or receipt.get("stage_id")!=sid
+                    or receipt.get("stage_version")!="v680-one-build-source-owned-option-v1"
+                    or receipt.get("output_paths")!={"options":relative}
+                    or not re.fullmatch(r"[a-f0-9]{64}",receipt.get("input_fingerprint",""))):
+                continue
+            raw=join._sealed_original_bytes(
+                root,{**receipt,"status":"REUSED_VERIFIED"},"options",path)
+            source=json.loads(raw.decode("utf8"))
+            if (type(source) is not dict or source.get("game_build")!=game_build
+                    or not re.fullmatch(r"[a-f0-9]{40}",source.get("simc_revision",""))
+                    or (simc_revision is not None and source["simc_revision"]!=simc_revision)
+                    or (source.get("direct_quality_source_status") or {}).get(
+                        "retry_on_next_build") is True
+                    or type(source.get("rows")) is not list or len(source["rows"])>512):
+                continue
+            registry=manifests.project_fresh_optional_consumables(
+                game_build=game_build,simc_revision=source["simc_revision"],source=source)
+            manifests.verify_fresh_optional_consumables(
+                registry,game_build=game_build,simc_revision=source["simc_revision"])
+            yield registry
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            continue
+
+
+def contains_selected(registry,selected):
+    return all(token in {row["simc_token"] for row in
+                         (registry or {}).get("categories",{}).get(kind,{}).get("options",[])}
+               for kind,token in selected.items())
+
+
+def _existing_selected_registry(root,installed,selected):
+    """Reuse one compatible source projection, never merge different cohorts."""
+    winner=None
+    for candidate in iter_sealed_optional_registries(
+            root,installed["game_build"],installed["simc_revision"]):
+        if not contains_selected(candidate,selected):continue
+        try:_verify_registry(candidate,installed)
+        except (ValueError,KeyError,TypeError):continue
+        if winner is None:
+            winner=candidate
+        elif winner!=candidate:
+            # Distinct provenance is safe to reuse only when the actual
+            # menu, replacement rules and observed defaults all agree.
+            keys=("categories","native_default_observation")
+            if any(winner.get(k)!=candidate.get(k) for k in keys):
+                return None
+    return winner
+
+
 def _original(root,sid,version,keys):
     receipt=stages._read_receipt(root/".stage_receipts"/(sid+".json"))
     need(receipt.get("stage_id")==sid and receipt.get("stage_version")==version and
@@ -188,8 +259,13 @@ def refresh_for_snapshot(root,build,sha,target_ilevel,snapshot):
         return pending
 
 
-def refresh(installed_path,installed,snapshot):
-    """Called only by explicit existing-environment Build under source lock."""
+def refresh(installed_path,installed,snapshot,*,selected=None):
+    """Existing-environment optional refresh under the source lock.
+
+    An actual selected-token miss can reuse the already sealed exact v680
+    registry before reconnecting the large original inputs. No G/J/F/O work.
+    """
+    selected=selected or {}
     counts=lambda registry:{k:len(v["options"]) for k,v in
                              (registry or {}).get("categories",{}).items()}
     category_statuses=lambda registry:{k:v["status"] for k,v in
@@ -204,24 +280,30 @@ def refresh(installed_path,installed,snapshot):
         except (OSError,ValueError,KeyError,TypeError,AttributeError):
             existing=None
         if existing is not None:
-            return {"status":"OPTIONAL_CONSUMABLE_REFRESH_REUSED",
+            return {"status":("OPTIONAL_CONSUMABLE_REFRESH_REUSED"
+                        if contains_selected(existing,selected) else
+                        "OPTIONAL_CONSUMABLE_REFRESH_SELECTED_PENDING"),
                     "old_counts":counts(old),"new_counts":counts(existing),
                     "category_statuses":category_statuses(existing),
                     "network_calls":0,"native_calls":0,"budget_rebuilt":False}
-        need(type(snapshot) is dict,"OPTIONAL_REFRESH_PROFILE_SOURCE_PENDING")
         root=contract["root"]
-        collected=_collected_from_existing(root,installed,snapshot)
-        observation=(old or {}).get("native_default_observation")
-        source=join._fresh_v680_source_owned_food_potion(collected=collected,
-            compilation={"stage_root":str(root),"simc_revision":installed["simc_revision"]},
-            default_observation=observation)
-        need(type(source) is dict,"OPTIONAL_REFRESH_SOURCE_PROJECTION_PENDING")
-        quality=source.get("direct_quality_source_status") or {}
-        network=quality.get("network_calls",0)
-        need(not quality.get("retry_on_next_build"),"OPTIONAL_REFRESH_SOURCE_RETRY_PENDING")
-        registry=manifests.project_fresh_optional_consumables(game_build=installed["game_build"],
-                         simc_revision=installed["simc_revision"],source=source)
+        registry=_existing_selected_registry(root,installed,selected) if selected else None
+        if registry is None:
+            need(type(snapshot) is dict,"OPTIONAL_REFRESH_PROFILE_SOURCE_PENDING")
+            collected=_collected_from_existing(root,installed,snapshot)
+            observation=(old or {}).get("native_default_observation")
+            source=join._fresh_v680_source_owned_food_potion(collected=collected,
+                compilation={"stage_root":str(root),"simc_revision":installed["simc_revision"]},
+                default_observation=observation)
+            need(type(source) is dict,"OPTIONAL_REFRESH_SOURCE_PROJECTION_PENDING")
+            quality=source.get("direct_quality_source_status") or {}
+            network=quality.get("network_calls",0)
+            need(not quality.get("retry_on_next_build"),"OPTIONAL_REFRESH_SOURCE_RETRY_PENDING")
+            registry=manifests.project_fresh_optional_consumables(game_build=installed["game_build"],
+                             simc_revision=installed["simc_revision"],source=source)
         _verify_registry(registry,installed)
+        # Never seal a repair that still cannot use the requested choice.
+        need(contains_selected(registry,selected),"OPTIONAL_REFRESH_SELECTED_SOURCE_PENDING")
         if registry==old:
             # Seal a successful unchanged projection too, avoiding another
             # large source read during the next explicit Build.
