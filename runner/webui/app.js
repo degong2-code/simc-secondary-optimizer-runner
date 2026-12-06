@@ -3066,8 +3066,6 @@ async function refreshInstalledOilLoadouts() {
     const exactOptional=approved?.installed_manifest_sha256&&
       approved.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256&&
       verifiedInstalledGearScopeMatchesRun(currentBuild,ilevel);
-    if(!exactOptional&&(data?.optional_preparation_source||state.optionalPreparationMenu))
-      syncInstalledOptionalConsumables(null);
     // The existing GET carries common enchant intent as well. Do not
     // replace an exact catalogue or redo its installed proof.
     const scope=state.seasonOptionCatalogScope;
@@ -3075,7 +3073,9 @@ async function refreshInstalledOilLoadouts() {
       scope?.sha===state.seasonGear?.installed_manifest_sha256&&
       verifiedInstalledGearScopeMatchesRun(currentBuild,ilevel);
     if(!exactEnchant&&(data?.enchant_preparation_source||state.commonEnchantPreparationShown))
-      renderSeasonOptionCatalog(null);
+      renderSeasonOptionCatalog(null,exactOptional);
+    else if(!exactOptional&&(data?.optional_preparation_source||state.optionalPreparationMenu))
+      syncInstalledOptionalConsumables(null);
     if(defaultOilChosen)await bindUniqueInstalledOilVariant();
     return;
   }
@@ -7398,6 +7398,43 @@ async function restoreInstalledSeasonGearChoices(inputs) {
 // Restore installed-season rune/enchant choices BEFORE the saved rune IDs.
 // Packaged v196 options are not proof that this saved v212 source admitted
 // the same choice. Source failure leaves read-only history and no new approval.
+// A READY gear/budget install does not prove that its option catalogue was
+// successfully read. Recover selected common-source intent at the actual
+// Start boundary using the existing exact loader, not another season Build.
+async function retrySelectedCommonOptionCatalogBeforeStart(){
+  const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+  const level=Number(field("ilevel")),gear=state.seasonGear;
+  if(!verifiedInstalledGearScopeMatchesRun(build,level))return;
+  const sha=gear.installed_manifest_sha256,scope=state.seasonOptionCatalogScope;
+  if(scope?.build===build&&scope?.level===level&&scope?.sha===sha)return;
+  const data=state.oilCatalog;
+  if(data?.game_build!==build)return;
+  const optional=commonOptionalPreparationMenu(data);
+  const selectedOptional=["food","potion"].some(name=>
+    field(name)!=="source_default"&&optional?.[name]?.includes(field(name)));
+  const source=data.enchant_preparation_source;
+  const selectedEnchant=source?.game_build===build&&
+    source.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&
+    source.runtime_selectable===false&&Array.isArray(source.items)&&
+    ["season_enchant_finger1","season_enchant_finger2",
+      "env-enchant-helm","env-enchant-neck","env-enchant-shoulders",
+      "env-enchant-back","env-enchant-chest","env-enchant-wrists",
+      "env-enchant-hands","env-enchant-waist","env-enchant-legs",
+      "env-enchant-boots","env-enchant-weapon","env-enchant-offhand"].some(id=>
+        Array.from($(id).options).some(o=>o.value&&o.value===field(id)&&
+          !o.disabled&&o.dataset?.preparation==="true"));
+  if(!selectedOptional&&!selectedEnchant)return;
+  const stillMatches=()=>state.seasonGear===gear&&
+    (field("season-game-build")||state.verifiedInstalledBuildFromThisPage)===build&&
+    Number(field("ilevel"))===level&&verifiedInstalledGearScopeMatchesRun(build,level);
+  await restoreInstalledSeasonOptionCatalog({current_season_product:true,
+    installed_season_game_build:build,installed_manifest_sha256:sha,
+    user:{target:{ilevel:level}}},stillMatches);
+  if(!stillMatches()||optimizerNeedsSeasonPreparation())
+    throw Error("선택 목록 확인 중 실행 조건이 변경되었습니다. 현재 조건을 다시 확인하세요.");
+  // No runtime permission on read failure. Existing buildRequest validates
+  // the preserved selection against the exact admitted catalogue.
+}
 async function restoreInstalledSeasonOptionCatalog(inputs,stillMatches=()=>true) {
   if(inputs?.current_season_product!==true||!stillMatches())return;
   // Only the latest source-bound request can publish option approvals.
@@ -7660,7 +7697,7 @@ function restoreCatalogueSelection(node,prior){
   // is unapproved. The option itself stays disabled; approval is unchanged.
   node.disabled=false;
 }
-function renderSeasonOptionCatalog(catalog) {
+function renderSeasonOptionCatalog(catalog,preserveExactOptional=false) {
   if(!catalog||catalog.source_scope!=="VERIFIED_INSTALLED_V212_OPTION_CATALOG"||
      catalog.installed_manifest_sha256!==state.seasonOptionCatalogScope?.sha)
     state.seasonOptionCatalogScope=null;
@@ -7684,7 +7721,7 @@ function renderSeasonOptionCatalog(catalog) {
   const legacy=snapshot("season_enchant_other");
   const legacySlot=legacy&&directSlotSelectors[legacy.value.split(":")[0]];
   if(legacySlot&&!prior.get(legacySlot))prior.set(legacySlot,legacy);
-  renderSeasonOptionCatalogChoices(catalog,directSlotSelectors);
+  renderSeasonOptionCatalogChoices(catalog,directSlotSelectors,preserveExactOptional);
   // Source-only intent is available only before an exact environment is
   // bound. Normal preparation restores the exact catalogue before Start.
   // No draft ID enters installedE0Ids/installedOtherE0Choices.
@@ -7724,8 +7761,7 @@ function appendCommonEnchantPreparation(catalog,directSlotSelectors){
   if(!build||data.schema!=="v113_verified_installed_oil_loadouts_v1"||
      data.game_build!==build||source.game_build!==build||
      source.status!=="SOURCE_IDENTIFIED_PREPARATION_ONLY"||
-     source.runtime_selectable!==false||!Array.isArray(source.items)||
-     verifiedInstalledGearScopeMatchesRun(build,Number(field("ilevel"))))return;
+     source.runtime_selectable!==false||!Array.isArray(source.items))return;
   const form=state.seasonGear?.weapon_forms?.[field("spec")];
   const slots={...directSlotSelectors,finger1:"season_enchant_finger1",
     finger2:"season_enchant_finger2"};
@@ -7758,8 +7794,8 @@ function appendCommonEnchantPreparation(catalog,directSlotSelectors){
   if(count) $("season-option-catalog-status").textContent=
     "시즌 원본의 마법부여 선택 가능 · 현재 장비의 적용 조건은 환경 준비 후 확인합니다.";
 }
-function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors) {
-  if(typeof syncInstalledOptionalConsumables==="function")
+function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors,preserveExactOptional=false) {
+  if(!preserveExactOptional&&typeof syncInstalledOptionalConsumables==="function")
     syncInstalledOptionalConsumables(catalog);
   const runeSource=catalog?.verified_weapon_enhancements?.dk_runeforges;
   const runes=(runeSource?.status==="PINNED_DK_RUNES_INSTALLED" &&
@@ -9190,6 +9226,7 @@ function registerHandlers() {
     if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;
     markPhase("ENVIRONMENT_PREPARATION");
     await prepareMissingCraftedDefault();
+    await retrySelectedCommonOptionCatalogBeforeStart();
     markPhase("REQUEST_INPUT");
     // Validate once before asking consent. An unapproved user choice must
     // not present a misleading execution confirmation or submit a request.
