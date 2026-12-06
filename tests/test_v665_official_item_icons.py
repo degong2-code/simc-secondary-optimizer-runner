@@ -120,6 +120,39 @@ class ItemIcons(unittest.TestCase):
         self.assertTrue(old<=set(cache))
         self.assertEqual(len(cache),320)
 
+    def test_explicit_build_attempts_whole_observed_roster_once_and_reuses_success(self):
+        cache={}
+        ids=list(range(1,401))
+        failed={2,180,399}
+        def read(url,headers=None):
+            i=int(url.split("/item/")[1].split("?")[0])
+            self.calls.append(i)
+            return {"id":i,"assets":[] if i in failed else
+                    [{"key":"icon","value":self.url}]}
+        first=icons.collect_menu_media(ids[:200],ids[200:],{},self.cred,cache,
+            token_loader=lambda *args:"token",reader=read,complete_worklist=True)
+        self.assertEqual(first["status"],"PARTIAL")
+        self.assertEqual(first["pending"],3)
+        self.assertEqual(first["attempted_missing"],400)
+        self.assertEqual(first["unattempted_missing"],0)
+        self.assertEqual(first["network_calls_now"],401)
+        self.assertEqual(sorted(self.calls),ids)
+        self.calls.clear()
+        failed.clear()
+        second=icons.collect_menu_media(ids[:200],ids[200:],{},self.cred,cache,
+            token_loader=lambda *args:"token",reader=read,complete_worklist=True)
+        self.assertEqual(second["status"],"COMPLETE")
+        self.assertEqual(sorted(self.calls),[2,180,399])
+        self.assertEqual(second["network_calls_now"],4)
+        third=icons.collect_menu_media(ids[:200],ids[200:],{},None,cache,
+            complete_worklist=True)
+        self.assertEqual(third["network_calls_now"],0)
+        self.assertEqual(third["pending"],0)
+        absent=icons.collect_menu_media(ids[:200],ids[200:],{},None,{},
+            complete_worklist=True)
+        self.assertEqual(absent["unattempted_missing"],400)
+        self.assertEqual(absent["status"],"CREDENTIALS_NOT_CONFIGURED")
+
     def test_menu_media_namespaces_and_persistent_cache(self):
         import tempfile
         terms={"names":{"class":{"mage":{"id":8}},

@@ -2270,6 +2270,59 @@ assert.equal(cleanChoiceEffect("대장기술을 보유한 플레이어가 제작
 assert.equal(cleanChoiceEffect("유연성 증가. $@spelldesc437127"),"유연성 증가. · 일부 상세 효과 원본 미확인");
 """)
 
+    def test_v1042_explicit_menu_media_reports_partial_independently_of_calculation(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture(),gear=state.seasonGear;
+const coverage={schema:"v1042_observed_menu_presentation_v1",game_build:f.build,
+ target_ilevel:334,installed_manifest_sha256:f.sha,choice_scope_observed:true,
+ icons:{requested:200,available:160},names:{requested:200,available:200},
+ effects:{requested:20,available:18},gear_previews:{requested:180,available:180},
+ media_status:"PARTIAL",media_provider_status:"PARTIAL",display_only:true,native_calls:0};
+const calls=[];
+api=async path=>{calls.push(path);return {schema:"v665_official_blizzard_item_media_icons_v1",
+ status:"PARTIAL",icons:{},presentation_coverage:coverage}};
+drawInlineEquipment=()=>{};
+await refreshOfficialEquipmentIcons(gear,{completeWorklist:true});
+assert.match(calls[0],/complete_worklist=true/);
+const root=node("season-presentation-status-facts");
+assert.equal(root.dataset.state,"pending");
+assert.match(root.children[0].textContent,/일부 보류/);
+assert.match(root.children[1].children[0].children[1].textContent,/160\/200.*40/);
+assert.strictEqual(state.seasonGear,gear);
+const complete={...coverage,icons:{requested:200,available:200},
+ effects:{requested:20,available:20},media_status:"COMPLETE"};
+assert.equal(showMenuPresentationCoverage(complete),true);
+assert.equal(root.dataset.state,"ok");
+assert.equal(showMenuPresentationCoverage({...complete,choice_scope_observed:false}),false);
+assert.equal(root.dataset.state,"pending");
+api=async()=>({schema:"v665_official_blizzard_item_media_icons_v1",
+ status:"COMPLETE",icons:{},presentation_coverage:{...complete,installed_manifest_sha256:"0".repeat(64)}});
+await refreshOfficialEquipmentIcons(gear,{completeWorklist:true});
+assert.equal(root.dataset.state,"pending");
+assert.match(root.children[0].textContent,/미보고/);
+""")
+
+    def test_v1042_explicit_build_awaits_menu_pass_after_option_binding(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+f.report=f.ready;
+let received=false;
+refreshOfficialEquipmentIcons=async(gear,options)=>{
+ assert.equal(gear.installed_manifest_sha256,f.sha);
+ assert.equal(options.completeWorklist,true);
+ assert.equal(f.optionRenders.at(-1),f.catalog);
+ received=true;
+ return null;
+};
+const report=await buildSeasonEnvironment(false);
+assert.equal(received,true);
+assert.equal(report.web_environment_scope.environment_ready,true);
+assert.match(node("notice").textContent,/계산 환경/);
+assert.equal(f.calls.filter(x=>x.path==="/api/v1/environment/season-build").length,1);
+""")
+
     def test_v1008_choice_names_and_same_build_partial_media_preserve_identity(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

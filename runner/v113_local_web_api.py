@@ -5742,7 +5742,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     def installed_season_item_icons(game_build: str,
                                     target_ilevel: int,
                                     installed_manifest_sha256: str,
-                                    include_choices: bool = False):
+                                    include_choices: bool = False,
+                                    complete_worklist: bool = False):
         """Display-only official media for exact installed candidate IDs.
 
         This endpoint uses an already verified season/gear scope and local
@@ -5777,6 +5778,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     "native_calls":0,"display_only":True}
         choice_ids=set()
         choice_roles={}
+        option_scope_observed=False
+        preparation_scope_observed=False
         def add_choice(item_id,role):
             if type(item_id) is int and 0<item_id<=999999999:
                 choice_ids.add(item_id)
@@ -5792,6 +5795,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 options=season_option_catalog(game_build,target_ilevel,installed_manifest_sha256)
                 if (options.get("source_scope")=="VERIFIED_INSTALLED_V212_OPTION_CATALOG"
                         and options.get("installed_manifest_sha256")==installed_manifest_sha256):
+                    option_scope_observed=True
                     optional=options.get("installed_optional_consumable_choices") or {}
                     if optional.get("installed_manifest_sha256")==installed_manifest_sha256:
                         for row in optional.get("items",[]):
@@ -5806,8 +5810,13 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 pass
             try:
+                loadouts=jobs.installed_oil_loadouts(target_ilevel,game_build)
+                preparation_scope_observed=(
+                    loadouts.get("schema")=="v113_verified_installed_oil_loadouts_v1"
+                    and loadouts.get("game_build")==game_build
+                    and loadouts.get("target_ilevel")==target_ilevel)
                 for i,roles in official_ko_env.preparation_display_roles(
-                    jobs.installed_oil_loadouts(target_ilevel,game_build),game_build,target_ilevel).items():
+                    loadouts,game_build,target_ilevel).items():
                     for role in roles:add_choice(i,role)
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 pass
@@ -5832,26 +5841,37 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             jobs.root,game_build,credentials=credentials)
                         terms_network=outcome.get("network_calls_now",0)
                         terms=official_playable_terms.read(jobs.root,game_build)
-                    if choice_ids and len(choice_ids)<=official_ko_env.MAX_IDS:
-                        known=official_ko_env.read_display(jobs.root,game_build,choice_ids)
+                    display_roles={i:set(roles) for i,roles in choice_roles.items()}
+                    if complete_worklist:
+                        for role in ("trinket","special_effect_gear_candidate"):
+                            for item in visible.get(role,[]):
+                                if item.get("item_id") in ids:
+                                    display_roles.setdefault(item["item_id"],set()).add(role)
+                    display_ids=set(display_roles)
+                    if display_ids and len(display_ids)<=official_ko_env.MAX_IDS:
+                        known=official_ko_env.read_display(jobs.root,game_build,display_ids)
                         attempted=display_detail_retries.setdefault(game_build,set())
                         if len(display_detail_retries)>8:
                             oldest=next(iter(display_detail_retries))
                             if oldest!=game_build:display_detail_retries.pop(oldest)
-                        retry={i for i in choice_ids if i in known and i not in attempted and
-                               official_ko_env.DETAIL_ROLES.intersection(choice_roles[i]) and
+                        retry={i for i in display_ids if i in known and i not in attempted and
+                               official_ko_env.DETAIL_ROLES.intersection(display_roles[i]) and
                                official_ko_env.DETAIL_FIELDS<=set(known[i]) and
                                official_ko_env.effect_display_status(known[i])!="KOREAN_TEXT_AVAILABLE"}
-                        missing={i:sorted(choice_roles[i]) for i in sorted(choice_ids)
+                        missing={i:sorted(display_roles[i]) for i in sorted(display_ids)
                                  if i not in known or
-                                 (official_ko_env.DETAIL_ROLES.intersection(choice_roles[i]) and
-                                  not official_ko_env.DETAIL_FIELDS<=set(known[i]))}
+                                 (official_ko_env.DETAIL_ROLES.intersection(display_roles[i]) and
+                                  not official_ko_env.DETAIL_FIELDS<=set(known[i])) or
+                                 (complete_worklist and
+                                  official_ko_env.PREVIEW_ROLES.intersection(display_roles[i]) and
+                                  official_ko_env.PREVIEW_FIELD not in known[i])}
                         # First acquire missing observations, then retry older
                         # incomplete ones without starving new items.
-                        missing.update({i:sorted(choice_roles[i]) for i in sorted(retry)})
-                        # Bounded missing-only optional presentation work; the next
-                        # explicit refresh can fill remaining observations.
-                        missing=dict(list(missing.items())[:official_ko_env.MAX_FETCH])
+                        missing.update({i:sorted(display_roles[i]) for i in sorted(retry)})
+                        # Ordinary binds remain bounded batches. Explicit
+                        # builds attempt all missing display rows once.
+                        if not complete_worklist:
+                            missing=dict(list(missing.items())[:official_ko_env.MAX_FETCH])
                         if missing:
                             chosen_retry=retry&set(missing)
                             outcome=official_ko_env._build_for_roles(jobs.root,game_build,
@@ -5870,7 +5890,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             cache=jobs.equipment_icon_cache[game_build]
             if include_choices and len(set(ids)|choice_ids)<=official_item_icons.MAX_VISIBLE_ITEMS:
                 prior_count=len(cache)
-                doc=official_item_icons.collect_menu_media(ids,choice_ids,terms,credentials,cache)
+                doc=official_item_icons.collect_menu_media(ids,choice_ids,terms,credentials,cache,
+                    **({"complete_worklist":True} if complete_worklist else {}))
                 if len(cache)>prior_count:
                     official_item_icons.store_media_cache(jobs.root,game_build,cache)
             elif ids:
@@ -5900,7 +5921,34 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         linked_display_cache[key]=official_ko_env.linked_embellishment_display(
                             jobs.root,game_build,installed_manifest_sha256,wanted)
                     linked_details={str(i):v for i,v in linked_display_cache[key].items() if i in wanted}
-        return {**doc,"choice_linked_effect_details":linked_details,"names_ko":{str(i):row["official_name_ko"] for i,row in display.items()},
+        # Coverage is for the exact observed current menu, not a claim
+        # about every seasonal item or a new gameplay admission authority.
+        effect_ids={i for i in choice_ids
+                    if official_ko_env.DETAIL_ROLES.intersection(choice_roles[i])}
+        names={**display,**choice_display}
+        icon_items={int(i) for i in set(doc.get("icons",{}))|set(doc.get("choice_icons",{}))}
+        roster=set(ids)|choice_ids
+        coverage={"schema":"v1042_observed_menu_presentation_v1",
+            "game_build":game_build,"target_ilevel":target_ilevel,
+            "installed_manifest_sha256":installed_manifest_sha256,
+            "choice_scope_observed":bool(include_choices and option_scope_observed and
+                preparation_scope_observed and not gear.get("embellishments_source_pending")),
+            "icons":{"requested":len(roster),"available":len(roster&icon_items)},
+            "names":{"requested":len(roster),"available":len(roster&set(names))},
+            "effects":{"requested":len(effect_ids),"available":sum(
+                official_ko_env.effect_display_status(choice_display.get(i,{}))==
+                "KOREAN_TEXT_AVAILABLE" for i in effect_ids)},
+            "gear_previews":{"requested":len(ids),"available":sum(
+                official_ko_env.PREVIEW_FIELD in display.get(i,{}) for i in ids)},
+            "playable_media_pending":max(0,doc.get("pending",0)-
+                (len(roster)-len(roster&icon_items))),
+            "linked_effect_fallback_count":len(linked_details),
+            "media_status":doc.get("status"),
+            "media_provider_status":doc.get("provider_status",doc.get("status")),
+            "complete_worklist_requested":complete_worklist,
+            "display_only":True,"native_calls":0}
+        return {**doc,"presentation_coverage":coverage,
+                "choice_linked_effect_details":linked_details,"names_ko":{str(i):row["official_name_ko"] for i,row in display.items()},
                 "choice_names_ko":{str(i):row["official_name_ko"] for i,row in choice_display.items()},
                 "choice_details":{str(i):row["official_effect_ko"] for i,row in choice_display.items()
                                   if official_ko_env.effect_display_status(row)=="KOREAN_TEXT_AVAILABLE"},

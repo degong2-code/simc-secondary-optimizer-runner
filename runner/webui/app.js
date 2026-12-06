@@ -1301,7 +1301,39 @@ function setTrinketSelection(fieldId,itemId,restored=false) {
   refreshEquipmentSelectionUI();
 }
 
-async function refreshOfficialEquipmentIcons(gear){
+function showMenuPresentationCoverage(coverage,message="표시 자료 확인 전"){
+  const valid=coverage?.schema==="v1042_observed_menu_presentation_v1"&&
+    ["icons","names","effects","gear_previews"].every(key=>{
+      const row=coverage[key];
+      return Number.isSafeInteger(row?.requested)&&row.requested>=0&&
+        Number.isSafeInteger(row.available)&&row.available>=0&&row.available<=row.requested;
+    });
+  if(!valid){
+    renderSettingsStatusFacts("season-presentation-status-facts","pending",message,[],
+      "계산 환경과 별도로 아이콘·한국어·효과 설명을 확인합니다.");
+    return false;
+  }
+  const rows=[["icons","아이콘 URL"],["names","한국어 명칭"],
+    ["effects","한국어 효과 설명"],["gear_previews","장비 상세 정보"]];
+  const items=rows.map(([key,label])=>{
+    const {requested,available}=coverage[key],missing=requested-available;
+    return {label,value:requested?available+"/"+requested+" · 보류 "+missing:"해당 목록 없음",
+      tone:missing?"pending":"ok"};
+  });
+  const complete=coverage.choice_scope_observed===true&&coverage.icons.requested>0&&
+    coverage.media_status==="COMPLETE"&&
+    rows.every(([key])=>coverage[key].available===coverage[key].requested);
+  const reason=({CREDENTIALS_NOT_CONFIGURED:"공식 API 인증정보 미확인",
+    MEDIA_PROVIDER_UNAVAILABLE:"공식 미디어 제공처 연결 실패",
+    PARTIAL:"일부 미디어 원본 미확보",MEDIA_SOURCE_SIZE_OUT_OF_SCOPE:"조회 범위 초과"})[coverage.media_provider_status]||"";
+  if(!coverage.choice_scope_observed)
+    items.push({label:"표시 대상 목록",value:"일부 원본 확인 보류",tone:"pending"});
+  renderSettingsStatusFacts("season-presentation-status-facts",complete?"ok":"pending",
+    complete?"확인된 선택 목록의 표시 자료 확보 완료":"사용자용 표시 자료 일부 보류",
+    items,[reason,"아이콘 URL 확보는 실제 브라우저 이미지 표시와 구분합니다. 전체 선택지 검증 및 품질 확인은 별도이며 DPS 계산을 차단하지 않습니다."].filter(Boolean).join(" · "));
+  return complete;
+}
+async function refreshOfficialEquipmentIcons(gear,{completeWorklist=false}={}){
   const legalIds=new Set([
     ...(gear?.choices?.trinket||[]),
     ...(gear?.choices?.special_effect_gear_candidate||[])
@@ -1318,12 +1350,14 @@ async function refreshOfficialEquipmentIcons(gear){
     state.equipmentDisplayBuild="";
     state.choiceLinkedDetails.clear();
     state.equipmentIconUrls.clear();
+    showMenuPresentationCoverage(null);
     state.choicePlayableIcons={class:{},spec:{}};
     state.choiceItemDetails.clear();state.choiceItemNames.clear();state.choiceEffectStatus.clear();
     syncSearchChoices();
     return;
   }
-  if(scope===state.equipmentIconScope)return;
+  if(scope===state.equipmentIconScope&&!completeWorklist)return;
+  showMenuPresentationCoverage(null,"사용자용 표시 자료 확인 중…");
   const epoch=++state.equipmentIconEpoch;
   // Linked effect text is scoped to the exact installed source, not just
   // the material ID. Never carry it across distinct same-build installs.
@@ -1342,6 +1376,7 @@ async function refreshOfficialEquipmentIcons(gear){
     installed_manifest_sha256:gear.installed_manifest_sha256,
     include_choices:"true"
   });
+  if(completeWorklist)params.set("complete_worklist","true");
   try{
     const data=await api("/api/v1/season-item-icons?"+params.toString());
     if(state.equipmentIconEpoch!==epoch||state.equipmentIconScope!==scope||
@@ -1352,8 +1387,14 @@ async function refreshOfficialEquipmentIcons(gear){
        !["COMPLETE","PARTIAL","CREDENTIALS_NOT_CONFIGURED",
          "MEDIA_PROVIDER_UNAVAILABLE"].includes(data.status)||
        !data.icons||typeof data.icons!=="object"){
-      state.equipmentIconScope="";return;
+      state.equipmentIconScope="";
+      showMenuPresentationCoverage(null,"표시 자료 조회 보류");
+      return;
     }
+    const coverage=data.presentation_coverage;
+    const scopedCoverage=coverage?.game_build===gear.season_build&&
+      coverage.installed_manifest_sha256===gear.installed_manifest_sha256&&
+      String(coverage.target_ilevel)===targetLevel?coverage:null;
     // Retry only on a later explicit rebind, not a polling loop.
     if(data.status!=="COMPLETE"||
        Object.keys(data.names_ko||{}).length<legalIds.size)
@@ -1431,13 +1472,18 @@ async function refreshOfficialEquipmentIcons(gear){
     if(namesChanged)equipmentChoicesByCatalog.delete(state.seasonGear);
     syncSearchChoices();
     drawInlineEquipment();
+    showMenuPresentationCoverage(scopedCoverage,"표시 자료 확인 범위 미보고");
+    return scopedCoverage;
   }catch{
-    if(state.equipmentIconEpoch===epoch)state.equipmentIconScope="";
+    if(state.equipmentIconEpoch===epoch){
+      state.equipmentIconScope="";
+      showMenuPresentationCoverage(null,"표시 자료 조회 실패 · 기존 자료 유지");
+    }
     // Optional presentation never blocks selection or simulation.
   }
 }
 
-async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=true,force=false) {
+async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=true,force=false,deferMedia=false) {
   // An explicit equipment update or current environment preparation only;
   // merely opening a historical result remains read-only.
   if(!gear||gear.source_scope!=="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"||
@@ -1599,7 +1645,7 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
         syncSearchChoices();
       }
       state.equipmentIconScope="";
-      if(!added.length&&!specialAdded.length)void refreshOfficialEquipmentIcons(gear);
+      if(!deferMedia&&!added.length&&!specialAdded.length)void refreshOfficialEquipmentIcons(gear);
     }
     if(!added.length&&!specialAdded.length){
       if(rolesChanged||limitsChanged||acquisitionChanged||corrections.size||officialNamesChanged)refreshEquipmentSelectionUI();
@@ -1635,7 +1681,7 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
       refreshSpecialSlots();
     }
     refreshEquipmentSelectionUI();
-    void refreshOfficialEquipmentIcons(gear);
+    if(!deferMedia)void refreshOfficialEquipmentIcons(gear);
     $("season-gear-note").textContent="기존 예산 유지 · 장신구 "+added.length+
       "종, 특수효과 장비 "+specialAdded.length+"종 추가"+
       coverageNote+" · 시즌 전체 목록 완전성 미확인";
@@ -1851,7 +1897,7 @@ async function updateVisibleEquipmentChoices(){
     " · 전체 시즌 목록 확인 전";
 }
 
-function installSeasonGearHints(catalog,{preserveSelection=false}={}) {
+function installSeasonGearHints(catalog,{preserveSelection=false,deferMedia=false}={}) {
   // Failed/stale Build may revoke authority without erasing user intent.
   // Only retain IDs as historical display values, not as candidate approval.
   const previousBuild=state.seasonGear?.season_build??"";
@@ -1872,7 +1918,12 @@ function installSeasonGearHints(catalog,{preserveSelection=false}={}) {
   refreshCraftChoices();
   // Only an exact v212/SHA gear lookup below can set this run-level seal.
   state.seasonGearTargetIlevel=null;
-  void refreshOfficialEquipmentIcons(state.seasonGear);
+  if(!deferMedia)void refreshOfficialEquipmentIcons(state.seasonGear);
+  else {
+    state.equipmentIconEpoch++;
+    state.equipmentIconScope="";
+    showMenuPresentationCoverage(null,"선택 목록 연결 후 표시 자료 확인 예정");
+  }
   const node=$("season-gear-note");
   const current=state.seasonGear?.choices||{};
   const sortedKorean=items=>[...(items||[])].sort((a,b)=>
@@ -5604,8 +5655,8 @@ function displaySeasonEnvironmentFacts(data,forUserVariant=false){
   const reused=ready&&data?.status==="VERIFIED_INSTALLED_SAME_SEASON_SOURCE_REUSED";
   renderSettingsStatusFacts("season-environment-status-facts",
     ready?"ok":"pending",
-    ready?(reused?"기존 검증 시즌 환경 재사용":"시즌 환경 검증·설치 완료"):
-          "시즌 환경 설치 보류",
+    ready?(reused?"기존 계산 환경 재사용":"시즌 계산 환경 검증·설치 완료"):
+          "시즌 계산 환경 설치 보류",
     items,ready?
     "시즌 환경이 확인돼도 선택한 소켓·영약·기름·장비의 최종 실행 구성은 별도 검증합니다.":
     "수집한 후보·미승인 수치는 최종 예산으로 표시하지 않습니다. 미완료 사유는 아래 진단에서 확인합니다.");
@@ -6400,6 +6451,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   if(forUserVariant) $("user-variant-status").textContent=
     "선택한 보석·영약·기름 구성의 예산 확인 중 · 기존 자료 우선 재사용…";
   lastSeasonDiagnosticReceipt=null;
+  showMenuPresentationCoverage(null,"시즌 계산 환경 확인 후 표시 자료를 확인합니다");
   displaySeasonBuildRecovery(null);
   $("season-diagnostic-copy-btn").disabled=true;
   $("season-build-pending").hidden=true;
@@ -6506,7 +6558,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
             options:{bonus_id:read("bonus_id"),
                      redirected_base_stats:read("redirected_base_stats")}};
         }).filter(x=>Number.isSafeInteger(x.item_id)&&x.item_id>0);
-        installSeasonGearHints(gear);
+        installSeasonGearHints(gear,{deferMedia:!optimizerEntry});
         state.seasonGearTargetIlevel=level;
         setTrinketSelection("trinket1",priorTrinkets[0],true);
         setTrinketSelection("trinket2",priorTrinkets[1],true);
@@ -6521,7 +6573,8 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
         if(installedScope.reused_verified_installed_season===true &&
            installedScope.selected_profile_reused_without_optional_refresh!==true &&
            typeof refreshExistingSeasonTrinkets==="function")
-          void refreshExistingSeasonTrinkets(gear,level,!report.optional_embellishment_refresh);
+          if(optimizerEntry)void refreshExistingSeasonTrinkets(gear,level,!report.optional_embellishment_refresh);
+          else await refreshExistingSeasonTrinkets(gear,level,!report.optional_embellishment_refresh,false,true);
       }catch(error){
         installSeasonGearHints(null,{preserveSelection:true});
         $("season-gear-note").textContent=
@@ -6586,10 +6639,19 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       rejectStaleBuildResponse();
       return null;
     }
+    if(!optimizerEntry&&state.seasonGear&&
+       installedScope.environment_ready===true&&installedScope.environment_installed===true){
+      const coverage=await refreshOfficialEquipmentIcons(state.seasonGear,{completeWorklist:true});
+      if(!buildStillCurrent()){rejectStaleBuildResponse();return null;}
+      if(coverage&&lastSeasonDiagnosticReceipt){
+        lastSeasonDiagnosticReceipt=JSON.stringify({...JSON.parse(lastSeasonDiagnosticReceipt),
+          presentation_coverage:coverage},null,2);
+      }
+    }
     stopSeasonActivity.finish(report);
     setNotice(report?.web_environment_scope?.environment_ready===true&&
       report?.web_environment_scope?.environment_installed===true?
-      "시즌 환경 검증·설치 완료 · 선택 구성의 실행 검증과 DPS 계산은 별도입니다.":
+      "시즌 계산 환경 검증·설치 완료 · 사용자용 표시 자료와 선택지 검증은 별도 상태를 확인하세요.":
       "시즌 환경 구축 단계 조회 완료 · 환경 준비 미완료 · 개별 DPS 최적화는 시작되지 않았습니다.");
     return report;
   }catch(err){

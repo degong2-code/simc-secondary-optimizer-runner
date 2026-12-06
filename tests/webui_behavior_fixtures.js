@@ -47,6 +47,7 @@ function setupSeasonBuildFixture() {
   refreshOfficialGameTerms=async()=>{};
   refreshInstalledOilLoadouts=async()=>{};
   refreshExistingSeasonTrinkets=async()=>{};
+  refreshOfficialEquipmentIcons=async()=>null;
   const gear={status:"CURRENT_SEASON_CANDIDATE_SELECTION_ONLY",
     source_scope:"VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",
     season_build:build,installed_manifest_sha256:sha};

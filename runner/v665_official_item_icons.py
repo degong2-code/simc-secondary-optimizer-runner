@@ -184,8 +184,12 @@ def store_media_cache(root,build,cache):
             except OSError:pass
 
 def collect_menu_media(gear_ids,choice_ids,terms,credentials,cache,*,
-                       token_loader=None,reader=None):
-    """One bounded request batch for exact menu IDs and verified playable IDs.
+                       token_loader=None,reader=None,complete_worklist=False):
+    """Fetch missing exact menu IDs and verified playable IDs.
+
+    Ordinary binds keep the existing 160-item batch. An explicit environment
+    build may attempt the entire bounded visible roster once, with the same
+    four workers and one OAuth acquisition. No retry loop or cache eviction.
 
     Class/spec ID namespaces are independent of item IDs. Race media is not
     supplied by the playable-race API; do not invent file names or substitute
@@ -214,7 +218,7 @@ def collect_menu_media(gear_ids,choice_ids,terms,credentials,cache,*,
         for i in pair:
             if i is not None:requests.setdefault(str(i),(str(i),i,media_url(i)))
     missing=[v for k,v in requests.items() if k not in cache]
-    query=missing[:MAX_NEW_MEDIA_PER_REQUEST]
+    query=missing if complete_worklist else missing[:MAX_NEW_MEDIA_PER_REQUEST]
     fresh=(_collect_requests(query,credentials,token_loader=token_loader,reader=reader)
            if query else {"icons":{},"network_calls_now":0,"status":"COMPLETE"})
     cache.update(fresh["icons"])
@@ -228,6 +232,10 @@ def collect_menu_media(gear_ids,choice_ids,terms,credentials,cache,*,
             "playable_icons":{kind:{token:cache[key] for token,key in rows.items() if key in cache}
                               for kind,rows in playable.items()},
             "requested":len(requests),"pending":len(requests)-count,
+            "attempted_missing":len(query) if fresh["network_calls_now"]>1 else 0,
+            "unattempted_missing":len(missing)-(
+                len(query) if fresh["network_calls_now"]>1 else 0),
+            "provider_status":fresh["status"],
             "network_calls_now":fresh["network_calls_now"],"cached":not missing}
 
 # Optional item detail uses the existing official item endpoint and local
