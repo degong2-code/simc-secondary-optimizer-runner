@@ -11381,6 +11381,65 @@ def _fresh_socket_bonus_source_projection(*,collected,compilation,final_rows=Non
     return bonus_source
 
 
+def recover_final_socket_bonus_rows(*,stage_root,build,item_ids):
+    """On actual capacity failure, reproject only final IDs from sealed raw.
+    
+    The original effect review's roster is not the final selected gear roster.
+    Never attach an unproven option, collect HTTP, or change an installed seal.
+    v271 retains its existing pure-list and conflicting-option restrictions.
+    """
+    root=pathlib.Path(stage_root)
+    wanted=set(item_ids)
+    if not wanted:return {}
+    try:
+        paths={}
+        legacy=None
+        for table in bonus_effect_review.COLUMNS:
+            sid="season-bonus-raw-"+table
+            rel="source/raw_"+table+".csv"
+            endpoint="https://wago.tools/db2/"+table+"/csv?"+urlencode(
+                {"build":build,"locale":"enUS"})
+            # Read the exact same raw contract as the original acquisition.
+            # Older installations may have only the sealed v250 pair.
+            files,receipt_path=stage_engine._safe_paths(root,sid,{"raw":rel})
+            if receipt_path.is_file():
+                stage_engine.verify_stage(root=root,stage_id=sid,
+                    stage_version="same-build-raw-v1",
+                    inputs={"game_build":build,"source_url":endpoint},
+                    outputs={"raw":rel})
+                paths[table]=files["raw"][1]
+            elif table in raid_bonus.TABLES:
+                if legacy is None:
+                    old_id="fresh-v250-raid-bonus-corroboration"
+                    outputs={name:"source/v250_bonus_"+name+".csv"
+                             for name in raid_bonus.TABLES}
+                    outputs["result"]="source/v250_raid_bonus_corroboration.json"
+                    old_files,old_receipt=stage_engine._safe_paths(root,old_id,outputs)
+                    stamp=stage_engine._read_receipt(old_receipt)
+                    need(stamp.get("stage_id")==old_id and
+                         stamp.get("status")=="COMPLETE" and
+                         stamp.get("output_paths")==outputs,
+                         "FINAL_SOCKET_LEGACY_RAW_SCOPE_DRIFT")
+                    stage_engine._verify_outputs(stamp,old_files)
+                    info=json.loads(old_files["result"][1].read_text("utf8"))
+                    need(info.get("game_build")==build and
+                         info.get("schema")==raid_bonus.SCHEMA and all(
+                         info.get("source_evidence",{}).get(t+"_sha256")==
+                         stamp["outputs"][t]["sha256"] for t in raid_bonus.TABLES),
+                         "FINAL_SOCKET_LEGACY_RAW_BUILD_OR_SHA_DRIFT")
+                    legacy=old_files
+                paths[table]=legacy[table][1]
+            else:
+                return {}
+        projection=bonus_effect_review.discover(wanted,paths)["socket_bonus_source_only"]
+        by_bonus={r["bonus_id"]:r for r in projection["bonus_lists"]}
+        return {r["item_id"]:[by_bonus[b] for b in r["candidate_bonus_list_ids"]]
+                for r in projection["items"]}
+    except (EnvironmentBuildBlocked,stage_engine.StageExecutionBlocked,
+            OSError,ValueError,KeyError,TypeError):
+        return {}
+
+
 def _fresh_selected_J_intrinsic_socket_source(*, collected, preflight,
                                                compilation):
     """Join already sealed v232 intrinsic sockets to v271, never approve J."""

@@ -328,6 +328,79 @@ class FinalSocketReplan(unittest.TestCase):
                                 "SAME_BUILD_SELECTED_SOCKET_BONUS_SOURCE_ONLY")
             self.assertEqual(receipt_path.read_bytes(),before[receipt_path])
 
+    def test_recover_final_missing_roster_from_sealed_raw_only(self):
+        """Real sealed CSVs, actual v706 projection, actual v271 replan."""
+        import tempfile
+        from urllib.parse import urlencode
+        import v216_environment_build_coordinator as owner
+        build="12.2.0.99999"
+        base,rows,plan,scope,metadata=self.fixture()
+        metadata[105]["intrinsic_socket_count_from_simc_source"]=0
+        raw={
+            "ItemXBonusTree":"ItemID,ItemBonusTreeID\n200,20\n777,20\n",
+            "ItemBonusTreeNode":"ParentItemBonusTreeID,ChildItemBonusTreeID,ChildItemBonusListID,ChildItemBonusListGroupID\n20,0,901,0\n",
+            "ItemBonusListGroupEntry":"ItemBonusListGroupID,ItemBonusListID\n",
+            "ItemBonus":"ParentItemBonusListID,Type,Value_0\n901,6,1\n"}
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d)
+            for table,csv in raw.items():
+                rel="source/raw_"+table+".csv"
+                url="https://wago.tools/db2/"+table+"/csv?"+urlencode(
+                    {"build":build,"locale":"enUS"})
+                owner.stage_engine.execute_stage(root=root,
+                    stage_id="season-bonus-raw-"+table,
+                    stage_version="same-build-raw-v1",
+                    inputs={"game_build":build,"source_url":url},
+                    outputs={"raw":rel},execute=lambda:owner.stage_engine._atomic_write(
+                        root/rel,csv.encode("utf8")))
+            before={p:p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            recovered=owner.recover_final_socket_bonus_rows(
+                stage_root=root,build=build,item_ids={200})
+            self.assertEqual(set(recovered),{200})
+            final,layout=self.run_plan(base,rows,plan,scope,metadata,recovered)
+            self.assertEqual(final["wrists"]["options"]["bonus_id"],"901")
+            self.assertEqual(final["wrists"]["options"]["crafted_stats"],"49/36")
+            self.assertEqual(sum(layout["socket_counts"].values()),5)
+            self.assertEqual({p:p.read_bytes() for p in before},before)
+            self.assertEqual(owner.recover_final_socket_bonus_rows(
+                stage_root=root,build="12.2.0.99998",item_ids={200}),{})
+            p=root/"source/raw_ItemBonus.csv"
+            p.write_bytes(before[p]+b" ")
+            self.assertEqual(owner.recover_final_socket_bonus_rows(
+                stage_root=root,build=build,item_ids={200}),{})
+
+    def test_capacity_retry_uses_same_metadata_only_when_needed(self):
+        from unittest.mock import patch
+        base,rows,plan,scope,metadata=self.fixture()
+        bonus={"bonus_id":901,"source_bonus_ids":[901],"bonus_types":[6],
+               "socket_rows":[{"source_bonus_id":901,"Type":"6","Value_0":"1"}]}
+        calls=[]
+        def source(rows,scope):
+            calls.append("metadata")
+            return metadata,{}
+        def recovery(rows,scope):
+            calls.append("sealed_raw")
+            return {200:[bonus]}
+        tokens={s:r["options"].get("gem_id","") for s,r in rows.items()}
+        installed={"official_J_physical_socket_source":scope,
+                   "official_J":92,"manifest_sha256":"a"*64}
+        args=dict(rows=rows,baseline=base,plan=plan,
+            owners=scope["physical_item_ids_by_slot"],gem_tokens=tokens,
+            user={"special_items":[],"embellishments":[{"slot":"wrists"}]},
+            installed_path="unused",source_consumer=source,
+            source_recovery_consumer=recovery)
+        with patch.object(boot.installed_manifest,"read_json",return_value=(installed,None)), \
+             patch.object(boot.installed_manifest,"verify_fresh_installed_environment"):
+            boot._replan_selected_J_socket_layout(**args)
+            self.assertEqual(calls,["metadata"])
+            calls.clear()
+            metadata[105]["intrinsic_socket_count_from_simc_source"]=0
+            final,layout,receipt=boot._replan_selected_J_socket_layout(**args)
+            self.assertEqual(calls,["metadata","sealed_raw"])
+            self.assertEqual(final["wrists"]["options"]["bonus_id"],"901")
+            self.assertEqual(receipt["J"],92)
+            self.assertEqual(sum(layout["socket_counts"].values()),5)
+
     def test_original_receipt_mismatch_still_blocks(self):
         base,rows,plan,scope,metadata=self.fixture()
         scope["physical_item_ids_by_slot"]["wrists"]=200

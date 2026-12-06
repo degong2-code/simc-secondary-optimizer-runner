@@ -1125,7 +1125,8 @@ def _assert_season_extra_socket_items_unchanged_by_selected_equipment(
 
 
 def _replan_selected_J_socket_layout(*,rows,baseline,plan,owners,gem_tokens,
-                                     user,installed_path,source_consumer):
+                                     user,installed_path,source_consumer,
+                                     source_recovery_consumer=None):
     """One production boundary between selected gear and final J/SimC input.
 
     No source lookup on unchanged owners. The original installed J and
@@ -1145,9 +1146,21 @@ def _replan_selected_J_socket_layout(*,rows,baseline,plan,owners,gem_tokens,
     need(type(scope) is dict,"FINAL_SOCKET_INSTALLED_EXACT_J_SOURCE_REQUIRED")
     metadata,bonus_rows=source_consumer(rows,scope)
     selected_slots={r["slot"] for r in user["special_items"]+user["embellishments"]}
-    final,layout=socket_layout.replan_final_equipment(
-        rows=rows,baseline=baseline,plan=plan,scope=scope,metadata=metadata,
-        bonus_rows=bonus_rows,selected_slots=selected_slots,need=need)
+    def replan(candidates):
+        return socket_layout.replan_final_equipment(
+            rows=rows,baseline=baseline,plan=plan,scope=scope,metadata=metadata,
+            bonus_rows=candidates,selected_slots=selected_slots,need=need)
+    try:
+        final,layout=replan(bonus_rows)
+    except UserScenarioBlocked as exc:
+        if (str(exc)!="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING" or
+                source_recovery_consumer is None):
+            raise
+        # Only an actual lack of capacity warrants a same-build raw reprojection.
+        # Reuse the original pinned item metadata; no repeat source parsing there.
+        recovered=source_recovery_consumer(rows,scope)
+        if not recovered:raise
+        final,layout=replan({**bonus_rows,**recovered})
     counts=layout["socket_counts"]
     return final,layout,{**layout,
         "physical_item_ids_by_slot":{s:final[s]["item_id"] for s in counts},
@@ -1451,7 +1464,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
           exploration_policy=None,
           selected_user_enchant_source_consumer=None,
           selected_refresh_rows=None,selected_refresh_binding=None,
-          final_socket_source_consumer=None):
+          final_socket_source_consumer=None,
+          final_socket_source_recovery_consumer=None):
     """Return an already validated internal manifest and v096 plan; no Native."""
     base_accepted=(FIELDS,FIELDS|{IMPORT_FIELD},FIELDS|{CONSUME_FIELD},
                    FIELDS|{IMPORT_FIELD,CONSUME_FIELD})
@@ -1885,7 +1899,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
         plan=season_socket_plan,owners=season_extra_socket_item_ids,
         gem_tokens=season_source_gem_tokens,user=user,
         installed_path=fresh_installed_environment_path,
-        source_consumer=final_socket_source_consumer)
+        source_consumer=final_socket_source_consumer,
+        source_recovery_consumer=final_socket_source_recovery_consumer)
     if final_J_socket_layout is not None:
         # The final verified source layout, not the stale pre-overlay map.
         season_source_gem_tokens={
@@ -3165,8 +3180,17 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             for row in projection["selected_rows"]:
                 bonus_rows[row["item_id"]]=row["candidate_bonus_lists"]
         return {r["item_id"]:r for r in observed["items"]},bonus_rows
+    def recover_final_socket_source(rows,scope):
+        import v216_environment_build_coordinator as owner
+        # Existing bonus/redirect options are not newly composed here.
+        ids={r["item_id"] for slot,r in rows.items()
+             if not slot.startswith("trinket") and not
+             set(r["options"]).intersection({"bonus_id","redirected_base_stats"})}
+        return owner.recover_final_socket_bonus_rows(
+            stage_root=compilation["stage_root"],build=scope["game_build"],item_ids=ids)
     result=build(user,folder,binary,revision,
-                 **({"final_socket_source_consumer":final_socket_source}
+                 **({"final_socket_source_consumer":final_socket_source,
+                     "final_socket_source_recovery_consumer":recover_final_socket_source}
                     if installed_path is not None and selected_items else {}),
                  **({"selected_refresh_rows":refresh_rows,
                      "selected_refresh_binding":refresh_binding} if refresh_rows else {}),
