@@ -1365,6 +1365,76 @@ def _v775_source_optional_defaults(doc,approved,*,optional_registry=None):
     return defaults
 
 
+def _v1054_common_optional_preparation(stage_root,game_build):
+    """Read existing v680 source cohorts; never grant installed authority.
+
+    The original v680 owner seals exact same-build Wago/SimC source and
+    quality/parser evidence. Consume its compact original output, not a
+    historical v212 installation or a second collection/projection cache.
+    """
+    root=pathlib.Path(stage_root)
+    folder=root/"source"
+    receipts=root/".stage_receipts"
+    if (root.name!="wago_"+game_build or root.is_symlink() or
+            folder.is_symlink() or receipts.is_symlink() or not folder.is_dir()):
+        return None
+    common=None
+    defaults=None
+    for path in sorted(folder.glob("v680_source_owned_options_*.json")):
+        try:
+            match=re.fullmatch(r"v680_source_owned_options_([a-f0-9]{16})\.json",path.name)
+            if (match is None or path.is_symlink() or not path.is_file()
+                    or not 0<path.stat().st_size<=2_000_000):
+                continue
+            sid="fresh-v680-simc-consumable-options-"+match[1]
+            receipt=stage_engine._read_receipt(receipts/(sid+".json"))
+            relative="source/"+path.name
+            if (receipt.get("status")!="COMPLETE" or receipt.get("stage_id")!=sid
+                    or receipt.get("stage_version")!="v680-one-build-source-owned-option-v1"
+                    or receipt.get("output_paths")!={"options":relative}
+                    or not re.fullmatch(r"[a-f0-9]{64}",receipt.get("input_fingerprint",""))):
+                continue
+            raw=environment_build.optional_source_join._sealed_original_bytes(
+                root,{**receipt,"status":"REUSED_VERIFIED"},"options",path)
+            source=json.loads(raw.decode("utf8"))
+            if (type(source) is not dict or source.get("game_build")!=game_build
+                    or not re.fullmatch(r"[a-f0-9]{40}",source.get("simc_revision",""))
+                    or (source.get("direct_quality_source_status") or {}).get(
+                        "retry_on_next_build") is True
+                    or type(source.get("rows")) is not list or len(source["rows"])>512):
+                continue
+            registry=environment_manifest.project_fresh_optional_consumables(
+                game_build=game_build,simc_revision=source["simc_revision"],source=source)
+            environment_manifest.verify_fresh_optional_consumables(
+                registry,game_build=game_build,simc_revision=source["simc_revision"])
+            choices=profile_stage._optional_choices_from_verified_registry(registry)
+            rows={(kind,row["simc_token"]):{"kind":kind,**row}
+                  for kind in ("food","potion")
+                  for row in registry["categories"][kind]["options"]}
+            recommendations=_v775_source_optional_defaults(
+                registry,choices,optional_registry=registry)
+            # Never choose a newer file by timestamp. Agreement includes
+            # the complete item/effect/use identity, not just a token/name.
+            common=rows if common is None else {
+                k:v for k,v in common.items() if rows.get(k)==v}
+            pairs={(spec,kind):token for spec,group in recommendations.items()
+                   for kind,token in group.items() if kind in ("food","potion")}
+            defaults=pairs if defaults is None else {
+                k:v for k,v in defaults.items() if pairs.get(k)==v}
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            continue
+    if common is None:return None
+    recommended={}
+    for (spec,kind),token in (defaults or {}).items():
+        if (kind,token) in common:
+            recommended.setdefault(spec,{})[kind]=token
+    return {"schema":"v113_common_optional_preparation_v1",
+            "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+            "game_build":game_build,"user_selectable":False,
+            "items":[common[k] for k in sorted(common)],
+            "recommended_tokens_by_spec":recommended}
+
+
 def _v680_public_installed_optional_choices(doc,*,root=None):
     """Project display metadata from a v212 document authenticated by the caller.
 
@@ -2871,6 +2941,7 @@ class LocalJobs:
             result["status"]="SELECT_LOCAL_INSTALLED_BUILD"
             return result
         stage_root=base/("wago_"+build)
+        common_optional=_v1054_common_optional_preparation(stage_root,build)
         # Source preparation choices are NOT installed/runtime oil options.
         # Reuse the original candidate receipt once, independently of F/J/O.
         preparation=oil_preparation.preparation_options_from_sealed_stage(
@@ -3179,7 +3250,12 @@ class LocalJobs:
         preparation_ids={row["physical_item_id"] for row in preparation["items"]}
         official_display=official_ko_env.read_display(
             self.root,build,set(flasks_by_id)|oil_ids|special_ids|preparation_ids|
-            set(prep_by_id)|set(flask_preparation_by_id))
+            set(prep_by_id)|set(flask_preparation_by_id)|
+            {row["item_id"] for row in (common_optional or {}).get("items",[])})
+        if common_optional is not None:
+            for row in common_optional["items"]:
+                row.update(official_display.get(row["item_id"],{}))
+            result["optional_preparation_source"]=common_optional
         official_names={i:r["official_name_ko"] for i,r in official_display.items()}
         if flask_preparation_by_id:
             result["flask_preparation_source"]={

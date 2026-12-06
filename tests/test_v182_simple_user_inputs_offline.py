@@ -422,46 +422,31 @@ assert.equal(f.calls.length,before,"INVALID_SELECTION_NO_HTTP");
 """)
 
     def test_v832_named_special_gem_preparation_preserves_socket_intent(self):
-        import shutil,subprocess
-        from pathlib import Path
-        node=shutil.which("node")
-        if node is None:self.skipTest("Node required")
-        raw=Path(__file__).resolve().parents[1]/"runner/webui/app.js"
-        code=r"""
-const fs=require("fs"),assert=require("assert");
-const src=fs.readFileSync(process.argv[1],"utf8");
-const a=src.indexOf("async function chooseVerifiedGem()");
-const b=src.indexOf("function runeCompatibility()",a);
-const nodes={},$=id=>nodes[id]??=({value:""});
-const field=id=>String($(id).value).trim(),valueInt=id=>Number(field(id));
-const state={oilCatalog:{gem_preparation_source:{status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
- items:[{physical_item_id:240983,user_selectable:false,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY"}]}},
- verifiedExistingBudget:{},seasonGearTargetIlevel:334};
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.oilCatalog={schema:"v113_verified_installed_oil_loadouts_v1",
+ game_build:f.build,target_ilevel:334,verified_gem_installs:[],
+ gem_preparation_source:{status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+ items:[{physical_item_id:240983,source_name:"Source Gem",
+ user_selectable:false,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY"}]}};
+state.verifiedExistingBudget={};state.seasonGearTargetIlevel=334;
 let calls=0;
-const run=Function("$","field","valueInt","state","installedConsumableScopeMatches",
- "matchingInstalledGemVariants","reuseVerifiedGemVariant","updateSeasonSocketBreakdown",
- "updateBudgetPreview","setNotice","renderVerifiedGemChoices",
- src.slice(a,b)+"return chooseVerifiedGem();");
-const execute=()=>run($,field,valueInt,state,()=>true,()=>[],async()=>{calls++;return false;},
- ()=>{},()=>{},()=>{},()=>{});
-(async()=>{
- $("season-verified-special-gem").value="gem:240983";
- $("season-target-socket-count").value="7";
- await execute();
- assert.equal(field("season-existing-special-gem-id"),"240983");
- assert.equal(valueInt("season-target-socket-count"),7);
- assert.equal(state.verifiedExistingBudget,null);
- assert.equal(state.seasonGearTargetIlevel,null);
- $("season-target-socket-count").value="4";
- await execute();assert.equal(valueInt("season-target-socket-count"),4);
- $("season-verified-special-gem").value="gem:240967";
- await execute();assert.equal(calls,1);
- assert.equal(field("season-existing-special-gem-id"),"240983");
-})().catch(e=>{console.error(e);process.exitCode=1;});
-"""
-        result=subprocess.run([node,"-e",code,str(raw)],capture_output=True,
-                              text=True,encoding="utf8",timeout=20)
-        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+reuseVerifiedGemVariant=async()=>{calls++;return false;};
+node("season-verified-special-gem").value="gem:240983";
+node("season-target-socket-count").value="7";
+await chooseVerifiedGem();
+assert.equal(field("season-existing-special-gem-id"),"240983");
+assert.equal(valueInt("season-target-socket-count"),7);
+assert.equal(state.verifiedExistingBudget,null);
+assert.equal(state.seasonGearTargetIlevel,null);
+node("season-verified-special-gem").value="gem:240983";
+node("season-target-socket-count").value="4";
+await chooseVerifiedGem();assert.equal(valueInt("season-target-socket-count"),4);
+node("season-verified-special-gem").value="gem:240967";
+await chooseVerifiedGem();assert.equal(calls,1);
+assert.equal(field("season-existing-special-gem-id"),"240983");
+""")
 
     def test_v831_actual_js_expanded_socket_scope_and_fury_track(self):
         from tests.webui_behavior import run_web_behavior

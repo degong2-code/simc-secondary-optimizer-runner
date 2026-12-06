@@ -1666,6 +1666,59 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(web._special_gem_preparation_rows(rank,**{**args,"game_build":"12.1.5.0"}),[])
         self.assertEqual(web._special_gem_preparation_rows({**rank,"v221_stage_receipt_sha256":"bad"},**args),[])
 
+    def test_v1054_optional_common_source_without_install(self):
+        build="12.1.5.70961"
+        rev="a"*40
+        root=self.app.state.jobs.root/"_fresh_season_sources"/("wago_"+build)
+        (root/"source").mkdir(parents=True)
+        def seal(rows,key):
+            source={"game_build":build,"simc_revision":rev,
+                    "source_receipt_sha256":"b"*64,"rows":rows}
+            relative="source/v680_source_owned_options_"+key+".json"
+            path=root/relative
+            web.stage_engine.execute_stage(root=root,
+                stage_id="fresh-v680-simc-consumable-options-"+key,
+                stage_version="v680-one-build-source-owned-option-v1",
+                inputs={"fixture":key},outputs={"options":relative},
+                execute=lambda:path.write_text(web.stage_engine.canonical(source)+"\n",
+                                              encoding="utf8"))
+            return path
+        food={"kind":"food","physical_item_id":1001,"simc_input_token":"fixture_food_3",
+              "crafting_quality":3,"effect_identity":"fixture_food_effect",
+              "use_condition_identity":"fixture_food_use","name_enUS":"Fixture Food"}
+        potion={**food,"kind":"potion","physical_item_id":1002,
+                "simc_input_token":"fixture_potion_3","name_enUS":"Fixture Potion",
+                "effect_identity":"fixture_potion_effect"}
+        path=seal([food,potion],"a"*16)
+        url="/api/v1/verified-oil-loadouts?ilevel=333&game_build="+build
+        with (mock.patch.object(web.environment_build,"find_verified_installed_season_environment",
+                                side_effect=AssertionError("NO_INSTALL")),
+              mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE"))):
+            before={p:p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            response=self.client.get(url,headers=self.headers)
+            self.assertEqual(response.status_code,200,response.text)
+            data=response.json()
+            source=data["optional_preparation_source"]
+            self.assertFalse(source["user_selectable"])
+            self.assertEqual({r["item_id"] for r in source["items"]},{1001,1002})
+            self.assertEqual(data["verified_gem_installs"],[])
+            self.assertEqual((data["native_calls"],data["network_calls"]),(0,0))
+            self.assertEqual({p:p.read_bytes() for p in root.rglob("*") if p.is_file()},before)
+            self.assertFalse((root/"fresh_source").exists())
+            self.assertEqual(self.client.get(url.replace("ilevel=333","ilevel=334"),
+                headers=self.headers).json()["optional_preparation_source"],source)
+            original=path.read_bytes()
+            path.write_bytes(original+b" ")
+            self.assertNotIn("optional_preparation_source",
+                self.client.get(url,headers=self.headers).json())
+            path.write_bytes(original)
+            seal([{**food,"physical_item_id":1003},potion],"b"*16)
+            merged=self.client.get(url,headers=self.headers).json()
+            self.assertEqual([r["item_id"] for r in
+                merged["optional_preparation_source"]["items"]],[1002])
+            self.assertNotIn("optional_preparation_source",
+                self.client.get(url.replace(build,"12.1.5.0"),headers=self.headers).json())
+
     def test_v1053_special_gem_common_source_no_install_needed(self):
         # Real v217 seal + actual HTTP, historical source rows only.
         # This fixture does NOT claim fresh live Wago/SimC verification.
