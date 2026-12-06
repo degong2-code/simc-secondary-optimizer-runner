@@ -4245,9 +4245,47 @@ function explicitSelectedEnvironmentRequested() {
     Boolean(field("season-selected-flask-id")||field("season-verified-budget"))||
     activeExpandedGemLayout()||activeOilRequiresPreparation();
 }
+// Fill a missing physical F only for an explicit oil preparation. Reuse
+// the current exact F when known; otherwise consume the SAME source-owned
+// canonical baseline as ordinary Environment Build. Neither branch grants
+// numeric or runtime authority, and no explicit F is ever replaced.
+function resolveAutomaticFlaskForSelectedOil(){
+  if(field("season-selected-flask-id")||!explicitOilPreparationRequested())return;
+  const data=state.oilCatalog;
+  if(!gemPreparationScopeMatches(data))return;
+  const conflicts=data.conflicting_flask_item_ids||[];
+  const active=state.seasonGear?.season_build===data.game_build?
+    (data.verified_gem_installs||[]).filter(row=>
+      /^[a-f0-9]{64}$/.test(row.installed_manifest_sha256||"")&&
+      row.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256):[];
+  const ids=new Set(active.map(row=>row.flask_item_id));
+  let id=ids.size===1?[...ids][0]:null;
+  if(ids.size>1|| (ids.size===1&&conflicts.includes(id)))return;
+  if(!id){
+    const source=data.flask_preparation_source;
+    if(source?.status!=="SOURCE_IDENTIFIED_PREPARATION_ONLY"||
+       source.automatic_baseline_basis!=="CANONICAL_HIGHEST_SOURCE_QUALITY_FLASK_FAMILY")return;
+    const candidate=source.automatic_baseline_item_id;
+    const offered=(source.items||[]).some(row=>
+      row.physical_item_id===candidate&&row.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&
+      row.user_selectable===false)||
+      (data.verified_flasks||[]).some(row=>row.physical_item_id===candidate);
+    if(!offered)return;
+    id=candidate;
+  }
+  if(!Number.isSafeInteger(id)||id<=0||conflicts.includes(id))return;
+  const value=String(id);
+  $("season-selected-flask-id").value=value;
+  state.autoActiveFlaskId=value;
+  state.autoActiveFlaskScope={build:data.game_build,spec:field("spec")};
+  const select=$("season-verified-flask");
+  if(Array.from(select.options).some(o=>o.value===value&&!o.disabled))select.value=value;
+  refreshDefaultConsumableSummaries();
+}
 async function prepareUserSelectedEnvironment() {
   const oilIssue=selectedOilInputIssue();
   if(oilIssue)throw Error(oilIssue);
+  resolveAutomaticFlaskForSelectedOil();
   if(installedConsumableScopeMatches(state.oilCatalog)&&
      (state.oilCatalog?.conflicting_flask_item_ids||[]).includes(
        Number(field("season-selected-flask-id")))){
