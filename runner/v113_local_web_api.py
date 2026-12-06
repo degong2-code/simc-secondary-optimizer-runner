@@ -4216,16 +4216,13 @@ class LocalJobs:
                         "WEB_FRESH_INSTALLED_GAME_BUILD_PIN_REQUIRED"))
             binary=pathlib.Path(params.binary).expanduser().resolve()
             with self.static_lock:
-                source=self.default_static_cache(user,params.static_cache)
-                if source is None and not user["special_items"]:
-                    candidate=exact_L.source_cache(self.root,None)
-                    source=str(candidate) if candidate is not None else None
                 try:
                     selected_catalog,verified=self._catalog_for_selected_special_L(
                         user,params,with_environment=True)
                     hydrated=exact_L.hydrate(
                         user,self.root,binary,params.revision,
-                        existing=source,
+                        existing=params.static_cache,
+                        discover_existing=params.static_cache is None,
                         source_catalog_path=selected_catalog,
                         **({"environment_result":verified,
                             "season_controls":season_controls}
