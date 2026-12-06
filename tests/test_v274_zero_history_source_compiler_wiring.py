@@ -261,6 +261,9 @@ class ZeroHistorySourceCompilerWiring(unittest.TestCase):
                 "G":2850,"J":92,"F":165,"O":{"crit":0},"B":3107,"T":3107,
                 "fresh_one_spec_simc_representative":{"candidate_path":"OLD_REPRESENTATIVE"},
                 "fresh_one_spec_physical_G_probe":{"profile_path":"OLD_CHARACTER"}}
+        # setUp creates an unsealed placeholder for other wiring tests.
+        # This test creates the real original v217 output from scratch.
+        (self.stage/"wago/receipt.json").unlink()
         result["source_stage"]=sealed("fresh-wago-db2","wago/receipt.json")["source_stage"]
         for idx,key in enumerate(build._COMMON_REQUIRED_STAGE_ROWS):
             result[key]=sealed("fixture-"+str(idx),"source/fixture-"+str(idx)+".json")
