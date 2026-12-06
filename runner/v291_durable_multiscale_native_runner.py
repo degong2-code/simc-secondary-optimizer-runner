@@ -124,13 +124,12 @@ def _verified_row(req, binary, folder, calibration, *, allow_cache):
 def _accept_execution_result(req, folder, receipt, drift_reason):
     """Shared acceptance path for fresh execution and verified resume.
 
-    Keep the same byte, oil, numeric and seed checks for both. This is the
-    single integration point for subsequent removal of the duplicate read
-    across the executor and this adapter.
+    Independently reread the original bytes after v065 execution/cache
+    verification. The v091/v064 byte path parses this read only once.
+    Keep byte digest, oil, numeric and seed checks for both.
     """
     native_bytes = (folder / "result.json").read_bytes()
-    native_doc = json.loads(native_bytes)
-    actual = oil.ingest_native(req, native_doc, native_bytes)
+    actual, native_doc = oil.ingest_native_bytes(req, native_bytes)
     actual["simc_seed"] = _source_seed(native_doc, receipt)
     need(actual["native_json_sha256"] == receipt["native_json_sha256"]
          and actual["case_key"] == receipt["case_key"], drift_reason)
