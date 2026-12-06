@@ -137,21 +137,21 @@ def physical_input(profile,json_path,source_rows=None,query_rows=None):
 
 def selected_records(raw,missing,revision):
     """Parse only relevant gear records using exact v046 Native parser."""
-    doc=json.loads(raw)
-    need(doc.get("report_version")=="2.0.0" and
-         str(doc.get("git_revision","")).startswith(revision[:7]),
-         "SIMC_JSON2_REVISION_NOT_MATCHED")
-    people=(doc.get("sim") or {}).get("players")
-    need(type(people) is list and len(people)==1,"EXPECTED_SINGLE_SIMC_ACTOR")
-    gear=people[0].get("gear")
-    need(type(gear) is dict,"NATIVE_GEAR_MISSING")
     slots={r["slot"] for r in missing}
-    need(len(slots)==len(missing) and slots<=set(gear),
-         "NATIVE_EXACT_SPECIAL_SLOTS_MISSING")
-    filtered=copy.deepcopy(doc)
-    filtered["sim"]["players"][0]["gear"]={s:gear[s] for s in sorted(slots)}
-    records=item_cache.native_records(canonical(filtered),
-                                       artifact_id="V208_USER_LOCAL_EXACT_STATIC_L")
+    need(len(slots)==len(missing),"NATIVE_EXACT_SPECIAL_SLOTS_MISSING")
+    try:
+        records=item_cache.native_records(
+            raw,artifact_id="V208_USER_LOCAL_EXACT_STATIC_L",
+            selected_slots=slots,expected_revision=revision)
+    except item_cache.CacheBlocked as exc:
+        code={"NOT_NATIVE_JSON2":"SIMC_JSON2_REVISION_NOT_MATCHED",
+              "NATIVE_REVISION_MISMATCH":"SIMC_JSON2_REVISION_NOT_MATCHED",
+              "NATIVE_PLAYER_COUNT":"EXPECTED_SINGLE_SIMC_ACTOR",
+              "NATIVE_GEAR_MISSING":"NATIVE_GEAR_MISSING",
+              "NATIVE_SELECTED_GEAR_MISSING":"NATIVE_EXACT_SPECIAL_SLOTS_MISSING"}.get(str(exc))
+        if code is None:
+            raise
+        raise StaticLBlocked(code) from exc
     expected={item_cache.digest(budget.exact_identity(x)):x for x in missing}
     need(len(expected)==len(missing),"DUPLICATE_NORMALIZED_SPECIAL_VARIANT")
     found={}
@@ -161,7 +161,6 @@ def selected_records(raw,missing,revision):
              "NATIVE_SPECIAL_ID_ILVL_OPTIONS_MISMATCH")
         need(record["static"]["secondary"] is not None,
              "NATIVE_SPECIAL_STATIC_NOT_OBSERVED")
-        record["metadata"]["native_json_sha256"]=sha(raw)
         found[key]=record
     need(set(found)==set(expected),"NATIVE_ALL_MISSING_SPECIAL_VARIANTS_REQUIRED")
     return list(found.values())
@@ -449,7 +448,8 @@ def _native_batch(root,binary,revision,timeout,profile,source_rows,missing):
     raw=case.read_bytes()
     need(0<len(raw)<=item_cache.MAX_NATIVE_BYTES,
          "ONE_NATIVE_STATIC_L_JSON_SIZE")
-    return selected_records(raw,missing,revision),calls,sha(raw)
+    records=selected_records(raw,missing,revision)
+    return records,calls,records[0]["metadata"]["native_json_sha256"]
 
 def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             source_catalog_path=None,environment_result=None,
