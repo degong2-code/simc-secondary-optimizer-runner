@@ -65,8 +65,8 @@ class DenseNoSkipRegression(unittest.TestCase):
                     dense_nested_grid_full_scan=True,**kw)
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fixtures.fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fixtures.fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fixtures.fake_ingest_bytes):
                 first=run(max_new_native_this_invocation=12)
                 self.assertEqual(first["completed_cases"],12)
                 seal=runner.read_json(out/"V291_SESSION.json")

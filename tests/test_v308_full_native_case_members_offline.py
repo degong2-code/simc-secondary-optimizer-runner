@@ -20,8 +20,8 @@ class V308NoPartialTruth(unittest.TestCase):
             ctx,binary,out=fixture.V291LongRun().fixture(folder,cap=24)
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fixture.fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fixture.fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fixture.fake_ingest_bytes):
                 runner.run(ctx,fixture.F,binary,out,max_native_calls=24,
                            dense_nested_grid_max_level=11,
                            max_new_native_this_invocation=2)

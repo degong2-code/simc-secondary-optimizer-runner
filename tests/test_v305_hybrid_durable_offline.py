@@ -32,8 +32,8 @@ class V305Hybrid(unittest.TestCase):
         return (
             mock.patch.object(runner.engine,"execute_one",
                               side_effect=fixture_module.fake_native),
-            mock.patch.object(runner.oil,"ingest_native",
-                              side_effect=fixture_module.fake_ingest),
+            mock.patch.object(runner.oil,"ingest_native_bytes",
+                              side_effect=fixture_module.fake_ingest_bytes),
         )
 
     def test_hybrid_real_v291_interface_complete_and_distinct(self):

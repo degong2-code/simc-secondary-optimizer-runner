@@ -22,8 +22,8 @@ class V316IndependentNativeCaseTrace(unittest.TestCase):
             ctx,binary,out=fake.V291LongRun().fixture(tmp,cap=12)
             with mock.patch.object(durable.engine,"execute_one",
                                    side_effect=fake.fake_native), \
-                 mock.patch.object(durable.oil,"ingest_native",
-                                   side_effect=fake.fake_ingest):
+                 mock.patch.object(durable.oil,"ingest_native_bytes",
+                                   side_effect=fake.fake_ingest_bytes):
                 first=durable.run(ctx,fake.F,binary,out,max_native_calls=12,
                     max_new_native_this_invocation=2)
                 seal_bytes=(out/"V291_SESSION.json").read_bytes()
@@ -73,8 +73,8 @@ class V316IndependentNativeCaseTrace(unittest.TestCase):
             ctx,binary,out=fake.V291LongRun().fixture(tmp,cap=6)
             with mock.patch.object(durable.engine,"execute_one",
                                    side_effect=fake.fake_native), \
-                 mock.patch.object(durable.oil,"ingest_native",
-                                   side_effect=fake.fake_ingest):
+                 mock.patch.object(durable.oil,"ingest_native_bytes",
+                                   side_effect=fake.fake_ingest_bytes):
                 durable.run(ctx,fake.F,binary,out,max_native_calls=6,
                     max_new_native_this_invocation=2,case_timing_trace=True)
                 path=out/trace.NAME
@@ -104,8 +104,8 @@ class V316IndependentNativeCaseTrace(unittest.TestCase):
                 return fake.fake_native(*args,**kwargs)
             with mock.patch.object(durable.engine,"execute_one",
                                    side_effect=count_native), \
-                 mock.patch.object(durable.oil,"ingest_native",
-                                   side_effect=fake.fake_ingest):
+                 mock.patch.object(durable.oil,"ingest_native_bytes",
+                                   side_effect=fake.fake_ingest_bytes):
                 with mock.patch.object(trace,"append",
                         side_effect=OSError("SYNTHETIC_TRACE_DISK_FULL")):
                     with self.assertRaisesRegex(OSError,"TRACE_DISK_FULL"):
@@ -177,8 +177,8 @@ class V316IndependentNativeCaseTrace(unittest.TestCase):
             ctx,binary,out=fake.V291LongRun().fixture(tmp,cap=12)
             with mock.patch.object(durable.engine,"execute_one",
                                    side_effect=fake.fake_native), \
-                 mock.patch.object(durable.oil,"ingest_native",
-                                   side_effect=fake.fake_ingest):
+                 mock.patch.object(durable.oil,"ingest_native_bytes",
+                                   side_effect=fake.fake_ingest_bytes):
                 result=durable.run(ctx,fake.F,binary,out,max_native_calls=12,
                                    case_timing_trace=True)
                 self.assertEqual(result["completed_cases"],12)

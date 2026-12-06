@@ -25,8 +25,8 @@ class V308RawCheckpoint(unittest.TestCase):
             archive=pathlib.Path(home)/"exact_original.zip"
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fixtures.fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fixtures.fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fixtures.fake_ingest_bytes):
                 original=runner.run(
                     ctx,fixtures.F,binary,out,max_native_calls=24,
                     dense_nested_grid_max_level=11,
@@ -64,8 +64,8 @@ class V308RawCheckpoint(unittest.TestCase):
             archive=pathlib.Path(home)/"source.zip"
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fixtures.fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fixtures.fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fixtures.fake_ingest_bytes):
                 runner.run(ctx,fixtures.F,binary,out,max_native_calls=24,
                            dense_nested_grid_max_level=11,
                            max_new_native_this_invocation=2)

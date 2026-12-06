@@ -110,8 +110,8 @@ class V311External100Only(unittest.TestCase):
                                    return_value=prior), \
                  mock.patch.object(native.engine,"execute_one",
                                    side_effect=fixture.fake_native), \
-                 mock.patch.object(native.oil,"ingest_native",
-                                   side_effect=fixture.fake_ingest):
+                 mock.patch.object(native.oil,"ingest_native_bytes",
+                                   side_effect=fixture.fake_ingest_bytes):
                 partial=run(max_new_native_this_invocation=8)
                 self.assertEqual(partial["completed_cases"],8)
                 self.assertEqual(partial["policy"],v311.SCHEMA)

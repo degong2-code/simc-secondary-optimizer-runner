@@ -58,6 +58,52 @@ def fake_ingest(req,doc,raw):
             "simc_seed":12345,"status":"PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT"}
 
 
+def fake_ingest_bytes(req,raw):
+    """Test-only adapter at the current v291 byte acceptance boundary."""
+    doc=json.loads(raw)
+    return fake_ingest(req,doc,raw),doc
+
+
+class ActualV291Acceptance(unittest.TestCase):
+    def test_v1066_actual_v291_byte_acceptance_preserves_receipt_and_seed(self):
+        from test_v091_weapon_oil_external_adapter import frost, mage, BIN, REV, FROST_TARGET
+        import v091_weapon_oil_external_adapter as tested
+        import v046_static_item_cache as cache
+        import copy
+        durable=runner
+        from test_v063_numeric_injection import fake_doc
+        with tempfile.TemporaryDirectory() as d:
+            p,c,f=frost(d)
+            folder=pathlib.Path(d)
+            z=tested.prepare(p,c,f,cache.empty_cache(),"one_hand_frill",["main_hand"])
+            req=tested.propose(z,FROST_TARGET,mage.F_DECLARED,BIN,REV,35,
+                               folder/"result.json")
+            doc=fake_doc(req["input"])
+            doc["sim"]["players"][0]["temporary_enchant"]=req["v091_expected_temporary_enchant"]
+            doc["sim"]["options"]={"seed":123456}
+            raw=json.dumps(doc,sort_keys=True).encode()
+            path=folder/"result.json"
+            path.write_bytes(raw)
+            receipt,_=tested.port.ingest_native_bytes(req,raw,{"native_revision":REV})
+            receipt["simc_seed"]=123456
+            expected=tested.ingest_native(req,doc,raw)
+            expected["simc_seed"]=123456
+            with mock.patch.object(tested.port.json,"loads",wraps=json.loads) as loads:
+                actual=durable._accept_execution_result(req,folder,receipt,"FIXTURE_DRIFT")
+                self.assertEqual(loads.call_count,1)
+            self.assertEqual(actual,expected)
+            self.assertEqual(path.read_bytes(),raw)
+            with self.assertRaisesRegex(durable.LongRunBlocked,"SIMC_SEED_NATIVE_JSON_RECEIPT_DRIFT"):
+                durable._accept_execution_result(req,folder,{**receipt,"simc_seed":987},"FIXTURE_DRIFT")
+            with self.assertRaisesRegex(durable.LongRunBlocked,"FIXTURE_DRIFT"):
+                durable._accept_execution_result(req,folder,{**receipt,"native_json_sha256":"0"*64},"FIXTURE_DRIFT")
+            bad=copy.deepcopy(doc)
+            bad["sim"]["players"][0]["temporary_enchant"]="disabled"
+            path.write_bytes(json.dumps(bad).encode())
+            with self.assertRaisesRegex(tested.OilInputBlocked,"NATIVE_OIL_SETTING_DIFFERENT_FROM_USER_CHOICE"):
+                durable._accept_execution_result(req,folder,receipt,"FIXTURE_DRIFT")
+
+
 class V291LongRun(unittest.TestCase):
     def fixture(self,folder,cap=6):
         from test_v091_weapon_oil_external_adapter import fury, REV
@@ -79,7 +125,7 @@ class V291LongRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ctx,binary,out=self.fixture(folder)
             with mock.patch.object(runner.engine,"execute_one",side_effect=fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes):
                 first=runner.run(ctx,F,binary,out,max_native_calls=6,
                     max_new_native_this_invocation=3)
                 self.assertEqual(first["completed_cases"],3)
@@ -109,8 +155,8 @@ class V291LongRun(unittest.TestCase):
             ctx,binary,out=self.fixture(folder,cap=12)
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fake_ingest_bytes):
                 first=runner.run(ctx,F,binary,out,max_native_calls=12,
                     percentage_grid_points=11,max_new_native_this_invocation=4)
                 self.assertEqual(first["completed_cases"],4)
@@ -138,8 +184,8 @@ class V291LongRun(unittest.TestCase):
             ctx,binary,out=self.fixture(folder,cap=12)
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fake_ingest_bytes):
                 first=runner.run(ctx,F,binary,out,max_native_calls=12,
                                  percentage_grid_points="auto",
                                  max_elapsed_seconds=300,
@@ -158,8 +204,8 @@ class V291LongRun(unittest.TestCase):
             ctx,binary,out=self.fixture(folder,cap=12)
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fake_ingest_bytes):
                 first=runner.run(
                     ctx,F,binary,out,max_native_calls=12,
                     percentage_grid_points=22,multiregion_percent_grid=True,
@@ -194,8 +240,8 @@ class V291LongRun(unittest.TestCase):
             ctx,binary,out=self.fixture(folder,cap=12)
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fake_ingest_bytes):
                 first=runner.run(
                     ctx,F,binary,out,max_native_calls=12,
                     percentage_grid_points=21,multiregion_percent_grid=True,
@@ -230,7 +276,7 @@ class V291LongRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ctx,binary,out=self.fixture(folder,cap=12)
             with mock.patch.object(runner.engine,"execute_one",side_effect=fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes):
                 result=runner.run(
                     ctx,F,binary,out,max_native_calls=12,
                     max_new_native_this_invocation=9)
@@ -248,7 +294,7 @@ class V291LongRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ctx,binary,out=self.fixture(folder,cap=12)
             with mock.patch.object(runner.engine,"execute_one",side_effect=fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes):
                 first=runner.run(ctx,F,binary,out,max_native_calls=12,
                                  max_new_native_this_invocation=4)
                 self.assertEqual(first["completed_cases"],4)
@@ -301,8 +347,8 @@ class V291LongRun(unittest.TestCase):
             ctx,binary,out=self.fixture(folder,cap=12)
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=seeded_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fake_ingest_bytes):
                 first=runner.run(ctx,F,binary,out,max_native_calls=12,
                                  max_new_native_this_invocation=10)
                 self.assertEqual(first["completed_cases"],10)
@@ -355,7 +401,7 @@ class V291LongRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ctx,binary,out=self.fixture(folder)
             with mock.patch.object(runner.engine,"execute_one",side_effect=fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes):
                 runner.run(ctx,F,binary,out,max_native_calls=6,
                            max_new_native_this_invocation=2)
                 with self.assertRaisesRegex(runner.LongRunBlocked,
@@ -419,7 +465,7 @@ class V291LongRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ctx,binary,out=self.fixture(folder)
             with mock.patch.object(runner.engine,"execute_one",side_effect=fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",side_effect=fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes):
                 first=runner.run(ctx,F,binary,out,max_native_calls=6,
                                  cache_only=True)
                 self.assertEqual(first["status"],"PAUSED_CACHE_ONLY")

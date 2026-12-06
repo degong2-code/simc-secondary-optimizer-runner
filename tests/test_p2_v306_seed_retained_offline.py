@@ -123,8 +123,8 @@ class V306SeedRetained(unittest.TestCase):
                     adaptive_confirmation_calls=3,**kw)
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fixture_module.fake_native),\
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fixture_module.fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fixture_module.fake_ingest_bytes):
                 first=call(max_new_native_this_invocation=12)
                 self.assertEqual(first["completed_cases"],12)
                 self.assertEqual(first["policy"],v306.SCHEMA)

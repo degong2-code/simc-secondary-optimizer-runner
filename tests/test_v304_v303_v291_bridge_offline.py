@@ -12,9 +12,9 @@ import v291_durable_multiscale_native_runner as runner
 # Access fixture through its module to avoid unittest discovering the
 # imported legacy TestCase again in this test module (duplicate CI work).
 import test_p3_hx_durable_longrun_offline as fixture_module
-F, fake_native, fake_ingest = (fixture_module.F,
+F, fake_native, fake_ingest_bytes = (fixture_module.F,
                                fixture_module.fake_native,
-                               fixture_module.fake_ingest)
+                               fixture_module.fake_ingest_bytes)
 
 
 class V985WindowsCheckpoint(unittest.TestCase):
@@ -70,8 +70,8 @@ class V304DurableRegionalBridge(unittest.TestCase):
         return (
             mock.patch.object(runner.engine, "execute_one",
                               side_effect=fake_native),
-            mock.patch.object(runner.oil, "ingest_native",
-                              side_effect=fake_ingest)
+            mock.patch.object(runner.oil, "ingest_native_bytes",
+                              side_effect=fake_ingest_bytes)
         )
 
     def test_full_24_case_cohort_exact_phase_and_budget(self):

@@ -93,8 +93,8 @@ class V312ModelOptIn(unittest.TestCase):
             ctx,binary,out=fixture.V291LongRun().fixture(temp,cap=400)
             with mock.patch.object(durable.engine,"execute_one",
                                    side_effect=fixture.fake_native), \
-                 mock.patch.object(durable.oil,"ingest_native",
-                                   side_effect=fixture.fake_ingest):
+                 mock.patch.object(durable.oil,"ingest_native_bytes",
+                                   side_effect=fixture.fake_ingest_bytes):
                 first=durable.run(ctx,fixture.F,binary,out,
                     max_native_calls=400,model_guided_multiregion=True,
                     max_new_native_this_invocation=5)

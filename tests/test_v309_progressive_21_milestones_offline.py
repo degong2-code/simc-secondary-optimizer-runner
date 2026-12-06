@@ -109,8 +109,8 @@ class V309Milestones(unittest.TestCase):
                                    return_value=prior),\
                  mock.patch.object(durable.engine,"execute_one",
                                    side_effect=base_test.fake_native),\
-                 mock.patch.object(durable.oil,"ingest_native",
-                                   side_effect=base_test.fake_ingest):
+                 mock.patch.object(durable.oil,"ingest_native_bytes",
+                                   side_effect=base_test.fake_ingest_bytes):
                 first=run(max_new_native_this_invocation=8)
                 self.assertEqual(first["completed_cases"],8)
                 self.assertEqual(first["policy"],progressive.SCHEMA)

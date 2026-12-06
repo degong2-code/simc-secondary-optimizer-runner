@@ -130,8 +130,8 @@ class V307DenseGrid(unittest.TestCase):
                     dense_nested_grid_max_level=11,**kw)
             with mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fixture_module.fake_native), \
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fixture_module.fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fixture_module.fake_ingest_bytes):
                 partial=run(max_new_native_this_invocation=12)
                 self.assertEqual(partial["completed_cases"],12)
                 self.assertEqual(partial["policy"],grid.SCHEMA)

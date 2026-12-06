@@ -11,7 +11,7 @@ from unittest import mock
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"runner"),str(ROOT/"tests")]
 import v292_portable_native_case_cache as reuse
-from test_p3_hx_durable_longrun_offline import V291LongRun,F,fake_native,fake_ingest
+from test_p3_hx_durable_longrun_offline import V291LongRun,F,fake_native,fake_ingest,fake_ingest_bytes
 
 
 class PortableReuse(unittest.TestCase):
@@ -27,8 +27,8 @@ class PortableReuse(unittest.TestCase):
         context,binary,original=V291LongRun().fixture(folder,cap=12)
         with mock.patch.object(reuse.runner.engine,"execute_one",
                                side_effect=fake_native), \
-             mock.patch.object(reuse.runner.oil,"ingest_native",
-                               side_effect=fake_ingest):
+             mock.patch.object(reuse.runner.oil,"ingest_native_bytes",
+                               side_effect=fake_ingest_bytes):
             result=reuse.runner.run(context,F,binary,original,
                 max_native_calls=12,max_new_native_this_invocation=4)
             self.assertEqual(result["completed_cases"],4)
@@ -75,7 +75,9 @@ class PortableReuse(unittest.TestCase):
             mock.patch.object(reuse.runner.engine.evaluator,
                               "verify_disk_cache",side_effect=self.old_verify),
             mock.patch.object(reuse.runner.engine.evaluator,
-                              "ingest_native",side_effect=self.new_ingest)
+                              "ingest_native",side_effect=self.new_ingest),
+            mock.patch.object(reuse.runner.oil,"ingest_native_bytes",
+                              side_effect=fake_ingest_bytes)
         )
 
     def test_import_four_and_replay_zero_native_with_rebased_sha(self):
@@ -83,7 +85,7 @@ class PortableReuse(unittest.TestCase):
             context,binary,original,archive,sha=self.fixture(folder)
             dest=pathlib.Path(folder)/"second-job-native"
             patches=self.patched()
-            with patches[0],patches[1],patches[2],patches[3]:
+            with patches[0],patches[1],patches[2],patches[3],patches[4]:
                 report=reuse.import_verified_archive(
                     context,F,binary,dest,archive,sha,max_native_calls=12)
                 self.assertEqual(report["completed_cases"],4)

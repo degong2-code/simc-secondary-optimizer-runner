@@ -114,8 +114,8 @@ class V310FrontierOffline(unittest.TestCase):
             with mock.patch.object(v310,"load_frontier",return_value=prior),\
                  mock.patch.object(runner.engine,"execute_one",
                                    side_effect=fixture.fake_native),\
-                 mock.patch.object(runner.oil,"ingest_native",
-                                   side_effect=fixture.fake_ingest):
+                 mock.patch.object(runner.oil,"ingest_native_bytes",
+                                   side_effect=fixture.fake_ingest_bytes):
                 first=run(max_new_native_this_invocation=7)
                 self.assertEqual(first["policy"],v310.SCHEMA)
                 self.assertEqual(first["completed_cases"],7)
