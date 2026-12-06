@@ -272,6 +272,52 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(read(),{"phase":None})
         self.assertFalse((self.root/"runs").exists())
 
+    def test_v1069_actual_start_progress_and_b8_check_survive_http(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        active=threading.Event()
+        release=threading.Event()
+        request_id="cd"*16
+        endpoint="/api/v1/environment/season-build-progress"
+        def read():
+            response=self.client.get(endpoint,params={"request_id":request_id},
+                                     headers=self.headers)
+            self.assertEqual(response.status_code,200,response.text)
+            return response.json()
+        def plan(params):
+            active.set()
+            if not release.wait(10):raise AssertionError("START_PROGRESS_TIMEOUT")
+            try:
+                raise web.bootstrap.selected_budget.SelectedBudgetBlocked(
+                    "B8_STATIC_CACHE_SEASON_NOT_SOURCE_BOUND:C:/private/secret")
+            except web.bootstrap.selected_budget.SelectedBudgetBlocked as cause:
+                try:
+                    raise web.bootstrap.UserScenarioBlocked(
+                        "B8_SELECTED_G_L_PREFLIGHT_BLOCKED:"+str(cause)) from cause
+                except web.bootstrap.UserScenarioBlocked as exc:
+                    raise web.blocked(exc) from None
+        payload={**self.payload,"current_season_product":True,
+                 "max_native_calls":6,"continuous":False}
+        self.assertEqual(read(),{"phase":None})
+        with mock.patch.object(self.app.state.jobs,"plan",side_effect=plan) as run:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future=pool.submit(self.client.post,"/api/v1/longrun/start",
+                    json=payload,headers=self.postheaders|{"x-simc-season-progress":request_id})
+                try:
+                    self.assertTrue(active.wait(10),"ACTUAL_START_NOT_ENTERED")
+                    self.assertEqual(read(),{"phase":"OPTIMIZER_PROFILE","evidence":{}})
+                    self.assertEqual(self.client.get(endpoint,params={"request_id":request_id}).status_code,403)
+                finally:
+                    release.set()
+                response=future.result(timeout=10)
+            run.assert_called_once()
+        self.assertEqual(response.status_code,422,response.text)
+        self.assertEqual(response.json()["detail"],{
+            "code":"B8_SELECTED_G_L_PREFLIGHT_BLOCKED",
+            "check":"B8_STATIC_CACHE_SEASON_NOT_SOURCE_BOUND"})
+        self.assertNotIn("private",response.text)
+        self.assertEqual(read(),{"phase":None})
+
     def test_v965_compiler_diagnostic_keeps_safe_cause_and_phase(self):
         def fail(*args,**kwargs):
             try:

@@ -1543,6 +1543,14 @@ def blocked(exc, *, stage=None):
                         local_source_keys.CredentialBlocked)):
         code = str(exc).split(":", 1)[0].split("\n", 1)[0]
         detail={"code":code}
+        # v098 wraps the v432 first failing check. Preserve only its fixed
+        # enum, never an arbitrary exception suffix, path or input value.
+        if (isinstance(exc,bootstrap.UserScenarioBlocked) and
+                code=="B8_SELECTED_G_L_PREFLIGHT_BLOCKED" and
+                isinstance(exc.__cause__,bootstrap.selected_budget.SelectedBudgetBlocked)):
+            check=str(exc.__cause__).split(":",1)[0]
+            if re.fullmatch(r"B8_[A-Z0-9_]{2,60}",check):
+                detail["check"]=check
         # The producer builds this request-local record from bounded numeric
         # fields/public item IDs, never profile strings, paths or raw errors.
         if isinstance(exc,bootstrap.UserScenarioBlocked) and code=="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING":
@@ -4191,13 +4199,14 @@ class LocalJobs:
             path=pathlib.Path(verified["source_compilation"]["source_catalog_path"])
         return (path,verified) if with_environment else path
 
-    def prepare_with_internal_special_L(self, params):
+    def prepare_with_internal_special_L(self, params, *, progress=None):
         """Share the existing exact static-L hydration for both explicit starts.
 
         Never measure special item effects; SimC owns those. Only static L is
         recorded by the pre-existing exact Native cache/receipt path.
         """
         season_controls=None
+        if progress is not None:progress("OPTIMIZER_INPUT")
         try:
             user,params=self._effective_user(params)
             needs_hydration=bool(params.current_season_product and (
@@ -4215,6 +4224,7 @@ class LocalJobs:
         hydrated=None
         prepared_params=params
         if needs_hydration:
+            if progress is not None:progress("OPTIMIZER_STATIC")
             # v475 must apply BEFORE optional exact-L Native/cache hydration,
             # not only in the later plan() call. On a restarted server the
             # saved v113 snapshot is also evidence that a stale installed
@@ -4249,6 +4259,7 @@ class LocalJobs:
                     raise blocked(exc) from None
                 prepared_params=params.model_copy(update={
                     "static_cache":hydrated["static_cache_path"]})
+        if progress is not None:progress("OPTIMIZER_PROFILE")
         prepared=self.plan(prepared_params)
         folder=self.folder(prepared["session_id"])
         if hydrated:
@@ -4654,7 +4665,7 @@ class LocalJobs:
                 "max_new_native_this_invocation":(0 if cache_only else batch),
                 "new_native_execution_permitted":not cache_only}
 
-    def longrun_prepare(self, request):
+    def longrun_prepare(self, request, *, progress=None):
         """Explicit source-bound session setup; no optimization DPS Native."""
         if request.current_season_product is not True:
             raise HTTPException(422,detail={"code":"V293_VERIFIED_SEASON_REQUIRED"})
@@ -4677,7 +4688,9 @@ class LocalJobs:
             installed_season_game_build=request.installed_season_game_build,
             installed_manifest_sha256=request.installed_manifest_sha256)
         folder,hydrated,environment,receipt_info=(
-            self.prepare_with_internal_special_L(params))
+            self.prepare_with_internal_special_L(params,**(
+                {"progress":progress} if progress is not None else {})))
+        if progress is not None:progress("OPTIMIZER_SESSION")
         with self.lock:
             if self.is_active(folder):
                 raise HTTPException(409,detail={"code":"SESSION_ALREADY_RUNNING"})
@@ -4721,8 +4734,10 @@ class LocalJobs:
                 response["selected_oil_native_calls_this_start"]=hydrated["selected_oil_native_calls"]
         return response
 
-    def longrun_start(self, request):
-        prepared=self.longrun_prepare(request)
+    def longrun_start(self, request, *, progress=None):
+        prepared=self.longrun_prepare(request,**(
+            {"progress":progress} if progress is not None else {}))
+        if progress is not None:progress("OPTIMIZER_LAUNCH")
         launched=self.longrun_launch(
             self.folder(prepared["session_id"]),
             budget=request.max_native_calls,
@@ -6543,8 +6558,30 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         return jobs.longrun_prepare(request)
 
     @app.post("/api/v1/longrun/start")
-    def longrun_start(request: LongRunStartRequest):
-        return jobs.longrun_start(request)
+    def longrun_start(request: LongRunStartRequest, http_request: Request):
+        # Reuse the existing request-scoped authenticated progress registry.
+        # The phase describes actual work; it is not readiness or completion.
+        tracked_id=http_request.headers.get("x-simc-season-progress","")
+        with season_progress_lock:
+            if (re.fullmatch(r"[a-f0-9]{32}",tracked_id) and
+                    tracked_id not in season_progress):
+                season_progress[tracked_id]={"phase":"OPTIMIZER_INPUT","evidence":{}}
+            else:
+                tracked_id=None
+        def observe(phase):
+            if phase not in ("OPTIMIZER_INPUT","OPTIMIZER_STATIC",
+                             "OPTIMIZER_PROFILE","OPTIMIZER_SESSION","OPTIMIZER_LAUNCH"):
+                return
+            with season_progress_lock:
+                entry=season_progress.get(tracked_id)
+                if entry is not None:entry["phase"]=phase
+        try:
+            return jobs.longrun_start(request,**(
+                {"progress":observe} if tracked_id is not None else {}))
+        finally:
+            if tracked_id is not None:
+                with season_progress_lock:
+                    season_progress.pop(tracked_id,None)
 
     @app.post("/api/v1/sessions/{session_id}/longrun/resume")
     def longrun_resume(session_id: str, request: LongRunBatchRequest):

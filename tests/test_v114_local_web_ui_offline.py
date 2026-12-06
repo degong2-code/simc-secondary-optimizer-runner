@@ -3825,6 +3825,70 @@ assert.equal(node("ilevel").value,"330");
 assert.match(node("gear-scope-note").textContent,/대표 장비.*자동 구성/);
 """)
 
+    def test_v1069_duplicate_physical_slots_and_selected_variant_progress(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+node("spec").value="mage/frost";
+state.seasonGear.embellishments={lining:{name:"안감",slots:["wrists","back"]}};
+state.seasonGear.choices.selectable_stat_craft=[
+ {item_id:246001,class_id:4,subclass_id:1,slot_hint:"wrists"},
+ {item_id:246002,class_id:4,subclass_id:1,slot_hint:"back"}];
+const g=setupGearRowsFixture(),[a,b]=g.rows("crafted-rows");
+drawInlineEquipment=()=>{};
+g.edit(a,"slot","wrists");
+assert(g.fieldOf(b,"slot").options.find(o=>o.value==="wrists").disabled);
+g.assign(a,{embellishment:"lining",stat_a:"haste",stat_b:"vers",ilevel:"331"});
+// Programmatic restored conflicts must remain visible and fail preflight.
+g.assign(b,{slot:"wrists",embellishment:"lining",stat_a:"haste",stat_b:"vers",ilevel:"331"});
+assert.equal(selectedPhysicalSlotConflict().slot,"wrists");
+let failure;try{requireDistinctSelectedGearSlots();}catch(e){failure=e;}
+assert.equal(failure.localInputSlot,"wrists");
+const issue=describeUserBlocker(failure,"optimizer","INITIAL_INPUT");
+assert.equal(issue.receipt.error_code,"USER_DUPLICATE_SELECTED_GEAR_SLOT");
+assert.equal(issue.receipt.slot,"wrists");
+assert.equal(issue.receipt.input_field,"slot");
+assert.match(issue.message,/손목/);
+g.edit(b,"slot","back");
+assert.equal(selectedPhysicalSlotConflict(),null);
+assert.equal(g.fieldOf(a,"slot").value,"wrists");
+assert.equal(g.fieldOf(b,"slot").value,"back");
+g.assign(b,{embellishment:"lining",stat_a:"haste",stat_b:"vers",ilevel:"331"});
+assert.equal(selectedGear("crafted-rows","embellishments").length,2);
+state.busy=true;
+const variant=beginSeasonBuildActivity(null,true);
+assert.equal(node("user-guide-title").textContent,"선택한 보석·영약·기름 구성 준비 중");
+variant();
+const err={message:"B8_SELECTED_G_L_PREFLIGHT_BLOCKED",safeCheck:"B8_STATIC_CACHE_SEASON_NOT_SOURCE_BOUND",httpStatus:422};
+assert.equal(describeUserBlocker(err,"optimizer","SESSION_START").receipt.check,err.safeCheck);
+""")
+
+    def test_v1069_start_preparation_activity_observes_server_and_cleans_up(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+let now=1000,tick,clears=0,calls=[],resolve;
+Date.now=()=>now;
+window.crypto={getRandomValues:a=>{a.fill(171);return a;}};
+window.setInterval=fn=>{tick=fn;return 7;};
+window.clearInterval=id=>{assert.equal(id,7);clears++;};
+state.busy=true;
+api=path=>{calls.push(path);return new Promise(r=>{resolve=r;});};
+const stop=beginOptimizerStartActivity();
+assert.equal(node("user-guide-title").textContent,"최적화 실행 준비 중");
+assert.equal(calls.length,0);
+now=2000;tick();
+assert.equal(calls[0],"/api/v1/environment/season-build-progress?request_id="+stop.progressId);
+resolve({phase:"OPTIMIZER_STATIC"});await new Promise(r=>setTimeout(r,0));
+assert.match(node("user-guide-detail").textContent,/정확한 정적 rating 확인/);
+assert(!node("user-guide-detail").textContent.includes("%"));
+now=4000;tick();stop();stop();
+assert.equal(clears,1);
+resolve({phase:"OPTIMIZER_LAUNCH"});await new Promise(r=>setTimeout(r,0));
+assert.equal(state.optimizerStartActivity,null);
+assert.notEqual(node("user-guide-title").textContent,"최적화 실행 준비 중");
+""")
+
     def test_v986_slot_first_craft_menu_preserves_exact_restoration(self):
         """Actual production row events and exact physical recipe filtering."""
         from tests.webui_behavior import run_web_behavior

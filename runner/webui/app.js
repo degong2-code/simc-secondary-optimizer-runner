@@ -551,7 +551,7 @@ function drawInlineEquipment(){
     slot:row.querySelector('select[data-field="slot"]')
   }));
   const selectedIds=new Set(selectedRows.filter(x=>x.select?.value).map(x=>x.select.value));
-  const occupiedSlots=new Set(selectedRows.filter(x=>x.select?.value&&x.slot?.value).map(x=>x.slot.value));
+  const occupiedSlots=new Set(selectedPhysicalSlotRows().map(x=>x.slot));
   const specials=eligibleEquipment("special_effect_gear_candidate");
   const sQuery=equipNorm($("equipment-special-search").value);
   const sFiltered=specials.filter(x=>!sQuery||
@@ -740,10 +740,59 @@ function refreshCombinedEmbellishmentStatus(){
   if(note)note.textContent="고유 장식 "+status.inherent+"개 · 추가 장식 "+status.added+
     "개 · "+(pending?"확인된 합계 ":"합계 ")+status.total+"/"+status.cap+"개"+
     (pending?" · 선택한 제작 장신구의 장착 제한 미확인":" · 추가 가능 "+status.remaining+"개")+
-    (status.reason?" · "+status.reason:"");
+    (status.reason?" · "+status.reason:"")+
+    (selectedPhysicalSlotConflict()?" · "+selectedPhysicalSlotConflict().message:"");
   return status;
 }
+// Physical slot ownership is independent of item or embellishment token.
+// Preserve restored conflicting values so the user can correct them.
+function selectedPhysicalSlotRows(){
+  const out=[];
+  for(const id of ["special-rows","crafted-rows"]){
+    const craft=id==="crafted-rows";
+    const rows=[...($(id)?.querySelectorAll?.(".gear-row")||[])];
+    for(const [index,row] of rows.entries()){
+      const slot=row.querySelector('[data-field="slot"]')?.value;
+      if(!slot||!Object.hasOwn(slotNames,slot))continue;
+      if(!craft&&!row.querySelector('[data-field="item_id"]')?.value)continue;
+      out.push({row,slot,craft,label:(craft?"장식 제작장비 ":"특수효과 장비 ")+(index+1)});
+    }
+  }
+  return out;
+}
+function selectedPhysicalSlotConflict(){
+  const seen=new Map();
+  for(const entry of selectedPhysicalSlotRows()){
+    if(seen.has(entry.slot)){
+      const first=seen.get(entry.slot);
+      return {slot:entry.slot,message:slotNames[entry.slot]+" 부위 중복: "+
+        first.label+" · "+entry.label+" 중 하나의 부위를 변경하거나 선택 해제하세요."};
+    }
+    seen.set(entry.slot,entry);
+  }
+  return null;
+}
+function requireDistinctSelectedGearSlots(){
+  const conflict=selectedPhysicalSlotConflict();
+  if(conflict)throw Object.assign(Error(conflict.message),
+    {localInputCode:"USER_DUPLICATE_SELECTED_GEAR_SLOT",localInputSlot:conflict.slot,localInputField:"slot"});
+}
+function refreshCraftSlotAvailability(){
+  const occupied=selectedPhysicalSlotRows();
+  for(const row of [...($("crafted-rows")?.querySelectorAll?.(".gear-row")||[])]){
+    const select=row.querySelector('[data-field="slot"]');
+    for(const opt of Array.from(select?.options||[])){
+      const taken=Boolean(opt.value&&occupied.some(x=>x.row!==row&&x.slot===opt.value));
+      if(taken&&!opt.disabled){
+        opt.dataset.slotOccupied="true";opt.disabled=true;
+      }else if(!taken&&opt.dataset.slotOccupied==="true"){
+        delete opt.dataset.slotOccupied;opt.disabled=opt.dataset.historic==="true";
+      }
+    }
+  }
+}
 function refreshEquipmentSelectionUI(){
+  refreshCraftSlotAvailability();
   for(const id of ["trinket1","trinket2"]){
     const select=$(id),btn=document.querySelector('[data-equip-select="'+id+'"]');
     const label=document.querySelector('[data-equip-label="'+id+'"]');
@@ -1983,6 +2032,7 @@ function specialAllowedSlots(item,spec=field("spec")) {
 }
 function refreshSpecialSlots() {
   const used=new Set(),ids=new Set();
+  const reserved=new Set(selectedPhysicalSlotRows().filter(x=>x.craft).map(x=>x.slot));
   for(const row of $("special-rows").querySelectorAll(".gear-row")) {
     const id=row.querySelector('[data-field="item_id"]');
     const slot=row.querySelector('[data-field="slot"]');
@@ -1993,7 +2043,10 @@ function refreshSpecialSlots() {
       ?.find(x=>x.item_id===Number(id.value));
     if(!item) {note.textContent="이전 세션 장비 또는 시즌 목록에 없는 ID · 재선택 필요";continue;}
     const valid=specialAllowedSlots(item);
-    const chosen=valid.find(x=>!used.has(x));
+    // Assign a free equivalent slot if possible. If a restored selection
+    // conflicts with a craft, retain the conflict for explicit correction.
+    const chosen=valid.find(x=>!used.has(x)&&!reserved.has(x))||
+      valid.find(x=>!used.has(x));
     if(!chosen||ids.has(item.item_id)) {
       note.textContent="이 전문화에서 장착할 수 없거나 중복된 장비입니다.";
       continue;
@@ -3521,6 +3574,8 @@ function refreshCraftChoices(){
         "비우면 검증된 시즌 제작 레벨 "+cap+" 적용";
     }
   }
+  refreshCraftSlotAvailability();
+  syncSearchChoices();
 }
 function chosenCraft(slot,exactItemId=null,token=null,metadata=null) {
   const family=classArmor[field("spec").split("/")[0]];
@@ -3631,7 +3686,8 @@ function gearInputs(nodeId, config) {
         for(const slot of statOptions)input.appendChild(option(slot,slotNames[slot]));
         if(!isSpecial)input.addEventListener("change",()=>{
           syncCraftRow(row,false);syncGearOptionOwnership(row);
-          refreshCombinedEmbellishmentStatus();updateBudgetPreview();
+          refreshEquipmentSelectionUI();syncSearchChoices();updateBudgetPreview();
+          buttonState(state.running,state.longrunResultReady);
         });
       }else if(name==="embellishment") {
         input.appendChild(option("","부위를 먼저 선택하세요"));
@@ -4507,6 +4563,7 @@ function buildRequest() {
       diamond_id:Number(field("diamond")),omnium_talents:field("omnium")
     }
   };
+  requireDistinctSelectedGearSlots();
   const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
     refreshCombinedEmbellishmentStatus():null;
   if(combined?.blocked)throw Object.assign(Error(combined.reason),
@@ -4794,6 +4851,9 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     USER_CRAFT_FIELDS_REQUIRED:["장식 제작장비","부위·장식·제작 스탯 두 종류를 확인하세요."],
     USER_CRAFT_EMBELLISHMENT_SLOT_INVALID:["장식 제작장비","현재 선택 부위의 장식 원본을 확인하지 못했습니다."],
     USER_CRAFT_STATS_DUPLICATE:["장식 제작장비","제작 스탯 두 종류는 서로 달라야 합니다."],
+    USER_DUPLICATE_SELECTED_GEAR_SLOT:["선택 장비 부위","같은 물리적 장비 부위에 두 장비를 지정했습니다."],
+    V106_DUPLICATE_SELECTED_GEAR_SLOT:["선택 장비 부위","같은 물리적 장비 부위에 두 장비를 지정했습니다."],
+    V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT:["선택 장비 부위","특수효과 장비와 장식 제작장비의 부위가 겹칩니다."],
     USER_CRAFT_ITEM_ID_INVALID:["장식 제작장비","제작장비 ItemID는 1~999999999의 정수여야 합니다."],
     USER_INHERENT_CRAFT_SOURCE_PENDING:["고유 장식","고유 장식 제작장비의 정확한 원본 확인이 필요합니다."],
     USER_SPECIAL_EQUIPMENT_INVALID:["특수효과 장비","선택 부위 또는 장비 ID를 확인하세요."],
@@ -4845,6 +4905,16 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     [step,problem]=localChecks[code];
     if(Object.hasOwn(slotNames,err?.localInputSlot))step+=" · "+slotNames[err.localInputSlot];
     next="해당 항목의 환경을 재확인하거나 승인된 선택(미사용 포함)으로 변경하세요. 새 계산은 시작하지 않았습니다.";
+    if(["USER_DUPLICATE_SELECTED_GEAR_SLOT","V106_DUPLICATE_SELECTED_GEAR_SLOT",
+        "V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"].includes(code)){
+      const conflict=selectedPhysicalSlotConflict();
+      if(conflict)problem=conflict.message;
+      next="중복 부위만 변경하거나 선택 해제하세요. 같은 장식 종류를 서로 다른 부위에 사용하는 것은 가능합니다. 시즌 재구축은 필요하지 않습니다.";
+    }
+  }else if(code==="B8_SELECTED_G_L_PREFLIGHT_BLOCKED"){
+    step="선택 장비·최종 CHMV 예산";
+    problem="선택 특수효과 장비·제작장비의 정적 rating 및 최종 예산 정합 검사에서 차단됐습니다.";
+    next="현재 선택과 기존 환경을 유지하고 최적화 오류 진단을 복사하세요. 하위 확인 코드로 원인을 구분합니다. 임의의 장비 해제나 시즌 재구축이 해결책이라고 단정하지 않습니다.";
   }else if(code==="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"){
     step="최종 장비 보석 소켓";
     const last=err.socketCapacity?.attempts?.at(-1);
@@ -4946,7 +5016,7 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     "season-target-socket-count":"보석 소켓 수",trinket1:"장신구 1",trinket2:"장신구 2",
     slot:"장비 부위",item_id:"장비 ID",embellishment:"장식",stat_a:"제작 스탯 1",
     stat_b:"제작 스탯 2",bonus_id:"장비 보너스 ID",redirected_base_stats:"전환 스탯"};
-  const inputField=code==="USER_FORM_CONSTRAINT_INVALID"&&
+  const inputField=["USER_FORM_CONSTRAINT_INVALID","USER_DUPLICATE_SELECTED_GEAR_SLOT"].includes(code)&&
     Object.hasOwn(inputFields,err?.localInputField)?err.localInputField:null;
   if(inputField)step+=" · "+inputFields[inputField];
   const safeCode=value=>typeof value==="string"&&/^[A-Z][A-Z0-9_]{2,120}$/.test(value)?value:null;
@@ -5023,11 +5093,13 @@ function buttonState(active=false,ready=false) {
   const oilIssue=changingSeason?"":selectedOilInputIssue();
   const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
     refreshCombinedEmbellishmentStatus():null;
+  const gearConflict=selectedPhysicalSlotConflict();
   const reason=busy?"다른 요청 처리 중입니다.":
     active?"최적화가 실행 중입니다. 중단하거나 완료한 뒤 다시 시작하세요.":
     !state.token?"로컬 서버 연결을 확인하고 다시 시작하세요.":
     !validTargetIlevel()?"목표 아이템레벨을 1~1000의 정수로 입력하세요.":
     oilIssue?oilIssue:
+    gearConflict?gearConflict.message:
     changingSeason?"선택한 SimC와 이전 시즌 환경이 다릅니다. 최적 스탯 찾기에서 현재 시즌으로 전환하세요.":
     needsEnvironment?
       "계산에 필요한 시즌 환경을 자동으로 준비합니다. 장신구를 아직 선택하지 않았다면 목록을 먼저 불러옵니다.":
@@ -5042,7 +5114,7 @@ function buttonState(active=false,ready=false) {
     combined?.blocked?combined.reason:"";
   $("start-btn").disabled=busy||active||!state.token||
     !validTargetIlevel()||Boolean(oilIssue)||(!needsEnvironment&&
-      (!hasRequiredSelections()||oilPending||combined?.blocked===true));
+      (!hasRequiredSelections()||oilPending||combined?.blocked===true||Boolean(gearConflict)));
   // Store the reason beside the button where a disabled button can be read
   // by keyboard, touch and screen-reader users alike; tooltip alone is not.
   const submitNote=$("optimizer-submit-note");
@@ -5112,9 +5184,14 @@ function updateUserGuide(needsEnvironment){
   }else if(state.busy){
     const season=building&&!building.hidden&&$("season-build-elapsed").textContent;
     const preparing=state.simcPrepareActivity===true;
-    heading=preparing?"SimC 확보·설치 중":season?"시즌 환경 준비 중":"요청 처리 중";
-    message=preparing?$("simc-prepare-elapsed").textContent:season?$("season-build-elapsed").textContent:"현재 요청을 처리하고 있습니다.";
-    row(preparing?"SimC 호환 버전 확보·검증":season?"시즌 원본 수집·검증 요청 실행 중":"요청 완료를 기다리세요","","active",true);
+    const start=state.optimizerStartActivity;
+    const variant=season&&state.seasonVariantActivity;
+    heading=preparing?"SimC 확보·설치 중":start?"최적화 실행 준비 중":
+      variant?"선택한 보석·영약·기름 구성 준비 중":season?"시즌 환경 준비 중":"요청 처리 중";
+    message=preparing?$("simc-prepare-elapsed").textContent:start?
+      optimizerStartActivityText(start):season?$("season-build-elapsed").textContent:"현재 요청을 처리하고 있습니다.";
+    row(preparing?"SimC 호환 버전 확보·검증":start?"실제 후보 평가 시작 전 준비 단계":
+      variant?"기존 시즌 원본 우선 재사용 · 선택 구성 검증":season?"시즌 원본 수집·검증 요청 실행 중":"요청 완료를 기다리세요","","active",true);
     row("같은 요청을 반복 실행하지 마세요","","todo");
     if(preparing){label="진행 상황 보기";next="simc";}
     else if(season){label="진행 상황 보기";next="settings";}
@@ -6085,7 +6162,50 @@ function updateSeasonSocketBreakdown() {
       "일반보석 "+ordinary+"개 + 특수보석 "+special+
       "개 = 전체 소켓 "+total+"개 · 변경 시 새 구성 재검증 필요");
 }
-function beginSeasonBuildActivity(initialPhase=null) {
+const optimizerStartLabels={
+  OPTIMIZER_INPUT:"선택 입력 및 설치 환경 확인",
+  OPTIMIZER_STATIC:"선택 장비의 정확한 정적 rating 확인 · 캐시 우선 재사용",
+  OPTIMIZER_PROFILE:"최종 대표 프로필 및 CHMV 예산 구성·검증",
+  OPTIMIZER_SESSION:"실행 세션 및 저장 조건 확인",
+  OPTIMIZER_LAUNCH:"SimC 후보 평가 작업자 시작"
+};
+function optimizerStartActivityText(activity){
+  return Math.floor((Date.now()-activity.started)/1000)+"초 경과 · "+
+    (optimizerStartLabels[activity.phase]||"서버 준비 상태 확인 중");
+}
+function beginOptimizerStartActivity(){
+  const progressId=window.crypto?.getRandomValues?
+    Array.from(window.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join(""):null;
+  const activity={started:Date.now(),phase:null};
+  state.optimizerStartActivity=activity;
+  let stopped=false,inFlight=false,nextPoll=activity.started+1000;
+  const render=()=>{if(!stopped)updateUserGuide();};
+  const tick=()=>{
+    render();
+    if(!progressId||stopped||inFlight||Date.now()<nextPoll)return;
+    nextPoll=Date.now()+2000;inFlight=true;
+    api("/api/v1/environment/season-build-progress?request_id="+progressId)
+      .then(data=>{
+        if(stopped)return;
+        activity.phase=Object.hasOwn(optimizerStartLabels,data?.phase)?data.phase:null;
+        render();
+      }).catch(()=>{if(!stopped){activity.phase=null;render();}})
+      .finally(()=>{inFlight=false;});
+  };
+  setNotice("최적화 실행 준비 중 · 실제 후보 평가가 시작되면 진행도를 표시합니다.");
+  tick();
+  const timer=window.setInterval(tick,1000);
+  const stop=()=>{
+    if(stopped)return;
+    stopped=true;window.clearInterval(timer);
+    if(state.optimizerStartActivity===activity)state.optimizerStartActivity=null;
+    updateUserGuide();
+  };
+  stop.progressId=progressId;
+  return stop;
+}
+function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
+  state.seasonVariantActivity=selectedVariant===true;
   const section=$("season-build-running");
   const elapsed=$("season-build-elapsed");
   const started=Date.now();
@@ -6166,7 +6286,7 @@ function beginSeasonBuildActivity(initialPhase=null) {
     }));
   };
   section.hidden=false;checklistPanel.hidden=false;
-  checklistTitle.textContent="시즌 환경 준비 단계";
+  checklistTitle.textContent=selectedVariant?"선택한 보석·영약·기름 구성 준비 단계":"시즌 환경 준비 단계";
   const render=()=>{
     elapsed.textContent=Math.floor((Date.now()-started)/1000)+"초 경과 · "+
       (phase?labels[phase]:"서버 작업 확인 중");
@@ -6192,6 +6312,7 @@ function beginSeasonBuildActivity(initialPhase=null) {
   const stop=()=>{
     if(stopped)return;
     stopped=true;window.clearInterval(clock);section.hidden=true;checklistPanel.hidden=true;
+    state.seasonVariantActivity=false;
     if(typeof updateUserGuide==="function")updateUserGuide();
   };
   // This summary is evidence for the last request, not current inputs
@@ -6310,7 +6431,7 @@ function beginSeasonBuildActivity(initialPhase=null) {
     else if(Number(names?.verified_names)>0||["COMPLETE","PARTIAL_VERIFIED_NAMES"].includes(terms?.status))
       evidence.LOCALIZE_ENVIRONMENT="PARTIAL";
     else if(names||terms)evidence.LOCALIZE_ENVIRONMENT="PENDING";
-    checklistTitle.textContent="마지막 환경 요청 · "+(ready?"검증 설치 확인":"설치 보류")+
+    checklistTitle.textContent=(selectedVariant?"마지막 선택 구성 요청 · ":"마지막 환경 요청 · ")+(ready?"검증 설치 확인":"설치 보류")+
       (/^\d+(?:\.\d+){3}$/.test(scope.game_build||"")?" · "+scope.game_build:"")+
       (Number.isInteger(scope.target_ilevel)?" · ilvl "+scope.target_ilevel:"");
     checklistPanel.hidden=false;renderChecklist();
@@ -6569,7 +6690,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
         " 선택한 기름이 없으므로 SimC 원본 확인만 수행하며 O Native는 실행하지 않습니다."):"")))
     return null;
   // Start the existing progress display before the source-only preflight.
-  const stopSeasonActivity=beginSeasonBuildActivity(autoTarget?"CHECK_MYTH_TARGET":null);
+  const stopSeasonActivity=beginSeasonBuildActivity(autoTarget?"CHECK_MYTH_TARGET":null,forUserVariant);
   const observed_simc_build=selectedObservedSimcBuild();
   let requestedInputScope=null;
   try {
@@ -9293,6 +9414,7 @@ function registerHandlers() {
     // Validate the SimC link before any costly season-source/API or Native work.
     // Explicit season-only setup in settings remains independently available.
     manualFinalTOrNull();
+    if(!equipmentOnly)requireDistinctSelectedGearSlots();
     if(!$("binary").checkValidity()||!$("revision").checkValidity()) {
       switchView("settings");
       $("simc-auto-prepare-btn").focus();
@@ -9324,7 +9446,12 @@ function registerHandlers() {
       omitted+"은 현재 시즌 SimC 미사용입니다. 이 효과를 제외한 DPS 조건으로 계산합니다.\n\n":"";
     if(!window.confirm(warning+"이 PC에서 최적화를 시작할까요? 계산 중에도 중단할 수 있습니다."))return;
     markPhase("SESSION_START");
-    const p=await api("/api/v1/longrun/start",{method:"POST",payload:{...request,max_native_calls:64,continuous:true}});
+    const activity=beginOptimizerStartActivity();
+    let p;
+    try{
+      p=await api("/api/v1/longrun/start",{method:"POST",progressId:activity.progressId,
+        payload:{...request,max_native_calls:64,continuous:true}});
+    }finally{activity();}
     markPhase("INITIAL_STATUS");
     markSession(p.session_id);$("filled-result").hidden=true;
     $("empty-result").hidden=false;
