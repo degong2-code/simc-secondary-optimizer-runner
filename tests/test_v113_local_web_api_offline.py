@@ -1715,6 +1715,99 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertNotIn("enchant_preparation_source",
                 self.client.get(url,headers=self.headers).json())
 
+    def test_v1060_repair_selected_optional_from_sealed_current_revision(self):
+        """Real compact v680 and v995 seals; mock only exact install auth boundary."""
+        import v995_optional_consumable_refresh as owner
+        build="12.9.1.99999"
+        revision="a"*40
+        sha="c"*64
+        root=self.app.state.jobs.root/"_fresh_season_sources"/("wago_"+build)
+        docs=root/"fresh_source"
+        docs.mkdir(parents=True)
+        (root/"source").mkdir()
+        food={"kind":"food","physical_item_id":1001,"simc_input_token":"fixture_food",
+              "crafting_quality":0,"effect_identity":"fixture_food_effect",
+              "use_condition_identity":"fixture_food_use","name_enUS":"Fixture Food"}
+        potion={**food,"kind":"potion","physical_item_id":1002,
+                "simc_input_token":"fixture_potion","name_enUS":"Fixture Potion",
+                "effect_identity":"fixture_potion_effect"}
+        def source(rows,rev=revision):
+            return {"game_build":build,"simc_revision":rev,
+                    "source_receipt_sha256":"b"*64,"rows":rows}
+        def seal(doc,key):
+            relative="source/v680_source_owned_options_"+key+".json"
+            path=root/relative
+            web.stage_engine.execute_stage(root=root,
+                stage_id="fresh-v680-simc-consumable-options-"+key,
+                stage_version="v680-one-build-source-owned-option-v1",
+                inputs={"fixture":key},outputs={"options":relative},
+                execute=lambda:path.write_text(web.stage_engine.canonical(doc)+"\n",
+                                               encoding="utf8"))
+            return path
+        old=web.environment_manifest.project_fresh_optional_consumables(
+            game_build=build,simc_revision=revision,source=source([food]))
+        installed={"manifest_sha256":sha,"game_build":build,"target_ilevel":334,
+                   "simc_revision":revision,"source_catalog_manifest_sha256":"d"*64,
+                   "installed_optional_consumables":old}
+        path=docs/("v212_installed_"+sha[:20]+".json")
+        path.write_text(json.dumps(installed),encoding="utf8")
+        seal(source([food,potion],"e"*40),"e"*16)
+        payload={"game_build":build,"target_ilevel":334,"installed_manifest_sha256":sha,
+                 "selected_tokens":{"potion":"fixture_potion"}}
+        endpoint="/api/v1/season-option-catalog"
+        initial=path.read_bytes()
+        def authenticate(_root,level,**kw):
+            self.assertTrue(kw["exact_catalog_documents"])
+            return (installed,{}) if (level==334 and
+                kw["expected_game_build"]==build and
+                kw["expected_installed_manifest_sha256"]==sha) else None
+        with (mock.patch.object(web.environment_build,
+                  "find_verified_installed_season_environment",side_effect=authenticate),
+              mock.patch.object(web.environment_manifest,
+                  "verify_fresh_installed_environment"),
+              mock.patch.object(owner,"_collected_from_existing",
+                  side_effect=AssertionError("NO_RAW_RECOLLECTION")),
+              mock.patch.object(web,"_verified_saved_profile_snapshot",return_value=None),
+              mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE"))):
+            wrong=self.post(endpoint,{**payload,"installed_manifest_sha256":"f"*64})
+            self.assertEqual(wrong.status_code,422,wrong.text)
+            pending=self.post(endpoint,payload)
+            self.assertEqual(pending.status_code,200,pending.text)
+            self.assertEqual(pending.json()["installed_optional_consumable_choices"]["potion"],
+                             ["source_default"])
+            self.assertEqual(pending.json()["optional_consumable_refresh"]["status"],
+                             "OPTIONAL_CONSUMABLE_REFRESH_PENDING")
+            self.assertFalse(any((root/"source").glob("fresh-v995-optional-*.json")))
+            current=seal(source([food,potion]),"a"*16)
+            raw=current.read_bytes()
+            current.write_bytes(raw+b" ")
+            tampered=self.post(endpoint,payload).json()
+            self.assertEqual(tampered["installed_optional_consumable_choices"]["potion"],
+                             ["source_default"])
+            current.write_bytes(raw)
+            response=self.post(endpoint,payload)
+            self.assertEqual(response.status_code,200,response.text)
+            data=response.json()
+            self.assertEqual(data["installed_manifest_sha256"],sha)
+            self.assertEqual(data["installed_optional_consumable_choices"]["food"],
+                             ["source_default","fixture_food"])
+            self.assertEqual(data["installed_optional_consumable_choices"]["potion"],
+                             ["source_default","fixture_potion"])
+            self.assertEqual(data["optional_consumable_refresh"]["status"],
+                             "OPTIONAL_CONSUMABLE_REFRESH_READY")
+            self.assertEqual(data["optional_consumable_refresh"]["native_calls"],0)
+            self.assertEqual(data["optional_consumable_refresh"]["network_calls"],0)
+            self.assertFalse(data["optional_consumable_refresh"]["budget_rebuilt"])
+            self.assertEqual(path.read_bytes(),initial)
+            self.assertIn("fixture_potion",web.profile_stage.current_season_approved_optional_choices(
+                installed,installed_path=path)["potion"])
+            before={p:p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            repeat=self.post(endpoint,payload).json()
+            self.assertEqual(repeat["optional_consumable_refresh"]["status"],
+                             "OPTIONAL_CONSUMABLE_REFRESH_REUSED")
+            self.assertEqual(before,{p:p.read_bytes() for p in root.rglob("*") if p.is_file()})
+            self.assertEqual(self.client.post(endpoint,json=payload).status_code,403)
+
     def test_v1054_optional_common_source_without_install(self):
         build="12.1.5.70961"
         rev="a"*40
