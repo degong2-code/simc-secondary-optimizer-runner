@@ -3889,6 +3889,63 @@ assert.equal(state.optimizerStartActivity,null);
 assert.notEqual(node("user-guide-title").textContent,"최적화 실행 준비 중");
 """)
 
+    def test_v1070_continuous_start_activity_during_preparation_and_post(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+let now=1000,tick,clears=0,paths=[],resolve;
+Date.now=()=>now;
+window.crypto={getRandomValues:a=>{a.fill(171);return a;}};
+window.setInterval=fn=>{tick=fn;return 7;};
+window.clearInterval=id=>{assert.equal(id,7);clears++;};
+state.busy=true;
+node("season-build-running").hidden=true;
+api=path=>{paths.push(path);return new Promise(r=>{resolve=r;});};
+const stop=beginOptimizerStartActivity(true);
+assert.match(node("user-guide-detail").textContent,/기존 시즌 환경 확인/);
+now=4000;tick();
+assert.match(node("notice").textContent,/3초 경과/);
+assert.deepEqual(paths,[]);
+stop.phase("OPTIONS");
+assert.match(node("user-guide-detail").textContent,/소모품 연결 확인/);
+stop.phase("CONFIRM");
+assert.match(node("user-guide-detail").textContent,/최종 계산 조건 확인/);
+stop.startServer();
+now=5000;tick();
+assert.equal(paths.length,1);
+assert.equal(paths[0],"/api/v1/environment/season-build-progress?request_id="+stop.progressId);
+resolve({phase:"OPTIMIZER_STATIC"});await new Promise(r=>setTimeout(r,0));
+assert.match(node("notice").textContent,/정확한 정적 rating 확인/);
+assert.match(node("user-guide-detail").textContent,/정확한 정적 rating 확인/);
+stop();stop();
+assert.equal(clears,1);
+assert.equal(state.optimizerStartActivity,null);
+""")
+
+    def test_v1070_selected_layout_stays_in_optimizer_with_common_source(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+switchView("optimizer");
+optimizerNeedsSeasonPreparation=()=>true;
+selectedInstalledEnvironmentConflict=()=>false;
+prepareMismatchedSeason=async()=>false;
+explicitSelectedEnvironmentRequested=()=>true;
+observedCommonSeasonForPreparation=()=>true;
+let calls=0;
+prepareUserSelectedEnvironment=async entry=>{
+  calls++;assert.equal(entry,true);assert.equal(currentView,"optimizer");return null;
+};
+assert.equal(await prepareSeasonBeforeOptimizerStart(true),true);
+assert.equal(calls,1);assert.equal(currentView,"optimizer");
+// The separate equipment-only action still uses settings and is never Start.
+prepareUserSelectedEnvironment=async entry=>{
+  calls++;assert.equal(entry,false);assert.equal(currentView,"settings");return null;
+};
+assert.equal(await prepareSeasonBeforeOptimizerStart(false),true);
+assert.equal(calls,2);
+""")
+
     def test_v986_slot_first_craft_menu_preserves_exact_restoration(self):
         """Actual production row events and exact physical recipe filtering."""
         from tests.webui_behavior import run_web_behavior

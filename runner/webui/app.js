@@ -4338,7 +4338,7 @@ function resolveAutomaticFlaskForSelectedOil(){
   if(Array.from(select.options).some(o=>o.value===value&&!o.disabled))select.value=value;
   refreshDefaultConsumableSummaries();
 }
-async function prepareUserSelectedEnvironment() {
+async function prepareUserSelectedEnvironment(optimizerEntry=false) {
   const oilIssue=selectedOilInputIssue();
   if(oilIssue)throw Error(oilIssue);
   resolveAutomaticFlaskForSelectedOil();
@@ -4357,7 +4357,7 @@ async function prepareUserSelectedEnvironment() {
     }
     if(typeof reuseVerifiedGemVariant==="function" &&
        await reuseVerifiedGemVariant())return true;
-    return buildSeasonEnvironment(true);
+    return buildSeasonEnvironment(true,optimizerEntry);
   }
   if(field("season-verified-budget"))
     return prepareSelectedExistingEnvironment();
@@ -4371,7 +4371,7 @@ async function prepareUserSelectedEnvironment() {
   // exposes distinct physical F choices, or prepares the current default
   // from source. Never require the user to choose an internal SHA.
   return field("season-selected-flask-id")?
-    buildSeasonEnvironment(true):buildSeasonEnvironment(false,true);
+    buildSeasonEnvironment(true,optimizerEntry):buildSeasonEnvironment(false,true);
 }
 function selectedInstalledEnvironmentConflict() {
   if(!state.oilCatalog||!installedConsumableScopeMatches(state.oilCatalog))return false;
@@ -4470,14 +4470,23 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
       seasonChoice("trinket",Number(id)))&&!optimizerNeedsSeasonPreparation();
   // Exact selected sources must not invoke Native Build from optimizer entry.
   const selectedVariant=explicitSelectedEnvironmentRequested();
-  guideSettingsIntent="season";
-  switchView("settings");
+  // A changed F/J/O layout in an already observed common season is part
+  // of the requested calculation, not a second visit to season settings.
+  const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+  const track=field("spec")==="warrior/fury"&&!field("final_T")?
+    "fury_dual_2h":"general";
+  const keepOptimizer=continueWhenReady&&selectedVariant&&
+    observedCommonSeasonForPreparation(build,Number(field("ilevel")),track);
+  if(!keepOptimizer){
+    guideSettingsIntent="season";
+    switchView("settings");
+  }
   const report=selectedVariant?
-    await prepareUserSelectedEnvironment():await buildSeasonEnvironment(false,true);
+    await prepareUserSelectedEnvironment(keepOptimizer):await buildSeasonEnvironment(false,true);
   if(report===null)return true; // cancellation or stale response
   // The exact installed read-only path returns true, not a Build receipt.
   if(selectedVariant&&report===true&&!optimizerNeedsSeasonPreparation()){
-    switchView("optimizer");
+    if(currentView!=="optimizer")switchView("optimizer");
     if(canContinue())return false;
     setNotice("환경 준비 완료 · 장신구와 계산 조건을 확인하세요.");
     return true;
@@ -4485,10 +4494,10 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
   if(report?.web_environment_scope?.environment_ready!==true ||
      report?.web_environment_scope?.environment_installed!==true ||
      optimizerNeedsSeasonPreparation()) {
-    switchView("settings");
+    if(!keepOptimizer)switchView("settings");
     throw Error("SEASON_INITIAL_USER_BUILD_READY_REQUIRED");
   }
-  switchView("optimizer");
+  if(currentView!=="optimizer")switchView("optimizer");
   if(canContinue())return false;
   setNotice("시즌 준비 완료 · 장신구와 계산 조건을 확인하세요.");
   return true;
@@ -5184,7 +5193,7 @@ function updateUserGuide(needsEnvironment){
   }else if(state.busy){
     const season=building&&!building.hidden&&$("season-build-elapsed").textContent;
     const preparing=state.simcPrepareActivity===true;
-    const start=state.optimizerStartActivity;
+    const start=season?null:state.optimizerStartActivity;
     const variant=season&&state.seasonVariantActivity;
     heading=preparing?"SimC 확보·설치 중":start?"최적화 실행 준비 중":
       variant?"선택한 보석·영약·기름 구성 준비 중":season?"시즌 환경 준비 중":"요청 처리 중";
@@ -6169,20 +6178,37 @@ const optimizerStartLabels={
   OPTIMIZER_SESSION:"실행 세션 및 저장 조건 확인",
   OPTIMIZER_LAUNCH:"SimC 후보 평가 작업자 시작"
 };
+const optimizerLocalStartLabels={
+  ENVIRONMENT:"현재 선택 및 기존 시즌 환경 확인",
+  OPTIONS:"선택 장비·마부·소모품 연결 확인",
+  CONFIRM:"최종 계산 조건 확인"
+};
 function optimizerStartActivityText(activity){
   return Math.floor((Date.now()-activity.started)/1000)+"초 경과 · "+
-    (optimizerStartLabels[activity.phase]||"서버 준비 상태 확인 중");
+    (optimizerStartLabels[activity.phase]||optimizerLocalStartLabels[activity.phase]||
+      "서버 준비 상태 확인 중");
 }
-function beginOptimizerStartActivity(){
+function beginOptimizerStartActivity(deferServer=false){
   const progressId=window.crypto?.getRandomValues?
     Array.from(window.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join(""):null;
-  const activity={started:Date.now(),phase:null};
+  const activity={started:Date.now(),phase:deferServer?"ENVIRONMENT":null};
   state.optimizerStartActivity=activity;
-  let stopped=false,inFlight=false,nextPoll=activity.started+1000;
-  const render=()=>{if(!stopped)updateUserGuide();};
+  let stopped=false,inFlight=false,tracking=!deferServer,nextPoll=activity.started+1000;
+  let lastMessage=null;
+  const render=()=>{
+    if(stopped)return;
+    const building=$("season-build-running");
+    if(building&&!building.hidden&&$("season-build-elapsed").textContent){
+      updateUserGuide();return; // the existing real season progress owns this phase
+    }
+    const message="최적화 실행 준비 중 · "+optimizerStartActivityText(activity);
+    if(message!==lastMessage){
+      lastMessage=message;setNotice(message);
+    }else updateUserGuide();
+  };
   const tick=()=>{
     render();
-    if(!progressId||stopped||inFlight||Date.now()<nextPoll)return;
+    if(!tracking||!progressId||stopped||inFlight||Date.now()<nextPoll)return;
     nextPoll=Date.now()+2000;inFlight=true;
     api("/api/v1/environment/season-build-progress?request_id="+progressId)
       .then(data=>{
@@ -6192,14 +6218,23 @@ function beginOptimizerStartActivity(){
       }).catch(()=>{if(!stopped){activity.phase=null;render();}})
       .finally(()=>{inFlight=false;});
   };
-  setNotice("최적화 실행 준비 중 · 실제 후보 평가가 시작되면 진행도를 표시합니다.");
   tick();
   const timer=window.setInterval(tick,1000);
   const stop=()=>{
     if(stopped)return;
     stopped=true;window.clearInterval(timer);
     if(state.optimizerStartActivity===activity)state.optimizerStartActivity=null;
-    updateUserGuide();
+    if(lastMessage!==null&&$("notice").textContent===lastMessage)
+      setNotice("최적화 준비 요청 종료 · 계산 상태를 확인합니다.");
+    else updateUserGuide();
+  };
+  stop.phase=phase=>{
+    if(stopped||tracking||!Object.hasOwn(optimizerLocalStartLabels,phase))return;
+    activity.phase=phase;render();
+  };
+  stop.startServer=()=>{
+    if(stopped||tracking)return;
+    tracking=true;activity.phase=null;nextPoll=Date.now()+1000;render();
   };
   stop.progressId=progressId;
   return stop;
@@ -6676,7 +6711,9 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       "선택한 시즌/콘텐츠 갱신 요청을 시작할까요? 기존 봉인 자료는 보존됩니다. ":
       "기존 검증 시즌 환경을 우선 재사용하고, 없으면 원본 구축을 시작할까요? ")+
       "필요 시 외부 네트워크를 사용할 수 있습니다.";
-  if(!window.confirm(preparationPrompt+
+  // The optimizer button is the explicit selected-layout preparation
+  // action. Keep explicit settings and first-season consent unchanged.
+  if(!(forUserVariant&&optimizerEntry&&selectedScopeReady)&&!window.confirm(preparationPrompt+
       (auto_initial_core_build?
        " 동일 시즌·ilvl 검증 프로필이 있으면 SimC 경로 없이 Native 0회로 재사용합니다. 없으면 실행 파일 경로가 필요하며, 신규 시즌 G 최대 1회와 대표 영약 F 최대 2회만 측정할 수 있습니다. 원본 검증이 부족하면 설치하지 않습니다.":
        (nativeRequested?" 기존 G Native 최대 1회 실행될 수 있습니다.":" Native는 기본적으로 실행하지 않습니다."))+
@@ -6916,7 +6953,10 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
         (localization.pending_names||0)+"종 확인 보류 · "+
         "미확정 명칭은 원본 이름을 표시합니다.";
     }
-    if(report.web_environment_scope?.game_build) {
+    // Official character labels are display-only and already observed
+    // for this common season. Do not repeat a full display refresh on Start.
+    if(report.web_environment_scope?.game_build &&
+       !(forUserVariant&&optimizerEntry&&selectedScopeReady)) {
       try {await refreshOfficialGameTerms(report.web_environment_scope.game_build);}
       catch(error){$("season-terms-status").textContent=
         "공식 한국어 게임 용어 조회 오류 · 기존 표기 유지";}
@@ -6967,8 +7007,10 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     stopSeasonActivity.finish(report);
     setNotice(report?.web_environment_scope?.environment_ready===true&&
       report?.web_environment_scope?.environment_installed===true?
-      "시즌 계산 환경 검증·설치 완료 · 사용자용 표시 자료와 선택지 검증은 별도 상태를 확인하세요.":
-      "시즌 환경 구축 단계 조회 완료 · 환경 준비 미완료 · 개별 DPS 최적화는 시작되지 않았습니다.");
+      (forUserVariant?"선택 구성 확인 완료 · 기존 시즌 환경 우선 재사용":
+        "시즌 계산 환경 검증·설치 완료 · 사용자용 표시 자료와 선택지 검증은 별도 상태를 확인하세요."):
+      (forUserVariant?"선택 구성 확인 보류 · 계산은 시작되지 않았습니다.":
+        "시즌 환경 구축 단계 조회 완료 · 환경 준비 미완료 · 개별 DPS 최적화는 시작되지 않았습니다."));
     return report;
   }catch(err){
     if(requestedInputScope!==null&&seasonBuildInputScope(forUserVariant,optimizerEntry)!==requestedInputScope)
@@ -9424,7 +9466,14 @@ function registerHandlers() {
     // originally selected trinkets remain available. The equipment-only
     // action and incomplete/stale/cancelled preparation never start DPS.
     markPhase("ENVIRONMENT_PREPARATION");
-    if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;
+    // Equipment-only setup retains its original separate action. A real
+    // Start owns one elapsed activity from the first preparation request
+    // through the server's actual Start phases.
+    if(equipmentOnly){await prepareSeasonBeforeOptimizerStart(false);return;}
+    const activity=beginOptimizerStartActivity(true);
+    try{
+    if(await prepareSeasonBeforeOptimizerStart(true))return;
+    activity.phase("OPTIONS");
     markPhase("ENVIRONMENT_PREPARATION");
     await prepareMissingCraftedDefault();
     await retrySelectedCommonOptionCatalogBeforeStart();
@@ -9444,19 +9493,21 @@ function registerHandlers() {
     const omitted=disabledOptional.map(name=>name==="food"?"음식":"물약").join("·");
     const warning=omitted?
       omitted+"은 현재 시즌 SimC 미사용입니다. 이 효과를 제외한 DPS 조건으로 계산합니다.\n\n":"";
-    if(!window.confirm(warning+"이 PC에서 최적화를 시작할까요? 계산 중에도 중단할 수 있습니다."))return;
+    activity.phase("CONFIRM");
+    if(!window.confirm(warning+"이 PC에서 최적화를 시작할까요? 계산 중에도 중단할 수 있습니다.")){
+      setNotice("최적화 실행 취소 · 현재 선택 유지");return;
+    }
     markPhase("SESSION_START");
-    const activity=beginOptimizerStartActivity();
-    let p;
-    try{
-      p=await api("/api/v1/longrun/start",{method:"POST",progressId:activity.progressId,
+    activity.startServer();
+    const p=await api("/api/v1/longrun/start",{method:"POST",progressId:activity.progressId,
         payload:{...request,max_native_calls:64,continuous:true}});
-    }finally{activity();}
+    activity();
     markPhase("INITIAL_STATUS");
     markSession(p.session_id);$("filled-result").hidden=true;
     $("empty-result").hidden=false;
     setNotice("로컬 SimC 작업 시작. 계산은 이 PC에서 수행됩니다.");
     await pollOnce();
+    }finally{activity();}
   },"optimizer"));
   $("resume-btn").addEventListener("click",()=>withBusy(async()=>{
     if(!window.confirm("동일 세션을 재개할까요? 캐시가 없으면 남은 Native 계산이 실행될 수 있습니다."))return;
