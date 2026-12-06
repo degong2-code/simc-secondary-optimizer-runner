@@ -45,7 +45,10 @@ UPGRADE=re.compile(
 # Separate explicit crafting range in the SAME matched Myth currency.
 # Never derive this from the normal upgrade cap or the user's target.
 CRAFTING=re.compile(
-    r"\bWhen used for crafting,\s*sets the item level to\s+"
+    # Current public Myth crest descriptions include "of the resulting item";
+    # older descriptions omit it. Keep the explicit crafting context/range.
+    r"\bWhen\s+used\s+for\s+crafting,\s*sets\s+the\s+item\s+level"
+    r"(?:\s+of\s+the\s+resulting\s+item)?\s+to\s+"
     r"(?P<low>\d{2,4})\s*[-–]\s*(?P<high>\d{2,4})\b",re.IGNORECASE)
 
 class TargetSourceBlocked(ValueError):

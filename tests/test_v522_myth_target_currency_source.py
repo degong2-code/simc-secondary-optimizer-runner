@@ -117,6 +117,44 @@ class Source(unittest.TestCase):
         (root/rel).write_text("{}")
         self.assertIsNone(target.installed_crafting_default(self.folder,BUILD))
 
+    def test_current_crafting_sentence_and_future_values_reuse_sealed_source(self):
+        # Public current descriptions include the longer item-level phrase.
+        # Keep same-season/raid evidence and use independently parsed bounds.
+        # Synthetic fixture: not an exact 71319 raw source receipt.
+        source=CSV.replace(
+            b"sets the item level to 318-331",
+            b"sets the item level of the resulting item to 349-360 based on Quality")
+        source=source.replace(b"321-334",b"352-365")
+        fetch,calls=self.get(source)
+        target.collect(self.folder,BUILD,fetch=fetch)
+        before={p:p.read_bytes() for p in (
+            self.folder/target.FILE,self.folder/target.RECEIPT,self.receipt)}
+        proof=target.myth_target_candidate(
+            self.folder,BUILD,active_season_scope=SCOPE)
+        self.assertEqual(proof["target_ilevel"],365)
+        self.assertEqual(proof["crafted_default_ilevel"],360)
+        self.assertEqual(proof["crafted_range_low"],349)
+        self.assertEqual(proof["crafted_currency_ids"],[3446])
+        self.assertEqual(proof["crafted_default_status"],
+                         "MATCHED_MYTH_CURRENCY_CRAFTING_RANGE")
+        self.assertEqual(len(calls),1)
+        self.assertEqual({p:p.read_bytes() for p in before},before)
+        unrelated=target.myth_target_candidate(self.folder,BUILD,
+            active_season_scope={**SCOPE,"raid_zone":"Unrelated Raid"})
+        self.assertIsNone(unrelated["crafted_default_ilevel"])
+
+    def test_conflicting_craft_range_is_still_ambiguous_with_long_form(self):
+        source=CSV+(
+            '3447,Myth Other,"Used to upgrade Myth equipment in Midnight Season 2 '
+            'up to item levels 321-334. When used for crafting, sets the item level '
+            'of the resulting item to 319-332 based on Quality. Mythic The Venomous Abyss."\n').encode()
+        target.collect(self.folder,BUILD,fetch=self.get(source)[0])
+        proof=target.myth_target_candidate(
+            self.folder,BUILD,active_season_scope=SCOPE)
+        self.assertEqual(proof["target_ilevel"],334)
+        self.assertIsNone(proof["crafted_default_ilevel"])
+        self.assertEqual(proof["crafted_default_status"],"CRAFTING_RANGE_AMBIGUOUS")
+
     def test_conflicting_craft_range_does_not_block_normal_target(self):
         other=CSV+(
             '3447,Myth Other,"Used to upgrade Myth equipment in Midnight Season 2 '
