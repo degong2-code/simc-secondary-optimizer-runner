@@ -1260,14 +1260,17 @@ async function importSimcCharacter() {
   if(file&&file.size>250000)throw Error("SimC 프로필 파일은 250KB 이하여야 합니다.");
   const source=file?await file.text():$("simc-import-text").value;
   const parsed=parseSimcCharacter(source);
-  if(field("spec")!==parsed.key) {
+  const identityChanged=field("spec")!==parsed.key;
+  let defaultOilChosen=false;
+  if(identityChanged) {
     $("class-choice").value=parsed.defaults.class;
     populateSpecializationsForClass(parsed.defaults.class,parsed.key);
     // Import changes character identity, not independent scenario intent.
-    fillDefault(parsed.defaults,{preserveScenario:true});
+    defaultOilChosen=fillDefault(parsed.defaults,{preserveScenario:true});
   }
   if(parsed.race)setRaceSelection(parsed.race);
   $("talents").value=parsed.talents;
+  if(identityChanged)await refreshCharacterConsumables(defaultOilChosen);
   updateBudgetPreview();
   drawClassSpecTiles();
   showCharacterDefaultHint();
@@ -2168,7 +2171,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
   $("optimizer-oil-off-id").value="";
   $("optimizer-oil-loadout").value="";
   oilCompatibility();
-  renderInstalledOilLoadouts(state.oilCatalog);
+  const defaultOilChosen=renderInstalledOilLoadouts(state.oilCatalog);
   $("dk_rune_main").value="";
   $("dk_rune_off").value="";
   runeCompatibility();
@@ -2193,6 +2196,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
   syncSearchChoices();
   drawClassSpecTiles();
   refreshEquipmentSelectionUI();
+  return defaultOilChosen;
 }
 
 /* v363: default-on is USER INTENT, not an assertion of validated O.
@@ -2989,6 +2993,19 @@ function renderInstalledOilLoadouts(data) {
     "현재 조건에 검증된 기름 조합이 없습니다. 아래에서 이름으로 검증할 기름을 선택하거나 "+
     "무기 기름을 ‘미사용’으로 변경하세요.";
   return defaultOilChosen;
+}
+// The local menu response is keyed by build/ilevel, not specialization.
+// fillDefault already re-filtered oil by the current weapon form; reuse that
+// same response for F/track and gem choices. Finish the exact auto-oil bind
+// from the FIRST render (a second render loses its new-selection signal).
+// Preparation/start still validates the exact installation server-side.
+async function refreshCharacterConsumables(defaultOilChosen=false) {
+  const data=state.oilCatalog;
+  if(!data)return;
+  if(!installedConsumableScopeMatches(data))
+    return refreshInstalledOilLoadouts();
+  renderInstalledFlaskChoices(data);
+  if(defaultOilChosen)await bindUniqueInstalledOilVariant();
 }
 async function refreshInstalledOilLoadouts() {
   // withBusy skips overlapping change handlers, but the user may still edit
@@ -8941,17 +8958,17 @@ function registerHandlers() {
   $("class-choice").addEventListener("change",()=>{
     populateSpecializationsForClass(field("class-choice"));
     const selected=state.defaults.find(d=>d.class+"/"+d.spec===field("spec"));
-    if(selected)fillDefault(selected,{preserveScenario:true});
+    const defaultOilChosen=selected?fillDefault(selected,{preserveScenario:true}):false;
     drawClassSpecTiles();
     buttonState(state.running,state.longrunResultReady);
-    if(state.oilCatalog)void withBusy(refreshInstalledOilLoadouts);
+    if(state.oilCatalog)return withBusy(()=>refreshCharacterConsumables(defaultOilChosen));
   });
   $("spec").addEventListener("change",()=>{
     const selected=state.defaults.find(d=>d.class+"/"+d.spec===field("spec"));
-    if(selected)fillDefault(selected,{preserveScenario:true});
+    const defaultOilChosen=selected?fillDefault(selected,{preserveScenario:true}):false;
     drawClassSpecTiles();
     buttonState(state.running,state.longrunResultReady);
-    if(state.oilCatalog)void withBusy(refreshInstalledOilLoadouts);
+    if(state.oilCatalog)return withBusy(()=>refreshCharacterConsumables(defaultOilChosen));
   });
   $("race").addEventListener("change",()=>buttonState(state.running,state.longrunResultReady));
   $("ilevel").addEventListener("input",()=>{

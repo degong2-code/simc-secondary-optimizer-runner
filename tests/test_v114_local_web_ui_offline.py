@@ -2647,6 +2647,52 @@ assert.deepEqual(calls[2],["build",true]);
 assert.equal(field("season-verified-budget"),"");
 """)
 
+    def test_v1049_character_change_reuses_scoped_consumable_catalog_and_binds_first_default(self):
+        """Actual input event, local menu render, exact auto-binding and scope miss."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const row={class:"hunter",spec:"survival",race:"human",
+ trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,raid_buffs:true};
+const mage={...row,class:"mage",spec:"fire"};
+state.defaults=[row,mage];
+state.seasonGear.weapon_forms["mage/fire"]="two_hand";
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,
+ target_ilevel:334,status:"VERIFIED_INSTALLED_OIL_LOADOUTS",
+ items:[{installed_manifest_sha256:f.sha,display_name:"검증 기름",
+ selected_oil_item_ids_by_hand:{main_hand:241123},
+ verified_variant_count:1,ordinary_four_gem_profile:true,verified_flask_item_id:241324}],
+ verified_flasks:[{physical_item_id:241324,crafting_quality:2,F_rating:165,
+ simc_input_token:"verified_flask"}],
+ verified_gem_installs:[{installed_manifest_sha256:f.sha,flask_item_id:241324,
+ reference_G_track:"general",socket_total:4,special_gem_id:null,
+ selected_oil_item_ids_by_hand:{main_hand:241123}}]};
+state.oilCatalog=data;
+node("season-selected-flask-id").value="";
+const reads=[],binds=[];
+api=async path=>{reads.push(path);return {...data,target_ilevel:333,items:[]};};
+bindExactInstalledGearVariant=async args=>{
+ binds.push(args.sha);assert(args.stillMatches());return true;
+};
+withBusy=fn=>fn();buttonState=()=>{};registerHandlers();
+oilUseIntent=true;
+node("spec").value="mage/fire";
+await emitControlEvent("spec","change");
+assert.deepEqual(reads,[]);
+assert.deepEqual(binds,[f.sha]);
+assert.equal(field("optimizer-oil-main-id"),"241123");
+assert.equal(field("season-selected-flask-id"),"241324");
+assert.equal(state.oilCatalog,data);
+// A changed scope requires a real read, and never uses the old receipt.
+node("ilevel").value="333";state.userTargetIlevelManualOverride=true;
+node("spec").value="hunter/survival";
+await emitControlEvent("spec","change");
+assert.deepEqual(reads,["/api/v1/verified-oil-loadouts?ilevel=333&game_build="+f.build]);
+assert.deepEqual(binds,[f.sha]);
+assert.equal(selectedFullVerifiedOil(),null);
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,333),false);
+""")
+
     def test_v1048_character_change_keeps_independent_scenario_intent(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
