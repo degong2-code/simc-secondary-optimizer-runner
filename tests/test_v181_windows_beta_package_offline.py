@@ -159,6 +159,43 @@ class WindowsBetaPackageOffline(unittest.TestCase):
         self.assertEqual(batch.count('set "VENV_DIR='),1)
         self.assertEqual(batch.count('set "VENV_PY='),1)
 
+    def test_current_durable_runtime_required_in_actual_package_selection(self):
+        """A missing active runtime module must fail the existing package check."""
+        required=(
+            "runner/v046_static_item_cache.py",
+            "runner/v064_adaptive_evaluator_port.py",
+            "runner/v065_original_scheduler_native_bridge.py",
+            "runner/v090_reference_total_native_candidate.py",
+            "runner/v091_weapon_oil_external_adapter.py",
+            "runner/v092_approved_inclusive_CHMV_policy.py",
+            "runner/v093_inclusive_adaptive_scheduler_bridge.py",
+            "runner/v290_multiscale_adaptive_policy.py",
+            "runner/v291_durable_multiscale_native_runner.py",
+            "runner/v293_local_longrun_session.py",
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root=pathlib.Path(temp)
+            for folder,_ in pack.CATEGORIES:
+                (root/folder).mkdir(parents=True,exist_ok=True)
+            # Recreate the real selected source inventory without copying
+            # historical data, test outputs, or unrelated repository files.
+            for rel,source in pack.select().items():
+                dest=root/rel
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                dest.write_bytes(source.read_bytes())
+            self.assertTrue(set(required)<=set(pack.select(root)))
+            for rel in required:
+                with self.subTest(missing=rel):
+                    file=root/rel
+                    raw=file.read_bytes()
+                    file.unlink()
+                    try:
+                        with self.assertRaisesRegex(pack.PackageBlocked,
+                                                    "MINIMUM_PRODUCT_RUNTIME_FILES_MISSING"):
+                            pack.select(root)
+                    finally:
+                        file.write_bytes(raw)
+
     def test_missing_critical_file_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaisesRegex(pack.PackageBlocked,"REQUIRED_FILE_MISSING"):
