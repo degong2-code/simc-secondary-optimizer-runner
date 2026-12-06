@@ -297,14 +297,16 @@ class LocalWebAPIOffline(unittest.TestCase):
                 except web.bootstrap.UserScenarioBlocked as exc:
                     raise web.blocked(exc) from None
         payload={**self.payload,"current_season_product":True,
-                 "max_native_calls":6,"continuous":False}
+                 "max_native_calls":12,"continuous":False}
         self.assertEqual(read(),{"phase":None})
         with mock.patch.object(self.app.state.jobs,"plan",side_effect=plan) as run:
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future=pool.submit(self.client.post,"/api/v1/longrun/start",
                     json=payload,headers=self.postheaders|{"x-simc-season-progress":request_id})
                 try:
-                    self.assertTrue(active.wait(10),"ACTUAL_START_NOT_ENTERED")
+                    if not active.wait(10):
+                        self.fail("ACTUAL_START_NOT_ENTERED: "+(
+                            future.result().text if future.done() else "request still pending"))
                     self.assertEqual(read(),{"phase":"OPTIMIZER_PROFILE","evidence":{}})
                     self.assertEqual(self.client.get(endpoint,params={"request_id":request_id}).status_code,403)
                 finally:
