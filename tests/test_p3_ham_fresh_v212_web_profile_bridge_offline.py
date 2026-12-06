@@ -85,7 +85,16 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
         from tests.test_v240_v211_v213_fresh_catalog_handoff import SameFreshCatalogChain
         root=self.root/"legacy_common"
         root.mkdir()
-        season,classification=SameFreshCatalogChain().inputs(root)
+        # The shared fixture normally loads its source data in setUpClass.
+        # Calling a helper directly does not run unittest class fixtures.
+        SameFreshCatalogChain.setUpClass()
+        try:
+            season,classification=SameFreshCatalogChain().inputs(root)
+        finally:
+            try:
+                SameFreshCatalogChain.tearDownClass()
+            finally:
+                SameFreshCatalogChain.doClassCleanups()
         catalog=source_bridge.compile_catalog(season,"a"*64,classification,"b"*64)
         artifact_sha=p.sha(p.canonical(catalog).encode("utf8"))
         stage_root=root/"_fresh_season_sources"/("wago_"+catalog["game_build"])
