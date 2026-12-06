@@ -1588,8 +1588,13 @@ class LocalJobs:
 
     def remember_verified_fresh_environment(self, result, *,
                                            required_reference_G_track=None,
-                                           _verified_install=None):
-        """Reuse only original v216/v212 installed READY, never user-supplied JSON."""
+                                           _verified_install=None,
+                                           _restored_document=None):
+        """Reuse only original v216/v212 installed READY, never user-supplied JSON.
+
+        Restore may pass its own validated document and raw-byte SHA in this
+        call. Recheck the actual file bytes, not a second semantic decode.
+        """
         compilation=(result.get("source_compilation")
                      if type(result) is dict else None)
         progress=(result.get("zero_history_build")
@@ -1608,8 +1613,20 @@ class LocalJobs:
         if path.is_symlink() or not path.is_file():
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_V212_INSTALLED_FILE_MISSING")
-        doc,_=environment_manifest.read_json(path)
-        environment_manifest.verify_fresh_installed_environment(doc)
+        if _restored_document is None:
+            doc,_=environment_manifest.read_json(path)
+            environment_manifest.verify_fresh_installed_environment(doc)
+        else:
+            restored_path,doc,raw_sha=_restored_document
+            # The internal restore just validated this object against v216
+            # and the selected snapshot. File bytes must still be identical.
+            # No persistent memo, mtime shortcut or browser-provided proof.
+            if (_verified_install is None or
+                    path.resolve()!=restored_path or
+                    not environment_manifest.valid_sha(raw_sha) or
+                    environment_manifest.sha_file(path)["sha256"]!=raw_sha):
+                raise environment_manifest.EnvironmentBlocked(
+                    "WEB_FRESH_PROFILE_INSTALLED_DOCUMENT_DRIFT")
         if (required_reference_G_track is not None and
                 doc.get("official_G_reference_track","general")!=
                     required_reference_G_track):
@@ -1910,7 +1927,7 @@ class LocalJobs:
         if installed_path.is_symlink() or not installed_path.is_file():
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_INSTALLED_FILE_MISSING")
-        doc,_=environment_manifest.read_json(installed_path)
+        doc,raw_sha=environment_manifest.read_json(installed_path)
         environment_manifest.verify_fresh_installed_environment(doc)
         if (doc["manifest_sha256"]!=digest or
             doc["target_ilevel"]!=target_ilevel or
@@ -1935,7 +1952,8 @@ class LocalJobs:
                 return None
         self.remember_verified_fresh_environment(
             original,required_reference_G_track=required_reference_G_track,
-            _verified_install=found)
+            _verified_install=found,
+            _restored_document=(installed_path.resolve(),doc,raw_sha))
         if self._verified_fresh_profile_result["verified_target_ilevel"]!=target_ilevel:
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_TARGET_CHANGED")
