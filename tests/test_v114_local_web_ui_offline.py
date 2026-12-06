@@ -5494,6 +5494,65 @@ resolveAutomaticFlaskForSelectedOil();
 assert.equal(field("season-selected-flask-id"),"");
 """)
 
+    def test_v1060_actual_start_repairs_missing_optional_in_ready_exact_catalog(self):
+        """A successful exact catalogue read does not prove the selected potion is registered."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.optionalAuto={food:false,potion:false};
+state.defaultOptionalChoices={...state.options.current_season_product_choices,
+ food:["source_default"],potion:["source_default"]};
+const food={kind:"food",simc_token:"fixture_food",item_id:1001,label:"Food"};
+const potion={kind:"potion",simc_token:"fixture_potion",item_id:1002,label:"Potion"};
+const base={...state.defaultOptionalChoices,installed_manifest_sha256:f.sha,
+ food:["source_default","fixture_food"],items:[food]};
+const catalogue={source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",
+ installed_manifest_sha256:f.sha,installed_optional_consumable_choices:base};
+state.seasonOptionCatalogScope={build:f.build,level:334,sha:f.sha};
+node("food").replaceChildren(option("fixture_food","Food"));
+node("food").value="fixture_food";
+node("potion").replaceChildren(option("fixture_potion","Potion"));
+node("potion").value="fixture_potion";
+syncInstalledOptionalConsumables(catalogue);
+assert.equal(field("potion"),"fixture_potion");
+assert(node("potion").options.find(o=>o.value==="fixture_potion").disabled);
+assert(!optimizerNeedsSeasonPreparation());
+const calls=[];
+let reply={schema:"v1060_selected_optional_repair_v1",
+ source_scope:catalogue.source_scope,season_build:f.build,target_ilevel:334,
+ installed_manifest_sha256:f.sha,installed_optional_consumable_choices:base};
+api=async(path,opts)=>{
+ calls.push({path,...opts});
+ if(path==="/api/v1/season-option-catalog"){
+   assert.equal(opts.method,"POST");
+   assert.deepEqual(opts.payload.selected_tokens,{potion:"fixture_potion"});
+   assert.equal(opts.payload.installed_manifest_sha256,f.sha);
+   return reply;
+ }
+ assert.equal(path,"/api/v1/longrun/start");return {session_id:"a".repeat(20)};
+};
+withBusy=fn=>fn();pollOnce=async()=>{};window.confirm=()=>true;
+registerHandlers();
+const start=()=>node("start-btn").listeners.click[0]();
+await assert.rejects(start,/미검증 potion/);
+assert.equal(calls.length,1);
+assert.equal(field("potion"),"fixture_potion");
+const ready={...base,potion:["source_default","fixture_potion"],items:[food,potion]};
+reply={...reply,installed_manifest_sha256:"c".repeat(64),installed_optional_consumable_choices:ready};
+await assert.rejects(start,/미검증 potion/);
+assert.equal(calls.length,2);
+reply={...reply,installed_manifest_sha256:f.sha};
+await start();
+assert.equal(calls.length,4);
+assert.equal(calls[2].path,"/api/v1/season-option-catalog");
+assert.equal(calls[3].payload.controls.consumable_choices.potion,"fixture_potion");
+assert.equal(calls[3].payload.controls.consumable_choices.food,"fixture_food");
+assert.equal(calls[3].payload.installed_manifest_sha256,f.sha);
+await start();
+assert.equal(calls.length,5);
+assert.equal(calls[4].path,"/api/v1/longrun/start");
+""")
+
     def test_v1057_actual_start_rebinds_common_options_after_catalog_read_gap(self):
         """A ready gear install is not proof of a successful option-list read."""
         from tests.webui_behavior import run_web_behavior
