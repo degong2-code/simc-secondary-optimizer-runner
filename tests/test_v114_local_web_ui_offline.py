@@ -4155,6 +4155,45 @@ node("ilevel").value=335;assert.equal(equipmentDiagnosticSnapshot().update,null)
 state.seasonGear=null;assert.deepEqual(equipmentDiagnosticSnapshot().trinkets.catalog_ids,[]);
 """)
 
+    def test_v1041_blank_craft_recovers_only_missing_season_cap(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.seasonGear.source_catalog_manifest_sha256="c".repeat(64);
+const fields={slot:"wrists",embellishment:"test_lining",stat_a:"haste",stat_b:"versatility",ilevel:""};
+const row={querySelector:selector=>({value:fields[selector.match(/"([^"]+)"/)[1]]||""})};
+node("crafted-rows").querySelectorAll=()=>[row];
+refreshCraftChoices=()=>{};
+const calls=[];
+const proof={game_build:f.build,crafted_default_ilevel:331,
+ crafted_default_status:"MATCHED_MYTH_CURRENCY_CRAFTING_RANGE",currency_csv_sha256:"d".repeat(64)};
+const response={schema:"season_selectable_gear_refresh_v1",status:"SEASON_CRAFTING_DEFAULT_SOURCE_CHECKED",
+ season_build:f.build,target_ilevel:334,installed_manifest_sha256:f.sha,
+ source_catalog_manifest_sha256:"c".repeat(64),native_calls_now:0,budget_rebuilt:false,
+ season_crafting_default:proof};
+let next=response;
+api=async(path,opt)=>{calls.push([path,opt]);return next;};
+await prepareMissingCraftedDefault();
+assert.equal(currentCraftedDefaultIlevel(),331);
+assert.equal(calls.length,1);
+assert.match(calls[0][0],/crafting_default_only=true/);
+assert.equal(calls[0][1].method,"POST");
+await prepareMissingCraftedDefault();assert.equal(calls.length,1);
+delete state.seasonGear.season_crafting_default;
+fields.ilevel="329";
+await prepareMissingCraftedDefault();assert.equal(calls.length,1);
+fields.ilevel="";
+next={...response,season_crafting_default:{...proof,crafted_default_ilevel:null,
+ crafted_default_status:"CRAFTING_RANGE_AMBIGUOUS"}};
+await prepareMissingCraftedDefault();
+assert.equal(currentCraftedDefaultIlevel(),null);
+await prepareMissingCraftedDefault();assert.equal(calls.length,2);
+delete state.seasonGear.season_crafting_default;
+next={...response,installed_manifest_sha256:"0".repeat(64)};
+await assert.rejects(prepareMissingCraftedDefault(),/USER_CRAFT_SOURCE_RESPONSE_MISMATCH/);
+assert.equal(currentCraftedDefaultIlevel(),null);
+""")
+
     def test_v1027_crafted_default_is_season_bound_not_user_target(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

@@ -3294,6 +3294,44 @@ function currentCraftedDefaultIlevel(){
     proof?.crafted_default_status==="MATCHED_MYTH_CURRENCY_CRAFTING_RANGE"&&
     Number.isSafeInteger(level)&&level>=1&&level<=1000?level:null;
 }
+// A blank crafted level depends on season CurrencyTypes, not on the
+// selected F/J/O layout or the user's target minus a fixed offset.
+async function prepareMissingCraftedDefault(){
+  const gear=state.seasonGear,level=Number(field("ilevel"));
+  if(currentCraftedDefaultIlevel()!==null)return;
+  const rows=Array.from($("crafted-rows")?.querySelectorAll(".gear-row")||[]);
+  const read=(row,name)=>row.querySelector('[data-field="'+name+'"]')?.value||"";
+  const needsLevel=()=>rows.some(row=>read(row,"slot")&&read(row,"embellishment")&&
+    read(row,"stat_a")&&read(row,"stat_b")&&!read(row,"ilevel"));
+  if(!needsLevel()||!verifiedInstalledGearScopeMatchesRun(gear?.season_build,level))return;
+  // A completed source observation for the same build is authoritative
+  // even when ambiguous/missing; don't rescan it for every optimizer click.
+  if(gear.season_crafting_default?.game_build===gear.season_build&&
+     /^[a-f0-9]{64}$/.test(gear.season_crafting_default?.currency_csv_sha256||""))return;
+  const params=new URLSearchParams({game_build:gear.season_build,target_ilevel:String(level),
+    installed_manifest_sha256:gear.installed_manifest_sha256,
+    refresh_embellishments:"false",crafting_default_only:"true"});
+  const data=await api("/api/v1/season-gear/refresh?"+params.toString(),
+    {method:"POST",payload:{}});
+  if(state.seasonGear!==gear||Number(field("ilevel"))!==level||
+     state.seasonGearTargetIlevel!==level||
+     !verifiedInstalledGearScopeMatchesRun(gear.season_build,level))
+    throw Error("USER_CRAFT_SOURCE_SCOPE_CHANGED");
+  if(data?.schema!=="season_selectable_gear_refresh_v1"||
+     data.status!=="SEASON_CRAFTING_DEFAULT_SOURCE_CHECKED"||
+     data.season_build!==gear.season_build||data.target_ilevel!==level||
+     data.installed_manifest_sha256!==gear.installed_manifest_sha256||
+     data.source_catalog_manifest_sha256!==gear.source_catalog_manifest_sha256||
+     data.native_calls_now!==0||data.budget_rebuilt!==false)
+    throw Error("USER_CRAFT_SOURCE_RESPONSE_MISMATCH");
+  const proof=data.season_crafting_default;
+  if(proof?.game_build===gear.season_build){
+    gear.season_crafting_default=proof;
+    refreshCraftChoices();
+  }
+  // selectedGear retains the original input/source validation, including
+  // the explicit-level escape when source evidence remains unavailable.
+}
 function refreshCraftChoices(){
   const rows=Array.from($("crafted-rows")?.querySelectorAll(".gear-row")||[]);
   if(!rows.length)return;
@@ -8867,6 +8905,8 @@ function registerHandlers() {
     // action and incomplete/stale/cancelled preparation never start DPS.
     markPhase("ENVIRONMENT_PREPARATION");
     if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;
+    markPhase("ENVIRONMENT_PREPARATION");
+    await prepareMissingCraftedDefault();
     markPhase("REQUEST_INPUT");
     // Validate once before asking consent. An unapproved user choice must
     // not present a misleading execution confirmation or submit a request.

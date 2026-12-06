@@ -5422,7 +5422,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     @app.post("/api/v1/season-gear/refresh")
     def refresh_installed_season_gear(game_build: str,target_ilevel: int,
                                       installed_manifest_sha256: str,
-                                      refresh_embellishments: bool=True):
+                                      refresh_embellishments: bool=True,
+                                      crafting_default_only: bool=False):
         """Refresh choices without re-installing the verified numeric scope.
 
         Trinkets use the existing exact-ID profile path. Special choices
@@ -5441,6 +5442,20 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 "budget_rebuilt":False,"full_season_completeness_confirmed":False}
         if (base.get("source_scope")!="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"
             or base.get("installed_manifest_sha256")!=installed_manifest_sha256):
+            return result
+        # A ready exact variant may bypass the normal Build POST, including
+        # its optional CurrencyTypes collection. Resolve only that source
+        # when the optimizer needs a blank crafted level, not gear/G/J/F/O.
+        if crafting_default_only:
+            proof=base.get("season_crafting_default")
+            if proof is None:
+                with jobs.season_source_lock:
+                    proof=myth_target_source.installed_crafting_default(
+                        jobs.root,game_build,allow_collect=True)
+            result["status"]="SEASON_CRAFTING_DEFAULT_SOURCE_CHECKED"
+            result["season_crafting_default"]=proof
+            if proof is not None:
+                result["network_calls_now"]=proof.get("network_calls_now",0)
             return result
         # Existing variant preparation may not invoke normal Build at all.
         # Use the same optional source owner; a failed trinket refresh must

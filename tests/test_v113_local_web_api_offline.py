@@ -903,6 +903,71 @@ class LocalWebAPIOffline(unittest.TestCase):
                     self.app.state.jobs.root,334,expected_game_build=build,
                     exact_catalog_documents=True)
 
+    def test_crafted_default_only_refresh_reuses_source_without_gear_or_native(self):
+        # Same actual HTTP handler with original v522 sealed source and
+        # installed gear boundary supplied by the existing fixture.
+        from tests.test_v522_myth_target_currency_source import BUILD,SCOPE,CSV,Response
+        import v217_stage_execution_engine as stage
+        root=self.app.state.jobs.root
+        season_root=root/"_fresh_season_sources"/("wago_"+BUILD)
+        folder=season_root/"wago"
+        folder.mkdir(parents=True)
+        (folder/"receipt.json").write_text(json.dumps({
+            "schema":"v161_wago_zero_seed_csv_snapshot_v1","build":BUILD,
+            "locale":"enUS","tables":{k:{} for k in web.myth_target_source.wago.TABLES}}))
+        rel="source/v163_unapproved_candidates_token_provenance.json"
+        joined={"schema":web.myth_target_source.season_join.SCHEMA,"build":BUILD,
+            "db2_display_season_id":SCOPE["db2_display_season_id"],"auto_source_scope":SCOPE}
+        stamp=stage.execute_stage(root=season_root,stage_id="fresh-v163-token-provenance",
+            stage_version="live-unique-scope-token-provenance-1",inputs={"test":True},
+            outputs={"candidate":rel},
+            execute=lambda:stage._atomic_write(season_root/rel,json.dumps(joined).encode()))
+        digest="b"*64
+        doc={"manifest_sha256":digest,"game_build":BUILD,"target_ilevel":334,
+             "source_catalog_artifact_sha256":"c"*64,
+             "source_catalog_manifest_sha256":"a"*64,"official_O_physical_source":None}
+        row={"item_id":269999,"name":"Existing trinket","category":"trinket",
+             "user_selectable":False,"inventory_type":12,"class_id":4,
+             "subclass_id":0,"slot_hint":None}
+        catalog={"manifest_sha256":"a"*64,"game_build":BUILD,
+                 "catalog":{"gear":{"count":1,"slot_groups":{"trinket":[row]}}}}
+        url=("/api/v1/season-gear/refresh?game_build="+BUILD+
+             "&target_ilevel=334&installed_manifest_sha256="+digest+
+             "&refresh_embellishments=false&crafting_default_only=true")
+        calls=[]
+        original_collect=web.myth_target_source.collect
+        def collect(path,build):
+            def fetch(req,timeout):
+                calls.append(req.full_url)
+                return Response(CSV)
+            return original_collect(path,build,fetch=fetch)
+        before=(folder/"receipt.json").read_bytes()
+        with (mock.patch.object(web.environment_build,
+                "find_verified_installed_season_environment",return_value=(doc,catalog)) as installed,
+              mock.patch.object(web.myth_target_source,"collect",side_effect=collect),
+              mock.patch.object(web.environment_build,"refresh_existing_season_gear_source",
+                side_effect=AssertionError("UNNEEDED_GEAR_REFRESH")),
+              mock.patch.object(web.environment_build,"build_environment",
+                side_effect=AssertionError("UNNEEDED_ENVIRONMENT_BUILD"))):
+            first=self.client.post(url,headers=self.headers,json={})
+            self.assertEqual(first.status_code,200,first.text)
+            result=first.json()
+            self.assertEqual(result["status"],"SEASON_CRAFTING_DEFAULT_SOURCE_CHECKED")
+            self.assertEqual(result["season_crafting_default"]["crafted_default_ilevel"],331)
+            self.assertEqual(result["network_calls_now"],1)
+            self.assertEqual(result["native_calls_now"],0)
+            self.assertFalse(result["budget_rebuilt"])
+            second=self.client.post(url,headers=self.headers,json={}).json()
+            self.assertEqual(second["season_crafting_default"]["crafted_default_ilevel"],331)
+            self.assertEqual(second["network_calls_now"],0)
+            self.assertEqual(calls,[web.myth_target_source.url(BUILD)])
+            self.assertEqual(installed.call_count,2)
+            installed.return_value=None
+            denied=self.client.post(url,headers=self.headers,json={}).json()
+            self.assertNotEqual(denied["status"],"SEASON_CRAFTING_DEFAULT_SOURCE_CHECKED")
+            self.assertEqual(len(calls),1)
+        self.assertEqual((folder/"receipt.json").read_bytes(),before)
+
     def test_existing_gear_refresh_keeps_exact_installed_scope_and_adds_verified_specials(self):
         game_build="12.2.0.99999"
         digest="b"*64
