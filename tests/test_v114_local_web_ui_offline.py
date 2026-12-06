@@ -5428,6 +5428,69 @@ sync(missing);assert.equal($('food').value,food);assert.throws(buildRequest,/미
 state.optionalAuto={food:true,potion:true};sync(catalogue('d'.repeat(64),[food],[potion],{food,potion}));assert.equal($('food').value,food);assert.equal($('potion').value,potion);sync(null);assert.equal($('food').value,'source_default');assert.equal($('potion').value,'source_default');assert(!$('food').options.some(o=>o.dataset.historic));sync(catalogue('e'.repeat(64),['new_food'],['new_potion'],{food:'new_food',potion:'new_potion'}));assert.equal($('food').value,'new_food');assert.equal($('potion').value,'new_potion');buildRequest();
 """)
 
+    def test_v1057_actual_start_rebinds_common_options_after_catalog_read_gap(self):
+        """A ready gear install is not proof of a successful option-list read."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.defaultOptionalChoices={...state.options.current_season_product_choices,
+ food:["source_default"],potion:["source_default"]};
+state.optionalAuto={food:false,potion:false};
+node("food").value="source_default";node("potion").value="source_default";
+const food={kind:"food",simc_token:"fixture_food",item_id:1001,label:"Food"};
+const ring={enchant_id:89999,slot:"finger1/finger2",
+ simc_token:"enchant_test__fixture_89999",physical_scroll_item_id:90999,
+ highest_verified_quality_rank:2,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+ user_selectable:false,source_effect_display:"Fixture effect"};
+state.oilCatalog={...state.oilCatalog,
+ optional_preparation_source:{schema:"v113_common_optional_preparation_v1",
+ game_build:f.build,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false,
+ items:[food]},
+ enchant_preparation_source:{game_build:f.build,
+ status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",runtime_selectable:false,items:[ring]}};
+renderSeasonOptionCatalog(null);
+node("food").value="fixture_food";node("season_enchant_finger1").value="89999";
+assert(verifiedInstalledGearScopeMatchesRun(f.build,334));
+assert(!optimizerNeedsSeasonPreparation());
+assert(node("season_enchant_finger1").options.some(o=>o.value==="89999"&&!o.disabled&&o.dataset.preparation==="true"));
+assert.throws(buildRequest,/미검증 food/);
+const E={crit_rating:0,haste_rating:0,mastery_rating:0,versatility_rating:0};
+const signed={...ring,verified_fixed_E:E,chmv_budget_receipt_sha256:"f".repeat(64)};
+const catalogue={schema:"v196_current_season_ui_catalog_v1",
+ status:"SOURCE_COMBINED_WITH_CLEAR_APPROVAL_BOUNDARY",
+ source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",season_build:f.build,
+ installed_manifest_sha256:f.sha,enchant_candidates:{items:[]},
+ installed_optional_consumable_choices:{...state.defaultOptionalChoices,
+ installed_manifest_sha256:f.sha,food:["source_default","fixture_food"],items:[food]},
+ verified_installed_enchant_registrations:{
+ status:"INSTALLED_POLICY_A_REGISTRATIONS_RUNTIME_BINDING_PENDING",
+ runtime_selectable:false,new_approval_granted:false,installed_manifest_sha256:f.sha,
+ items:[signed],installed_E0_final_finger_candidates:[signed]}};
+const calls=[];let reply={...catalogue,installed_manifest_sha256:"c".repeat(64)};
+api=async(path,options)=>{calls.push({path,...options});
+ return path.startsWith("/api/v1/season-option-catalog?")?reply:{session_id:"a".repeat(20)};};
+withBusy=fn=>fn();pollOnce=async()=>{};window.confirm=()=>true;
+registerHandlers();
+const start=()=>node("start-btn").listeners.click[0]();
+await assert.rejects(start,/미검증 food/);
+assert.equal(calls.length,1);
+assert(calls[0].path.includes("installed_manifest_sha256="+f.sha));
+assert.equal(field("food"),"fixture_food");
+assert.equal(field("season_enchant_finger1"),"89999");
+assert.equal(state.installedE0Ids.size,0);
+reply=catalogue;
+await start();
+assert.equal(calls.length,3);
+assert.equal(calls[1].path,calls[0].path);
+assert.equal(calls[2].path,"/api/v1/longrun/start");
+assert.equal(calls[2].payload.controls.consumable_choices.food,"fixture_food");
+assert.equal(calls[2].payload.controls.enchant_choices.finger1,89999);
+assert.equal(calls[2].payload.installed_manifest_sha256,f.sha);
+await start();
+assert.equal(calls.length,4);
+assert.equal(calls[3].path,"/api/v1/longrun/start");
+""")
+
     def test_v1056_common_enchant_intent_rebind_without_runtime_authority(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
