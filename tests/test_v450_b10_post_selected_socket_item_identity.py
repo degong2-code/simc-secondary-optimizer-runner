@@ -197,6 +197,42 @@ class FinalSocketReplan(unittest.TestCase):
                                     "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"):
             self.run_plan(base,rows,plan,scope,metadata,{200:[bonus]})
 
+    def test_final_replan_uses_same_direct_mixed_bonus_rule_as_environment(self):
+        import v432_selected_4pc_budget_bridge as budget
+        base,rows,plan,scope,metadata=self.fixture()
+        metadata[105]["intrinsic_socket_count_from_simc_source"]=0
+        # Model the actual V1045 loss of two original physical socket owners:
+        # only three remain, and both replacement candidates are type 6+26.
+        rows["finger1"]["item_id"]=201
+        metadata[201]={"intrinsic_socket_count_from_simc_source":0}
+        def mixed(b):
+            return {"bonus_id":b,"source_bonus_ids":[b],"bonus_types":[6,26],
+                    "socket_rows":[{"source_bonus_id":b,"Type":"6","Value_0":"1"}]}
+        candidates={200:[mixed(901)],201:[mixed(902)]}
+        final,layout=self.run_plan(base,rows,plan,scope,metadata,candidates)
+        self.assertEqual(sum(layout["socket_counts"].values()),5)
+        self.assertEqual(layout["ordinary_gem_ids"],plan["ordinary_gem_ids"])
+        self.assertEqual(final["wrists"]["options"]["bonus_id"],"901")
+        self.assertEqual(final["finger1"]["options"]["bonus_id"],"902")
+        self.assertEqual(final["wrists"]["options"]["crafted_stats"],"49/36")
+        self.assertEqual(final["wrists"]["options"]["embellishment"],"77")
+        # The existing exact G delta sees these new options; J is not
+        # counted in G and the old physical static witness is not copied.
+        for slot in ("wrists","finger1"):
+            bare=budget._bare(final[slot],"fixture")
+            self.assertIn("bonus_id",bare["options"])
+            self.assertNotIn("gem_id",bare["options"])
+            self.assertNotEqual(bare,budget._bare(base[slot],"fixture"))
+        for invalid in ({**mixed(901),"bonus_types":[6,23,26]},
+                        {**mixed(901),"source_bonus_ids":[900]}):
+            with self.assertRaisesRegex(boot.UserScenarioBlocked,
+                    "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"):
+                self.run_plan(base,rows,plan,scope,metadata,{200:[invalid],201:[mixed(902)]})
+        rows["wrists"]["options"]["bonus_id"]="999"
+        with self.assertRaisesRegex(boot.UserScenarioBlocked,
+                "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"):
+            self.run_plan(base,rows,plan,scope,metadata,candidates)
+
     def test_recomputed_mixed_level_profile_has_exact_J_and_rejects_tamper(self):
         import v096_unified_product_entry as entry
         base,rows,plan,scope,metadata=self.fixture()

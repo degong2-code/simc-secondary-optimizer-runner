@@ -5239,6 +5239,32 @@ console.log('V897_EXPLICIT_OPTIONAL_INTENT_REBIND_PASS');
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn("V897_EXPLICIT_OPTIONAL_INTENT_REBIND_PASS",result.stdout)
 
+    def test_v1046_actual_active_flask_is_selected_not_a_placeholder(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,
+ target_ilevel:334,verified_base_flask_installs:[],verified_gem_installs:[
+ {installed_manifest_sha256:f.sha,flask_item_id:241324,socket_total:5}],
+ verified_flasks:[{physical_item_id:241324,crafting_quality:2,F_rating:165,
+ simc_input_token:"verified_flask",official_name_ko:"검증 영약"},
+ {physical_item_id:241325,crafting_quality:2,F_rating:100,
+ simc_input_token:"other_flask",official_name_ko:"다른 영약"}]};
+node("season-selected-flask-id").value="";
+renderInstalledFlaskChoices(data);
+assert.equal(field("season-verified-flask"),"241324");
+assert.equal(field("season-selected-flask-id"),"241324");
+assert.equal(node("season-verified-flask").selectedOptions[0].dataset.choiceItemId,"241324");
+assert.match(node("season-verified-flask").selectedOptions[0].textContent,/검증 영약/);
+node("season-selected-flask-id").value="241325";
+renderInstalledFlaskChoices(data);
+assert.equal(field("season-verified-flask"),"241325");
+node("season-selected-flask-id").value="";
+renderInstalledFlaskChoices({...data,game_build:"12.2.0.99999"});
+assert.equal(field("season-selected-flask-id"),"");
+assert.equal(field("season-verified-flask"),"");
+""")
+
     def test_v1045_optional_default_labels_follow_spec_without_overriding_choice(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""

@@ -2532,9 +2532,19 @@ function renderInstalledFlaskChoices(data) {
     item.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256 &&
     state.seasonGear?.source_scope===
       "VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES");
-  const baseRows=state.verifiedBaseFlaskInstalls.filter(item=>
-    item.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256);
-  const baseId=baseInstalled&&new Set(baseRows.map(r=>r.flask_item_id)).size===1?
+  // The current authenticated physical F is a real selection, not a
+  // placeholder label. Include exact selected J/O installations as well.
+  const activeSha=state.seasonGear?.installed_manifest_sha256;
+  const activeScope=scoped&&state.seasonGear?.source_scope===
+    "VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"&&
+    state.seasonGear?.season_build===data?.game_build&&
+    state.seasonGearTargetIlevel===Number(field("ilevel"))&&
+    /^[a-f0-9]{64}$/.test(activeSha||"");
+  const baseRows=[...state.verifiedBaseFlaskInstalls,
+    ...(scoped?data.verified_gem_installs||[]:[])].filter(item=>
+    item.installed_manifest_sha256===activeSha&&
+    Number.isSafeInteger(item.flask_item_id)&&item.flask_item_id>0);
+  const baseId=activeScope&&new Set(baseRows.map(r=>r.flask_item_id)).size===1?
     baseRows[0].flask_item_id:null;
   const blank=option("",baseInstalled?"현재 환경 기준 영약":"영약 선택");
   // Blank preserves the legacy exact-F intent; it must not misleadingly
@@ -2567,7 +2577,11 @@ function renderInstalledFlaskChoices(data) {
     }
   }
   const baseChoice=choices.get(baseId);
-  if(baseChoice)blank.textContent="현재 환경 기준 · "+baseChoice.name;
+  // Auto-select only the already bound F ID. No change event, GET, Build,
+  // or numeric admission is caused by presenting that same physical choice.
+  const selectedId=prior||(baseChoice?String(baseId):"");
+  if(selectedId&&!prior)$("season-selected-flask-id").value=selectedId;
+  blank.disabled=Boolean(selectedId);
   const counts=new Map();
   for(const {name} of choices.values())counts.set(name,(counts.get(name)||0)+1);
   for(const [id,{name,quality,effect}] of [...choices].sort((a,b)=>
@@ -2577,11 +2591,11 @@ function renderInstalledFlaskChoices(data) {
     opt.dataset.choiceDetail=effect;opt.dataset.choiceItemId=String(id);
     selector.appendChild(opt);
   }
-  if(prior&&!choices.has(Number(prior))){
-    const unavailable=option(prior,"현재 영약 (목록 확인 필요)");
+  if(selectedId&&!choices.has(Number(selectedId))){
+    const unavailable=option(selectedId,"현재 영약 (목록 확인 필요)");
     unavailable.disabled=true;selector.appendChild(unavailable);
   }
-  selector.value=prior||"";
+  selector.value=selectedId;
   refreshDefaultConsumableSummaries();
   $("season-verified-flask-status").textContent=choices.size?
     "영약을 선택하세요. 필요한 준비는 계산을 시작할 때 진행합니다.":

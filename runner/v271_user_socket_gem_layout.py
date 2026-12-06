@@ -549,9 +549,11 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
 
     Caller authenticates installed scope and same-build metadata/review.
     Reuse a measured bonus only on its identical physical variant. New
-    bonuses require a direct, pure socket list on the actual item; mixed
-    lists and existing competing/redirected options are not inferred.
-    The existing selected G delta measures changed physical variants.
+    candidates use the SAME direct-list contract as environment planning
+    (socket type 6, optionally type 26). They are not Native proof. The
+    existing selected G delta consumes exact final bare variants, including
+    their new bonus_id. Never overwrite competing/redirected options or
+    infer nested lists or unrelated bonus types.
     """
     counts={s:n for s,n in plan["socket_counts"].items() if n}
     need(counts==scope["socket_counts"] and
@@ -596,11 +598,12 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
             reusable.pop(s,None)
         intrinsic[s]=n
         raw=bonus_rows.get(row["item_id"],[]) if safe else []
-        # New type-26/mixed options need a separate existing measured
-        # exact variant, not transfer of the old representative witness.
-        candidates=[b for b in raw if b.get("bonus_types")==[6]]
+        # Do not introduce a second, narrower eligibility filter here:
+        # the common solver already rejects nested/unknown bonus types and
+        # validates exact direct socket rows. Changed variants remain in
+        # the existing selected G-delta/Native path, not the old witness.
         source_rows.append({"slot":s,"item_id":row["item_id"],
-                            "candidate_bonus_lists":candidates})
+                            "candidate_bonus_lists":raw})
         if capacity_rows is not None:
             all_source=bonus_rows.get(row["item_id"],[])
             capacity_rows.append({"slot":s,"item_id":row["item_id"],
