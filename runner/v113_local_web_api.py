@@ -484,7 +484,7 @@ def _common_preparation_extension_contract(docs,installed,snapshot):
     identity={"installed_manifest_sha256":key,
               "source_catalog_artifact_sha256":installed["source_catalog_artifact_sha256"],
               "original_profile_snapshot_sha256":stage_engine.digest(
-                  (stage_engine.canonical(snapshot)+"\\n").encode("utf8"))}
+                  (stage_engine.canonical(snapshot)+"\n").encode("utf8"))}
     return sid,relative,identity
 
 
@@ -512,7 +512,7 @@ def _read_common_preparation_extension(docs,installed,snapshot):
         context=payload.get("common_preparation_sources")
         if (payload!={"schema":"v113_common_preparation_metadata_extension_v1",
                      **identity,"common_preparation_sources":context}
-                or raw!=(stage_engine.canonical(payload)+"\\n").encode("utf8")
+                or raw!=(stage_engine.canonical(payload)+"\n").encode("utf8")
                 or not _common_preparation_context_matches(context,installed)):
             return None
         stage_engine.verify_stage(root=docs.parent,stage_id=sid,
@@ -536,7 +536,7 @@ def _persist_common_preparation_extension(docs,installed,snapshot,context):
         sid,relative,identity=_common_preparation_extension_contract(docs,installed,snapshot)
         payload={"schema":"v113_common_preparation_metadata_extension_v1",
                  **identity,"common_preparation_sources":context}
-        raw=(stage_engine.canonical(payload)+"\\n").encode("utf8")
+        raw=(stage_engine.canonical(payload)+"\n").encode("utf8")
         if len(raw)>2_100_000:return False
         path=docs.parent/relative
         def emit():
