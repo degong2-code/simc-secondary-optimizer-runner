@@ -4211,7 +4211,12 @@ function buildRequest() {
   }
   // v576: manual total is authoritative. Validate before planning.
   const manualFinalT=manualFinalTOrNull();
-  if(!$("optimizer-form").reportValidity()) throw Object.assign(Error("필수 입력과 수치 범위를 확인해 주세요."),{localInputCode:"USER_FORM_CONSTRAINT_INVALID"});
+  const form=$("optimizer-form");
+  if(!form.reportValidity()){
+    const invalid=Array.from(form.elements||[]).find(input=>input.willValidate&&input.validity?.valid===false);
+    throw Object.assign(Error("필수 입력과 수치 범위를 확인해 주세요."),
+      {localInputCode:"USER_FORM_CONSTRAINT_INVALID",localInputField:invalid?.id||invalid?.dataset?.field});
+  }
   const spec=field("spec");
   const source=state.defaults.find(d=>d.class+"/"+d.spec===spec);
   if(!source) throw Object.assign(Error("지원되는 전문화를 선택해 주세요."),{localInputCode:"USER_SPEC_INVALID"});
@@ -4654,6 +4659,14 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
   };
   const phase=Object.hasOwn(phases,optimizerPhase)?optimizerPhase:null;
   if(phase && !code)step=phases[phase];
+  const inputFields={spec:"전문화",race:"종족",ilevel:"목표 아이템레벨",final_T:"최종 T",
+    "max-single-stat-percent":"개별 스탯 최대 비율",targets:"대상 수",duration:"전투 시간",
+    "season-target-socket-count":"보석 소켓 수",trinket1:"장신구 1",trinket2:"장신구 2",
+    slot:"장비 부위",item_id:"장비 ID",embellishment:"장식",stat_a:"제작 스탯 1",
+    stat_b:"제작 스탯 2",bonus_id:"장비 보너스 ID",redirected_base_stats:"전환 스탯"};
+  const inputField=code==="USER_FORM_CONSTRAINT_INVALID"&&
+    Object.hasOwn(inputFields,err?.localInputField)?err.localInputField:null;
+  if(inputField)step+=" · "+inputFields[inputField];
   const safeCode=value=>typeof value==="string"&&/^[A-Z][A-Z0-9_]{2,120}$/.test(value)?value:null;
   const safeKind=typeof err?.safeKind==="string"&&/^[A-Za-z][A-Za-z0-9_]{1,90}$/.test(err.safeKind)?
     err.safeKind:(["TypeError","ReferenceError","RangeError","SyntaxError"].includes(err?.name)?err.name:null);
@@ -4663,14 +4676,14 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
   const technical=[code,check,safeKind,httpStatus!==null?"HTTP "+httpStatus:null]
     .filter(Boolean).join(" · ")||"기술 코드 미관측";
   return {context,technical,
-    receipt:{phase,error_code:code,check,error_kind:safeKind,slot,http_status:httpStatus},
+    receipt:{phase,error_code:code,check,error_kind:safeKind,slot,input_field:inputField,http_status:httpStatus},
     message:"차단 단계: "+step+" · 확인된 문제: "+problem+" · 다음 조치: "+next};
 }
 function clearUserBlocker(){
-  if(!state.lastUserBlocker)return;
-  state.lastUserBlocker=null;
   const copy=$("optimizer-diagnostic-copy-btn");
   if(copy){copy.hidden=true;copy.textContent="최적화 오류 진단 복사";}
+  if(!state.lastUserBlocker)return;
+  state.lastUserBlocker=null;
   const detail=$("user-variant-diagnostic");
   if(detail){detail.hidden=true;detail.open=false;}
   $("user-variant-status").textContent=
@@ -4998,7 +5011,8 @@ async function withBusy(fn,context=null) {
   state.busy=true;buttonState(state.running,false);
   let optimizerPhase=null;
   try{
-    await fn(phase=>{optimizerPhase=phase;});
+    if(context==="optimizer")await fn(phase=>{optimizerPhase=phase;});
+    else await fn();
     if(context==="environment"||context==="optimizer")
       clearUserBlocker();
   }catch(err){
@@ -8837,7 +8851,7 @@ function registerHandlers() {
     setNotice("원본 ZIP 및 현재 프로필 검증을 시작했습니다. 신규 DPS Native 0회");
     await pollOnce();
   }));
-  $("start-btn").addEventListener("click",()=>withBusy(async markPhase=>{
+  $("start-btn").addEventListener("click",()=>withBusy(async(markPhase=()=>{})=>{
     markPhase("INITIAL_INPUT");
     const equipmentOnly=typeof state!=="undefined"&&state.equipmentPreparationOnly===true;
     // Validate the SimC link before any costly season-source/API or Native work.

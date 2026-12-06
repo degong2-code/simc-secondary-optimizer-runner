@@ -493,44 +493,30 @@ assert.equal(calls.length,2);
 """)
 
     def test_first_blocker_user_text_and_safe_codes_real_js(self):
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("Node needed for actual browser helper")
-        harness=r"""
-const fs=require('fs'),assert=require('assert');
-const src=fs.readFileSync(process.argv[1],'utf8');
-const a=src.indexOf('function describeUserBlocker(err,context) {');
-const b=src.indexOf('function clearUserBlocker()',a);
-assert(a>=0&&b>a);
-const describe=Function(src.slice(a,b)+'return describeUserBlocker;')();
-const missing=describe({message:'EXISTING_INSTALLED_BUDGET_SOURCE_NOT_VERIFIED',
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const missing=describeUserBlocker({message:'EXISTING_INSTALLED_BUDGET_SOURCE_NOT_VERIFIED',
  safeCheck:'FOUR_GEM_LAYOUT',preparationStep:'BUDGET_READ',
  httpStatus:409},'environment');
 assert(missing.message.includes('보석'));
 assert(missing.message.includes('기존 예산 조회'));
 assert(missing.message.includes('다음 조치'));
 assert(missing.technical.includes('FOUR_GEM_LAYOUT'));
-const unknown=describe({message:'LOCAL_SESSION_PRECHECK_BLOCKED',
+const unknown=describeUserBlocker({message:'LOCAL_SESSION_PRECHECK_BLOCKED',
  safeKind:'ValueError'},'optimizer');
 assert(unknown.message.includes('내부 원인'));
 assert(unknown.technical.includes('ValueError'));
-const oil=describe({message:'WEB_FRESH_SELECTED_OIL_ITEM_IDS_NOT_INSTALLED'},
+const oil=describeUserBlocker({message:'WEB_FRESH_SELECTED_OIL_ITEM_IDS_NOT_INSTALLED'},
  'optimizer');
 assert(oil.message.includes('무기 기름'));
-const b8=describe({message:'WEB_SELECTED_B8_EXACT_STATIC_VARIANTS_PENDING'},
+const b8=describeUserBlocker({message:'WEB_SELECTED_B8_EXACT_STATIC_VARIANTS_PENDING'},
  'optimizer');
 assert(b8.message.includes('정적 rating'));
-const leaked=describe({message:'C:\\Users\\private\\secret-key'},
+const leaked=describeUserBlocker({message:'C:\\Users\\private\\secret-key'},
  'environment');
 assert(!leaked.message.includes('private'));
 assert(!leaked.technical.includes('private'));
-console.log('V678_FIRST_BLOCKER_SAFE_STAGE_UI_PASS');
-"""
-        p=subprocess.run([node,"-e",harness,
-                          str(ROOT/"runner/webui/app.js")],
-                         cwd=ROOT,text=True,capture_output=True,timeout=20)
-        self.assertEqual(p.returncode,0,p.stderr)
-        self.assertIn("V678_FIRST_BLOCKER_SAFE_STAGE_UI_PASS",p.stdout)
+""")
         html=(ROOT/"runner/webui/index.html").read_text(encoding="utf8")
         self.assertIn('id="user-variant-diagnostic"',html)
         self.assertIn('id="user-variant-diagnostic-text"',html)

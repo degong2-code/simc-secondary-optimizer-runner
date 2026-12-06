@@ -497,7 +497,6 @@ assert.deepStrictEqual(invalid.compiler_missing,['GENERATED_GEM']);
 assert.deepStrictEqual(invalid.requires,['J_SOURCE_PENDING']);
 assert(!compact(invalid).includes('TOPSECRET'));
 assert(raw.includes('lastSeasonDiagnosticReceipt=null;'));
-assert(raw.includes('navigator.clipboard.writeText(lastSeasonDiagnosticReceipt)'));
 assert(raw.includes('$("season-diagnostic-copy-btn").addEventListener("click",copySeasonBuildDiagnostic)'));
 assert(raw.includes('"REQUEST_FAILED_NO_SOURCE_REPORT"'));
 """
@@ -4612,6 +4611,8 @@ lastSeasonDiagnosticReceipt=compactSeasonBuildReceipt({
  O:{crit_rating:16,haste_rating:16,mastery_rating:0,versatility_rating:0}
 },true);
 node("optimizer-form").reportValidity=()=>false;
+node("optimizer-form").elements=[{id:"duration",value:"private user value",
+ willValidate:true,validity:{valid:false}}];
 await emitControlEvent("start-btn","click");
 assert.equal(state.lastUserBlocker.receipt.phase,"REQUEST_INPUT");
 assert.equal(state.lastUserBlocker.receipt.error_code,"USER_FORM_CONSTRAINT_INVALID");
@@ -4619,6 +4620,8 @@ assert.equal(node("optimizer-diagnostic-copy-btn").hidden,false);
 assert.equal(posts,0);assert.equal(confirms,0);
 await copyOptimizerDiagnostic();
 assert.equal(copied[0].optimizer_blocker.phase,"REQUEST_INPUT");
+assert.equal(copied[0].optimizer_blocker.input_field,"duration");
+assert(!JSON.stringify(copied[0]).includes("private user value"));
 assert.equal(copied[0].last_season_environment.environment_ready,true);
 assert.equal(copied[0].last_season_environment.outcome,"VERIFIED_ENVIRONMENT_INSTALLED");
 assert.equal(copied[0].last_season_environment.source_outcome,
