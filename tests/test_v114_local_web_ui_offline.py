@@ -5455,11 +5455,14 @@ assert(!optimizerNeedsSeasonPreparation());
 assert(node("season_enchant_finger1").options.some(o=>o.value==="89999"&&!o.disabled&&o.dataset.preparation==="true"));
 assert.throws(buildRequest,/미검증 food/);
 const E={crit_rating:0,haste_rating:0,mastery_rating:0,versatility_rating:0};
-const signed={...ring,verified_fixed_E:E,chmv_budget_receipt_sha256:"f".repeat(64)};
+const signed={enchant_id:ring.enchant_id,slot:ring.slot,simc_token:ring.simc_token,
+ highest_verified_quality_rank:2,verified_fixed_E:E,chmv_budget_receipt_sha256:"f".repeat(64)};
 const catalogue={schema:"v196_current_season_ui_catalog_v1",
- status:"SOURCE_COMBINED_WITH_CLEAR_APPROVAL_BOUNDARY",
+ status:"FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY",
+ new_approval_granted:false,environment_ready:false,
  source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",season_build:f.build,
- installed_manifest_sha256:f.sha,enchant_candidates:{items:[]},
+ installed_manifest_sha256:f.sha,enchant_candidates:{items:[],selectable_count:0},
+ automatic_admission:{approved_count:0},
  installed_optional_consumable_choices:{...state.defaultOptionalChoices,
  installed_manifest_sha256:f.sha,food:["source_default","fixture_food"],items:[food]},
  verified_installed_enchant_registrations:{
