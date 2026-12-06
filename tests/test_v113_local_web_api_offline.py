@@ -5314,6 +5314,54 @@ class LocalWebAPIOffline(unittest.TestCase):
                 h.build_start_receipt(staged,invalid,invalid,
                     {"native_new_calls":0,"cache_reused":1},path,self.binary,revision)
 
+    def test_v1062_static_json2_single_parse_and_original_hash(self):
+        """Both ordinary and selected consumers share original-byte provenance."""
+        h=web.exact_L
+        v=h.item_cache
+        revision="abcdef1"
+        def gear(item_id,ilevel,crit):
+            return {"encoded_item":f"fixture,id={item_id},ilevel={ilevel},source=local",
+                    "ilevel":ilevel,"crit_rating":crit}
+        rows={"back":gear(12345,334,10),"wrist":gear(12346,331,20),
+              "head":gear(12347,334,30)}
+        doc={"report_version":"2.0.0","git_revision":revision,
+             "sim":{"players":[{"gear":rows,"unrelated_report":"x"*10000}]}}
+        raw=json.dumps(doc).encode()
+        expected=h.sha(raw)
+        with (mock.patch.object(v.json,"loads",wraps=v.json.loads) as parse,
+              mock.patch.object(v,"digest",wraps=v.digest) as digest):
+            all_records=v.native_records(raw,artifact_id="V208_USER_LOCAL_EXACT_STATIC_L")
+            self.assertEqual(parse.call_count,1)
+            self.assertEqual([x.args[0] for x in digest.call_args_list
+                              if type(x.args[0]) is bytes],[raw])
+        self.assertEqual(len(all_records),3)
+        self.assertTrue(all(r["metadata"]["native_json_sha256"]==expected
+                            for r in all_records))
+        selected=[{"slot":"back","item_id":12345,"ilevel":334,"options":{}},
+                  {"slot":"wrist","item_id":12346,"ilevel":331,"options":{}}]
+        # An unrelated gear record is not a selected-static probe dependency.
+        rows["head"]={"unrelated":"not a resolved selected variant"}
+        raw_selected=json.dumps(doc).encode()
+        with (mock.patch.object(v.json,"loads",wraps=v.json.loads) as parse,
+              mock.patch.object(v,"digest",wraps=v.digest) as digest):
+            result=h.selected_records(raw_selected,selected,revision)
+            self.assertEqual(parse.call_count,1)
+            self.assertEqual([x.args[0] for x in digest.call_args_list
+                              if type(x.args[0]) is bytes],[raw_selected])
+        self.assertEqual(len(result),2)
+        self.assertEqual([r["static"] for r in result],
+                         [r["static"] for r in all_records if r["observed_slot"] in ("back","wrist")])
+        self.assertTrue(all(r["metadata"]["native_json_sha256"]==h.sha(raw_selected)
+                            and r["metadata"]["native_revision"]==revision for r in result))
+        with self.assertRaisesRegex(h.StaticLBlocked,"SIMC_JSON2_REVISION_NOT_MATCHED"):
+            h.selected_records(raw_selected,selected,"1234567")
+        with self.assertRaisesRegex(h.StaticLBlocked,"NATIVE_EXACT_SPECIAL_SLOTS_MISSING"):
+            h.selected_records(raw_selected,[dict(selected[0],slot="neck")],revision)
+        with self.assertRaisesRegex(h.StaticLBlocked,"NATIVE_SPECIAL_ID_ILVL_OPTIONS_MISMATCH"):
+            h.selected_records(raw_selected,[dict(selected[0],item_id=99999)],revision)
+        with self.assertRaises(v.CacheBlocked):
+            v.native_records(raw_selected)
+
     def test_v893_plain_start_checks_optional_inputs_once_before_profile(self):
         jobs=self.app.state.jobs
         params=web.UserRequest(controls=copy.deepcopy(self.controls),
