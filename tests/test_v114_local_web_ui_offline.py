@@ -4420,6 +4420,50 @@ state.seasonGear.season_crafting_default={...state.seasonGear.season_crafting_de
 assert.equal(currentCraftedDefaultIlevel(),null);
 """)
 
+    def test_v1053_special_gem_source_selection_before_install(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+node("season-game-build").value="";
+node("ilevel").value="333";
+node("season-target-socket-count").value="5";
+node("season-existing-special-gem-id").value="";
+state.verifiedInstalledBuildFromThisPage=null;
+state.flaskPreparationBuildFromThisPage=f.build;
+state.seasonGearTargetIlevel=null;
+state.verifiedExistingBudget=null;
+const data={schema:"v113_verified_installed_oil_loadouts_v1",
+ game_build:f.build,target_ilevel:333,verified_gem_installs:[],
+ gem_preparation_source:{status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",items:[
+  {physical_item_id:240983,source_name:"Source Gem",source_effect_display:"주능력치 증가",
+   status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false}]}};
+state.oilCatalog=data;
+api=async()=>{throw Error("NO_NETWORK_OR_INSTALL_REQUEST");};
+assert.equal(installedConsumableScopeMatches(data),false);
+assert.equal(matchingInstalledGemVariants().length,0);
+renderVerifiedGemChoices();
+const select=node("season-verified-special-gem");
+assert.equal(Array.from(select.options).map(o=>o.value).join("|"),"none|gem:240983");
+select.value="gem:240983";
+await chooseVerifiedGem();
+assert.equal(field("season-existing-special-gem-id"),"240983");
+assert.equal(valueInt("season-target-socket-count"),5);
+assert.equal(state.seasonGearTargetIlevel,null);
+assert.equal(state.verifiedExistingBudget,null);
+assert.equal(matchingInstalledGemVariants().length,0);
+node("season-game-build").value="99.0.0.1";
+renderVerifiedGemChoices();
+assert(Array.from(select.options).find(o=>o.value==="gem:240983").disabled);
+node("season-existing-special-gem-id").value="";
+select.value="gem:240983";
+await chooseVerifiedGem();
+assert.equal(field("season-existing-special-gem-id"),"");
+node("season-game-build").value="";
+node("ilevel").value="334";
+renderVerifiedGemChoices();
+assert.equal(Array.from(select.options).map(o=>o.value).join("|"),"none");
+""")
+
     def test_v1026_special_gem_render_preserves_exact_source_fallback(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

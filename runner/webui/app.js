@@ -3230,6 +3230,18 @@ function matchingInstalledGemVariants({allowPendingOil=false}={}) {
       Object.entries(ids).every(([hand,id])=>oils[hand]===id);
   });
 }
+// Source preparation is a narrower display/intent authority, not an
+// installed environment. An actual current-build lookup can establish it
+// before G/J/F/O installation, just as for the existing flask preparation.
+function gemPreparationScopeMatches(data){
+  if(installedConsumableScopeMatches(data))return true;
+  return !field("season-game-build")&&
+    !state.verifiedInstalledBuildFromThisPage&&
+    data?.schema==="v113_verified_installed_oil_loadouts_v1"&&
+    /^\d+(?:\.\d+){3}$/.test(data.game_build||"")&&
+    data.game_build===state.flaskPreparationBuildFromThisPage&&
+    Number(data.target_ilevel)===Number(field("ilevel"));
+}
 // User chooses a physical gem, never an installation, revision or budget.
 function renderVerifiedGemChoices(){
   if(typeof document!=="object"||typeof document.getElementById!=="function")return;
@@ -3240,7 +3252,7 @@ function renderVerifiedGemChoices(){
   const data=state.oilCatalog;
   // Named current-source choices can be selected independently of sockets.
   // Preparation-only rows express intent; they never admit a runtime effect.
-  const prep=installedConsumableScopeMatches(data)?data.gem_preparation_source:null;
+  const prep=gemPreparationScopeMatches(data)?data.gem_preparation_source:null;
   if(prep?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY")
     for(const row of prep.items||[]){
       const id=row.physical_item_id,name=row.official_name_ko||row.source_name;
@@ -3325,7 +3337,7 @@ async function chooseVerifiedGem(){
     const id=Number(match[1]),source=state.oilCatalog?.gem_preparation_source;
     const verified=matchingInstalledGemVariants({allowPendingOil:true}).some(v=>
       v.special_gem_id===id);
-    const preparation=installedConsumableScopeMatches(state.oilCatalog)&&
+    const preparation=gemPreparationScopeMatches(state.oilCatalog)&&
       source?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&
       (source.items||[]).some(r=>r.physical_item_id===id&&
         r.user_selectable===false&&r.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY");
