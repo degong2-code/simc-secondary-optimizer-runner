@@ -246,7 +246,7 @@ def declared_full_socket_counts(*,available_slots,socket_total,need,
 
 def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
                                       socket_total,need,verified_bonus_by_slot=None,
-                                      preferred_counts=None):
+                                      preferred_counts=None,capacity_by_slot=None):
     """Exact N over intrinsic and source-linked direct bonus capacity.
 
     Type 6 is the socket record; retain a complete list including type 26
@@ -315,6 +315,8 @@ def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
                      "added_socket_count":added},int(26 in types))
             if n not in choices or option[1]<choices[n][1]:
                 choices[n]=option
+        if capacity_by_slot is not None:
+            capacity_by_slot[slot]=sorted(choices)
         next_states={}
         for used,(score,counts,bonuses) in states.items():
             for n,(bonus,mixed) in sorted(choices.items(),reverse=True):
@@ -334,6 +336,7 @@ def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
         states=next_states
     if socket_total not in states:
         return {"status":"EXACT_SOCKET_SOURCE_CAPACITY_PENDING",
+                **({"reachable_socket_counts":sorted(states)} if capacity_by_slot is not None else {}),
                 "requested_socket_total":socket_total,
                 "socket_counts":None,SOCKET_BONUS_FIELD:{},
                 "game_socket_legal_verified":False}
@@ -541,7 +544,7 @@ def arrange(rows, plan, need, *, observed_rating_per_ordinary=None):
 
 
 def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
-                           selected_slots,need):
+                           selected_slots,need,diagnostic=None):
     """Rebuild exact final layout, not the installed representative J receipt.
 
     Caller authenticates installed scope and same-build metadata/review.
@@ -571,6 +574,7 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
     reusable={}
     intrinsic={}
     source_rows=[]
+    capacity_rows=[] if diagnostic is not None else None
     for s,row in staged.items():
         if s.startswith("trinket"):
             continue
@@ -597,10 +601,28 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
         candidates=[b for b in raw if b.get("bonus_types")==[6]]
         source_rows.append({"slot":s,"item_id":row["item_id"],
                             "candidate_bonus_lists":candidates})
+        if capacity_rows is not None:
+            all_source=bonus_rows.get(row["item_id"],[])
+            capacity_rows.append({"slot":s,"item_id":row["item_id"],
+                "ilevel":row["ilevel"],"original_item_id":old["item_id"],
+                "original_socket_count":counts.get(s,0),
+                "intrinsic_source_count":item["intrinsic_socket_count_from_simc_source"] if item is not None else None,
+                "has_bonus_option":"bonus_id" in opts,
+                "has_redirect_option":"redirected_base_stats" in opts,
+                "source_candidate_count":len(all_source),
+                "pure_candidate_count":sum(b.get("bonus_types")==[6] for b in all_source),
+                "prior_bonus_reusable":s in reusable})
+    capacity={} if diagnostic is not None else None
     proposed=source_supported_socket_candidate(
         intrinsic_counts=intrinsic,selected_rows=source_rows,
         socket_total=sum(counts.values()),need=need,
-        verified_bonus_by_slot=reusable,preferred_counts=counts)
+        verified_bonus_by_slot=reusable,preferred_counts=counts,
+        capacity_by_slot=capacity)
+    if diagnostic is not None and proposed["socket_counts"] is None:
+        diagnostic.update(requested_socket_total=sum(counts.values()),
+            reachable_socket_counts=proposed["reachable_socket_counts"],
+            rows=[{**r,"eligible_socket_counts":capacity[r["slot"]]}
+                  for r in capacity_rows])
     need(proposed["socket_counts"] is not None,
          "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING")
     new_counts={s:n for s,n in proposed["socket_counts"].items() if n}

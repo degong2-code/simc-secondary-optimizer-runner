@@ -5239,6 +5239,42 @@ console.log('V897_EXPLICIT_OPTIONAL_INTENT_REBIND_PASS');
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn("V897_EXPLICIT_OPTIONAL_INTENT_REBIND_PASS",result.stdout)
 
+    def test_v1045_optional_default_labels_follow_spec_without_overriding_choice(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const schema="v113_current_season_optional_consumables_v1";
+const spec=node("spec");spec.value="mage/fire";
+const food=node("food"),potion=node("potion");
+food.replaceChildren(option("source_default","미사용"),option("a","음식 A"),option("b","음식 B"));
+potion.replaceChildren(option("source_default","미사용"),option("x","물약 X"));
+for(const opt of [...food.options,...potion.options])opt.dataset.choiceBaseName=opt.textContent;
+state.options={current_season_product_choices:{schema,food:["source_default","a","b"],
+  potion:["source_default","x"],recommended_tokens_by_spec:{"mage/fire":{food:"a",potion:"x"},"mage/frost":{food:"b"}}}};
+state.optionalAuto={food:false,potion:true};food.value="b";
+applyOptionalAutoDefaults();syncChoiceDisplayNames(food);
+assert.equal(food.value,"b");assert.equal(food.options[1].textContent,"음식 A · 기본값");
+assert.equal(potion.value,"x");assert.equal(potion.options[1].textContent,"물약 X · 기본값");
+spec.value="mage/frost";applyOptionalAutoDefaults();syncChoiceDisplayNames(food);
+assert.equal(food.value,"b");assert.equal(food.options[1].textContent,"음식 A");
+assert.equal(food.options[2].textContent,"음식 B · 기본값");
+assert.equal(potion.value,"source_default");assert.equal(potion.options[1].textContent,"물약 X");
+""")
+
+    def test_v1045_socket_capacity_safe_receipt_and_action(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const safe=safeSocketCapacity({schema:"final_socket_capacity_diagnostic_v1",
+ evidence_only_no_ready_authority:true,attempts:[{requested_socket_total:5,
+ reachable_socket_counts:[0,1,2,3,4],rows:[{slot:"wrists",item_id:200,ilevel:331,
+ original_item_id:104,original_socket_count:1,intrinsic_source_count:0,has_bonus_option:true,
+ source_candidate_count:2,pure_candidate_count:1,eligible_socket_counts:[0],private:"SECRET"}]}],
+ recovery:{status:"RAW_SOURCE_UNAVAILABLE",table:"ItemBonus",reason:"C:/private/SECRET"}});
+assert.equal(safe.attempts[0].rows[0].item_id,200);
+assert(!JSON.stringify(safe).includes("SECRET"));
+const issue=describeUserBlocker({message:"FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING",socketCapacity:safe,httpStatus:422},"optimizer","SESSION_START");
+assert.match(issue.message,/최대 조합 4개/);assert.equal(issue.receipt.socket_capacity.recovery.status,"RAW_SOURCE_UNAVAILABLE");
+""")
+
     def test_running_resume_never_shows_saved_partial_result_as_current(self):
         """Old completed observation must not display while resumed worker is active."""
         from tests.webui_behavior import run_web_behavior

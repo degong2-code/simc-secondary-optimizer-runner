@@ -11381,7 +11381,7 @@ def _fresh_socket_bonus_source_projection(*,collected,compilation,final_rows=Non
     return bonus_source
 
 
-def recover_final_socket_bonus_rows(*,stage_root,build,item_ids):
+def recover_final_socket_bonus_rows(*,stage_root,build,item_ids,diagnostic=None):
     """On actual capacity failure, reproject only final IDs from sealed raw.
     
     The original effect review's roster is not the final selected gear roster.
@@ -11390,7 +11390,9 @@ def recover_final_socket_bonus_rows(*,stage_root,build,item_ids):
     """
     root=pathlib.Path(stage_root)
     wanted=set(item_ids)
+    if diagnostic is not None:diagnostic.update(status="NO_ELIGIBLE_ITEMS")
     if not wanted:return {}
+    table=None
     try:
         paths={}
         legacy=None
@@ -11430,13 +11432,24 @@ def recover_final_socket_bonus_rows(*,stage_root,build,item_ids):
                     legacy=old_files
                 paths[table]=legacy[table][1]
             else:
+                if diagnostic is not None:diagnostic.update(status="RAW_SOURCE_MISSING",table=table)
                 return {}
+        table=None
         projection=bonus_effect_review.discover(wanted,paths)["socket_bonus_source_only"]
         by_bonus={r["bonus_id"]:r for r in projection["bonus_lists"]}
-        return {r["item_id"]:[by_bonus[b] for b in r["candidate_bonus_list_ids"]]
+        result={r["item_id"]:[by_bonus[b] for b in r["candidate_bonus_list_ids"]]
                 for r in projection["items"]}
+        if diagnostic is not None:diagnostic.update(
+            status="RAW_REPROJECTED" if result else "NO_RAW_CANDIDATES")
+        return result
     except (EnvironmentBuildBlocked,stage_engine.StageExecutionBlocked,
-            OSError,ValueError,KeyError,TypeError):
+            OSError,ValueError,KeyError,TypeError) as exc:
+        if diagnostic is not None:
+            code=str(exc).split(":",1)[0]
+            diagnostic.update(status="RAW_SOURCE_UNAVAILABLE",
+                **({"table":table} if table is not None else {}),
+                **({"reason":code} if re.fullmatch(r"[A-Z][A-Z0-9_]{2,100}",code)
+                   else {"reason":type(exc).__name__}))
         return {}
 
 

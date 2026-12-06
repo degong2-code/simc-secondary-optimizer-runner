@@ -937,7 +937,8 @@ function syncChoiceDisplayNames(select){
     const suffix=opt.dataset.choiceSuffix||"";
     const quality=Number(opt.dataset.choiceQuality);
     const label=base+suffix+(!suffix&&counts.get(base)>1&&
-      Number.isSafeInteger(quality)&&quality>0?" · 품질 "+quality:"");
+      Number.isSafeInteger(quality)&&quality>0?" · 품질 "+quality:"")+
+      (opt.dataset.choiceDefault==="true"?" · 기본값":"");
     if(opt.textContent!==label)opt.textContent=label;
   }
 }
@@ -1111,6 +1112,7 @@ function enhanceSelect(select){
     const q=norm(query);
     const matches=Array.from(select.options).filter(opt=>
       !opt.disabled&&(!q||norm(opt.textContent).includes(q)||(kind!=="race"&&norm(opt.value).includes(q))));
+    matches.sort((a,b)=>Number(b.dataset?.choiceDefault==="true")-Number(a.dataset?.choiceDefault==="true"));
     const visible=matches.slice(0,50);
     const selectedIndex=preferSelected?visible.findIndex(opt=>opt.value===select.value):-1;
     index=selectedIndex>=0?selectedIndex:Math.min(index,Math.max(0,visible.length-1));
@@ -2372,12 +2374,18 @@ function applyOptionalAutoDefaults(){
     return;
   const spec=field("spec");
   for(const name of ["food","potion"]){
-    if(!state.optionalAuto[name])continue;
     const token=approved.recommended_tokens_by_spec?.[spec]?.[name];
-    // Resolve only to an already installed exact option.
-    $(name).value=typeof token==="string"&&
-      Array.isArray(approved[name])&&approved[name].includes(token)?
-        token:"source_default";
+    const known=typeof token==="string"&&token!=="source_default"&&
+      Array.isArray(approved[name])&&approved[name].includes(token);
+    // Mark only an approved SimC-source default; explicit choice is untouched.
+    const node=$(name);
+    for(const opt of node.options){
+      if(!opt.dataset||opt.dataset.historic==="true")continue;
+      const isDefault=known&&!opt.disabled&&opt.value===token;
+      if(isDefault)opt.dataset.choiceDefault="true";else delete opt.dataset.choiceDefault;
+      opt.textContent=opt.textContent.replace(/ · 기본값$/,"")+(isDefault?" · 기본값":"");
+    }
+    if(state.optionalAuto[name])node.value=known?token:"source_default";
   }
 }
 function syncAugmentationToggle(){
@@ -2401,7 +2409,8 @@ function refreshDefaultConsumableSummaries(){
   const fid=field("season-selected-flask-id");
   const fOption=[...$("season-verified-flask").options].find(o=>o.value===fid);
   $("env-flask-summary").textContent=fid?
-    (fOption?.textContent||"영약 #"+fid+" · 검증 필요"):"시즌 기본값";
+    (fOption?.textContent||"영약 #"+fid+" · 검증 필요"):
+    ([...$("season-verified-flask").options].find(o=>o.value==="")?.textContent||"시즌 기본값");
   const potion=$("potion"),chosen=field("potion");
   $("env-potion-summary").textContent=!chosen||chosen==="source_default"?
     "미사용":potion.selectedOptions?.[0]?.textContent||chosen;
@@ -2523,7 +2532,11 @@ function renderInstalledFlaskChoices(data) {
     item.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256 &&
     state.seasonGear?.source_scope===
       "VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES");
-  const blank=option("",baseInstalled?"시즌 기본 영약":"영약 선택");
+  const baseRows=state.verifiedBaseFlaskInstalls.filter(item=>
+    item.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256);
+  const baseId=baseInstalled&&new Set(baseRows.map(r=>r.flask_item_id)).size===1?
+    baseRows[0].flask_item_id:null;
+  const blank=option("",baseInstalled?"현재 환경 기준 영약":"영약 선택");
   // Blank preserves the legacy exact-F intent; it must not misleadingly
   // promise a reset once the user has selected an explicit physical item.
   blank.disabled=Boolean(prior);
@@ -2553,6 +2566,8 @@ function renderInstalledFlaskChoices(data) {
         effect:item.official_effect_ko||""});
     }
   }
+  const baseChoice=choices.get(baseId);
+  if(baseChoice)blank.textContent="현재 환경 기준 · "+baseChoice.name;
   const counts=new Map();
   for(const {name} of choices.values())counts.set(name,(counts.get(name)||0)+1);
   for(const [id,{name,quality,effect}] of [...choices].sort((a,b)=>
@@ -4554,6 +4569,8 @@ async function api(path,{method="GET",payload=null,publicRoute=false,progressId=
       error.verifiedRetailSelectionBuild=data.detail.verified_retail_game_build;
       error.verifiedRetailSelectionLevel=data.detail.target_ilevel;
     }
+    if(code==="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING")
+      error.socketCapacity=safeSocketCapacity(data?.detail?.socket_capacity);
     error.httpStatus=response.status;
     throw error;
   }
@@ -4590,6 +4607,33 @@ function markSession(id) {
 }
 // A previously failed ORIGINAL check is not a new approval gate. Only
 // exact allowlisted check labels appear, never paths/SHA/profiles/secrets.
+function safeSocketCapacity(data){
+  if(data?.schema!=="final_socket_capacity_diagnostic_v1"||
+     data.evidence_only_no_ready_authority!==true||
+     !Array.isArray(data.attempts)||data.attempts.length<1||data.attempts.length>2)return null;
+  const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max?n:null;
+  const counts=(values,max)=>Array.isArray(values)?[...new Set(values.filter(n=>integer(n,0,max)!==null))].slice(0,max+1):[];
+  const row=r=>({slot:r.slot,item_id:integer(r.item_id,1,999999999),
+    ilevel:integer(r.ilevel,1,1000),original_item_id:integer(r.original_item_id,1,999999999),
+    original_socket_count:integer(r.original_socket_count,0,3),
+    intrinsic_source_count:integer(r.intrinsic_source_count,0,3),
+    has_bonus_option:r.has_bonus_option===true,has_redirect_option:r.has_redirect_option===true,
+    source_candidate_count:integer(r.source_candidate_count,0,100000),
+    pure_candidate_count:integer(r.pure_candidate_count,0,100000),
+    prior_bonus_reusable:r.prior_bonus_reusable===true,
+    eligible_socket_counts:counts(r.eligible_socket_counts,3)});
+  const attempts=data.attempts.map(a=>({
+    requested_socket_total:integer(a?.requested_socket_total,4,64),
+    reachable_socket_counts:counts(a?.reachable_socket_counts,64),
+    rows:(Array.isArray(a?.rows)?a.rows:[]).filter(r=>r&&Object.hasOwn(slotNames,r.slot)&&
+      integer(r.item_id,1,999999999)!==null).slice(0,24).map(row)}));
+  const recovery=data.recovery||{};
+  const status=["NOT_ATTEMPTED","NO_ELIGIBLE_ITEMS","RAW_SOURCE_MISSING","RAW_SOURCE_UNAVAILABLE",
+    "RAW_REPROJECTED","NO_RAW_CANDIDATES"].includes(recovery.status)?recovery.status:null;
+  const table=["ItemXBonusTree","ItemBonusTreeNode","ItemBonusListGroupEntry","ItemBonus"].includes(recovery.table)?recovery.table:null;
+  const reason=typeof recovery.reason==="string"&&/^[A-Za-z][A-Za-z0-9_]{1,100}$/.test(recovery.reason)?recovery.reason:null;
+  return {schema:data.schema,attempts,recovery:{status,table,reason},evidence_only_no_ready_authority:true};
+}
 function describeUserBlocker(err,context,optimizerPhase=null) {
   // Local selection checks already know the first failing input. Carry
   // only allowlisted enum codes/slots, not arbitrary exception text or IDs.
@@ -4660,6 +4704,14 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     [step,problem]=localChecks[code];
     if(Object.hasOwn(slotNames,err?.localInputSlot))step+=" · "+slotNames[err.localInputSlot];
     next="해당 항목의 환경을 재확인하거나 승인된 선택(미사용 포함)으로 변경하세요. 새 계산은 시작하지 않았습니다.";
+  }else if(code==="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"){
+    step="최종 장비 보석 소켓";
+    const last=err.socketCapacity?.attempts?.at(-1);
+    const available=last?.reachable_socket_counts;
+    problem=last&&available?.length?
+      "요청 "+last.requested_socket_total+"개 · 현재 원본에서 확인한 최대 조합 "+Math.max(...available)+"개. 게임의 실제 소켓 제한을 확정한 것은 아닙니다.":
+      "최종 장비의 소켓 구성을 원본에서 확인하지 못했습니다.";
+    next="최적화 오류 진단을 복사해 주세요. 기존 설정이나 소켓 수를 변경할 필요는 없습니다.";
   }else if(code==="EXISTING_INSTALLED_BUDGET_SOURCE_NOT_VERIFIED"){
     [step,problem]=stages[err.safeCheck]||stages.UNCLASSIFIED_ORIGINAL;
     next="해당 설치본의 원본·입력 조건을 확인하세요. 새 Native나 시즌 재구축은 자동 실행하지 않습니다.";
@@ -4765,7 +4817,9 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
   const technical=[code,check,safeKind,httpStatus!==null?"HTTP "+httpStatus:null]
     .filter(Boolean).join(" · ")||"기술 코드 미관측";
   return {context,technical,
-    receipt:{phase,error_code:code,check,error_kind:safeKind,slot,input_field:inputField,http_status:httpStatus},
+    receipt:{phase,error_code:code,check,error_kind:safeKind,slot,input_field:inputField,http_status:httpStatus,
+      ...(code==="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"&&err.socketCapacity?
+        {socket_capacity:err.socketCapacity}:{})},
     message:"차단 단계: "+step+" · 확인된 문제: "+problem+" · 다음 조치: "+next};
 }
 function clearUserBlocker(){

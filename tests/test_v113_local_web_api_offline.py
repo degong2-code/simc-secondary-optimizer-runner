@@ -246,6 +246,19 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertNotIn("private",response.text)
         self.assertFalse(detail["environment_ready"])
 
+    def test_final_socket_capacity_diagnostic_survives_error_adapter(self):
+        exc=web.bootstrap.UserScenarioBlocked("FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING")
+        exc.socket_diagnostic={"schema":"final_socket_capacity_diagnostic_v1",
+            "attempts":[{"requested_socket_total":5,"reachable_socket_counts":[0,1,2,3,4],"rows":[]}],
+            "recovery":{"status":"RAW_SOURCE_MISSING","table":"ItemBonus"},
+            "evidence_only_no_ready_authority":True}
+        error=web.blocked(exc)
+        self.assertEqual(error.status_code,422)
+        self.assertEqual(error.detail["socket_capacity"],exc.socket_diagnostic)
+        unrelated=web.bootstrap.UserScenarioBlocked("OTHER_SOURCE_BLOCKED")
+        unrelated.socket_diagnostic=exc.socket_diagnostic
+        self.assertEqual(web.blocked(unrelated).detail,{"code":"OTHER_SOURCE_BLOCKED"})
+
     def test_selected_special_preview_reuses_exact_installed_consumable_preflight(self):
         """Verified food + special gear must share one v212 choice result.
 

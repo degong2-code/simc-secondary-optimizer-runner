@@ -401,6 +401,37 @@ class FinalSocketReplan(unittest.TestCase):
             self.assertEqual(receipt["J"],92)
             self.assertEqual(sum(layout["socket_counts"].values()),5)
 
+    def test_capacity_failure_receipt_preserves_actual_solver_choices(self):
+        from unittest.mock import patch
+        base,rows,plan,scope,metadata=self.fixture()
+        metadata[105]["intrinsic_socket_count_from_simc_source"]=0
+        rows["wrists"]["options"]["bonus_id"]="999"
+        tokens={s:r["options"].get("gem_id","") for s,r in rows.items()}
+        installed={"official_J_physical_socket_source":scope,
+                   "official_J":92,"manifest_sha256":"a"*64}
+        bonus={"bonus_id":901,"source_bonus_ids":[901],"bonus_types":[6],
+               "socket_rows":[{"source_bonus_id":901,"Type":"6","Value_0":"1"}]}
+        with patch.object(boot.installed_manifest,"read_json",return_value=(installed,None)), \
+             patch.object(boot.installed_manifest,"verify_fresh_installed_environment"):
+            with self.assertRaisesRegex(boot.UserScenarioBlocked,
+                    "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING") as blocked:
+                boot._replan_selected_J_socket_layout(rows=rows,baseline=base,plan=plan,
+                    owners=scope["physical_item_ids_by_slot"],gem_tokens=tokens,
+                    user={"special_items":[],"embellishments":[{"slot":"wrists"}]},
+                    installed_path="unused",source_consumer=lambda *_:(metadata,{}),
+                    source_recovery_consumer=lambda *_:({200:[bonus]},{"status":"RAW_REPROJECTED"}))
+        d=blocked.exception.socket_diagnostic
+        self.assertEqual(d["recovery"],{"status":"RAW_REPROJECTED"})
+        self.assertEqual(len(d["attempts"]),2)
+        last=d["attempts"][-1]
+        self.assertEqual(last["requested_socket_total"],5)
+        self.assertEqual(last["reachable_socket_counts"],list(range(5)))
+        wrist=next(r for r in last["rows"] if r["slot"]=="wrists")
+        self.assertEqual(wrist["item_id"],200)
+        self.assertTrue(wrist["has_bonus_option"])
+        self.assertEqual(wrist["pure_candidate_count"],1)
+        self.assertEqual(wrist["eligible_socket_counts"],[0])
+
     def test_original_receipt_mismatch_still_blocks(self):
         base,rows,plan,scope,metadata=self.fixture()
         scope["physical_item_ids_by_slot"]["wrists"]=200

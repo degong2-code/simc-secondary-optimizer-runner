@@ -1146,21 +1146,36 @@ def _replan_selected_J_socket_layout(*,rows,baseline,plan,owners,gem_tokens,
     need(type(scope) is dict,"FINAL_SOCKET_INSTALLED_EXACT_J_SOURCE_REQUIRED")
     metadata,bonus_rows=source_consumer(rows,scope)
     selected_slots={r["slot"] for r in user["special_items"]+user["embellishments"]}
-    def replan(candidates):
-        return socket_layout.replan_final_equipment(
-            rows=rows,baseline=baseline,plan=plan,scope=scope,metadata=metadata,
-            bonus_rows=candidates,selected_slots=selected_slots,need=need)
-    try:
-        final,layout=replan(bonus_rows)
-    except UserScenarioBlocked as exc:
-        if (str(exc)!="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING" or
-                source_recovery_consumer is None):
+    candidates=bonus_rows
+    attempts=[]
+    recovery={"status":"NOT_ATTEMPTED"}
+    for attempt in range(2):
+        diagnostic={}
+        try:
+            final,layout=socket_layout.replan_final_equipment(
+                rows=rows,baseline=baseline,plan=plan,scope=scope,metadata=metadata,
+                bonus_rows=candidates,selected_slots=selected_slots,need=need,
+                diagnostic=diagnostic)
+            break
+        except UserScenarioBlocked as exc:
+            if str(exc)!="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING":
+                raise
+            attempts.append(diagnostic)
+            if attempt==0 and source_recovery_consumer is not None:
+                # Only actual capacity failure warrants one sealed raw retry.
+                outcome=source_recovery_consumer(rows,scope)
+                if isinstance(outcome,tuple):
+                    recovered,recovery=outcome
+                else:
+                    recovered=outcome
+                    recovery={"status":"RAW_REPROJECTED" if recovered else "NO_RAW_CANDIDATES"}
+                if recovered:
+                    candidates={**bonus_rows,**recovered}
+                    continue
+            exc.socket_diagnostic={"schema":"final_socket_capacity_diagnostic_v1",
+                "attempts":attempts,"recovery":recovery,
+                "evidence_only_no_ready_authority":True}
             raise
-        # Only an actual lack of capacity warrants a same-build raw reprojection.
-        # Reuse the original pinned item metadata; no repeat source parsing there.
-        recovered=source_recovery_consumer(rows,scope)
-        if not recovered:raise
-        final,layout=replan({**bonus_rows,**recovered})
     counts=layout["socket_counts"]
     return final,layout,{**layout,
         "physical_item_ids_by_slot":{s:final[s]["item_id"] for s in counts},
@@ -3186,8 +3201,11 @@ def preview_from_environment_build(user,folder,binary,revision,*,
         ids={r["item_id"] for slot,r in rows.items()
              if not slot.startswith("trinket") and not
              set(r["options"]).intersection({"bonus_id","redirected_base_stats"})}
-        return owner.recover_final_socket_bonus_rows(
-            stage_root=compilation["stage_root"],build=scope["game_build"],item_ids=ids)
+        diagnostic={}
+        recovered=owner.recover_final_socket_bonus_rows(
+            stage_root=compilation["stage_root"],build=scope["game_build"],item_ids=ids,
+            diagnostic=diagnostic)
+        return recovered,diagnostic
     result=build(user,folder,binary,revision,
                  **({"final_socket_source_consumer":final_socket_source,
                      "final_socket_source_recovery_consumer":recover_final_socket_source}

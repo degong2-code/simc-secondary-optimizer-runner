@@ -1411,7 +1411,14 @@ def blocked(exc, *, stage=None):
                         environment_manifest.EnvironmentBlocked,
                         local_source_keys.CredentialBlocked)):
         code = str(exc).split(":", 1)[0].split("\n", 1)[0]
-        return HTTPException(422, detail={"code": code})
+        detail={"code":code}
+        # The producer builds this request-local record from bounded numeric
+        # fields/public item IDs, never profile strings, paths or raw errors.
+        if isinstance(exc,bootstrap.UserScenarioBlocked) and code=="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING":
+            diagnostic=getattr(exc,"socket_diagnostic",None)
+            if type(diagnostic) is dict and diagnostic.get("schema")=="final_socket_capacity_diagnostic_v1":
+                detail["socket_capacity"]=diagnostic
+        return HTTPException(422, detail=detail)
     # Exact special L is a user-actionable, pre-Native input mismatch.
     # Only these fixed codes escape; arbitrary exception text can expose
     # private paths, options or SimC content and must remain generic.
