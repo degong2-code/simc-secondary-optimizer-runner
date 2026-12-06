@@ -2942,6 +2942,7 @@ class LocalJobs:
             return result
         stage_root=base/("wago_"+build)
         common_optional=_v1054_common_optional_preparation(stage_root,build)
+        common_enchants=environment_build.common_enchant_preparation_rows(stage_root,build)
         # Source preparation choices are NOT installed/runtime oil options.
         # Reuse the original candidate receipt once, independently of F/J/O.
         preparation=oil_preparation.preparation_options_from_sealed_stage(
@@ -3251,7 +3252,14 @@ class LocalJobs:
         official_display=official_ko_env.read_display(
             self.root,build,set(flasks_by_id)|oil_ids|special_ids|preparation_ids|
             set(prep_by_id)|set(flask_preparation_by_id)|
-            {row["item_id"] for row in (common_optional or {}).get("items",[])})
+            {row["item_id"] for row in (common_optional or {}).get("items",[])}|
+            {row["physical_scroll_item_id"] for row in common_enchants})
+        if common_enchants:
+            result["enchant_preparation_source"]={
+                "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+                "game_build":build,"runtime_selectable":False,
+                "items":[{**row,**official_display.get(row["physical_scroll_item_id"],{})}
+                         for row in common_enchants]}
         if common_optional is not None:
             for row in common_optional["items"]:
                 row.update(official_display.get(row["item_id"],{}))

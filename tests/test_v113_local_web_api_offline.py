@@ -1666,6 +1666,47 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(web._special_gem_preparation_rows(rank,**{**args,"game_build":"12.1.5.0"}),[])
         self.assertEqual(web._special_gem_preparation_rows({**rank,"v221_stage_receipt_sha256":"bad"},**args),[])
 
+    def test_v1055_enchant_common_source_read_only_no_install(self):
+        # Synthetic compact source fixture, real v217 proof and HTTP.
+        # The production writer consumes existing v196/v220 prepared rows.
+        build="12.1.5.70961"
+        root=self.app.state.jobs.root/"_fresh_season_sources"/("wago_"+build)
+        (root/"source").mkdir(parents=True)
+        owner=web.environment_build
+        row={"enchant_id":1001,"slot":"finger1/finger2",
+             "simc_token":"enchant_ring__fixture","highest_verified_quality_rank":2,
+             "physical_scroll_item_id":2001,"source_effect_display":"Fixture",
+             "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY","user_selectable":False}
+        doc={"schema":owner._COMMON_ENCHANT_VERSION,"game_build":build,
+             "simc_revision":"a"*40,"source_catalog_manifest_sha256":"b"*64,
+             "prepared_options_sha256":"c"*64,"items":[row]}
+        raw,contract=owner._common_enchant_menu_contract(root,doc)
+        path=root/contract["outputs"]["cohort"]
+        path.write_bytes(raw)
+        url="/api/v1/verified-oil-loadouts?ilevel=333&game_build="+build
+        with (mock.patch.object(owner,"find_verified_installed_season_environment",
+                                side_effect=AssertionError("NO_INSTALL")),
+              mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE"))):
+            self.assertNotIn("enchant_preparation_source",
+                self.client.get(url,headers=self.headers).json())
+            path.unlink()
+            web.stage_engine.execute_stage(**contract,execute=lambda:path.write_bytes(raw))
+            before={p:p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            data=self.client.get(url,headers=self.headers).json()
+            source=data["enchant_preparation_source"]
+            self.assertFalse(source["runtime_selectable"])
+            self.assertEqual(source["items"],[row])
+            self.assertEqual(data["verified_gem_installs"],[])
+            self.assertEqual((data["native_calls"],data["network_calls"]),(0,0))
+            self.assertEqual(self.client.get(url.replace("ilevel=333","ilevel=334"),
+                headers=self.headers).json()["enchant_preparation_source"],source)
+            self.assertEqual({p:p.read_bytes() for p in root.rglob("*") if p.is_file()},before)
+            self.assertNotIn("enchant_preparation_source",
+                self.client.get(url.replace(build,"12.1.5.0"),headers=self.headers).json())
+            path.write_bytes(raw+b" ")
+            self.assertNotIn("enchant_preparation_source",
+                self.client.get(url,headers=self.headers).json())
+
     def test_v1054_optional_common_source_without_install(self):
         build="12.1.5.70961"
         rev="a"*40

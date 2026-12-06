@@ -2424,7 +2424,8 @@ def _v607_sealed_highest_crafting_quality(*, catalog, original_v191,
 def _v217_policy_A_source_relation_receipts(*, catalog, artifact_sha256,
                                            catalog_path, stage_attestations,
                                            public_rows,
-                                           physical_enchant_source=None):
+                                           physical_enchant_source=None,
+                                           display_item_ids=None):
     """Consume ORIGINAL sealed v241/v217 source joins; no new trust gate.
 
     This attests only exact source ItemID/token/slot-mask provenance within
@@ -2552,7 +2553,8 @@ def _v217_policy_A_source_relation_receipts(*, catalog, artifact_sha256,
                 catalog=catalog,original_v191=v191_original,
                 physical_v583=json.loads(raw),
                 v191_sha=stamps["v191"],
-                v583_sha=stage["receipt_sha256"])
+                v583_sha=stage["receipt_sha256"],
+                display_item_ids=display_item_ids)
         except (EnvironmentBuildBlocked,OSError,ValueError,TypeError,
                 KeyError,AttributeError,IndexError):
             # Optional item pending; never block verified base G/J/F/O.
@@ -2762,6 +2764,130 @@ def _v217_policy_A_source_relation_receipts(*, catalog, artifact_sha256,
                     "static_E_evidence_owner":E_owner,
                     "gameplay_or_native_effect_attested":False}
     return proofs
+
+
+# Read-only preparation index. The existing v196/v220/v212 owners still
+# authenticate the selected final item, budget E and actual SimC input.
+_COMMON_ENCHANT_VERSION="v1055-common-enchant-preparation-v1"
+_COMMON_ENCHANT_MAX_BYTES=512_000
+_COMMON_ENCHANT_SLOTS=frozenset(("head","neck","shoulders","back","chest",
+    "wrists","hands","waist","legs","feet","finger1/finger2",
+    "WEAPON_SUBCLASS_NOT_YET_USER_SLOT_CERTIFIED"))
+
+
+def _common_enchant_menu_contract(root,doc):
+    need(type(doc) is dict and doc.get("schema")==_COMMON_ENCHANT_VERSION
+         and root.name=="wago_"+doc["game_build"]
+         and re.fullmatch(r"\d+(?:\.\d+){3}",doc["game_build"])
+         and re.fullmatch(r"[a-f0-9]{40}",doc["simc_revision"])
+         and all(re.fullmatch(r"[a-f0-9]{64}",doc[k]) for k in (
+             "source_catalog_manifest_sha256","prepared_options_sha256"))
+         and type(doc["items"]) is list and 0<len(doc["items"])<=512,
+         "V1055_COMMON_ENCHANT_SOURCE_SCOPE_INVALID")
+    seen=set()
+    for row in doc["items"]:
+        need(type(row) is dict and set(row)=={"enchant_id","slot","simc_token",
+             "highest_verified_quality_rank","physical_scroll_item_id",
+             "source_effect_display","status","user_selectable"}
+             and type(row["enchant_id"]) is int and row["enchant_id"]>0
+             and row["enchant_id"] not in seen
+             and row["slot"] in _COMMON_ENCHANT_SLOTS
+             and type(row["physical_scroll_item_id"]) is int
+             and row["physical_scroll_item_id"]>0
+             and type(row["highest_verified_quality_rank"]) is int
+             and row["highest_verified_quality_rank"]>0
+             and re.fullmatch(r"[a-z0-9_]{1,100}",row["simc_token"])
+             and type(row["source_effect_display"]) is str
+             and len(row["source_effect_display"])<=600
+             and row["status"]=="SOURCE_IDENTIFIED_PREPARATION_ONLY"
+             and row["user_selectable"] is False,
+             "V1055_COMMON_ENCHANT_SOURCE_ROW_INVALID")
+        seen.add(row["enchant_id"])
+    raw=(stage_engine.canonical(doc)+"\n").encode("utf8")
+    need(len(raw)<=_COMMON_ENCHANT_MAX_BYTES,"V1055_COMMON_ENCHANT_TOO_LARGE")
+    key=stage_engine.digest(raw)
+    return raw,dict(root=root,stage_id="fresh-v1055-enchant-menu-"+key[:24],
+        stage_version=_COMMON_ENCHANT_VERSION,
+        inputs={"game_build":doc["game_build"],"simc_revision":doc["simc_revision"],
+                "cohort_sha256":key},
+        outputs={"cohort":"source/v1055_enchant_menu_"+key[:24]+".json"})
+
+
+def seal_common_enchant_preparation(stage_root,catalog,prepared,display_ids,public_rows):
+    """Consume only actual preflight v196 Policy A preparation; no E authority.
+
+    Never callable from browser/user input. The optional compact menu
+    cannot authorize a run, mutate source data or block the base budget.
+    """
+    try:
+        root=pathlib.Path(stage_root)
+        need(prepared.get("schema")=="v196_fresh_verified_option_install_inputs_v1"
+             and prepared.get("game_build")==catalog["game_build"]
+             and prepared.get("simc_revision")==catalog["simc_revision"]
+             and prepared.get("source_catalog_manifest_sha256")==catalog["manifest_sha256"]
+             and prepared.get("prepared_options_sha256")==digest(canonical({
+                 k:v for k,v in prepared.items() if k!="prepared_options_sha256"}).encode("utf8"))
+             and all(prepared.get(k) is False for k in ("ui_selectable",
+                "environment_ready","environment_installed","options_published",
+                "selection_mutated")),
+             "V1055_PREPARED_ENCHANT_SCOPE_INVALID")
+        environment_manifest._validate_fresh_prepared_option_sources(prepared,catalog)
+        names={row["enchant_id"]:row for row in public_rows}
+        items=[]
+        for row in prepared["verified_option_inputs_unpublished"]:
+            eid=row["enchant_id"]
+            physical=display_ids.get(eid)
+            if not physical or row["slot"] not in _COMMON_ENCHANT_SLOTS:
+                continue
+            effect=names.get(eid,{}).get("effect_description") or ""
+            items.append({k:row[k] for k in ("enchant_id","slot","simc_token",
+                    "highest_verified_quality_rank")}|
+                {"physical_scroll_item_id":physical,
+                 "source_effect_display":effect[:600],
+                 "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY","user_selectable":False})
+        if not items:return "OPTIONAL_SOURCE_PROJECTION_PENDING"
+        doc={"schema":_COMMON_ENCHANT_VERSION,"game_build":catalog["game_build"],
+             "simc_revision":catalog["simc_revision"],
+             "source_catalog_manifest_sha256":catalog["manifest_sha256"],
+             "prepared_options_sha256":prepared["prepared_options_sha256"],
+             "items":sorted(items,key=lambda x:x["enchant_id"])}
+        raw,contract=_common_enchant_menu_contract(root,doc)
+        path=root/contract["outputs"]["cohort"]
+        def execute():
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(raw)
+        return stage_engine.execute_stage(**contract,execute=execute,
+            validate=lambda files:files["cohort"].stat().st_size==len(raw)
+                and files["cohort"].read_bytes()==raw)["status"]
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+        return "OPTIONAL_SOURCE_PROJECTION_PENDING"
+
+
+def common_enchant_preparation_rows(stage_root,game_build):
+    root=pathlib.Path(stage_root)
+    folder=root/"source"
+    if (root.name!="wago_"+game_build or root.is_symlink()
+            or folder.is_symlink() or not folder.is_dir()):
+        return []
+    agreed=None
+    for path in sorted(folder.glob("v1055_enchant_menu_*.json")):
+        try:
+            if (not re.fullmatch(r"v1055_enchant_menu_[a-f0-9]{24}\.json",path.name)
+                    or path.is_symlink() or not path.is_file()):
+                continue
+            with path.open("rb") as stream:
+                raw=stream.read(_COMMON_ENCHANT_MAX_BYTES+1)
+            if not 0<len(raw)<=_COMMON_ENCHANT_MAX_BYTES:continue
+            doc=json.loads(raw.decode("utf8"))
+            expected,contract=_common_enchant_menu_contract(root,doc)
+            if expected!=raw or path!=root/contract["outputs"]["cohort"]:continue
+            stage_engine.verify_stage(**contract)
+            rows={r["enchant_id"]:r for r in doc["items"]}
+            agreed=rows if agreed is None else {
+                k:v for k,v in agreed.items() if rows.get(k)==v}
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            continue
+    return [agreed[k] for k in sorted(agreed)] if agreed else []
 
 
 def original_optional_enchant_source_reference(collected):
@@ -3088,12 +3214,14 @@ def preflight_new_season_source(*, source_catalog_path, expected_game_build,
         # its sealed original receipts to populate only source_relation,
         # with no fresh HTTP/Native and no standalone admission engine.
         source_relations={}
+        enchant_display_ids={}
         if policy_A_v217_stages is not None:
             source_relations=_v217_policy_A_source_relation_receipts(
                 catalog=source,artifact_sha256=raw_sha,catalog_path=supplied,
                 stage_attestations=policy_A_v217_stages,
                 public_rows=ui.get("enchant_candidates",{}).get("items",[]),
-                physical_enchant_source=policy_A_v583_physical_source)
+                physical_enchant_source=policy_A_v583_physical_source,
+                display_item_ids=enchant_display_ids)
         prepared_options=None
         if source_relations:
             prepared_options,projected=(
@@ -3135,6 +3263,12 @@ def preflight_new_season_source(*, source_catalog_path, expected_game_build,
          ui.get("game_db_recollection_now")==0 and
          ui.get("optimizer_or_cache_mutated") is False,
          "V216_FRESH_UNVERIFIED_CHOICE_OR_BUDGET_PROMOTION")
+    # Source-qualified enchant intent is independent of G/J/F/O. Publish
+    # only the already prepared Policy A rows, never raw rank candidates.
+    if prepared_options and enchant_display_ids and policy_A_v217_stages:
+        seal_common_enchant_preparation(
+            policy_A_v217_stages["stage_root"],source,prepared_options,
+            enchant_display_ids,ui.get("enchant_candidates",{}).get("items",[]))
     # Reuse the already sealed v221→v266→v268 source data BEFORE checking J.
     # v268 returns selected item IDs only, not another large gem catalog.
     # Raw EffectPointsMin values are candidates, not SimC-effective ratings.

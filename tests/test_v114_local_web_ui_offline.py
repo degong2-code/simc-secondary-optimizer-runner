@@ -5463,7 +5463,7 @@ assert.equal(state.optionalPreparationMenu,null);
 assert.equal(field("food"),"fixture_food");
 assert(state.options.current_season_product_choices.food.includes("fixture_food"));
 node("ilevel").value="334";
-assert.equal(buildRequest().user.consumable_choices.food,"fixture_food");
+assert.equal(buildRequest().controls.consumable_choices.food,"fixture_food");
 node("season-game-build").value="99.0.0.1";
 syncInstalledOptionalConsumables(null);
 assert.equal(state.optionalPreparationMenu,null);
