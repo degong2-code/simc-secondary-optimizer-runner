@@ -39,7 +39,6 @@ class OptionsEditorial(unittest.TestCase):
         self.assertIn("function sourceSupportedStrongRingEnchants(rows,catalog)",js)
         self.assertIn("const approvedVisible=sourceSupportedStrongRingEnchants(rows,catalog)",js)
         self.assertNotIn("실행 시 실제 반지/SimC 입력 재확인",js)
-        self.assertIn("function refreshOfficialEquipmentIcons(gear)",js)
         self.assertIn("official_item_icons.collect_display(ids,credentials,cache)",server)
         self.assertIn("official_ko_env.build_for_verified_gear(",server)
         self.assertIn('"/api/v1/season-item-icons"',server)
@@ -66,7 +65,10 @@ const reply=(status,icons,names_ko,extra={})=>({
  schema:"v665_official_blizzard_item_media_icons_v1",status,icons,names_ko,...extra});
 const url="https://render.worldofwarcraft.com/us/icons/56/item.jpg";
 respond=()=>reply("MEDIA_PROVIDER_UNAVAILABLE",{},{"1":"공식 이름","9":"불가"});
+const originalInstall=gear.installed_manifest_sha256;
 await refreshOfficialEquipmentIcons(gear);
+assert.strictEqual(state.seasonGear,gear);
+assert.equal(gear.installed_manifest_sha256,originalInstall);
 assert.equal(gear.choices.trinket[0].name_ko,"공식 이름");
 assert.equal(first.options[0].textContent,"공식 이름");
 assert.equal(first.value,"1");

@@ -17,7 +17,9 @@ class SettingsStatusReadability(unittest.TestCase):
         self.assertEqual(html.count('id="simc-connection-status-facts"'),1)
         self.assertEqual(html.count('id="season-environment-status-facts"'),1)
         self.assertIn('role="group" aria-label="SimC 연결 검증 결과"',html)
-        self.assertIn('role="group" aria-label="시즌 환경 확인 결과"',html)
+        self.assertIn('role="group" aria-label="시즌 계산 환경 확인 결과"',html)
+        self.assertEqual(html.count('id="season-presentation-status-facts"'),1)
+        self.assertIn('role="group" aria-label="사용자용 표시 자료 확인 결과"',html)
         self.assertLess(html.index('id="season-environment-status-facts"'),
                         html.index('id="season-build-stage"'))
         self.assertLess(html.index('id="simc-connection-status-facts"'),
@@ -101,7 +103,7 @@ const full={status:'VERIFIED_INSTALLED_SAME_SEASON_SOURCE_REUSED',
  }};
 funcs.displaySeasonEnvironmentFacts(full,false);
 assert.strictEqual(season.dataset.state,'ok');
-assert(season.textContent.includes('기존 검증 시즌 환경 재사용'));
+assert(season.textContent.includes('기존 계산 환경 재사용'));
 assert(season.textContent.includes('3,107 rating'));
 assert(season.textContent.includes('G 2850 · J 92 · F 165 · O 0'));
 const pending={...full,web_environment_scope:{...full.web_environment_scope,
