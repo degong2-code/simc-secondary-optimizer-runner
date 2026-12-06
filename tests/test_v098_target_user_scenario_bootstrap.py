@@ -11,6 +11,44 @@ import v061_scenario_contract as scenario
 from test_v062_static_budget_bridge import record as offline_record
 
 
+class SupplierCoverageReceiptTests(unittest.TestCase):
+    def test_v1064_fresh_source_coverage_hashes_each_document_once(self):
+        import hashlib
+        gear={"season_build":"12.1.7.71319","items":{"fixture":{"id":12345}}}
+        tier={"retail_build":"12.1.7.71319","classes":{"fixture":[1,2,3]}}
+        budget={"ordinary_gem":{"total_J":92},"flasks":{"total_F":165}}
+        settings={"default_consumables":{"gem_budget_J":92,"flask_budget_F":165}}
+        bundle={"gear":gear,"tier":tier,"budget":budget,"settings":settings}
+        expected={k:hashlib.sha256(boot.canonical(v).encode("utf8")).hexdigest()
+                  for k,v in bundle.items()}
+        old=boot._profile_supplier_registry_from_source_bytes(
+            *(boot.canonical(bundle[k]).encode("utf8") for k in ("gear","tier","budget")))
+        spec="mage/fire"
+        # Real registry and coverage functions; no new Native/source owner.
+        with mock.patch.object(boot,"canonical",wraps=boot.canonical) as canonical:
+            receipt=boot._current_season_profile_supplier_coverage(
+                {"specializations":{spec:{}}},spec,one_spec_only=True,
+                original_source_bundle=bundle)
+            for doc in bundle.values():
+                self.assertEqual(sum(call.args[0] is doc for call in canonical.call_args_list),1)
+        self.assertEqual(receipt["source_input_sha256"],expected)
+        self.assertEqual(receipt["supplier_code_sha256"],old["supplier_code_sha256"])
+        self.assertEqual(receipt["supported_specializations"],list(old["contracts"]))
+        self.assertEqual(receipt["current_season_profile_supplier_count"],1)
+        self.assertFalse(receipt["all_specs_ready"])
+        with self.assertRaisesRegex(boot.UserScenarioBlocked,
+                                    "CURRENT_SEASON_SUPPLIER_ORIGINAL_BUILD_SOURCE_REQUIRED"):
+            boot._current_season_profile_supplier_coverage(
+                {"specializations":{spec:{}}},spec,one_spec_only=True,
+                original_source_bundle={**bundle,"tier":{"retail_build":"wrong"}})
+        # Raw-byte hashes for packaged callers must not become canonical hashes.
+        raw=[json.dumps(bundle[k],indent=2).encode("utf8") for k in ("gear","tier","budget")]
+        legacy=boot._profile_supplier_registry_from_source_bytes(*raw)
+        self.assertEqual(legacy["source_input_sha256"],
+                         {k:hashlib.sha256(v).hexdigest() for k,v in
+                          zip(("gear","tier","budget"),raw)})
+
+
 class InstalledE0ActualV098RingTests(unittest.TestCase):
     """Internal original v212 plus final v101 ring source, zero Native."""
 
