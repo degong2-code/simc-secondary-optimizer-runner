@@ -7,7 +7,7 @@ optimizer, or make the user provide source/filler/seed files.
 The /plan endpoint never invokes this; /start is explicit user action.
 """
 from __future__ import annotations
-import copy,hashlib,json,os,pathlib,subprocess,tempfile
+import copy,hashlib,json,os,pathlib,re,subprocess,tempfile
 import v046_static_item_cache as item_cache
 import v062_static_budget_bridge as budget
 import v098_target_user_scenario_bootstrap as bootstrap
@@ -236,9 +236,17 @@ def build_start_receipt(staged,before_cache,after_cache,result,cache_path,
         native_revision=metadata.get("native_revision")
         artifact=metadata.get("artifact")
         if source_kind=="NATIVE_JSON2_RESOLVED_VARIANT":
+            # v046 static identities are season/item/ilevel/slot/options,
+            # not the current DPS binary. Preserve original provenance on
+            # an exact cache hit, as the existing v212 verifier already does.
+            # Both new and reused probe misses must still match the executing
+            # revision (and the fresh JSON2 hash checked below).
             need(valid_sha(native_sha) and type(native_revision) is str and
-                 native_revision.startswith(revision[:7]),
+                 re.fullmatch(r"[a-f0-9]{7,40}",native_revision) is not None and
+                 type(artifact) is str and bool(artifact),
                  "V208_RECEIPT_NATIVE_JSON2_PROVENANCE_MISSING")
+            need(was_hit or native_revision.startswith(revision[:7]),
+                 "V208_RECEIPT_NATIVE_JSON2_REVISION_MISMATCH")
         else:
             native_sha=None
             native_revision=None
