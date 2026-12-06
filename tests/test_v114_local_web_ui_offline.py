@@ -5428,6 +5428,72 @@ sync(missing);assert.equal($('food').value,food);assert.throws(buildRequest,/미
 state.optionalAuto={food:true,potion:true};sync(catalogue('d'.repeat(64),[food],[potion],{food,potion}));assert.equal($('food').value,food);assert.equal($('potion').value,potion);sync(null);assert.equal($('food').value,'source_default');assert.equal($('potion').value,'source_default');assert(!$('food').options.some(o=>o.dataset.historic));sync(catalogue('e'.repeat(64),['new_food'],['new_potion'],{food:'new_food',potion:'new_potion'}));assert.equal($('food').value,'new_food');assert.equal($('potion').value,'new_potion');buildRequest();
 """)
 
+    def test_v1058_selected_oil_uses_source_baseline_flask_without_prior_install(self):
+        """Actual preparation and Build POST, no F numbers supplied by UI."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+const make=id=>({physical_item_id:id,crafting_quality:3,
+ simc_input_token:"fixture_flask_"+id+"_3",status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+ user_selectable:false});
+const source={status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+ automatic_baseline_basis:"CANONICAL_HIGHEST_SOURCE_QUALITY_FLASK_FAMILY",
+ automatic_baseline_item_id:501,items:[make(501),make(502)]};
+const data={schema:"v113_verified_installed_oil_loadouts_v1",
+ game_build:f.build,target_ilevel:333,verified_flasks:[],verified_gem_installs:[],
+ flask_preparation_source:source};
+f.pending.web_environment_scope.target_ilevel=333;
+function reset(){
+ state.seasonGear={season_build:f.oldBuild};state.seasonGearTargetIlevel=null;
+ state.verifiedInstalledBuildFromThisPage=null;state.autoActiveFlaskId=null;
+ state.autoActiveFlaskScope=null;state.oilCatalog=data;state.oilLoadouts=[];
+ setFields({ilevel:333,"season-game-build":f.build,spec:"mage/fire",
+  "season-target-socket-count":4,"season-selected-flask-id":"",
+  "season-verified-budget":"","season-existing-special-gem-id":"",
+  "optimizer-oil-main-id":601,"season-oil-main-id":601,
+  "optimizer-oil-off-id":"","season-oil-off-id":""});
+ oilUseIntent=true;node("oil_main").checked=true;
+ node("season-verified-flask").replaceChildren(option("","영약 선택"),
+  option("501","대표 영약"),option("502","다른 영약"));
+}
+const posts=()=>f.calls.filter(c=>c.path==="/api/v1/environment/season-build");
+reset();
+await prepareUserSelectedEnvironment();
+assert.equal(posts().length,1);
+let req=posts().at(-1).payload;
+assert.equal(req.target_ilevel,333);
+assert.equal(req.selected_flask_item_id,501);
+assert.equal(req.selected_oil_item_ids_by_hand.main_hand,601);
+assert.equal(req.source_target_socket_count,4);
+assert.equal(req.prefer_installed_variant,true);
+assert.equal(req.auto_select_observed_F_no_oil,false);
+assert(!Object.hasOwn(req,"F"));assert(!Object.hasOwn(req,"O"));
+assert.equal(field("season-selected-flask-id"),"501");
+assert.equal(field("season-verified-flask"),"501");
+assert.equal(state.autoActiveFlaskId,"501");
+assert.equal(state.seasonGearTargetIlevel,null);
+reset();node("season-selected-flask-id").value="502";
+await prepareUserSelectedEnvironment();
+assert.equal(posts().length,2);
+assert.equal(posts().at(-1).payload.selected_flask_item_id,502);
+reset();state.oilCatalog={...data,game_build:"99.0.0.1"};
+await assert.rejects(prepareUserSelectedEnvironment(),/영약/);
+assert.equal(posts().length,2);
+assert.equal(field("season-selected-flask-id"),"");
+reset();state.oilCatalog={...data,conflicting_flask_item_ids:[501]};
+await assert.rejects(prepareUserSelectedEnvironment(),/영약/);
+assert.equal(posts().length,2);
+reset();state.oilCatalog={...data,flask_preparation_source:{...source,automatic_baseline_item_id:999}};
+await assert.rejects(prepareUserSelectedEnvironment(),/영약/);
+assert.equal(posts().length,2);
+reset();state.oilCatalog={...data,flask_preparation_source:{...source,automatic_baseline_item_id:null}};
+await assert.rejects(prepareUserSelectedEnvironment(),/영약/);
+assert.equal(posts().length,2);
+reset();oilUseIntent=false;
+resolveAutomaticFlaskForSelectedOil();
+assert.equal(field("season-selected-flask-id"),"");
+""")
+
     def test_v1057_actual_start_rebinds_common_options_after_catalog_read_gap(self):
         """A ready gear install is not proof of a successful option-list read."""
         from tests.webui_behavior import run_web_behavior
