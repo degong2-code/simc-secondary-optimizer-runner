@@ -761,7 +761,7 @@ const apply=Function("state","$","field","valueInt",
         self.assertIn('function applyOilUseToggle()',js)
         self.assertIn('if(matches.length!==1)',js)
         self.assertIn('Number.isSafeInteger(item.physical_item_id)',js)
-        self.assertIn('function renderSeasonOptionCatalog(catalog)',js)
+        # Catalogue behavior is exercised by the whole-app v467/v1056/v1057 tests.
         self.assertIn('selector.disabled=true;',js)
         self.assertIn('selector.disabled=false;',js)
         self.assertIn('--bg:#24252B',css)
@@ -6347,35 +6347,13 @@ choose("env-enchant-chest","chest:99999");assert.equal(field("env-enchant-chest"
 """)
 
     def test_v467_fresh_v212_dk_runes_survive_unapproved_v213_enchants(self):
-        """Real UI: sealed installed DK runes stay usable; E stays blocked."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:
-            self.skipTest("node is not installed on this runner")
-        source=ROOT/"runner/webui/app.js"
-        script=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const avail=raw.indexOf("function refreshExactEnchantAvailability() {");
-const begin=raw.indexOf("function renderSeasonOptionCatalog(catalog) {");
-const end=raw.indexOf("function installOptions(options) {",begin);
-assert(avail>=0&&begin>avail&&end>begin);
-const elements={};
-const $=id=>elements[id]??={options:[],children:[],textContent:"",disabled:false,
-  replaceChildren(...items){this.options=items;this.children=[];},
-  appendChild(item){this.children.push(item);this.options.push(item);}};
-const option=(value,label)=>({value:String(value),textContent:label,dataset:{}});
-let compatibility=0;
-const runeCompatibility=()=>compatibility++;
-const state={dkRuneIds:new Set([999]),eagleApproved:true};
-const document={createElement(tag){return {tag,children:[],textContent:"",
-   appendChild(item){this.children.push(item);}};}};
-// Exercise the REAL availability function next to render, not a fake
-// toggle: E0 must work even without an old exact v528 user scope.
-const render=Function("state","$","option","runeCompatibility","document",
- "exactUserEnchantInputsMatch",
- raw.slice(avail,end)+"return renderSeasonOptionCatalog;")(
- state,$,option,runeCompatibility,document,()=>false);
+        """Whole production app: sealed DK runes, exact E+/E0 and per-slot guards."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+node("spec").value="deathknight/frost";
+state.seasonGear.weapon_forms["deathknight/frost"]="dual_one_hand";
+state.dkRuneIds=new Set([999]);state.eagleApproved=true;
 const installed={
   schema:"v196_current_season_ui_catalog_v1",
   status:"FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY",
@@ -6394,11 +6372,13 @@ const installed={
     items:[{enchant_id:3370,class:"deathknight",display_name:"검증 룬",
       weapon_hands:["main_hand","off_hand"]}]}}
 };
-render(installed);
+renderSeasonOptionCatalog(installed);
 assert(state.dkRuneIds.has(3370));
 assert.strictEqual(state.dkRuneIds.size,1);
 assert($("dk_rune_main").options.some(o=>o.value==="3370"));
 assert($("dk_rune_off").options.some(o=>o.value==="3370"));
+assert.strictEqual($("dk_rune_main").disabled,false);
+assert.strictEqual($("dk_rune_off").disabled,false);
 assert.strictEqual(state.eagleApproved,false);
 assert.strictEqual($("season_enchant_finger1").disabled,true);
 assert.strictEqual($("season_enchant_finger1").options.length,1);
@@ -6417,7 +6397,7 @@ const proven={...installed,verified_installed_enchant_registrations:{
     verified_fixed_E:{crit_rating:0,haste_rating:30,
       mastery_rating:0,versatility_rating:0},
     chmv_budget_receipt_sha256:"f".repeat(64)}]}};
-render(proven);
+renderSeasonOptionCatalog(proven);
 assert($("season-enchant-groups").children[0].children[1].children[0]
   .textContent.includes("고정 E 원본 확인"));
 assert.strictEqual($("season_enchant_finger1").disabled,true,
@@ -6435,7 +6415,7 @@ const provenZero={...proven,verified_installed_enchant_registrations:{
   items:[{...proven.verified_installed_enchant_registrations.items[0],
     verified_fixed_E:{crit_rating:0,haste_rating:0,
       mastery_rating:0,versatility_rating:0}}]}};
-render(provenZero);
+renderSeasonOptionCatalog(provenZero);
 assert($("season-enchant-groups").children[0].children[1].children[0]
   .textContent.includes("정적 CHMV E=0 (정상, 효과는 SimC 처리)"));
 assert.strictEqual($("season_enchant_finger1").disabled,true,
@@ -6469,7 +6449,7 @@ const signedE0={...installed,verified_installed_enchant_registrations:{
     simc_token:ready.simc_token,
     highest_verified_quality_rank:2,
     chmv_budget_receipt_sha256:"e".repeat(64)}]}};
-render(signedE0);
+renderSeasonOptionCatalog(signedE0);
 assert.strictEqual($("season_enchant_finger1").disabled,false,
   "only installed authenticated v212 Policy A E0 may choose a final ring");
 assert($("season_enchant_finger1").options.some(x=>x.value==="89999"));
@@ -6482,7 +6462,7 @@ assert.strictEqual(state.eagleApproved,false);
 const both={...signedE0,verified_installed_enchant_registrations:{
   ...signedE0.verified_installed_enchant_registrations,
   items:[ready,...provenZero.verified_installed_enchant_registrations.items]}};
-render(both);
+renderSeasonOptionCatalog(both);
 assert.strictEqual($("season_enchant_finger1").disabled,false);
 assert.strictEqual($("season_enchant_other").disabled,false);
 assert($("season-option-catalog-status").textContent.includes("반지 마부 1종"));
@@ -6490,12 +6470,12 @@ assert($("season-option-catalog-status").textContent.includes(
   "기타 일반 장비 마부 1종"));
 assert($("season-enchant-groups").children[0].children[1].children[1]
   .textContent.includes("기타 일반 장비 선택 가능"));
-render({...installed,verified_installed_enchant_registrations:{
+renderSeasonOptionCatalog({...installed,verified_installed_enchant_registrations:{
   ...installed.verified_installed_enchant_registrations,
   installed_manifest_sha256:"b".repeat(64)}});
 assert.strictEqual($("season-enchant-groups").children.length,0,
   "wrong v212 SHA cannot register a new-season option");
-render(null);
+renderSeasonOptionCatalog(null);
 assert.strictEqual(state.dkRuneIds.size,0);
 assert.strictEqual(state.eagleApproved,false);
 assert.strictEqual($("season_enchant_finger2").disabled,true);
@@ -6509,15 +6489,10 @@ for(const id of ["env-enchant-helm","env-enchant-shoulders",
   assert.strictEqual($(id).options.length,1);
 }
 assert.strictEqual($("dk_rune_main").options.length,1);
-assert.strictEqual(compatibility,7,
-  "signed E0 option render also recomputes DK rune compatibility");
-console.log("V467_FRESH_DK_RUNES_NO_ENCHANT_APPROVAL_PASS");
-"""
-        result=subprocess.run([node,"-e",script,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V467_FRESH_DK_RUNES_NO_ENCHANT_APPROVAL_PASS",
-                      result.stdout)
+assert.strictEqual($("dk_rune_main").disabled,true);
+assert.strictEqual($("dk_rune_off").disabled,true);
+assert.strictEqual($("dk-runeforge-panel").hidden,false);
+""")
 
     def test_v467_build_restores_exact_v212_dk_not_unscoped_v196(self):
         """Exercise exact catalog lookup and reject stale or promoted catalog replies."""
