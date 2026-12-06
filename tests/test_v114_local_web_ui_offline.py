@@ -2652,6 +2652,7 @@ assert.equal(field("season-verified-budget"),"");
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 const f=setupOptimizerRequestFixture();
+setupGearRowsFixture();
 const row={class:"hunter",spec:"survival",race:"human",
  trinket_ids:[270175,270173],ilevel:334,targets:1,duration_seconds:300,raid_buffs:true};
 const mage={...row,class:"mage",spec:"fire"};

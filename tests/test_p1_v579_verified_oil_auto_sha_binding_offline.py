@@ -169,17 +169,26 @@ assert.equal(node("oil_off").checked,false);
 assert.equal(calls.filter(([p])=>p.startsWith("/api/v1/season-gear?")).length,1);
 await refreshInstalledOilLoadouts();
 assert.equal(calls.filter(([p])=>p.startsWith("/api/v1/season-gear?")).length,1);
-reply={...verified,items:[]};
+// Spec changes re-filter the same scoped response; changing weapon form
+// does not require a second local scan of every sealed receipt.
 node("class-choice").value="warrior";
 await emitControlEvent("class-choice","change");await lastBusy;
-assert.equal(reads.at(-1)[0],"warrior/fury");
+assert.equal(reads.length,2);
 assert.equal(node("oil_main").checked,false);assert.equal(node("oil_off").checked,false);
 assert.equal(selectedFullVerifiedOil(),null);
 assert.equal(optimizerNeedsSeasonPreparation(),true);
 node("spec").value="warrior/arms";
 await emitControlEvent("spec","change");await lastBusy;
-assert.equal(reads.at(-1)[0],"warrior/arms");
-assert.equal(reads.length,4);
+assert.equal(reads.length,2);
+assert.equal(selectedFullVerifiedOil().installed_manifest_sha256,sha);
+// A deliberate refresh still reads new on-disk state. A subsequent
+// character change must use the refreshed absence, not the old option.
+reply={...verified,items:[]};
+await refreshInstalledOilLoadouts();
+assert.equal(reads.length,3);
+node("class-choice").value="hunter";
+await emitControlEvent("class-choice","change");await lastBusy;
+assert.equal(reads.length,3);
 assert.equal(selectedFullVerifiedOil(),null);
 // A ready base catalogue is not final run authority. Missing oil must
 // block the actual request rather than forcing a needless base rebuild.
