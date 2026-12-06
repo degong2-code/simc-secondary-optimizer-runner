@@ -5428,6 +5428,64 @@ sync(missing);assert.equal($('food').value,food);assert.throws(buildRequest,/미
 state.optionalAuto={food:true,potion:true};sync(catalogue('d'.repeat(64),[food],[potion],{food,potion}));assert.equal($('food').value,food);assert.equal($('potion').value,potion);sync(null);assert.equal($('food').value,'source_default');assert.equal($('potion').value,'source_default');assert(!$('food').options.some(o=>o.dataset.historic));sync(catalogue('e'.repeat(64),['new_food'],['new_potion'],{food:'new_food',potion:'new_potion'}));assert.equal($('food').value,'new_food');assert.equal($('potion').value,'new_potion');buildRequest();
 """)
 
+    def test_v1056_common_enchant_intent_rebind_without_runtime_authority(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.seasonGearTargetIlevel=null;
+state.verifiedExistingBudget=null;
+state.optionalAuto={food:false,potion:false};
+state.defaultOptionalChoices=state.options.current_season_product_choices;
+const row=(enchant_id,slot)=>({enchant_id,slot,
+ simc_token:"enchant_test__fixture_"+enchant_id,physical_scroll_item_id:enchant_id+1000,
+ highest_verified_quality_rank:2,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+ user_selectable:false,source_effect_display:"Fixture effect"});
+const ring=row(89999,"finger1/finger2"),feet=row(91234,"feet"),
+ weapon=row(91236,"WEAPON_SUBCLASS_NOT_YET_USER_SLOT_CERTIFIED");
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,
+ target_ilevel:334,enchant_preparation_source:{game_build:f.build,
+ status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",runtime_selectable:false,items:[ring,feet,weapon]}};
+state.oilCatalog=data;
+renderSeasonOptionCatalog(null);
+const r=node("season_enchant_finger1"),b=node("env-enchant-boots");
+assert(r.options.some(o=>o.value==="89999"&&o.dataset.preparation==="true"&&!o.disabled));
+assert(b.options.some(o=>o.value==="feet:91234"&&o.dataset.preparation==="true"&&!o.disabled));
+assert(!node("env-enchant-offhand").options.some(o=>o.value));
+r.value="89999";b.value="feet:91234";synchronizeInstalledEnchantChoice("env-enchant-boots");
+assert.equal(b.value,"feet:91234");assert.equal(field("season_enchant_other"),"");
+assert.equal(state.installedE0Ids.size,0);assert.equal(state.installedOtherE0Choices.size,0);
+assert.throws(()=>buildRequest(),/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
+node("ilevel").value="333";renderSeasonOptionCatalog(null);
+assert.equal(r.value,"89999");assert.equal(b.value,"feet:91234");
+assert(!b.options.find(o=>o.value===b.value).disabled);
+// The real installed catalogue renderer rebinds the SAME physical IDs.
+// A different install is not adopted by source-only menu state.
+const E={crit_rating:0,haste_rating:0,mastery_rating:0,versatility_rating:0};
+const signed=x=>({enchant_id:x.enchant_id,slot:x.slot,simc_token:x.simc_token,
+ highest_verified_quality_rank:2,verified_fixed_E:E,chmv_budget_receipt_sha256:"f".repeat(64)});
+const catalog={schema:"v196_current_season_ui_catalog_v1",
+ status:"FRESH_SEASON_CANDIDATES_UNAPPROVED_NOT_ENVIRONMENT_READY",
+ source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",installed_manifest_sha256:f.sha,
+ enchant_candidates:{items:[]},verified_installed_enchant_registrations:{
+ status:"INSTALLED_POLICY_A_REGISTRATIONS_RUNTIME_BINDING_PENDING",
+ runtime_selectable:false,new_approval_granted:false,installed_manifest_sha256:f.sha,
+ items:[signed(ring),signed(feet)],installed_E0_final_finger_candidates:[signed(ring)]}};
+state.seasonGearTargetIlevel=333;state.seasonOptionCatalogScope={build:f.build,level:333,sha:f.sha};
+renderSeasonOptionCatalog(catalog);
+assert(!state.commonEnchantPreparationShown);
+assert.equal(r.value,"89999");assert.equal(b.value,"feet:91234");
+assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls.enchant_choices)),
+ {finger1:89999,feet:91234});
+renderSeasonOptionCatalog({...catalog,verified_installed_enchant_registrations:{
+ ...catalog.verified_installed_enchant_registrations,items:[signed(ring)]}});
+assert.equal(b.value,"feet:91234");assert(b.options.find(o=>o.value===b.value).disabled);
+assert.throws(()=>buildRequest(),/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
+node("season-game-build").value="99.0.0.1";renderSeasonOptionCatalog(null);
+assert(!state.commonEnchantPreparationShown);
+assert(!r.options.some(o=>o.dataset.preparation==="true"));
+assert.equal(r.value,"89999");
+""")
+
     def test_v1054_optional_source_menu_before_install_and_exact_rebind(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

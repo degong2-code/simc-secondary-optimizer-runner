@@ -3068,6 +3068,14 @@ async function refreshInstalledOilLoadouts() {
       verifiedInstalledGearScopeMatchesRun(currentBuild,ilevel);
     if(!exactOptional&&(data?.optional_preparation_source||state.optionalPreparationMenu))
       syncInstalledOptionalConsumables(null);
+    // The existing GET carries common enchant intent as well. Do not
+    // replace an exact catalogue or redo its installed proof.
+    const scope=state.seasonOptionCatalogScope;
+    const exactEnchant=scope?.build===currentBuild&&scope?.level===ilevel&&
+      scope?.sha===state.seasonGear?.installed_manifest_sha256&&
+      verifiedInstalledGearScopeMatchesRun(currentBuild,ilevel);
+    if(!exactEnchant&&(data?.enchant_preparation_source||state.commonEnchantPreparationShown))
+      renderSeasonOptionCatalog(null);
     if(defaultOilChosen)await bindUniqueInstalledOilVariant();
     return;
   }
@@ -3421,7 +3429,8 @@ function syncOffhandEnchantAvailability(){
   const approved=state.installedOtherE0Choices;
   const update=opt=>{
     if(!opt.value||!opt.value.startsWith("off_hand:"))return;
-    opt.disabled=!applicable||opt.dataset?.historic==="true"||!approved?.has(opt.value);
+    opt.disabled=!applicable||opt.dataset?.historic==="true"||
+      (!approved?.has(opt.value)&&opt.dataset?.preparation!=="true");
   };
   for(const opt of Array.from(node.options))update(opt);
   if(mirror)for(const opt of Array.from(mirror.options))update(opt);
@@ -7676,6 +7685,10 @@ function renderSeasonOptionCatalog(catalog) {
   const legacySlot=legacy&&directSlotSelectors[legacy.value.split(":")[0]];
   if(legacySlot&&!prior.get(legacySlot))prior.set(legacySlot,legacy);
   renderSeasonOptionCatalogChoices(catalog,directSlotSelectors);
+  // Source-only intent is available only before an exact environment is
+  // bound. Normal preparation restores the exact catalogue before Start.
+  // No draft ID enters installedE0Ids/installedOtherE0Choices.
+  appendCommonEnchantPreparation(catalog,directSlotSelectors);
   for(const id of ids){
     const saved=prior.get(id);
     if(!saved)continue;
@@ -7701,6 +7714,49 @@ function renderSeasonOptionCatalog(catalog) {
   // selection is already blocked by the existing physical-slot guard.
   mirror.value=active.length===1&&Array.from(mirror.options).some(o=>
     o.value===active[0]&&!o.disabled)?active[0]:"";
+}
+function appendCommonEnchantPreparation(catalog,directSlotSelectors){
+  state.commonEnchantPreparationShown=false;
+  const data=state.oilCatalog,source=data?.enchant_preparation_source;
+  if(catalog||!source)return;
+  const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage||
+    state.flaskPreparationBuildFromThisPage;
+  if(!build||data.schema!=="v113_verified_installed_oil_loadouts_v1"||
+     data.game_build!==build||source.game_build!==build||
+     source.status!=="SOURCE_IDENTIFIED_PREPARATION_ONLY"||
+     source.runtime_selectable!==false||!Array.isArray(source.items)||
+     verifiedInstalledGearScopeMatchesRun(build,Number(field("ilevel"))))return;
+  const form=state.seasonGear?.weapon_forms?.[field("spec")];
+  const slots={...directSlotSelectors,finger1:"season_enchant_finger1",
+    finger2:"season_enchant_finger2"};
+  let count=0;
+  for(const row of source.items){
+    if(!Number.isSafeInteger(row.enchant_id)||row.enchant_id<=0||
+       !Number.isSafeInteger(row.physical_scroll_item_id)||row.physical_scroll_item_id<=0||
+       !Number.isSafeInteger(row.highest_verified_quality_rank)||row.highest_verified_quality_rank<=0||
+       !/^enchant_[a-z0-9_]+__[a-z0-9_]+$/.test(row.simc_token||"")||
+       row.status!=="SOURCE_IDENTIFIED_PREPARATION_ONLY"||row.user_selectable!==false)continue;
+    const applicable=row.slot==="finger1/finger2"?["finger1","finger2"]:
+      row.slot==="WEAPON_SUBCLASS_NOT_YET_USER_SLOT_CERTIFIED"?
+        (["dual_one_hand","dual_two_hand"].includes(form)?["main_hand","off_hand"]:["main_hand"]):
+        [row.slot];
+    for(const slot of applicable){
+      if(!Object.hasOwn(slots,slot))continue;
+      const node=$(slots[slot]),value=slot.startsWith("finger")?
+        String(row.enchant_id):slot+":"+row.enchant_id;
+      if(Array.from(node.options).some(o=>o.value===value))continue;
+      const name=enchantSourceName(row),opt=option(value,name+" · 적용 확인 필요");
+      opt.dataset.choiceBaseName=name;opt.dataset.choiceNameKind="enchant";
+      opt.dataset.choiceSuffix=" · 적용 확인 필요";
+      opt.dataset.choiceItemId=String(row.physical_scroll_item_id);
+      opt.dataset.choiceDetail=row.official_effect_ko||row.source_effect_display||"";
+      opt.dataset.preparation="true";
+      node.appendChild(opt);node.disabled=false;count++;
+    }
+  }
+  state.commonEnchantPreparationShown=count>0;
+  if(count) $("season-option-catalog-status").textContent=
+    "시즌 원본의 마법부여 선택 가능 · 현재 장비의 적용 조건은 환경 준비 후 확인합니다.";
 }
 function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors) {
   if(typeof syncInstalledOptionalConsumables==="function")
@@ -8654,11 +8710,14 @@ function synchronizeInstalledEnchantChoice(sourceId) {
   const value=field(sourceId);
   if(directIds.includes(sourceId)) {
     const node=$(sourceId);
-    if(value && (!state.installedOtherE0Choices?.has(value) ||
-       !Array.from(node.options).some(x=>x.value===value&&!x.disabled)))
+    const selected=Array.from(node.options).find(x=>x.value===value&&!x.disabled);
+    if(value && (!selected||(!state.installedOtherE0Choices?.has(value)&&
+       selected.dataset?.preparation!=="true")))
       node.value="";
     const active=directIds.map(id=>field(id)).filter(Boolean);
-    $("season_enchant_other").value=active.length===1?active[0]:"";
+    // Draft choices must never enter the legacy installed-only mirror.
+    $("season_enchant_other").value=active.length===1&&
+      state.installedOtherE0Choices?.has(active[0])?active[0]:"";
   } else if(sourceId==="season_enchant_other" && value) {
     const match=/^([a-z][a-z0-9_]*):([1-9][0-9]*)$/.exec(value);
     const found=match && slotControls.find(([slot])=>slot===match[1]);
