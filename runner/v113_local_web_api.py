@@ -4936,22 +4936,23 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     not installed_path.is_file()):
                     raise environment_manifest.EnvironmentBlocked(
                         "INSTALLED_SEASON_OPTION_SOURCE_MISSING")
-                sealed,_=environment_manifest.read_json(
-                    installed_path,environment_build.MAX_RECEIPT_BYTES)
-                environment_manifest.verify_fresh_installed_environment(sealed)
+                # The exact v216 owner reads and authenticates the original
+                # installed document, catalog and both v217 stage receipts.
+                # Consume that SAME verified document instead of separately
+                # reading/verifying the installed manifest before the owner.
+                matched=environment_build.find_verified_installed_season_environment(
+                    jobs.root,target_ilevel,expected_game_build=game_build,
+                    expected_installed_manifest_sha256=installed_manifest_sha256,
+                    exact_catalog_documents=True)
+                if matched is None:
+                    raise environment_manifest.EnvironmentBlocked(
+                        "INSTALLED_SEASON_OPTION_STAGE_RECEIPT_CHANGED")
+                sealed,source=matched
                 if (sealed["manifest_sha256"]!=installed_manifest_sha256 or
                     sealed["game_build"]!=game_build or
                     sealed["target_ilevel"]!=target_ilevel):
                     raise environment_manifest.EnvironmentBlocked(
                         "INSTALLED_SEASON_OPTION_IDENTITY_MISMATCH")
-                matched=environment_build.find_verified_installed_season_environment(
-                    jobs.root,target_ilevel,expected_game_build=game_build,
-                    expected_installed_manifest_sha256=installed_manifest_sha256,
-                    exact_catalog_documents=True)
-                if matched is None or matched[0]!=sealed:
-                    raise environment_manifest.EnvironmentBlocked(
-                        "INSTALLED_SEASON_OPTION_STAGE_RECEIPT_CHANGED")
-                sealed,source=matched
                 source_path=environment_build.installed_source_catalog_path(
                     docs.parent,source)
             else:

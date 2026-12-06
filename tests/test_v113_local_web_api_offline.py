@@ -768,9 +768,9 @@ class LocalWebAPIOffline(unittest.TestCase):
         url=("/api/v1/season-option-catalog?game_build="+build+
              "&target_ilevel=334&installed_manifest_sha256="+digest)
         with (mock.patch.object(web.environment_manifest,"read_json",
-                 return_value=(doc,"ignored")),
+                 return_value=(doc,"ignored")) as read_manifest,
               mock.patch.object(web.environment_manifest,
-                 "verify_fresh_installed_environment"),
+                 "verify_fresh_installed_environment") as verify_manifest,
               mock.patch.object(web.environment_build,
                  "find_verified_installed_season_environment",
                  return_value=(doc,catalog)) as found,
@@ -824,8 +824,22 @@ class LocalWebAPIOffline(unittest.TestCase):
                          "dk_runeforges"]["items"][0]["enchant_id"],3370)
         self.assertEqual(found.call_args.kwargs[
                          "expected_installed_manifest_sha256"],digest)
+        self.assertEqual(found.call_count,1)
+        # Mocked v216 owns the only full installed-manifest authentication.
+        # Optional attachments may have separate readers; the exact installed
+        # file must not be read a second time by this HTTP route itself.
+        self.assertFalse(any(c.args and c.args[0]==
+            docs/("v212_installed_"+digest[:20]+".json")
+            for c in read_manifest.call_args_list))
+        verify_manifest.assert_not_called()
         self.assertEqual(options.call_args.args[0],
                          docs/"v213_candidate_catalog.json")
+        with mock.patch.object(web.environment_build,
+                "find_verified_installed_season_environment",
+                return_value=({**doc,"target_ilevel":333},catalog)):
+            wrong=self.client.get(url,headers=self.headers)
+        self.assertEqual(wrong.status_code,200)
+        self.assertEqual(wrong.json()["status"],"SOURCE_OPTION_CATALOG_UNAVAILABLE")
         self.assertEqual(self.client.get(
             "/api/v1/season-option-catalog?game_build="+build,
             headers=self.headers).status_code,422)
