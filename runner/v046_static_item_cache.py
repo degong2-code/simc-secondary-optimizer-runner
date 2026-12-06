@@ -116,17 +116,30 @@ def read_number(item,k):
     need(type(v) is int and 0<=v<=100000,"BAD_STATIC_NUMERIC:"+k)
     return v
 
-def native_records(payload,season=SEASON,artifact_id=None):
+def native_records(payload,season=SEASON,artifact_id=None,*,
+                   selected_slots=None,expected_revision=None):
+    """Parse exact static gear once; every row retains the original JSON2 SHA."""
     need(type(payload) is bytes and len(payload)<=MAX_NATIVE_BYTES,"NATIVE_PAYLOAD_SIZE")
     doc=json.loads(payload)
     need(type(doc) is dict and doc.get("report_version")=="2.0.0",
          "NOT_NATIVE_JSON2")
+    if expected_revision is not None:
+        need(str(doc.get("git_revision","")).startswith(expected_revision[:7]),
+             "NATIVE_REVISION_MISMATCH")
     people=(doc.get("sim") or {}).get("players")
     need(type(people) is list and len(people)==1,"NATIVE_PLAYER_COUNT")
     gear=people[0].get("gear")
+    if selected_slots is not None:
+        need(type(gear) is dict,"NATIVE_GEAR_MISSING")
+        slots=set(selected_slots)
+        need(bool(slots) and slots<=set(gear),"NATIVE_SELECTED_GEAR_MISSING")
+        # Only the requested physical rows belong to a selected static probe.
+        # Do not copy or serialize the rest of the report.
+        gear={slot:gear[slot] for slot in slots}
     need(type(gear) is dict and 1<=len(gear)<=25,"NATIVE_GEAR_COUNT")
     revision=str(doc.get("git_revision",""))
     need(re.fullmatch(r"[0-9a-f]{7,40}",revision) is not None,"NATIVE_REVISION_MISSING")
+    original_sha=digest(payload)
     records=[]
     for slot,item in sorted(gear.items()):
         need(type(item) is dict,"INVALID_GEAR_SLOT")
@@ -150,7 +163,7 @@ def native_records(payload,season=SEASON,artifact_id=None):
                          if k not in ("id","ilevel","source")}
         ident={"season":season,"item_id":int(options["id"]),
                "ilevel":int(options["ilevel"]),
-               "slot":normalize_slot(slot),"options":variant_options}
+               "slot":normalized_slot,"options":variant_options}
         static={"secondary":{s:read_number(item,s) for s in STATS},
                 "primary_other":{s:read_number(item,s) for s in PRIMARY}}
         # Store weapon-related native fields only if the JSON2 actually exposes
@@ -174,7 +187,7 @@ def native_records(payload,season=SEASON,artifact_id=None):
             "modifiers_present":decorated,
             "bare_item_stats_independently_attested":False,
             "metadata":{"native_revision":revision,
-                        "native_json_sha256":digest(payload),
+                        "native_json_sha256":original_sha,
                         "artifact":artifact_id or "UNSPECIFIED",
                         "item_db_source":options.get("source","not_reported")},
             "not_user_selection":True,
