@@ -3294,6 +3294,8 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertTrue(fresh["auto_select_observed_F_no_oil"])
         self.assertTrue(fresh["auto_four_stat_source_requested"])
         self.assertNotIn("selected_budget_items",fresh)
+        self.assertTrue(callable(fresh["common_preparation_source_provider"]))
+        self.assertNotIn("reuse_installed_reference_G",fresh)
         self.assertTrue(response.json()["web_environment_scope"][
             "auto_initial_core_build_requested"])
         self.assertFalse(response.json()["web_environment_scope"][

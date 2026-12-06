@@ -1263,8 +1263,8 @@ async function importSimcCharacter() {
   if(field("spec")!==parsed.key) {
     $("class-choice").value=parsed.defaults.class;
     populateSpecializationsForClass(parsed.defaults.class,parsed.key);
-    // Same reset behavior as a manual specialization change.
-    fillDefault(parsed.defaults);
+    // Import changes character identity, not independent scenario intent.
+    fillDefault(parsed.defaults,{preserveScenario:true});
   }
   if(parsed.race)setRaceSelection(parsed.race);
   $("talents").value=parsed.talents;
@@ -2124,7 +2124,10 @@ function installClassSpecChoices() {
   $("class-choice").value=first;
   populateSpecializationsForClass(first);
 }
-function fillDefault(item) {
+function fillDefault(item,{preserveScenario=false}={}) {
+  // Startup initializes defaults. Changing character identity is NOT a
+  // new scenario: keep the user's independent target/battle preferences.
+  // Character-dependent gear and hand bindings still use the new spec.
   // Explicitly display the SOURCE-approved race instead of letting the
   // server silently choose dwarf (invalid for druid/DH/evoker).
   setRaceSuggestions(item);
@@ -2141,17 +2144,19 @@ function fillDefault(item) {
     $("ilevel").value=chosen;
   else $("ilevel").value=item.ilevel;
   syncSeasonTargetIlevel();
-  $("final_T").value=item.final_T??"";
-  $("manual-t-mode").checked=Boolean($("final_T").value);
+  if(!preserveScenario){
+    $("final_T").value=item.final_T??"";
+    $("manual-t-mode").checked=Boolean($("final_T").value);
+    $("max-single-stat-percent").value=item.max_single_stat_percent??60;
+    $("targets").value=item.targets;
+    $("duration").value=item.duration_seconds;
+    $("raid_buffs").checked=item.raid_buffs;
+    oilUseIntent=true;
+  }
   updateManualTMode();
-  $("max-single-stat-percent").value=item.max_single_stat_percent??60;
-  $("targets").value=item.targets;
-  $("duration").value=item.duration_seconds;
-  $("raid_buffs").checked=item.raid_buffs;
-  // Fresh user intent defaults to oil ON. Never assume or invent O:
-  // an installed, exact full-hand manifest must satisfy this preference.
-  oilUseIntent=true;
-  state.oilSelectionTouched=false;
+  // Re-evaluate physical hand bindings without reverting an explicit
+  // no-oil preference. Never assume or invent O for the new weapon form.
+  state.oilSelectionTouched=!oilUseIntent;
   // A new specialization cannot inherit a previous hand's preparation ID.
   for(const hand of ["main","off"]){
     $("season-oil-"+hand+"-id").value="";
@@ -2168,7 +2173,8 @@ function fillDefault(item) {
   $("dk_rune_off").value="";
   runeCompatibility();
   // Keep explicit off/selected choices. Automatic intent follows the spec.
-  for (const id of ["augmentation","diamond","omnium"]) $(id).selectedIndex=0;
+  if(!preserveScenario)
+    for (const id of ["augmentation","diamond","omnium"]) $(id).selectedIndex=0;
   refreshDefaultConsumableSummaries();
   $("season_enchant_finger1").value="";
   $("season_enchant_finger2").value="";
@@ -8942,14 +8948,14 @@ function registerHandlers() {
   $("class-choice").addEventListener("change",()=>{
     populateSpecializationsForClass(field("class-choice"));
     const selected=state.defaults.find(d=>d.class+"/"+d.spec===field("spec"));
-    if(selected)fillDefault(selected);
+    if(selected)fillDefault(selected,{preserveScenario:true});
     drawClassSpecTiles();
     buttonState(state.running,state.longrunResultReady);
     if(state.oilCatalog)void withBusy(refreshInstalledOilLoadouts);
   });
   $("spec").addEventListener("change",()=>{
     const selected=state.defaults.find(d=>d.class+"/"+d.spec===field("spec"));
-    if(selected)fillDefault(selected);
+    if(selected)fillDefault(selected,{preserveScenario:true});
     drawClassSpecTiles();
     buttonState(state.running,state.longrunResultReady);
     if(state.oilCatalog)void withBusy(refreshInstalledOilLoadouts);

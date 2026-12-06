@@ -172,8 +172,17 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
         extension=docs/("v113_common_sources_"+key[:20]+".json")
         extension_bytes=extension.read_bytes()
         self.assertEqual(web._verified_common_preparation_sources(root,reference,request),context)
-        self.assertIsNone(web._verified_common_preparation_sources(root,reference,{**request,"target_ilevel":335}))
-        self.assertIsNone(web._verified_common_preparation_sources(root,reference,{**request,"class":"warrior","spec":"fury"}))
+        # The legacy profile omits its level; authenticate its ORIGINAL
+        # install for common source locators, independent of the new level
+        # and weapon track. No G component or runtime approval is returned.
+        source_only={**reference,"owner":None,"source_anchor":{
+            "game_build":catalog["game_build"],"source_catalog_artifact_sha256":artifact_sha}}
+        for changed in ({**request,"target_ilevel":335},
+                        {**request,"class":"warrior","spec":"fury","target_ilevel":333}):
+            for locator in (reference,source_only):
+                self.assertEqual(web._verified_common_preparation_sources(root,locator,changed),context)
+        self.assertNotIn("G",context)
+        self.assertNotIn("environment_ready",context)
         self.assertIsNone(web._verified_common_preparation_sources(root,{**reference,"revision":"wrong"},request))
         extension.write_bytes(extension_bytes+b" ")
         self.assertIsNone(web._verified_common_preparation_sources(root,reference,request))

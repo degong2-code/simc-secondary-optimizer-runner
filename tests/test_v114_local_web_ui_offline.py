@@ -2617,6 +2617,60 @@ assert.equal(state.verifiedInstalledBuildFromThisPage,null);
 assert(f.gearInstalls.slice(before).every(x=>x.gear===null));
 """)
 
+    def test_v1048_character_change_keeps_independent_scenario_intent(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const frost={class:"mage",spec:"frost",race:"human",trinket_ids:[270175,270173],
+ ilevel:334,targets:1,duration_seconds:300,raid_buffs:true};
+state.defaults.push(frost);
+renderInstalledOilLoadouts=()=>{};
+refreshEquipmentSelectionUI=()=>{};
+buttonState=()=>{};
+state.oilCatalog=null;
+registerHandlers();
+node("manual-t-mode").checked=true;
+node("final_T").value="3123";
+node("max-single-stat-percent").value="57";
+node("targets").value="5";
+node("duration").value="180";
+node("raid_buffs").checked=false;
+node("ilevel").value="333";
+state.userTargetIlevelManualOverride=true;
+oilUseIntent=false;
+state.oilSelectionTouched=true;
+node("spec").value="mage/frost";
+await emitControlEvent("spec","change");
+assert.equal(field("spec"),"mage/frost");
+assert.equal(field("ilevel"),"333");
+assert.equal(manualFinalTOrNull(),3123);
+assert.equal(field("max-single-stat-percent"),"57");
+assert.equal(field("targets"),"5");
+assert.equal(field("duration"),"180");
+assert.equal(node("raid_buffs").checked,false);
+assert.equal(oilUseIntent,false);
+assert.equal(field("optimizer-oil-main-id"),"");
+assert.equal(field("optimizer-oil-off-id"),"");
+node("simc-import-text").value="hunter=X\nspec=survival\nrace=human\ntalents=ABCDEFGHIJK";
+node("simc-import-file").files=[];
+const hunter={...frost,class:"hunter",spec:"survival"};
+state.defaults.push(hunter);
+await importSimcCharacter();
+assert.equal(field("spec"),"hunter/survival");
+assert.equal(manualFinalTOrNull(),3123);
+assert.equal(field("targets"),"5");
+assert.equal(field("duration"),"180");
+assert.equal(node("raid_buffs").checked,false);
+assert.equal(oilUseIntent,false);
+assert.equal(field("talents"),"ABCDEFGHIJK");
+fillDefault(hunter);  // actual startup initialization remains independent
+assert.equal(node("manual-t-mode").checked,false);
+assert.equal(field("targets"),"1");
+assert.equal(field("duration"),"300");
+assert.equal(node("raid_buffs").checked,true);
+assert.equal(oilUseIntent,true);
+""")
+
     def test_v1047_level_edit_keeps_same_build_choices_without_old_run_authority(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""

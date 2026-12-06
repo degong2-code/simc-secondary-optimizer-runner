@@ -577,13 +577,23 @@ def _verified_common_preparation_sources(root,reference,request):
                 # current G owner is also known. Authenticate the original
                 # source snapshot at its original level and never copy G here.
                 level=(preview.get("environment_result") or {}).get("verified_target_ilevel")
-                if level is None and not source_only:
-                    level=request["target_ilevel"]  # legacy exact-level snapshot
-                if type(level) is not int or not 1<=level<=1000:continue
                 # Legacy snapshots without embedded metadata only need
                 # authentication if their exact optional extension exists.
                 extension=docs/("v113_common_sources_"+key[:20]+".json")
                 if type(context) is not dict and not extension.is_file():continue
+                if level is None:
+                    # Older sealed profiles may omit the level. Discover
+                    # the original install's level, never the new request's.
+                    # This is only a locator; the exact owner below still
+                    # authenticates the receipt and original profile bytes.
+                    path=docs/("v212_installed_"+key[:20]+".json")
+                    if path.is_symlink() or not path.is_file():continue
+                    receipt,_=environment_manifest.read_json(
+                        path,environment_build.MAX_RECEIPT_BYTES)
+                    if (receipt.get("manifest_sha256")!=key or
+                            receipt.get("game_build")!=build):continue
+                    level=receipt.get("target_ilevel")
+                if type(level) is not int or not 1<=level<=1000:continue
                 verified=environment_build.find_verified_installed_season_environment(
                     root,level,expected_game_build=build,
                     expected_installed_manifest_sha256=key,exact_catalog_documents=True)
