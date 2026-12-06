@@ -5410,6 +5410,56 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(explicit.read_bytes(),original)
         self.assertEqual(pointer.read_bytes(),pointer_bytes)
 
+    def test_v1063_static_miss_preserves_prior_cache_and_receipt(self):
+        """Actual merge and sealed snapshot; Native acquisition is synthetic."""
+        h=web.exact_L
+        root=self.app.state.jobs.root
+        revision="abcdef1"
+        old_row={"slot":"back","item_id":12345,"ilevel":334,"options":{}}
+        new_row={"slot":"wrist","item_id":12346,"ilevel":331,"options":{}}
+        def native(row,crit):
+            return json.dumps({"report_version":"2.0.0","git_revision":revision,
+                "sim":{"players":[{"gear":{row["slot"]:{
+                    "encoded_item":f'fixture,id={row["item_id"]},ilevel={row["ilevel"]},source=local',
+                    "ilevel":row["ilevel"],"crit_rating":crit}}}]}}).encode()
+        old_raw=native(old_row,10)
+        new_raw=native(new_row,20)
+        initial=h.item_cache.empty_cache()
+        h.item_cache.merge_native(initial,h.item_cache.native_records(old_raw))
+        original=h.snapshot(root,initial)
+        old_bytes=original.read_bytes()
+        old_object=copy.deepcopy(initial)
+        new_records=h.selected_records(new_raw,[new_row],revision)
+        staged={"schema":"v208_exact_current_special_static_source_v1",
+                "native_calls":0,"special_rows":[old_row,new_row],"profile":"fixture"}
+        actual_load=h.item_cache.load
+        def load(path,*args,**kwargs):
+            if pathlib.Path(path)==original:
+                return initial
+            return actual_load(path,*args,**kwargs)
+        with (mock.patch.object(h.bootstrap,"preview_from_environment_build",
+                                return_value=staged),
+              mock.patch.object(h.item_cache,"load",side_effect=load),
+              mock.patch.object(h,"_native_batch",return_value=(new_records,1,h.sha(new_raw))) as batch,
+              mock.patch.object(h.subprocess,"run",side_effect=AssertionError("NO_NATIVE"))):
+            result=h.hydrate({"special_items":[old_row,new_row]},root,self.binary,
+                             revision,existing=original,environment_result={})
+            batch.assert_called_once()
+        self.assertEqual(initial,old_object)
+        self.assertEqual(original.read_bytes(),old_bytes)
+        target=pathlib.Path(result["static_cache_path"])
+        self.assertNotEqual(target,original)
+        merged=actual_load(target)
+        self.assertEqual(len(merged["variants"]),2)
+        for key,record in initial["variants"].items():
+            self.assertEqual(merged["variants"][key],record)
+        self.assertEqual(result["native_new_calls"],1)
+        self.assertEqual(result["cache_reused"],1)
+        receipt=result["start_receipt"]
+        self.assertEqual([r["cache_status"] for r in receipt["selected_specials"]],
+                         ["HIT","MISS_NEW_NATIVE_JSON2"])
+        self.assertEqual(receipt["static_cache"]["sha256"],h.sha(target.read_bytes()))
+
     def test_v893_plain_start_checks_optional_inputs_once_before_profile(self):
         jobs=self.app.state.jobs
         params=web.UserRequest(controls=copy.deepcopy(self.controls),
