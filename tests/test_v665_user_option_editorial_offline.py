@@ -110,15 +110,8 @@ assert.equal(state.choicePlayableIcons.class.mage,undefined);
 """)
 
     def test_actual_node_enchant_comparison_is_exact_and_effect_safe(self):
-        node=shutil.which("node")
-        if not node:self.skipTest("Node not available")
-        harness=r"""
-const fs=require('fs'),assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-const a=raw.indexOf('function enchantSourceName(row){');
-const b=raw.indexOf('function renderSeasonOptionCatalog(catalog) {',a);
-assert(a>=0&&b>a);
-const f=Function(raw.slice(a,b)+'\nreturn {enchantSourceName,enchantVisibleLabel,sourceSupportedStrongRingEnchants};')();
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
 const make=(id,token,stat,n)=>({
   enchant_id:id,simc_token:token,slot:'finger1/finger2',
   verified_fixed_E:{
@@ -139,22 +132,19 @@ const source={enchant_candidates:{items:[
   candidate(strong,'mastery_rating','STRONGER_VARIANT_REPORTED'),
   candidate(distinct,'crit_effectiveness','DISTINCT_EFFECT_NO_DOMINANCE')
 ]}};
-assert.deepEqual(f.sourceSupportedStrongRingEnchants([weak,strong,distinct],source)
+assert.deepEqual(sourceSupportedStrongRingEnchants([weak,strong,distinct],source)
   .map(x=>x.enchant_id),[7969,7967]);
-assert(f.enchantVisibleLabel(strong).includes('Zuljins Mastery'));
-assert(f.enchantVisibleLabel(strong).includes('특화 +29'));
-assert(!f.enchantVisibleLabel(strong).includes('실행 시'));
-assert.deepEqual(f.sourceSupportedStrongRingEnchants([weak,distinct],source)
+assert(enchantVisibleLabel(strong).includes('Zuljins Mastery'));
+assert(enchantVisibleLabel(strong).includes('특화 +29'));
+assert(!enchantVisibleLabel(strong).includes('실행 시'));
+assert.deepEqual(sourceSupportedStrongRingEnchants([weak,distinct],source)
   .map(x=>x.enchant_id),[7965,7967]); // missing strong may NOT hide weaker
-assert.deepEqual(f.sourceSupportedStrongRingEnchants([weak,strong],
+assert.deepEqual(sourceSupportedStrongRingEnchants([weak,strong],
   {enchant_candidates:{items:[]}}).map(x=>x.enchant_id),[7965,7969]);
 const differentSlot={...strong,slot:'head'};
-assert.deepEqual(f.sourceSupportedStrongRingEnchants([weak,differentSlot],source)
+assert.deepEqual(sourceSupportedStrongRingEnchants([weak,differentSlot],source)
   .map(x=>x.enchant_id),[7965,7969]);
-"""
-        proc=subprocess.run([node,"-e",harness,str(ROOT/"runner/webui/app.js")],
-            cwd=ROOT,text=True,capture_output=True,timeout=20)
-        self.assertEqual(proc.returncode,0,proc.stderr)
+""")
 
 
 if __name__=="__main__":unittest.main()
