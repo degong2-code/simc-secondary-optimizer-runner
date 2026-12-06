@@ -5405,40 +5405,71 @@ const {document,$}=mock();console.log(exercise(raw,document,$,assert));
         self.assertIn("V898_SELECTION_REBIND_PASS",result.stdout)
 
     def test_v897_explicit_optional_intent_survives_catalog_rebind(self):
-        """Actual JS source: revocation is not a user decision to disable an effect."""
-        import shutil,subprocess
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        source=ROOT/"runner/webui/app.js"
-        script=r"""
-const fs=require('fs'),assert=require('assert');
-const raw=fs.readFileSync(process.argv[1],'utf8');
-function slice(a,b){const i=raw.indexOf(a),j=raw.indexOf(b,i);assert(i>=0&&j>i,a);return raw.slice(i,j);}
+        """Full production app: revocation is not user non-use."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+node("spec").value=f.spec;
 const schema='v113_current_season_optional_consumables_v1';
 const defaults={schema,source_default_simc_token:'disabled',food:['source_default'],potion:['source_default'],augmentation:['source_default'],diamond_id:[0],omnium_talents:['source_default']};
-const state={options:{current_season_product_choices:defaults},defaultOptionalChoices:defaults,optionalAuto:{food:false,potion:false}};
-const nodes={};
-function $(id){return nodes[id]??={options:[],value:'',textContent:'',get selectedOptions(){return this.options.filter(o=>o.value===this.value)},replaceChildren(...opts){this.options=opts;this.value=opts[0]?.value??''},appendChild(o){this.options.push(o);if(this.options.length===1)this.value=o.value;}};}
-const document={createElement:()=>({dataset:{},disabled:false})};
-$('spec').value='warlock/destruction';$('diamond').value='0';$('omnium').value='source_default';
-const guard=slice('  const approvedOptional=state.options?.current_season_product_choices;','  const controls={');
-const app=Function('state','$','document',slice('function option(value,label)','// Exact original SELECT')+slice('function populateSelect(id, values, labeler)','function valueInt(id)')+slice('function currentSeasonOptionalUseStatus(name)','function refreshDefaultConsumableSummaries()')+slice('function syncInstalledOptionalConsumables(catalog)','function renderSeasonOptionCatalog(catalog)')+'\nfunction refreshDefaultConsumableSummaries(){applyOptionalAutoDefaults();}\nfunction checkBuildRequest(){'+guard+'}\nreturn {syncInstalledOptionalConsumables,currentSeasonOptionalUseStatus,checkBuildRequest};')(state,$,document);
+state.defaultOptionalChoices=defaults;state.options.current_season_product_choices=defaults;
+state.optionalAuto={food:false,potion:false};
+node("food").value="source_default";node("potion").value="source_default";
+for(const name of ["food","potion"])Object.defineProperty(node(name),"selectedOptions",{get(){return this.options.filter(o=>o.value===this.value);}});
 const food='fixture_food',potion='fixture_potion';
-const catalogue=(sha,foods,potions,recommended={})=>({source_scope:'VERIFIED_INSTALLED_V212_OPTION_CATALOG',installed_manifest_sha256:sha,installed_optional_consumable_choices:{...defaults,installed_manifest_sha256:sha,food:['source_default',...foods],potion:['source_default',...potions],items:[...foods.map(t=>({kind:'food',simc_token:t,official_name_ko:'음식 원본'})),...potions.map(t=>({kind:'potion',simc_token:t,official_name_ko:'물약 원본'}))],recommended_tokens_by_spec:{'warlock/destruction':recommended}}});
+const catalogue=(sha,foods,potions,recommended={})=>({source_scope:'VERIFIED_INSTALLED_V212_OPTION_CATALOG',installed_manifest_sha256:sha,installed_optional_consumable_choices:{...defaults,installed_manifest_sha256:sha,food:['source_default',...foods],potion:['source_default',...potions],items:[...foods.map(t=>({kind:'food',simc_token:t,official_name_ko:'음식 원본'})),...potions.map(t=>({kind:'potion',simc_token:t,official_name_ko:'물약 원본'}))],recommended_tokens_by_spec:{[f.spec]:recommended}}});
 const a=catalogue('a'.repeat(64),[food],[potion]);const b=catalogue('b'.repeat(64),[food],[potion]);const missing=catalogue('c'.repeat(64),[],[]);
-const sync=app.syncInstalledOptionalConsumables;sync(a);$('food').value=food;$('potion').value=potion;app.checkBuildRequest();
+const sync=syncInstalledOptionalConsumables;sync(a);$('food').value=food;$('potion').value=potion;buildRequest();
 sync(null);assert.strictEqual($('food').value,food,'EXPLICIT_FOOD_LOST_DURING_REBIND');assert.strictEqual($('potion').value,potion,'EXPLICIT_POTION_LOST_DURING_REBIND');
-for(const n of ['food','potion']){assert($(n).selectedOptions[0].disabled);assert.strictEqual($(n).selectedOptions[0].dataset.historic,'true');assert(!state.options.current_season_product_choices[n].includes($(n).value));assert(app.currentSeasonOptionalUseStatus(n).includes('검증되지 않은 기존'));}
-assert.throws(app.checkBuildRequest,/미검증 food/);const label=$('food').selectedOptions[0].textContent;sync(null);assert.equal($('food').selectedOptions[0].textContent,label);assert.equal($('food').options.filter(o=>o.value===food).length,1);
-sync(b);assert.equal($('food').value,food);assert.equal($('potion').value,potion);assert(!$('food').selectedOptions[0].disabled);assert(!$('food').selectedOptions[0].dataset.historic);app.checkBuildRequest();
-sync(missing);assert.equal($('food').value,food);assert.throws(app.checkBuildRequest,/미검증 food/);$('food').value='source_default';$('potion').value='source_default';sync(b);assert.equal($('food').value,'source_default');assert.equal($('potion').value,'source_default');app.checkBuildRequest();
-state.optionalAuto={food:true,potion:true};sync(catalogue('d'.repeat(64),[food],[potion],{food,potion}));assert.equal($('food').value,food);assert.equal($('potion').value,potion);sync(null);assert.equal($('food').value,'source_default');assert.equal($('potion').value,'source_default');assert(!$('food').options.some(o=>o.dataset.historic));sync(catalogue('e'.repeat(64),['new_food'],['new_potion'],{food:'new_food',potion:'new_potion'}));assert.equal($('food').value,'new_food');assert.equal($('potion').value,'new_potion');app.checkBuildRequest();
-console.log('V897_EXPLICIT_OPTIONAL_INTENT_REBIND_PASS');
-"""
-        result=subprocess.run([node,"-e",script,str(source)],
-            capture_output=True,text=True,timeout=20,check=False)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V897_EXPLICIT_OPTIONAL_INTENT_REBIND_PASS",result.stdout)
+for(const n of ['food','potion']){assert($(n).selectedOptions[0].disabled);assert.strictEqual($(n).selectedOptions[0].dataset.historic,'true');assert(!state.options.current_season_product_choices[n].includes($(n).value));assert(currentSeasonOptionalUseStatus(n).includes('검증되지 않은 기존'));}
+assert.throws(buildRequest,/미검증 food/);const label=$('food').selectedOptions[0].textContent;sync(null);assert.equal($('food').selectedOptions[0].textContent,label);assert.equal($('food').options.filter(o=>o.value===food).length,1);
+sync(b);assert.equal($('food').value,food);assert.equal($('potion').value,potion);assert(!$('food').selectedOptions[0].disabled);assert(!$('food').selectedOptions[0].dataset.historic);buildRequest();
+sync(missing);assert.equal($('food').value,food);assert.throws(buildRequest,/미검증 food/);$('food').value='source_default';$('potion').value='source_default';sync(b);assert.equal($('food').value,'source_default');assert.equal($('potion').value,'source_default');buildRequest();
+state.optionalAuto={food:true,potion:true};sync(catalogue('d'.repeat(64),[food],[potion],{food,potion}));assert.equal($('food').value,food);assert.equal($('potion').value,potion);sync(null);assert.equal($('food').value,'source_default');assert.equal($('potion').value,'source_default');assert(!$('food').options.some(o=>o.dataset.historic));sync(catalogue('e'.repeat(64),['new_food'],['new_potion'],{food:'new_food',potion:'new_potion'}));assert.equal($('food').value,'new_food');assert.equal($('potion').value,'new_potion');buildRequest();
+""")
+
+    def test_v1054_optional_source_menu_before_install_and_exact_rebind(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.defaultOptionalChoices={...state.options.current_season_product_choices,
+ food:["source_default"],potion:["source_default"]};
+state.optionalAuto={food:true,potion:true};
+node("food").value="source_default";node("potion").value="source_default";
+for(const name of ["food","potion"])Object.defineProperty(node(name),"selectedOptions",{get(){return this.options.filter(o=>o.value===this.value);}});
+const source={schema:"v113_common_optional_preparation_v1",
+ game_build:f.build,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false,
+ items:[{kind:"food",simc_token:"fixture_food",item_id:1001,label:"Food"},
+ {kind:"potion",simc_token:"fixture_potion",item_id:1002,label:"Potion"}],
+ recommended_tokens_by_spec:{[f.spec]:{food:"fixture_food",potion:"fixture_potion"}}};
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,
+ target_ilevel:334,optional_preparation_source:source};
+state.oilCatalog=data;
+syncInstalledOptionalConsumables(null);
+assert.equal(field("food"),"fixture_food");assert.equal(field("potion"),"fixture_potion");
+assert.equal(state.options.current_season_product_choices.food.length,1);
+assert.throws(()=>buildRequest(),/미검증 food/);
+assert.match(currentSeasonOptionalUseStatus("food"),/시즌 원본 선택/);
+state.optionalAuto.food=false;state.optionalAuto.potion=false;
+node("ilevel").value="333";syncInstalledOptionalConsumables(null);
+assert.equal(field("food"),"fixture_food");
+assert(!node("food").selectedOptions[0].disabled);
+const approved={...state.defaultOptionalChoices,installed_manifest_sha256:f.sha,
+ food:["source_default","fixture_food"],potion:["source_default","fixture_potion"],
+ items:source.items};
+syncInstalledOptionalConsumables({source_scope:"VERIFIED_INSTALLED_V212_OPTION_CATALOG",
+ installed_manifest_sha256:f.sha,installed_optional_consumable_choices:approved});
+assert.equal(state.optionalPreparationMenu,null);
+assert.equal(field("food"),"fixture_food");
+assert(state.options.current_season_product_choices.food.includes("fixture_food"));
+node("ilevel").value="334";
+assert.equal(buildRequest().user.consumable_choices.food,"fixture_food");
+node("season-game-build").value="99.0.0.1";
+syncInstalledOptionalConsumables(null);
+assert.equal(state.optionalPreparationMenu,null);
+assert(node("food").selectedOptions[0].disabled);
+assert(!state.options.current_season_product_choices.food.includes("fixture_food"));
+""")
 
     def test_v1046_actual_active_flask_is_selected_not_a_placeholder(self):
         from tests.webui_behavior import run_web_behavior

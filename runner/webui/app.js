@@ -2355,10 +2355,34 @@ function oilCompatibility() {
 
 // Show actual CURRENT-SEASON SimC application, not historical v108
 // spelling or unadmitted v484 candidates. This is presentation only.
+function commonOptionalPreparationMenu(data){
+  const source=data?.optional_preparation_source;
+  if(!source)return null;
+  const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage||
+    state.flaskPreparationBuildFromThisPage;
+  if(!build||data.schema!=="v113_verified_installed_oil_loadouts_v1"||
+     data.game_build!==build||source.game_build!==build||
+     source.schema!=="v113_common_optional_preparation_v1"||
+     source.status!=="SOURCE_IDENTIFIED_PREPARATION_ONLY"||
+     source.user_selectable!==false||!Array.isArray(source.items))return null;
+  const items=source.items.filter(row=>["food","potion"].includes(row.kind)&&
+    Number.isSafeInteger(row.item_id)&&row.item_id>0&&
+    /^[a-z0-9_]{1,100}$/.test(row.simc_token||"")&&
+    !["source_default","disabled"].includes(row.simc_token));
+  return {schema:"v113_current_season_optional_consumables_v1",game_build:build,
+    food:["source_default",...items.filter(r=>r.kind==="food").map(r=>r.simc_token)],
+    potion:["source_default",...items.filter(r=>r.kind==="potion").map(r=>r.simc_token)],
+    augmentation:["source_default"],items,
+    recommended_tokens_by_spec:source.recommended_tokens_by_spec||{}};
+}
 function currentSeasonOptionalUseStatus(name) {
   const approved=state.options?.current_season_product_choices;
   const chosen=field(name);
   const label=name==="food"?"음식":"물약";
+  const preparation=state.optionalPreparationMenu;
+  if(chosen!=="source_default"&&preparation?.[name]?.includes(chosen)&&
+     !approved?.[name]?.includes(chosen))
+    return "시즌 원본 선택 · 계산 전에 현재 실행 환경에서 확인합니다.";
   if(approved?.schema!=="v113_current_season_optional_consumables_v1" ||
      approved.source_default_simc_token!=="disabled" ||
      !Array.isArray(approved[name]) ||
@@ -2382,7 +2406,7 @@ function currentSeasonOptionalUseStatus(name) {
   return "선택한 "+label+"으로 계산합니다. SimulationCraft에서 지원하지 않으면 실행 시 안내합니다.";
 }
 function applyOptionalAutoDefaults(){
-  const approved=state.options?.current_season_product_choices;
+  const approved=state.optionalPreparationMenu||state.options?.current_season_product_choices;
   if(!state.optionalAuto||approved?.schema!=="v113_current_season_optional_consumables_v1")
     return;
   const spec=field("spec");
@@ -3036,6 +3060,14 @@ async function refreshInstalledOilLoadouts() {
     // install SHA, not just fill the visible physical ItemID boxes.
     const defaultOilChosen=renderInstalledOilLoadouts(data);
     renderInstalledFlaskChoices(data);
+    // One existing GET also carries the independent source-only food/potion
+    // menu. Never overwrite a current exact installed menu with a draft.
+    const approved=state.options?.current_season_product_choices;
+    const exactOptional=approved?.installed_manifest_sha256&&
+      approved.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256&&
+      verifiedInstalledGearScopeMatchesRun(currentBuild,ilevel);
+    if(!exactOptional&&(data?.optional_preparation_source||state.optionalPreparationMenu))
+      syncInstalledOptionalConsumables(null);
     if(defaultOilChosen)await bindUniqueInstalledOilVariant();
     return;
   }
@@ -7547,12 +7579,16 @@ function syncInstalledOptionalConsumables(catalog){
     source_default_simc_token:"disabled",
     diamond_id:[0],omnium_talents:["source_default"]};
   state.options.current_season_product_choices=next;
+  // Preparation choices are UI intent only. buildRequest continues to
+  // consume next (the exact installed registry), never this display menu.
+  state.optionalPreparationMenu=exact?null:commonOptionalPreparationMenu(state.oilCatalog);
+  const menu=state.optionalPreparationMenu||next;
   for(const name of ["food","potion","augmentation"]){
-    const allowed=Array.isArray(next[name])&&
-      next[name].includes("source_default")?
-        next[name]:["source_default"];
-    const displayRows=(exact&&Array.isArray(payload.items)?
-      payload.items:[]).filter(item=>item.kind===name&&allowed.includes(item.simc_token))
+    const allowed=Array.isArray(menu[name])&&
+      menu[name].includes("source_default")?
+        menu[name]:["source_default"];
+    const displayRows=(Array.isArray(menu.items)?
+      menu.items:[]).filter(item=>item.kind===name&&allowed.includes(item.simc_token))
       .map(item=>({token:item.simc_token,quality:item.quality,
         label:(typeof item.official_name_ko==="string"&&
            item.official_name_ko.trim()===item.official_name_ko&&
