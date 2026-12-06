@@ -782,8 +782,8 @@ def _flask_preparation_from_sealed_sources(stage_root, game_build):
     """
     relation=environment_build.consumable_simc_relation
     root=pathlib.Path(stage_root)
-    rows={}; conflicts=set(); use_scopes={}
-    if not root.is_dir() or root.is_symlink():return rows,conflicts
+    rows={}; conflicts=set(); use_scopes={}; baseline_candidates=[]
+    if not root.is_dir() or root.is_symlink():return rows,conflicts,None
     for stage_id,version,relative in (
             ("fresh-consumable-simc-spell-effect-source-other",
              "v281-real-other-consumables-v2",
@@ -817,6 +817,16 @@ def _flask_preparation_from_sealed_sources(stage_root, game_build):
                    if type(item) is dict and type(item.get("item_id")) is int}
             scopes={r["physical_item_id"]:r.get("flask_use_source_scope")
                     for r in plan["flask"]}
+            # Same already authenticated worklist and canonical representative
+            # F policy as the ordinary automatic environment Build. This is
+            # a physical preparation preference, NOT a spec DPS default.
+            baseline=environment_build._auto_default_F_from_sealed_v281_worklist(plan)
+            choice=baseline.get("selected_physical_items_unadmitted")
+            candidate=None
+            if choice is not None:
+                i=choice["flask_item_id"]
+                candidate=(i,baseline["selected_source_token"],
+                           baseline["selected_source_quality"],scopes.get(i))
             for row in _flask_preparation_rows(
                     {"automatic_F_O_measurement_candidates_unadmitted":plan}):
                 i=row["physical_item_id"]
@@ -830,13 +840,24 @@ def _flask_preparation_from_sealed_sources(stage_root, game_build):
                     name=names.get(i)
                     rows[i]={**row,**({"source_name":name}
                         if type(name) is str and name.strip() else {})}
+            baseline_candidates.append(candidate)
         except (OSError,ValueError,KeyError,TypeError,
                 stage_engine.StageExecutionBlocked):
             continue
     tokens={}
     for i,row in rows.items():tokens.setdefault(row["simc_input_token"],set()).add(i)
     conflicts.update(i for ids in tokens.values() if len(ids)>1 for i in ids)
-    return {i:row for i,row in rows.items() if i not in conflicts},conflicts
+    valid={i:row for i,row in rows.items() if i not in conflicts}
+    # All readable authenticated cohorts must agree, including the use
+    # scope. No newest-file preference and no F number from old installs.
+    default=None
+    if baseline_candidates and baseline_candidates[0] is not None and all(
+            candidate==baseline_candidates[0] for candidate in baseline_candidates):
+        i,token,quality,_=baseline_candidates[0]
+        row=valid.get(i)
+        if row is not None and (row["simc_input_token"],row["crafting_quality"])==(token,quality):
+            default=i
+    return valid,conflicts,default
 
 
 def _annotate_equivalent_installed_layouts(result, verified, docs):
@@ -2948,7 +2969,7 @@ class LocalJobs:
         preparation=oil_preparation.preparation_options_from_sealed_stage(
             stage_root=stage_root,game_build=build)
         result["oil_preparation_source"]=preparation
-        flask_preparation_by_id,conflicting_flask_preparation=(
+        flask_preparation_by_id,conflicting_flask_preparation,default_F_item=(
             _flask_preparation_from_sealed_sources(stage_root,build))
         docs=stage_root/"fresh_source"
         candidates=[]
@@ -3265,11 +3286,19 @@ class LocalJobs:
                 row.update(official_display.get(row["item_id"],{}))
             result["optional_preparation_source"]=common_optional
         official_names={i:r["official_name_ko"] for i,r in official_display.items()}
-        if flask_preparation_by_id:
+        # The source default is still only a physical choice even if its
+        # exact current-level item also appears in the verified install list.
+        if (default_F_item in conflicting_flasks or
+                default_F_item not in (set(flask_preparation_by_id)|set(flasks_by_id))):
+            default_F_item=None
+        if flask_preparation_by_id or default_F_item is not None:
             result["flask_preparation_source"]={
                 "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY",
                 "items":[{**row,**official_display.get(i,{})}
-                         for i,row in sorted(flask_preparation_by_id.items())]}
+                         for i,row in sorted(flask_preparation_by_id.items())],
+                **({"automatic_baseline_item_id":default_F_item,
+                    "automatic_baseline_basis":"CANONICAL_HIGHEST_SOURCE_QUALITY_FLASK_FAMILY"}
+                   if default_F_item is not None else {})}
         result["gem_preparation_source"]={
             "status":"SOURCE_IDENTIFIED_PREPARATION_ONLY" if prep_by_id else
                      "SOURCE_PREPARATION_PENDING",
