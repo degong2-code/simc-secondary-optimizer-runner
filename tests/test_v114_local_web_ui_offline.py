@@ -4595,6 +4595,49 @@ const report=(active,cancel_requested,worker,ready=false,enabled=true)=>({
 
 """)
 
+    def test_v1040_optimizer_failure_receipt_separates_ready_environment_from_local_input(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+registerHandlers();state.token="fixture";
+prepareSeasonBeforeOptimizerStart=async()=>false;
+let posts=0,confirms=0;const copied=[];
+api=async()=>{posts++;throw Error("UNEXPECTED_NETWORK");};
+window.confirm=()=>{confirms++;return true;};
+navigator.clipboard.writeText=async text=>copied.push(JSON.parse(text));
+lastSeasonDiagnosticReceipt=compactSeasonBuildReceipt({
+ status:"FRESH_WAGO_DB2_COLLECTED_MORE_SOURCES_PENDING",
+ web_environment_scope:{environment_ready:true,environment_installed:true,
+ game_build:f.build,target_ilevel:334},G:2850,J:115,F:165,B:3130,T:3162,
+ O:{crit_rating:16,haste_rating:16,mastery_rating:0,versatility_rating:0}
+},true);
+node("optimizer-form").reportValidity=()=>false;
+await emitControlEvent("start-btn","click");
+assert.equal(state.lastUserBlocker.receipt.phase,"REQUEST_INPUT");
+assert.equal(state.lastUserBlocker.receipt.error_code,"USER_FORM_CONSTRAINT_INVALID");
+assert.equal(node("optimizer-diagnostic-copy-btn").hidden,false);
+assert.equal(posts,0);assert.equal(confirms,0);
+await copyOptimizerDiagnostic();
+assert.equal(copied[0].optimizer_blocker.phase,"REQUEST_INPUT");
+assert.equal(copied[0].last_season_environment.environment_ready,true);
+assert.equal(copied[0].last_season_environment.outcome,"VERIFIED_ENVIRONMENT_INSTALLED");
+assert.equal(copied[0].last_season_environment.source_outcome,
+ "FRESH_WAGO_DB2_COLLECTED_MORE_SOURCES_PENDING");
+await copySeasonBuildDiagnostic();
+assert.equal(copied[1].optimizer_blocker.error_code,"USER_FORM_CONSTRAINT_INVALID");
+node("optimizer-form").reportValidity=()=>true;
+prepareSeasonBeforeOptimizerStart=async()=>{throw new TypeError("C:/private/secret");};
+await emitControlEvent("start-btn","click");
+await copyOptimizerDiagnostic();
+assert.equal(copied[2].optimizer_blocker.phase,"ENVIRONMENT_PREPARATION");
+assert.equal(copied[2].optimizer_blocker.error_code,null);
+assert.equal(copied[2].optimizer_blocker.error_kind,"TypeError");
+assert(!JSON.stringify(copied[2]).includes("private"));
+assert.equal(posts,0);assert.equal(confirms,0);
+clearUserBlocker();
+assert.equal(node("optimizer-diagnostic-copy-btn").hidden,true);
+""")
+
     def test_v900_known_selection_blocker_reaches_user_before_consent(self):
         """Actual start event, request builder and diagnostics reject unapproved inputs before consent."""
         from tests.webui_behavior import run_web_behavior

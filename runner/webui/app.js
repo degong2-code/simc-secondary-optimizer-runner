@@ -214,11 +214,11 @@ function manualFinalTOrNull() {
   const input=$("final_T");
   if(!field("final_T")){
     input.reportValidity();
-    throw Error("수동 최종 T를 입력해야 합니다. 비워 두면 자동 예산으로 실행하지 않습니다.");
+    throw Object.assign(Error("수동 최종 T를 입력해야 합니다. 비워 두면 자동 예산으로 실행하지 않습니다."),{localInputCode:"USER_MANUAL_T_REQUIRED"});
   }
   if(!input.checkValidity()){
     input.reportValidity();
-    throw Error("수동 최종 T는 1~100000 범위의 정수로 입력해야 합니다.");
+    throw Object.assign(Error("수동 최종 T는 1~100000 범위의 정수로 입력해야 합니다."),{localInputCode:"USER_MANUAL_T_RANGE_INVALID"});
   }
   return valueInt("final_T");
 }
@@ -3718,7 +3718,7 @@ function selectedGear(nodeId, group) {
     const selectedLevel=fields.ilevel?Number(fields.ilevel):defaultCraftLevel;
     if(selectedLevel!==null&&((fields.ilevel&&!/^[1-9][0-9]{0,3}$/.test(fields.ilevel))||
         !Number.isSafeInteger(selectedLevel)||selectedLevel>1000))
-      throw Error("장비 아이템 레벨은 1~1000의 정수여야 합니다.");
+      throw Object.assign(Error("장비 아이템 레벨은 1~1000의 정수여야 합니다."),{localInputCode:"USER_GEAR_LEVEL_INVALID"});
     const levelField=selectedLevel===null?{}:{ilevel:selectedLevel};
     // A prior build or implicit target change cannot grant authority to
     // hidden options; keep the selection visible and require a new choice.
@@ -3729,47 +3729,48 @@ function selectedGear(nodeId, group) {
         row.dataset.optionSourceBuild!==state.seasonGear?.season_build ||
         (fields.bonus_id&&row.dataset.optionSourceLevel!==
           String(selectedLevel??field("ilevel")))))
-      throw Error("이전 시즌/레벨의 장비 옵션이 남아 있습니다. 해당 장비의 ‘이 장비 선택 해제’ 후 현재 조건으로 다시 선택하세요.");
+      throw Object.assign(Error("이전 시즌/레벨의 장비 옵션이 남아 있습니다. 해당 장비의 ‘이 장비 선택 해제’ 후 현재 조건으로 다시 선택하세요."),{localInputCode:"USER_GEAR_OPTION_SCOPE_DRIFT"});
     if(isCraft) {
       if(selectedLevel===null&&state.seasonGear?.source_scope==="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES")
-        throw Error("시즌 제작 장비 기본 레벨을 확인하지 못했습니다. 제작 장비 아이템레벨을 직접 입력하세요.");
+        throw Object.assign(Error("시즌 제작 장비 기본 레벨을 확인하지 못했습니다. 제작 장비 아이템레벨을 직접 입력하세요."),{localInputCode:"USER_CRAFT_DEFAULT_LEVEL_PENDING"});
       if(!fields.slot||!fields.embellishment||!fields.stat_a||!fields.stat_b)
-        throw Error("적용 부위·장식 종류·제작 스탯 2개를 선택해 주세요.");
+        throw Object.assign(Error("적용 부위·장식 종류·제작 스탯 2개를 선택해 주세요."),{localInputCode:"USER_CRAFT_FIELDS_REQUIRED"});
       const meta=craftMetadata()[fields.embellishment];
       if(!meta||(!meta.item_ids&&!meta.slots?.includes(fields.slot)))
-        throw Error("이 장식은 선택 부위에 사용할 수 없습니다.");
+        throw Object.assign(Error("이 장식은 선택 부위에 사용할 수 없습니다."),{localInputCode:"USER_CRAFT_EMBELLISHMENT_SLOT_INVALID"});
       if(fields.stat_a===fields.stat_b)
-        throw Error("제작 스탯은 서로 다른 두 가지를 선택해야 합니다.");
+        throw Object.assign(Error("제작 스탯은 서로 다른 두 가지를 선택해야 합니다."),{localInputCode:"USER_CRAFT_STATS_DUPLICATE"});
       // Never replace an explicit/restored ID with a different first match.
       // Source candidate membership is a preflight; the server still owns
       // final item, build, budget, and profile admission.
       if(fields.item_id&&!/^[1-9][0-9]{0,8}$/.test(fields.item_id))
-        throw Error("제작장비 ItemID는 1~999999999의 정확한 양의 정수여야 합니다.");
+        throw Object.assign(Error("제작장비 ItemID는 1~999999999의 정확한 양의 정수여야 합니다."),{localInputCode:"USER_CRAFT_ITEM_ID_INVALID"});
       const resolved=chosenCraft(fields.slot,
         fields.item_id?Number(fields.item_id):null,fields.embellishment);
-      if(!resolved)throw Error(fields.item_id?
+      if(!resolved)throw Object.assign(Error(fields.item_id?
         "지정한 제작장비 ItemID가 이번 시즌의 해당 직업·부위 후보 목록에 없습니다. 다른 장비로 대체하지 않습니다.":
-        "이 직업·부위에 사용할 시즌 제작장비가 없습니다.");
+        "이 직업·부위에 사용할 시즌 제작장비가 없습니다."),
+        {localInputCode:fields.item_id?"USER_CRAFT_ITEM_NOT_IN_SOURCE":"USER_CRAFT_SLOT_SOURCE_PENDING",localInputSlot:fields.slot});
       const raw={"crafted_stats":craftStats[fields.stat_a]+"/"+craftStats[fields.stat_b]};
       if(!meta.inherent)raw.embellishment=fields.embellishment;
       else if(resolved.inherent_crafted_input?.basis!=="SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")
-        throw Error("고유 장식 제작장비 원본을 다시 확인해 주세요.");
+        throw Object.assign(Error("고유 장식 제작장비 원본을 다시 확인해 주세요."),{localInputCode:"USER_INHERENT_CRAFT_SOURCE_PENDING"});
       // Existing restored bonus IDs are kept only for the EXACT same item.
       if(fields.bonus_id&&Number(fields.item_id)===resolved.item_id)
         raw.bonus_id=fields.bonus_id;
       result.push({slot:fields.slot,item_id:resolved.item_id,...levelField,options:raw});
     }else {
       if(!fields.slot||!/^[0-9]+$/.test(fields.item_id))
-        throw Error("시즌 특수장비를 선택해 주세요. 부위가 불가능하거나 중복됐을 수 있습니다.");
+        throw Object.assign(Error("시즌 특수장비를 선택해 주세요. 부위가 불가능하거나 중복됐을 수 있습니다."),{localInputCode:"USER_SPECIAL_EQUIPMENT_INVALID"});
       if(!seasonChoice("special_effect_gear_candidate",fields.item_id))
-        throw Error("이번 시즌 특수효과 장비 목록에서 선택해야 합니다.");
+        throw Object.assign(Error("이번 시즌 특수효과 장비 목록에서 선택해야 합니다."),{localInputCode:"USER_SPECIAL_SOURCE_INVALID"});
       const options={};
       for(const k of ["bonus_id","redirected_base_stats"])
         if(fields[k])options[k]=fields[k];
       result.push({slot:fields.slot,item_id:Number(fields.item_id),...levelField,options});
     }
   }
-  if(result.length>(isCraft?2:8))throw Error("선택한 장비 수가 제한을 초과했습니다.");
+  if(result.length>(isCraft?2:8))throw Object.assign(Error("선택한 장비 수가 제한을 초과했습니다."),{localInputCode:"USER_GEAR_COUNT_EXCEEDED"});
   return result;
 }
 // Presentation-only common source availability. A pending new F/J/O
@@ -4197,7 +4198,7 @@ function buildRequest() {
   if(!$("binary").checkValidity()||!$("revision").checkValidity()){
     switchView("settings");
     $("simc-auto-prepare-btn").focus();
-    throw Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다.");
+    throw Object.assign(Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다."),{localInputCode:"USER_SIMC_CONNECTION_REQUIRED"});
   }
   const selectedBuild=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
   if(selectedSimcBuildMismatch(selectedBuild))
@@ -4206,25 +4207,25 @@ function buildRequest() {
   if(!field("trinket1")||!field("trinket2")){
     switchView("optimizer");
     openEquipmentPicker($(!field("trinket1")?"trinket1":"trinket2"));
-    throw Error("장신구 두 개를 이번 시즌 목록에서 선택해 주세요.");
+    throw Object.assign(Error("장신구 두 개를 이번 시즌 목록에서 선택해 주세요."),{localInputCode:"USER_TRINKETS_REQUIRED"});
   }
   // v576: manual total is authoritative. Validate before planning.
   const manualFinalT=manualFinalTOrNull();
-  if(!$("optimizer-form").reportValidity()) throw Error("필수 입력과 수치 범위를 확인해 주세요.");
+  if(!$("optimizer-form").reportValidity()) throw Object.assign(Error("필수 입력과 수치 범위를 확인해 주세요."),{localInputCode:"USER_FORM_CONSTRAINT_INVALID"});
   const spec=field("spec");
   const source=state.defaults.find(d=>d.class+"/"+d.spec===spec);
-  if(!source) throw Error("지원되는 전문화를 선택해 주세요.");
+  if(!source) throw Object.assign(Error("지원되는 전문화를 선택해 주세요."),{localInputCode:"USER_SPEC_INVALID"});
   const resolvedRace=simcRace(field("race"));
   const provenRaces=state.allowedRacesBySpec[spec];
   if(Array.isArray(provenRaces)&&
      !provenRaces.includes(resolvedRace))
-    throw Error("이 전문화에서 확인된 종족을 선택해 주세요.");
+    throw Object.assign(Error("이 전문화에서 확인된 종족을 선택해 주세요."),{localInputCode:"USER_RACE_INVALID"});
   if(["druid","demonhunter","evoker"].includes(source.class)&&
      (!resolvedRace||resolvedRace==="dwarf"))
-    throw Error("이 전문화에서 사용할 수 있는 종족을 선택해 주세요.");
+    throw Object.assign(Error("이 전문화에서 사용할 수 있는 종족을 선택해 주세요."),{localInputCode:"USER_RACE_NOT_APPLICABLE"});
   if(!seasonChoice("trinket",valueInt("trinket1"))||
      !seasonChoice("trinket",valueInt("trinket2")))
-    throw Error("장신구 2개를 이번 시즌 목록에서 선택해 주세요.");
+    throw Object.assign(Error("장신구 2개를 이번 시즌 목록에서 선택해 주세요."),{localInputCode:"USER_TRINKET_SOURCE_INVALID"});
   const approvedOptional=state.options?.current_season_product_choices;
   for(const name of ["food","potion","augmentation"]) {
     const allowed=approvedOptional?.[name];
@@ -4258,7 +4259,8 @@ function buildRequest() {
   };
   const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
     refreshCombinedEmbellishmentStatus():null;
-  if(combined?.blocked)throw Error(combined.reason);
+  if(combined?.blocked)throw Object.assign(Error(combined.reason),
+    {localInputCode:"USER_COMBINED_EMBELLISHMENT_BLOCKED"});
   if(source.class==="deathknight") {
     const runeByHand={};
     if(field("dk_rune_main"))runeByHand.main_hand=Number(field("dk_rune_main"));
@@ -4348,47 +4350,47 @@ function buildRequest() {
         {localInputCode:"USER_WEAPON_ENCHANT_RUNEFORGE_CONFLICT",localInputSlot:hand});
   if(Object.keys(chosen).length)controls.enchant_choices=chosen;
   if(!Number.isInteger(controls.ilevel)||controls.ilevel<1||controls.ilevel>1000)
-    throw Error("목표 ilvl은 1~1000 범위여야 합니다.");
+    throw Object.assign(Error("목표 ilvl은 1~1000 범위여야 합니다."),{localInputCode:"USER_TARGET_LEVEL_INVALID"});
   // Beyond historical reference levels, only a matching v212 installation
   // can authorize the server-side optimizer session.
   // A checked, default-on oil switch cannot silently turn into O=0.
   // Only a fully source-bound manifest for this class, hand count and
   // current ilvl is eligible for a NEW optimizer session.
   if(oilUseIntent&&!selectedFullVerifiedOil())
-    throw Error("무기 기름 사용이 선택되어 있지만 이 시즌·전문화의 검증된 전체 무기 조합이 없습니다. 환경 구축 또는 미사용을 선택하세요.");
+    throw Object.assign(Error("무기 기름 사용이 선택되어 있지만 이 시즌·전문화의 검증된 전체 무기 조합이 없습니다. 환경 구축 또는 미사용을 선택하세요."),{localInputCode:"USER_OIL_LOADOUT_UNVERIFIED"});
   const exactOils={};
   for(const [hand,node] of [["main_hand","optimizer-oil-main-id"],
                             ["off_hand","optimizer-oil-off-id"]]) {
     const input=field(node);
     if(!input)continue;
     if(!/^[1-9][0-9]*$/.test(input))
-      throw Error("기름 ItemID는 양의 정수여야 합니다.");
+      throw Object.assign(Error("기름 ItemID는 양의 정수여야 합니다."),{localInputCode:"USER_OIL_ID_INVALID"});
     const id=Number(input);
     if(!Number.isSafeInteger(id)||id>999999999)
-      throw Error("기름 ItemID 범위가 올바르지 않습니다.");
+      throw Object.assign(Error("기름 ItemID 범위가 올바르지 않습니다."),{localInputCode:"USER_OIL_ID_RANGE_INVALID"});
     if(!controls.oil_hands.includes(hand))
-      throw Error("기름 ItemID를 지정한 무기 손도 체크해 주세요.");
+      throw Object.assign(Error("기름 ItemID를 지정한 무기 손도 체크해 주세요."),{localInputCode:"USER_OIL_HAND_UNSELECTED"});
     exactOils[hand]=id;
   }
   if(Object.keys(exactOils).length&&
      Object.keys(exactOils).length!==controls.oil_hands.length)
-    throw Error("기름 ItemID를 지정하려면 선택한 모든 손의 ID가 필요합니다.");
+    throw Object.assign(Error("기름 ItemID를 지정하려면 선택한 모든 손의 ID가 필요합니다."),{localInputCode:"USER_OIL_HAND_IDS_INCOMPLETE"});
   const gemSocketTotal=valueInt("season-target-socket-count");
   const specialText=field("season-existing-special-gem-id");
   if(specialText&&!/^[1-9][0-9]*$/.test(specialText))
-    throw Error("특수보석 ItemID는 양의 정수여야 합니다.");
+    throw Object.assign(Error("특수보석 ItemID는 양의 정수여야 합니다."),{localInputCode:"USER_SPECIAL_GEM_ID_INVALID"});
   const userSpecialGem=specialText?Number(specialText):null;
   if(!Number.isSafeInteger(gemSocketTotal)||gemSocketTotal<4||
      gemSocketTotal>64||
      (userSpecialGem!==null&&(!Number.isSafeInteger(userSpecialGem)||
       userSpecialGem>999999999||gemSocketTotal<5)))
-    throw Error("전체 소켓은 4~64개이며 특수보석 사용 시 최소 5개입니다.");
+    throw Object.assign(Error("전체 소켓은 4~64개이며 특수보석 사용 시 최소 5개입니다."),{localInputCode:"USER_SOCKET_TOTAL_INVALID"});
   const flaskText=field("season-selected-flask-id");
   if(flaskText&&!/^[1-9][0-9]*$/.test(flaskText))
-    throw Error("영약 ID는 검증된 양의 정수여야 합니다.");
+    throw Object.assign(Error("영약 ID는 검증된 양의 정수여야 합니다."),{localInputCode:"USER_FLASK_ID_INVALID"});
   const flaskId=flaskText?Number(flaskText):null;
   if(flaskId!==null&&(!Number.isSafeInteger(flaskId)||flaskId>999999999))
-    throw Error("영약 ID 범위가 잘못됐습니다.");
+    throw Object.assign(Error("영약 ID 범위가 잘못됐습니다."),{localInputCode:"USER_FLASK_ID_RANGE_INVALID"});
   const request={controls,binary:field("binary"),revision:field("revision"),
                  user_socket_total:gemSocketTotal,
                  user_special_gem_id:userSpecialGem,
@@ -4400,11 +4402,11 @@ function buildRequest() {
   const installedBuild=field("season-game-build") ||
     state.verifiedInstalledBuildFromThisPage;
   if(installedBuild && !/^\d+(?:\.\d+){3}$/.test(installedBuild))
-    throw Error("설치 시즌 게임 빌드 형식이 올바르지 않습니다.");
+    throw Object.assign(Error("설치 시즌 게임 빌드 형식이 올바르지 않습니다."),{localInputCode:"USER_INSTALL_BUILD_INVALID"});
   // New runs must not use the packaged v167/v196 browsing catalogue as
   // proof of installed v212/v213 user-selectable physical trinkets.
   if(!verifiedInstalledGearScopeMatchesRun(installedBuild,controls.ilevel))
-    throw Error("새 최적화에는 현재 선택한 빌드·ilvl의 검증 설치 장비 목록이 필요합니다. 시즌 환경을 확인·구축한 뒤 장신구를 선택해 주세요.");
+    throw Object.assign(Error("새 최적화에는 현재 선택한 빌드·ilvl의 검증 설치 장비 목록이 필요합니다. 시즌 환경을 확인·구축한 뒤 장신구를 선택해 주세요."),{localInputCode:"USER_INSTALL_GEAR_SCOPE_MISMATCH"});
   request.installed_season_game_build=installedBuild;
   // Carry the same installed v212 source already used for the trinket list.
   // The server revalidates this SHA with exact F/gem/O before SimC planning.
@@ -4494,10 +4496,45 @@ function markSession(id) {
 }
 // A previously failed ORIGINAL check is not a new approval gate. Only
 // exact allowlisted check labels appear, never paths/SHA/profiles/secrets.
-function describeUserBlocker(err,context) {
+function describeUserBlocker(err,context,optimizerPhase=null) {
   // Local selection checks already know the first failing input. Carry
   // only allowlisted enum codes/slots, not arbitrary exception text or IDs.
   const localChecks={
+    USER_SIMC_CONNECTION_REQUIRED:["SimulationCraft","SimulationCraft 실행 파일 경로와 revision을 먼저 확인하세요."],
+    USER_MANUAL_T_REQUIRED:["최종 스탯 총량","수동 최종 T를 입력해야 합니다."],
+    USER_MANUAL_T_RANGE_INVALID:["최종 스탯 총량","수동 최종 T는 1~100000 범위의 정수여야 합니다."],
+    USER_TRINKETS_REQUIRED:["장신구","이번 시즌 장신구 두 개를 선택해야 합니다."],
+    USER_FORM_CONSTRAINT_INVALID:["입력 조건","필수 입력 또는 수치 범위 검사가 통과하지 않았습니다."],
+    USER_SPEC_INVALID:["전문화","지원되는 전문화를 선택해야 합니다."],
+    USER_RACE_INVALID:["종족","이 전문화에서 확인된 종족을 선택해야 합니다."],
+    USER_RACE_NOT_APPLICABLE:["종족","현재 전문화에서 사용할 수 있는 종족을 선택해야 합니다."],
+    USER_TRINKET_SOURCE_INVALID:["장신구","이번 시즌의 장신구 후보에 해당 선택이 없습니다."],
+    USER_GEAR_LEVEL_INVALID:["선택 장비 레벨","장비 아이템레벨은 1~1000의 정수여야 합니다."],
+    USER_GEAR_OPTION_SCOPE_DRIFT:["선택 장비 옵션","기존 장비 옵션의 원본 빌드 또는 레벨이 현재 선택과 일치하지 않습니다."],
+    USER_CRAFT_DEFAULT_LEVEL_PENDING:["제작장비 레벨","현재 시즌 제작장비 기본 레벨을 확인하지 못했습니다. 직접 입력할 수 있습니다."],
+    USER_CRAFT_FIELDS_REQUIRED:["장식 제작장비","부위·장식·제작 스탯 두 종류를 확인하세요."],
+    USER_CRAFT_EMBELLISHMENT_SLOT_INVALID:["장식 제작장비","현재 선택 부위의 장식 원본을 확인하지 못했습니다."],
+    USER_CRAFT_STATS_DUPLICATE:["장식 제작장비","제작 스탯 두 종류는 서로 달라야 합니다."],
+    USER_CRAFT_ITEM_ID_INVALID:["장식 제작장비","제작장비 ItemID는 1~999999999의 정수여야 합니다."],
+    USER_INHERENT_CRAFT_SOURCE_PENDING:["고유 장식","고유 장식 제작장비의 정확한 원본 확인이 필요합니다."],
+    USER_SPECIAL_EQUIPMENT_INVALID:["특수효과 장비","선택 부위 또는 장비 ID를 확인하세요."],
+    USER_SPECIAL_SOURCE_INVALID:["특수효과 장비","이번 시즌 특수효과 장비 후보에 없는 선택입니다."],
+    USER_GEAR_COUNT_EXCEEDED:["선택 장비","선택한 장비 수가 제한을 초과했습니다."],
+    USER_TARGET_LEVEL_INVALID:["목표 아이템레벨","목표 ilvl은 1~1000 범위여야 합니다."],
+    USER_OIL_LOADOUT_UNVERIFIED:["무기 기름","현재 선택에 맞는 검증된 전체 무기 조합을 연결하지 못했습니다."],
+    USER_OIL_ID_INVALID:["무기 기름","기름 ItemID가 양의 정수가 아닙니다."],
+    USER_OIL_ID_RANGE_INVALID:["무기 기름","기름 ItemID 범위를 확인하세요."],
+    USER_OIL_HAND_UNSELECTED:["무기 기름","기름 ID를 지정한 무기 손이 선택되지 않았습니다."],
+    USER_OIL_HAND_IDS_INCOMPLETE:["무기 기름","선택한 모든 무기 손의 기름 ID가 필요합니다."],
+    USER_SPECIAL_GEM_ID_INVALID:["특수보석","특수보석 ItemID가 양의 정수가 아닙니다."],
+    USER_SOCKET_TOTAL_INVALID:["보석 소켓","일반보석은 최소 4개, 특수보석 포함 시 총 5개 이상이어야 합니다."],
+    USER_FLASK_ID_INVALID:["영약","검증된 양의 정수 영약 ID가 필요합니다."],
+    USER_FLASK_ID_RANGE_INVALID:["영약","영약 ID 범위를 확인하세요."],
+    USER_INSTALL_BUILD_INVALID:["시즌 환경","설치 시즌 게임 빌드 형식을 확인하세요."],
+    USER_INSTALL_GEAR_SCOPE_MISMATCH:["시즌 환경·장비 목록","현재 빌드·ilvl과 검증 설치 장비 목록의 연결이 일치하지 않습니다."],
+    USER_CRAFT_ITEM_NOT_IN_SOURCE:["장식 제작장비","지정한 제작장비 ID가 현재 직업·부위의 후보 원본에 없습니다."],
+    USER_CRAFT_SLOT_SOURCE_PENDING:["장식 제작장비","현재 직업·부위의 제작장비 후보가 확인되지 않았습니다."],
+    USER_COMBINED_EMBELLISHMENT_BLOCKED:["장식 합계·장착 제한","선택 장비의 기존 장식 합계 또는 장착 제한 검사가 통과하지 않았습니다."],
     USER_OPTIONAL_FOOD_UNVERIFIED:["음식","현재 설치본에서 승인되지 않은 음식 선택입니다."],
     USER_OPTIONAL_POTION_UNVERIFIED:["물약","현재 설치본에서 승인되지 않은 물약 선택입니다."],
     USER_OPTIONAL_AUGMENTATION_UNVERIFIED:["증강 룬","현재 설치본에서 승인되지 않은 증강 룬 선택입니다."],
@@ -4610,15 +4647,30 @@ function describeUserBlocker(err,context) {
   }
   if(err?.preparationStep==="BUDGET_READ")step+=" · 기존 예산 조회";
   if(err?.preparationStep==="GEAR_BIND")step+=" · 장비 후보 조회";
-  const technical=[code,err?.safeCheck,err?.safeKind,
-    Number.isInteger(err?.httpStatus)?"HTTP "+err.httpStatus:null]
+  const phases={
+    INITIAL_INPUT:"기본 입력 확인",ENVIRONMENT_PREPARATION:"선택 환경 준비·연결",
+    REQUEST_INPUT:"실행 요청 입력 검증",SESSION_START:"서버 최적화 시작 요청",
+    INITIAL_STATUS:"최초 계산 상태 조회"
+  };
+  const phase=Object.hasOwn(phases,optimizerPhase)?optimizerPhase:null;
+  if(phase && !code)step=phases[phase];
+  const safeCode=value=>typeof value==="string"&&/^[A-Z][A-Z0-9_]{2,120}$/.test(value)?value:null;
+  const safeKind=typeof err?.safeKind==="string"&&/^[A-Za-z][A-Za-z0-9_]{1,90}$/.test(err.safeKind)?
+    err.safeKind:(["TypeError","ReferenceError","RangeError","SyntaxError"].includes(err?.name)?err.name:null);
+  const check=safeCode(err?.safeCheck);
+  const slot=Object.hasOwn(slotNames,err?.localInputSlot)?err.localInputSlot:null;
+  const httpStatus=Number.isInteger(err?.httpStatus)&&err.httpStatus>=100&&err.httpStatus<=599?err.httpStatus:null;
+  const technical=[code,check,safeKind,httpStatus!==null?"HTTP "+httpStatus:null]
     .filter(Boolean).join(" · ")||"기술 코드 미관측";
   return {context,technical,
+    receipt:{phase,error_code:code,check,error_kind:safeKind,slot,http_status:httpStatus},
     message:"차단 단계: "+step+" · 확인된 문제: "+problem+" · 다음 조치: "+next};
 }
 function clearUserBlocker(){
   if(!state.lastUserBlocker)return;
   state.lastUserBlocker=null;
+  const copy=$("optimizer-diagnostic-copy-btn");
+  if(copy){copy.hidden=true;copy.textContent="최적화 오류 진단 복사";}
   const detail=$("user-variant-diagnostic");
   if(detail){detail.hidden=true;detail.open=false;}
   $("user-variant-status").textContent=
@@ -4944,14 +4996,17 @@ async function withBusy(fn,context=null) {
   // by an older snapshot just because its session ID is unchanged.
   state.pollEpoch=(state.pollEpoch||0)+1;
   state.busy=true;buttonState(state.running,false);
+  let optimizerPhase=null;
   try{
-    await fn();
+    await fn(phase=>{optimizerPhase=phase;});
     if(context==="environment"||context==="optimizer")
       clearUserBlocker();
   }catch(err){
     if(context){
-      const issue=describeUserBlocker(err,context);
+      const issue=describeUserBlocker(err,context,optimizerPhase);
       state.lastUserBlocker=issue;
+      const copy=$("optimizer-diagnostic-copy-btn");
+      if(copy){copy.hidden=context!=="optimizer";copy.textContent="최적화 오류 진단 복사";}
       if(context==="environment"){
         $("user-variant-status").textContent=issue.message;
         const detail=$("user-variant-diagnostic");
@@ -5067,7 +5122,8 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
     schema:"v384_user_copied_season_build_diagnostic_v1",
     evidence_only_no_ready_authority:true,
     for_user_variant:forUserVariant===true,
-    outcome:cleanCode(data?.status),
+    outcome:ready?"VERIFIED_ENVIRONMENT_INSTALLED":cleanCode(data?.status),
+    source_outcome:cleanCode(data?.status),
     game_build:build(scope.game_build||data?.installed_source_game_build),
     target_ilevel:integer(scope.target_ilevel),
     requested_layout:forUserVariant?{
@@ -5153,11 +5209,31 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
     note:"Null means not observed in this response; not zero, false, or failure."
   },null,2);
 }
+async function copyOptimizerDiagnostic(){
+  const issue=state.lastUserBlocker;
+  if(issue?.context!=="optimizer"||!issue.receipt)return;
+  const copy=$("optimizer-diagnostic-copy-btn");
+  try{
+    if(!navigator.clipboard?.writeText)throw Error("CLIPBOARD_UNAVAILABLE");
+    await navigator.clipboard.writeText(JSON.stringify({
+      schema:"v1040_optimizer_blocker_diagnostic_v1",
+      evidence_only_no_ready_authority:true,
+      optimizer_blocker:issue.receipt,
+      last_season_environment:lastSeasonDiagnosticReceipt===null?null:
+        JSON.parse(lastSeasonDiagnosticReceipt)
+    },null,2));
+    if(copy)copy.textContent="최적화 오류 진단 복사 완료";
+  }catch{if(copy)copy.textContent="복사 실패 · 다시 시도";}
+}
 async function copySeasonBuildDiagnostic() {
   if(lastSeasonDiagnosticReceipt===null)return;
   try {
     if(!navigator.clipboard?.writeText)throw Error("CLIPBOARD_UNAVAILABLE");
-    await navigator.clipboard.writeText(lastSeasonDiagnosticReceipt);
+    const issue=state.lastUserBlocker;
+    const receipt=issue?.context==="optimizer"&&issue.receipt?
+      JSON.stringify({...JSON.parse(lastSeasonDiagnosticReceipt),
+        optimizer_blocker:issue.receipt},null,2):lastSeasonDiagnosticReceipt;
+    await navigator.clipboard.writeText(receipt);
     setNotice("시즌 진단 요약 복사 완료 · 비밀키·원본 파일 경로는 제외");
   }catch{
     setNotice("진단 복사를 지원하지 않는 브라우저입니다. localhost에서 다시 시도하세요.",true);
@@ -6459,7 +6535,10 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       return null;
     }
     stopSeasonActivity.finish(report);
-    setNotice("시즌 환경 구축 단계 조회 완료 · READY 여부는 별도 검증 · 개별 DPS 최적화는 시작되지 않았습니다.");
+    setNotice(report?.web_environment_scope?.environment_ready===true&&
+      report?.web_environment_scope?.environment_installed===true?
+      "시즌 환경 검증·설치 완료 · 선택 구성의 실행 검증과 DPS 계산은 별도입니다.":
+      "시즌 환경 구축 단계 조회 완료 · 환경 준비 미완료 · 개별 DPS 최적화는 시작되지 않았습니다.");
     return report;
   }catch(err){
     if(requestedInputScope!==null&&seasonBuildInputScope(forUserVariant,optimizerEntry)!==requestedInputScope)
@@ -8560,6 +8639,7 @@ function registerHandlers() {
   $("simc-import-btn").addEventListener("click",()=>withBusy(importSimcCharacter));
   $("season-build-btn").addEventListener("click",()=>withBusy(prepareSeasonFromSettings));
   $("season-diagnostic-copy-btn").addEventListener("click",copySeasonBuildDiagnostic);
+  $("optimizer-diagnostic-copy-btn")?.addEventListener("click",copyOptimizerDiagnostic);
   $("user-variant-prepare-btn").addEventListener("click",()=>withBusy(prepareSelectedEnvironmentFromSettings,"environment"));
   for(const id of ["season-target-socket-count","season-existing-special-gem-id"])
     $(id).addEventListener("input",()=>{
@@ -8757,7 +8837,8 @@ function registerHandlers() {
     setNotice("원본 ZIP 및 현재 프로필 검증을 시작했습니다. 신규 DPS Native 0회");
     await pollOnce();
   }));
-  $("start-btn").addEventListener("click",()=>withBusy(async()=>{
+  $("start-btn").addEventListener("click",()=>withBusy(async markPhase=>{
+    markPhase("INITIAL_INPUT");
     const equipmentOnly=typeof state!=="undefined"&&state.equipmentPreparationOnly===true;
     // Validate the SimC link before any costly season-source/API or Native work.
     // Explicit season-only setup in settings remains independently available.
@@ -8765,12 +8846,14 @@ function registerHandlers() {
     if(!$("binary").checkValidity()||!$("revision").checkValidity()) {
       switchView("settings");
       $("simc-auto-prepare-btn").focus();
-      throw Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다.");
+      throw Object.assign(Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다."),{localInputCode:"USER_SIMC_CONNECTION_REQUIRED"});
     }
     // Same explicit click continues after exact readiness, only when the
     // originally selected trinkets remain available. The equipment-only
     // action and incomplete/stale/cancelled preparation never start DPS.
+    markPhase("ENVIRONMENT_PREPARATION");
     if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;
+    markPhase("REQUEST_INPUT");
     // Validate once before asking consent. An unapproved user choice must
     // not present a misleading execution confirmation or submit a request.
     const request=buildRequest();
@@ -8786,7 +8869,9 @@ function registerHandlers() {
     const warning=omitted?
       omitted+"은 현재 시즌 SimC 미사용입니다. 이 효과를 제외한 DPS 조건으로 계산합니다.\n\n":"";
     if(!window.confirm(warning+"이 PC에서 최적화를 시작할까요? 계산 중에도 중단할 수 있습니다."))return;
+    markPhase("SESSION_START");
     const p=await api("/api/v1/longrun/start",{method:"POST",payload:{...request,max_native_calls:64,continuous:true}});
+    markPhase("INITIAL_STATUS");
     markSession(p.session_id);$("filled-result").hidden=true;
     $("empty-result").hidden=false;
     setNotice("로컬 SimC 작업 시작. 계산은 이 PC에서 수행됩니다.");
