@@ -1218,6 +1218,14 @@ class SeasonMythTargetRequest(BaseModel):
         min_length=7,max_length=32)
 
 
+class SelectedOptionalRepairRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_build: str = Field(pattern=r"^\d+(?:\.\d+){3}$",max_length=32)
+    target_ilevel: int = Field(ge=1,le=1000)
+    installed_manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    selected_tokens: dict[str,str] = Field(min_length=1,max_length=3)
+
+
 class SeasonEnvironmentBuildRequest(BaseModel):
     """Season-wide Build, independent of DPS scenario/trinket/target optimization."""
     model_config = ConfigDict(extra="forbid")
@@ -1393,41 +1401,11 @@ def _v1054_common_optional_preparation(stage_root,game_build):
     quality/parser evidence. Consume its compact original output, not a
     historical v212 installation or a second collection/projection cache.
     """
-    root=pathlib.Path(stage_root)
-    folder=root/"source"
-    receipts=root/".stage_receipts"
-    if (root.name!="wago_"+game_build or root.is_symlink() or
-            folder.is_symlink() or receipts.is_symlink() or not folder.is_dir()):
-        return None
+    from v995_optional_consumable_refresh import iter_sealed_optional_registries
     common=None
     defaults=None
-    for path in sorted(folder.glob("v680_source_owned_options_*.json")):
+    for registry in iter_sealed_optional_registries(stage_root,game_build):
         try:
-            match=re.fullmatch(r"v680_source_owned_options_([a-f0-9]{16})\.json",path.name)
-            if (match is None or path.is_symlink() or not path.is_file()
-                    or not 0<path.stat().st_size<=2_000_000):
-                continue
-            sid="fresh-v680-simc-consumable-options-"+match[1]
-            receipt=stage_engine._read_receipt(receipts/(sid+".json"))
-            relative="source/"+path.name
-            if (receipt.get("status")!="COMPLETE" or receipt.get("stage_id")!=sid
-                    or receipt.get("stage_version")!="v680-one-build-source-owned-option-v1"
-                    or receipt.get("output_paths")!={"options":relative}
-                    or not re.fullmatch(r"[a-f0-9]{64}",receipt.get("input_fingerprint",""))):
-                continue
-            raw=environment_build.optional_source_join._sealed_original_bytes(
-                root,{**receipt,"status":"REUSED_VERIFIED"},"options",path)
-            source=json.loads(raw.decode("utf8"))
-            if (type(source) is not dict or source.get("game_build")!=game_build
-                    or not re.fullmatch(r"[a-f0-9]{40}",source.get("simc_revision",""))
-                    or (source.get("direct_quality_source_status") or {}).get(
-                        "retry_on_next_build") is True
-                    or type(source.get("rows")) is not list or len(source["rows"])>512):
-                continue
-            registry=environment_manifest.project_fresh_optional_consumables(
-                game_build=game_build,simc_revision=source["simc_revision"],source=source)
-            environment_manifest.verify_fresh_optional_consumables(
-                registry,game_build=game_build,simc_revision=source["simc_revision"])
             choices=profile_stage._optional_choices_from_verified_registry(registry)
             rows={(kind,row["simc_token"]):{"kind":kind,**row}
                   for kind in ("food","potion")
@@ -5106,6 +5084,49 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             return jobs.installed_oil_loadouts(ilevel,game_build)
         except environment_manifest.EnvironmentBlocked as exc:
             raise blocked(exc) from None
+
+    @app.post("/api/v1/season-option-catalog")
+    def repair_selected_optional_choices(request: SelectedOptionalRepairRequest):
+        """Repair only missing selected consumables on the exact installed scope."""
+        from v995_optional_consumable_refresh import (
+            contains_selected,effective_registry,refresh)
+        build,level,sha=(request.game_build,request.target_ilevel,
+                         request.installed_manifest_sha256)
+        selected=request.selected_tokens
+        if (not selected or not set(selected)<={"food","potion","augmentation"} or
+                any(not re.fullmatch(r"[a-z0-9_]{1,100}",token) or
+                    token in ("source_default","disabled") for token in selected.values())):
+            raise HTTPException(422,detail={"code":"SEASON_OPTIONAL_REPAIR_SELECTION_INVALID"})
+        with jobs.season_source_lock:
+            matched=environment_build.find_verified_installed_season_environment(
+                jobs.root,level,expected_game_build=build,
+                expected_installed_manifest_sha256=sha,exact_catalog_documents=True)
+            if matched is None:
+                raise HTTPException(422,detail={"code":"SEASON_OPTIONS_EXACT_INSTALLED_SCOPE_REQUIRED"})
+            installed,_=matched
+            if (installed.get("manifest_sha256")!=sha or installed.get("game_build")!=build
+                    or installed.get("target_ilevel")!=level):
+                raise HTTPException(422,detail={"code":"SEASON_OPTIONS_EXACT_INSTALLED_SCOPE_REQUIRED"})
+            docs=jobs.root/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
+            path=docs/("v212_installed_"+sha[:20]+".json")
+            registry=effective_registry(path,installed)
+            if contains_selected(registry,selected):
+                result={"status":"OPTIONAL_CONSUMABLE_REFRESH_REUSED",
+                        "native_calls":0,"network_calls":0,"budget_rebuilt":False}
+            else:
+                snapshot=_verified_saved_profile_snapshot(
+                    docs,installed,docs/("v113_profile_"+sha[:20]+".json"))
+                result=refresh(path,installed,
+                    snapshot.get("environment_result") if snapshot is not None else None,
+                    selected=selected)
+            # Same effective v995 registry used by v218 preflight/runtime.
+            choices=_v680_public_installed_optional_choices(installed,root=jobs.root)
+        return {"schema":"v1060_selected_optional_repair_v1",
+                "source_scope":"VERIFIED_INSTALLED_V212_OPTION_CATALOG",
+                "season_build":build,"target_ilevel":level,
+                "installed_manifest_sha256":sha,
+                "installed_optional_consumable_choices":choices,
+                "optional_consumable_refresh":result}
 
     @app.get("/api/v1/season-option-catalog")
     def season_option_catalog(game_build: str | None = None,
