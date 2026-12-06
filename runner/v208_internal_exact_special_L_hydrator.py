@@ -7,7 +7,7 @@ optimizer, or make the user provide source/filler/seed files.
 The /plan endpoint never invokes this; /start is explicit user action.
 """
 from __future__ import annotations
-import copy,hashlib,json,os,pathlib,re,subprocess,tempfile
+import hashlib,json,os,pathlib,re,subprocess,tempfile
 import v046_static_item_cache as item_cache
 import v062_static_budget_bridge as budget
 import v098_target_user_scenario_bootstrap as bootstrap
@@ -39,13 +39,17 @@ def sha_file(path):
 def canonical(obj):
     return item_cache.canonical(obj).encode("utf8")
 
-def source_cache(root,requested):
-    """Optional historic cache is NEVER modified; immutable snapshots preferred."""
+def source_cache(root,requested,*,with_cache=False):
+    """Locate the existing cache; optionally return its verified decoded object.
+
+    The explicit Start caller consumes this object in the same static-lock
+    scope. Other callers keep the original path-only contract.
+    """
     root=pathlib.Path(root).resolve()
     if requested is not None:
         path=pathlib.Path(requested).expanduser().resolve()
         need(path.is_file(),"EXPLICIT_STATIC_CACHE_NOT_PRESENT")
-        return path
+        return (path,item_cache.load(path)) if with_cache else path
     root_dir=root.parent
     pointer=root_dir/"static-item-caches"/"latest.json"
     if pointer.is_file():
@@ -61,9 +65,12 @@ def source_cache(root,requested):
         cache=item_cache.load(path)
         need(name=="static-"+sha(canonical(cache))+".json",
              "STATIC_L_SNAPSHOT_CONTENT_CHANGED")
-        return path
+        return (path,cache) if with_cache else path
     legacy=root_dir/"static-item-cache.json"
-    return legacy if legacy.is_file() else None
+    path=legacy if legacy.is_file() else None
+    if with_cache:
+        return path,item_cache.load(path) if path is not None else item_cache.empty_cache()
+    return path
 
 def missing_specials(saved,staged):
     need(type(staged) is dict and
@@ -453,7 +460,7 @@ def _native_batch(root,binary,revision,timeout,profile,source_rows,missing):
 
 def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             source_catalog_path=None,environment_result=None,
-            season_controls=None):
+            season_controls=None,discover_existing=False):
     """Return snapshot path and Native count; NEVER mutate earlier cache bytes."""
     root=pathlib.Path(root).expanduser().resolve()
     binary=pathlib.Path(binary).expanduser().resolve()
@@ -474,7 +481,10 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             user,root.parent/"static-item-prebudget-no-write",binary,revision,
             environment_result=environment_result,season_controls=season_controls,
             static_special_probe_only=True)
-    initial=item_cache.load(pathlib.Path(existing)) if existing else item_cache.empty_cache()
+    if existing is None and discover_existing:
+        existing,initial=source_cache(root,None,with_cache=True)
+    else:
+        initial=item_cache.load(pathlib.Path(existing)) if existing else item_cache.empty_cache()
     special_missing=missing_specials(initial,staged)
     specials=staged["special_rows"]
     delta=staged.get("changed_G_rows")
@@ -510,7 +520,9 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
     if final_missing:
         records,final_calls,final_hash=_native_batch(
             root,binary,revision,timeout,staged["profile"],final_rows,final_missing)
-        merged=copy.deepcopy(initial)
+        # v046 merge_native builds a new variants mapping and replaces
+        # only that top-level field. Existing nested records remain read-only.
+        merged=dict(initial)
         item_cache.merge_native(merged,records)
     # Final first: a shared bare variant can satisfy a previous slot without
     # another call. Query the original representative only on actual misses.
@@ -519,7 +531,7 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
         baseline=_baseline_profile(staged["profile"],before)
         records,before_calls,before_hash=_native_batch(
             root,binary,revision,timeout,baseline,before,before_missing)
-        if merged is initial:merged=copy.deepcopy(initial)
+        if merged is initial:merged=dict(initial)
         item_cache.merge_native(merged,records)
     if merged is initial and existing is not None:
         target=pathlib.Path(existing).resolve()
