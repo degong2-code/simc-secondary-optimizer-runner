@@ -2527,7 +2527,11 @@ function renderInstalledFlaskChoices(data) {
       "일치하는 검증 환경이 없습니다. 현재 시즌·설치본을 확인하세요.";
   }
   const selector=$("season-verified-flask");
-  const prior=field("season-selected-flask-id");
+  const stored=field("season-selected-flask-id");
+  // Automatic selection follows current verified scope. Explicit intent
+  // survives catalogue refresh, including an unavailable old choice.
+  const prior=stored===state.autoActiveFlaskId?"":stored;
+  state.autoActiveFlaskId=null;
   const baseInstalled=state.verifiedBaseFlaskInstalls.some(item=>
     item.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256 &&
     state.seasonGear?.source_scope===
@@ -2580,7 +2584,10 @@ function renderInstalledFlaskChoices(data) {
   // Auto-select only the already bound F ID. No change event, GET, Build,
   // or numeric admission is caused by presenting that same physical choice.
   const selectedId=prior||(baseChoice?String(baseId):"");
-  if(selectedId&&!prior)$("season-selected-flask-id").value=selectedId;
+  if(!prior){
+    $("season-selected-flask-id").value=selectedId;
+    state.autoActiveFlaskId=selectedId||null;
+  }
   blank.disabled=Boolean(selectedId);
   const counts=new Map();
   for(const {name} of choices.values())counts.set(name,(counts.get(name)||0)+1);
@@ -2670,6 +2677,7 @@ async function chooseInstalledFlask() {
     refreshDefaultConsumableSummaries();
     return;
   }
+  state.autoActiveFlaskId=null;
   if(field("season-selected-flask-id")!==flask)state.verifiedExistingBudget=null;
   $("season-selected-flask-id").value=flask;
   refreshDefaultConsumableSummaries();
@@ -3678,6 +3686,7 @@ function fillSessionInputs(payload) {
   const userVariant=payload.verified_user_variant;
   $("season-target-socket-count").value=userVariant?.socket_total??4;
   $("season-existing-special-gem-id").value=userVariant?.special_gem_id??"";
+  state.autoActiveFlaskId=null;
   $("season-selected-flask-id").value=userVariant?.flask_item_id??"";
   updateSeasonSocketBreakdown();
   $("final_T").value=t.final_T??"";
@@ -8866,6 +8875,7 @@ function registerHandlers() {
       refreshDefaultConsumableSummaries();
     });
   $("season-selected-flask-id").addEventListener("input",()=>{
+    state.autoActiveFlaskId=null;
     $("season-verified-flask").value="";
     $("season-verified-budget").value="";
     state.verifiedExistingBudget=null;
