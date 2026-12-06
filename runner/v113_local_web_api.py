@@ -476,6 +476,82 @@ def _verified_saved_profile_snapshot(docs, installed, snapshot):
         return None
 
 
+def _common_preparation_extension_contract(docs,installed,snapshot):
+    """One optional metadata extension to an exact immutable v113 snapshot."""
+    key=installed["manifest_sha256"]
+    relative="fresh_source/v113_common_sources_"+key[:20]+".json"
+    sid="fresh-v113-common-sources-"+key[:20]
+    identity={"installed_manifest_sha256":key,
+              "source_catalog_artifact_sha256":installed["source_catalog_artifact_sha256"],
+              "original_profile_snapshot_sha256":stage_engine.digest(
+                  (stage_engine.canonical(snapshot)+"\\n").encode("utf8"))}
+    return sid,relative,identity
+
+
+def _common_preparation_context_matches(context,installed):
+    return (type(context) is dict and context.get("schema")==
+            "v216_common_preparation_source_references_v1" and
+            context.get("game_build")==installed["game_build"] and
+            context.get("simc_revision")==installed["simc_revision"] and
+            context.get("catalog_artifact_sha256")==installed["source_catalog_artifact_sha256"] and
+            type(context.get("sources")) is dict)
+
+
+def _read_common_preparation_extension(docs,installed,snapshot):
+    """Read only sealed optional metadata linked to the original snapshot.
+
+    Caller has authenticated v212 and the exact v113 snapshot. v216 still
+    verifies all source owners before use. This is not a new budget owner.
+    """
+    try:
+        sid,relative,identity=_common_preparation_extension_contract(docs,installed,snapshot)
+        path=docs.parent/relative
+        if path.is_symlink() or not path.is_file() or path.stat().st_size>2_100_000:return None
+        raw=path.read_bytes()
+        payload=json.loads(raw)
+        context=payload.get("common_preparation_sources")
+        if (payload!={"schema":"v113_common_preparation_metadata_extension_v1",
+                     **identity,"common_preparation_sources":context}
+                or raw!=(stage_engine.canonical(payload)+"\\n").encode("utf8")
+                or not _common_preparation_context_matches(context,installed)):
+            return None
+        stage_engine.verify_stage(root=docs.parent,stage_id=sid,
+            stage_version="v113-common-preparation-metadata-1",
+            inputs={**identity,"metadata_sha256":stage_engine.digest(raw)},
+            outputs={"metadata":relative})
+        return context
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):return None
+
+
+def _persist_common_preparation_extension(docs,installed,snapshot,context):
+    """Preserve old profile bytes; attach only freshly prepared source locators.
+
+    No legacy-path guessing or provider/Native invocation. An existing
+    valid extension is immutable; incomplete/corrupt optional metadata
+    never blocks the original profile or overwrites its proof.
+    """
+    if not _common_preparation_context_matches(context,installed):return False
+    try:
+        if _read_common_preparation_extension(docs,installed,snapshot) is not None:return True
+        sid,relative,identity=_common_preparation_extension_contract(docs,installed,snapshot)
+        payload={"schema":"v113_common_preparation_metadata_extension_v1",
+                 **identity,"common_preparation_sources":context}
+        raw=(stage_engine.canonical(payload)+"\\n").encode("utf8")
+        if len(raw)>2_100_000:return False
+        path=docs.parent/relative
+        def emit():
+            if path.exists() or path.is_symlink():
+                raise environment_manifest.EnvironmentBlocked("WEB_COMMON_METADATA_ALREADY_EXISTS")
+            path.write_bytes(raw)
+        stage_engine.execute_stage(root=docs.parent,stage_id=sid,
+            stage_version="v113-common-preparation-metadata-1",
+            inputs={**identity,"metadata_sha256":stage_engine.digest(raw)},
+            outputs={"metadata":relative},execute=emit,
+            validate=lambda files:files["metadata"].read_bytes()==raw)
+        return True
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):return False
+
+
 def _verified_common_preparation_sources(root,reference,request):
     """Authenticate the existing v212/v113 source metadata, not old user state."""
     try:
@@ -491,11 +567,13 @@ def _verified_common_preparation_sources(root,reference,request):
                 preview=json.loads(snap_path.read_text("utf8"))
                 context=(preview.get("environment_result") or {}).get("common_preparation_sources")
                 key=preview.get("installed_manifest_sha256")
-                if (type(context) is not dict or type(key) is not str
-                        or not re.fullmatch(r"[a-f0-9]{64}",key)
-                        or context.get("catalog_artifact_sha256")!=owner["source_catalog_artifact_sha256"]
-                        or context.get("game_build")!=build or context.get("simc_revision")!=reference["revision"]):
+                if (type(key) is not str or not re.fullmatch(r"[a-f0-9]{64}",key)
+                        or preview.get("source_catalog_artifact_sha256")!=owner["source_catalog_artifact_sha256"]):
                     continue
+                # Legacy snapshots without embedded metadata only need
+                # authentication if their exact optional extension exists.
+                extension=docs/("v113_common_sources_"+key[:20]+".json")
+                if type(context) is not dict and not extension.is_file():continue
                 verified=environment_build.find_verified_installed_season_environment(
                     root,request["target_ilevel"],expected_game_build=build,
                     expected_installed_manifest_sha256=key,exact_catalog_documents=True)
@@ -505,8 +583,11 @@ def _verified_common_preparation_sources(root,reference,request):
                         installed.get("source_catalog_artifact_sha256")!=owner["source_catalog_artifact_sha256"]
                         or installed.get("simc_revision")!=reference["revision"]):continue
                 snap=_verified_saved_profile_snapshot(docs,installed,snap_path)
-                if snap is not None and snap["environment_result"].get(
-                        "common_preparation_sources")==context:return context
+                if snap is None:continue
+                context=snap["environment_result"].get("common_preparation_sources")
+                if _common_preparation_context_matches(context,installed):return context
+                context=_read_common_preparation_extension(docs,installed,snap)
+                if context is not None:return context
             except (OSError,ValueError,TypeError,KeyError,AttributeError):continue
     except (OSError,ValueError,TypeError,KeyError,AttributeError):pass
     return None
@@ -1533,6 +1614,7 @@ class LocalJobs:
             not root.is_dir() or root.is_symlink()):
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_INSTALLED_LOCATION_CHANGED")
+        new_common_sources=result.get("common_preparation_sources")
         payload={"schema":"v113_verified_v212_profile_source_snapshot_v1",
                  "installed_manifest_sha256":doc["manifest_sha256"],
                  "source_catalog_artifact_sha256":
@@ -1599,9 +1681,20 @@ class LocalJobs:
             stage_version="v113-fresh-v212-profile-snapshot-1",
             inputs=inputs,outputs={"snapshot":out},
             execute=write,validate=validate)
+        # A legacy immutable profile may have discarded the fresh locator
+        # projection above. After the original v113 seal is verified, retain
+        # only that optional metadata in a linked extension, not a new
+        # runtime snapshot or rewritten source/installed receipt.
+        common_extension=False
+        if (type(new_common_sources) is dict and
+                "common_preparation_sources" not in payload["environment_result"]):
+            common_extension=_persist_common_preparation_extension(
+                dest.parent,doc,payload,new_common_sources)
         self._current_fresh_game_build=doc["game_build"]
         return {"status":receipt["status"],
                 "installed_manifest_sha256":doc["manifest_sha256"],
+                **({"common_preparation_metadata_extension_saved":True}
+                   if common_extension else {}),
                 "new_native_calls":0}
 
     def _read_verified_fresh_profile_snapshot(self,doc):
