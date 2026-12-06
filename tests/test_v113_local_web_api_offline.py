@@ -5362,6 +5362,54 @@ class LocalWebAPIOffline(unittest.TestCase):
         with self.assertRaises(v.CacheBlocked):
             v.native_records(raw_selected)
 
+    def test_v1063_auto_static_hydration_loads_verified_snapshot_once(self):
+        """Real pointer, hydration and receipt; preserve actual file checks."""
+        h=web.exact_L
+        root=self.app.state.jobs.root
+        revision="abcdef1"
+        row={"slot":"back","item_id":12345,"ilevel":334,"options":{}}
+        raw=json.dumps({"report_version":"2.0.0","git_revision":revision,
+            "sim":{"players":[{"gear":{"back":{
+                "encoded_item":"fixture,id=12345,ilevel=334,source=local",
+                "ilevel":334,"crit_rating":10}}}]}}).encode()
+        cache=h.item_cache.empty_cache()
+        h.item_cache.merge_native(cache,h.item_cache.native_records(raw))
+        target=h.snapshot(root,cache)
+        original=target.read_bytes()
+        pointer=target.parent/"latest.json"
+        pointer_bytes=pointer.read_bytes()
+        staged={"schema":"v208_exact_current_special_static_source_v1",
+                "native_calls":0,"special_rows":[row]}
+        user={"special_items":[row]}
+        with (mock.patch.object(h.bootstrap,"preview_from_environment_build",
+                                return_value=staged),
+              mock.patch.object(h.item_cache,"load",wraps=h.item_cache.load) as load,
+              mock.patch.object(h.subprocess,"run",side_effect=AssertionError("NO_NATIVE"))):
+            result=h.hydrate(user,root,self.binary,revision,
+                             environment_result={},discover_existing=True)
+            self.assertEqual(load.call_count,1)
+            self.assertEqual(result["static_cache_path"],str(target))
+            self.assertEqual(result["cache_reused"],1)
+            self.assertEqual(result["native_new_calls"],0)
+            self.assertEqual(result["start_receipt"]["static_cache"]["sha256"],h.sha(original))
+        self.assertEqual(target.read_bytes(),original)
+        self.assertEqual(pointer.read_bytes(),pointer_bytes)
+        # An explicit historical path is still authoritative, not the pointer.
+        explicit=root.parent/"explicit-v1063.json"
+        explicit.write_bytes(original)
+        target.write_text(json.dumps(h.item_cache.empty_cache()),encoding="utf8")
+        with (mock.patch.object(h.bootstrap,"preview_from_environment_build",
+                                return_value=staged),
+              mock.patch.object(h.subprocess,"run",side_effect=AssertionError("NO_NATIVE"))):
+            with self.assertRaisesRegex(h.StaticLBlocked,"STATIC_L_SNAPSHOT_CONTENT_CHANGED"):
+                h.hydrate(user,root,self.binary,revision,environment_result={},
+                          discover_existing=True)
+            result=h.hydrate(user,root,self.binary,revision,existing=explicit,
+                             environment_result={},discover_existing=True)
+            self.assertEqual(result["static_cache_path"],str(explicit))
+        self.assertEqual(explicit.read_bytes(),original)
+        self.assertEqual(pointer.read_bytes(),pointer_bytes)
+
     def test_v893_plain_start_checks_optional_inputs_once_before_profile(self):
         jobs=self.app.state.jobs
         params=web.UserRequest(controls=copy.deepcopy(self.controls),
