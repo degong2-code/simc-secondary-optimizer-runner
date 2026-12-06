@@ -3036,6 +3036,13 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(result.json()["automatic_installed_layout_resolution"]["status"],
                              "EQUIVALENT_RUNTIME_INPUTS")
             self.assertEqual(compare.call_count,2)
+            # The already decoded profiles, not just paths, are handed to
+            # the equivalence proof exactly once per matching layout.
+            self.assertEqual({c.args[1]["manifest_sha256"]
+                              for c in compare.call_args_list},{a,b})
+            for call in compare.call_args_list:
+                self.assertEqual(call.kwargs["verified_profile"]["environment_result"]
+                    ["source_compilation"]["physical_gem_layout_unadmitted"]["socket_total"],4)
             self.assertEqual(restore.call_args.kwargs["expected_installed_manifest_sha256"],a)
             self.assertEqual(restore.call_args.kwargs["_verified_install"]["installed_manifest_sha256"],a)
             # Same F, actual different sealed runtime inputs: no restore.

@@ -174,6 +174,40 @@ class ExistingBudgetReadOnlyHTTP(unittest.TestCase):
                          {p.name:p.read_bytes() for p in self.docs.iterdir()},
                          "existing budget lookup cannot write to the receipt cache")
 
+    def test_v1050_same_request_equivalence_reuses_authenticated_profile(self):
+        # Real sealed fixture: verify once, then compare from the same
+        # decoded snapshot. Source-stage proof and normal fresh reads remain.
+        verified=web._verified_saved_profile_snapshot(
+            self.docs,self.installed,self.snapshot)
+        self.assertIsNotNone(verified)
+        expected=web._v672_verified_runtime_inputs_digest(
+            self.docs,self.installed,self.snapshot,return_component_digests=True)
+        # The synthetic fixture does not provide every diagnostic field;
+        # ordinary comparison digest must nevertheless be well-defined.
+        ordinary=web._v672_verified_runtime_inputs_digest(
+            self.docs,self.installed,self.snapshot)
+        self.assertIsNotNone(ordinary)
+        with mock.patch.object(web,"_verified_saved_profile_snapshot",
+                side_effect=AssertionError("DUPLICATE_PROFILE_READ")), \
+             mock.patch.object(web.stage_engine,"verify_stage",
+                wraps=web.stage_engine.verify_stage) as verify:
+            self.assertEqual(web._v672_verified_runtime_inputs_digest(
+                self.docs,self.installed,self.snapshot,
+                verified_profile=verified),ordinary)
+            self.assertEqual(web._v672_verified_runtime_inputs_digest(
+                self.docs,self.installed,self.snapshot,
+                return_component_digests=True,verified_profile=verified),expected)
+            self.assertTrue(all(c.kwargs["stage_id"].startswith(
+                "fresh-v212-environment-") for c in verify.call_args_list))
+            self.assertEqual(verify.call_count,2)
+            wrong={**verified,"installed_manifest_sha256":"f"*64}
+            self.assertIsNone(web._v672_verified_runtime_inputs_digest(
+                self.docs,self.installed,self.snapshot,verified_profile=wrong))
+        raw=self.snapshot.read_bytes()
+        self.snapshot.write_bytes(raw+b" ")
+        self.assertIsNone(web._v672_verified_runtime_inputs_digest(
+            self.docs,self.installed,self.snapshot))
+
     def test_scope_stale_original_and_inconsistent_budget_all_rejected(self):
         def find(*args,**kwargs):
             return dict(self.matched)

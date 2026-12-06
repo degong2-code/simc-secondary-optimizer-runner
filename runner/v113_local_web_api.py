@@ -612,7 +612,8 @@ def _verified_common_preparation_sources(root,reference,request):
     return None
 
 
-def _verified_runtime_inputs_snapshot(docs, installed, snapshot):
+def _verified_runtime_inputs_snapshot(docs, installed, snapshot, *,
+                                      verified_profile=None):
     """Return the same verified staged source and decoded profile bytes.
 
     Called only after exact original v216/v212 installed receipt verification.
@@ -654,8 +655,15 @@ def _verified_runtime_inputs_snapshot(docs, installed, snapshot):
                     "v216_preflight_sha256":
                         stage_doc["original_v216_preflight_sha256"]},
             outputs={"environment":"fresh_source/"+stage_path.name})
-        snap=_verified_saved_profile_snapshot(docs,installed,snapshot)
-        if snap is None:
+        # Only an internal caller that has already authenticated these
+        # exact profile bytes in THIS lookup may supply the decoded snapshot.
+        # The source-stage seal still needs its original independent check.
+        snap=(_verified_saved_profile_snapshot(docs,installed,snapshot)
+              if verified_profile is None else verified_profile)
+        if (type(snap) is not dict or
+                snap.get("installed_manifest_sha256")!=digest or
+                snap.get("source_catalog_artifact_sha256")!=
+                    installed.get("source_catalog_artifact_sha256")):
             return None
         return stage_doc,snap
     except (ValueError,TypeError,KeyError,UnicodeError,OSError,
@@ -665,9 +673,13 @@ def _verified_runtime_inputs_snapshot(docs, installed, snapshot):
 
 
 def _v672_verified_runtime_inputs_digest(docs, installed, snapshot, *,
-                                        return_component_digests=False):
+                                        return_component_digests=False,
+                                        verified_profile=None):
     """Historical equivalence diagnostic; not single-install admission."""
-    verified=_verified_runtime_inputs_snapshot(docs,installed,snapshot)
+    verified=(_verified_runtime_inputs_snapshot(docs,installed,snapshot)
+              if verified_profile is None else
+              _verified_runtime_inputs_snapshot(docs,installed,snapshot,
+                  verified_profile=verified_profile))
     if verified is None:
         return None
     stage_doc,snap=verified
@@ -882,6 +894,12 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
                           "INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
     matching=[]
     authenticated_count=0
+    # Keep at most the first matched decoded profile until a duplicate
+    # exists. Thereafter retain only the comparison digests, not a growing
+    # list of multi-MB profiles or a cross-request cache.
+    first_profile=None
+    proof=[]
+    distinct_flasks=False
     for path in docs.glob("v212_installed_*.json"):
         if (path.is_symlink() or not path.is_file() or
                 re.fullmatch(r"v212_installed_[a-f0-9]{20}\.json",path.name) is None):
@@ -956,7 +974,25 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
             flask=doc.get("official_F_physical_source")
             if type(flask) is not dict or type(flask.get("physical_item_id")) is not int:
                 return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
-            matching.append((key,doc,snapshot,flask["physical_item_id"]))
+            flask_id=flask["physical_item_id"]
+            if not matching:
+                first_profile=profile
+            elif flask_id!=matching[0][3]:
+                # Different physical F is a user choice, not equivalence.
+                distinct_flasks=True
+                first_profile=None
+                proof.clear()
+            elif not distinct_flasks:
+                if len(matching)==1:
+                    _,first_doc,first_path,_=matching[0]
+                    proof.append(_v672_verified_runtime_inputs_digest(
+                        docs,first_doc,first_path,return_component_digests=True,
+                        verified_profile=first_profile))
+                    first_profile=None
+                proof.append(_v672_verified_runtime_inputs_digest(
+                    docs,doc,snapshot,return_component_digests=True,
+                    verified_profile=profile))
+            matching.append((key,doc,snapshot,flask_id))
         except (OSError,ValueError,TypeError,KeyError,
                 stage_engine.StageExecutionBlocked,
                 environment_manifest.EnvironmentBlocked,
@@ -966,13 +1002,10 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
         return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
     if not matching:
         return unresolved("NO_REQUESTED_LAYOUT")
-    if len({r[3] for r in matching})!=1:
+    if distinct_flasks:
         return unresolved("DISTINCT_FLASK_CHOICES")
     if len(matching)>1:
-        proof=[_v672_verified_runtime_inputs_digest(
-            docs,doc,snapshot,return_component_digests=True)
-            for _,doc,snapshot,_ in matching]
-        if any(p is None for p in proof):
+        if len(proof)!=len(matching) or any(p is None for p in proof):
             return unresolved("RUNTIME_INPUT_PROOF_UNAVAILABLE")
         if any(p!=proof[0] for p in proof[1:]):
             fields=sorted(k.upper() for k in ("installed","source_stage","runtime_snapshot")
