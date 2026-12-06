@@ -426,7 +426,7 @@ def _v675_runtime_input_field_digests(snapshot_clean):
     return result
 
 
-def _verified_saved_profile_snapshot(docs, installed, snapshot):
+def _verified_saved_profile_snapshot(docs, installed, snapshot, *, candidate_bytes=None):
     """Read the exact v113 profile after original v212 install verification.
 
     Return the already authenticated bytes' decoded payload, not an
@@ -441,7 +441,12 @@ def _verified_saved_profile_snapshot(docs, installed, snapshot):
                 snapshot.stat().st_size>8_000_000 or
                 snapshot!=docs/("v113_profile_"+digest[:20]+".json")):
             return None
-        raw=snapshot.read_bytes()
+        # A source-only locator may already have read these bounded bytes.
+        # They are still untrusted until the original identity and stage
+        # verify below (including the actual on-disk output hash).
+        raw=snapshot.read_bytes() if candidate_bytes is None else candidate_bytes
+        if type(raw) is not bytes or not 0<len(raw)<=8_000_000:
+            return None
         snap=json.loads(raw.decode("utf8"))
         if (type(snap) is not dict or
                 snap.get("schema")!=
@@ -3091,6 +3096,19 @@ class LocalJobs:
         if not prep_by_id and not conflicting_gems:
             for origin_level,key,snapshot in other_level_gem_locators:
                 try:
+                    # Only a locator hint, never approval: an old profile
+                    # without the rank field cannot supply this menu.
+                    # Canonical v113 JSON uses the literal key spelling.
+                    # Avoid full install/catalog/stage authentication for
+                    # irrelevant old layouts. Keep at most one bounded
+                    # snapshot, reuse its bytes for the real proof.
+                    if snapshot.is_symlink() or not snapshot.is_file():
+                        continue
+                    with snapshot.open("rb") as stream:
+                        candidate=stream.read(8_000_001)
+                    if (len(candidate)>8_000_000 or
+                            b'"primary_gem_rank_source_unadmitted"' not in candidate):
+                        continue
                     matched=environment_build.find_verified_installed_season_environment(
                         self.root,origin_level,expected_game_build=build,
                         expected_installed_manifest_sha256=key,
@@ -3101,7 +3119,8 @@ class LocalJobs:
                             doc.get("game_build")!=build or
                             doc.get("target_ilevel")!=origin_level):
                         continue
-                    profile_doc=_verified_saved_profile_snapshot(docs,doc,snapshot)
+                    profile_doc=_verified_saved_profile_snapshot(
+                        docs,doc,snapshot,candidate_bytes=candidate)
                     if profile_doc is not None:
                         # Reproject with the REQUESTED level's enchant bounds,
                         # not the level in the original install receipt.

@@ -1690,6 +1690,8 @@ class LocalWebAPIOffline(unittest.TestCase):
               "enchant_source_sha256":"c"*64}
         profile={"environment_result":{"source_compilation":{
             "primary_gem_rank_source_unadmitted":rank}}}
+        snapshot=docs/("v113_profile_"+key[:20]+".json")
+        snapshot.write_text(json.dumps(profile),encoding="utf8")
         with (mock.patch.object(web.environment_manifest,"read_json",
                                 return_value=(doc,"sha")),
               mock.patch.object(web.environment_build,
@@ -1713,6 +1715,18 @@ class LocalWebAPIOffline(unittest.TestCase):
                 expected_game_build=build,expected_installed_manifest_sha256=key,
                 exact_catalog_documents=True)
             self.assertEqual(verified.call_count,1)
+            self.assertEqual(verified.call_args.kwargs["candidate_bytes"],
+                             snapshot.read_bytes())
+            # An irrelevant older profile does not trigger any full proof.
+            saved=snapshot.read_bytes()
+            snapshot.write_text("{}",encoding="utf8")
+            finder.reset_mock()
+            verified.reset_mock()
+            absent=self.client.get(url,headers=self.headers).json()
+            self.assertEqual(absent["gem_preparation_source"]["items"],[])
+            finder.assert_not_called()
+            verified.assert_not_called()
+            snapshot.write_bytes(saved)
             too_low=self.client.get(url.replace("ilevel=333","ilevel=79"),
                                     headers=self.headers).json()
             self.assertEqual(too_low["gem_preparation_source"]["items"],[])
