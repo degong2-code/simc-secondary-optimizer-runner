@@ -396,20 +396,25 @@ def find_verified_installed_season_environment(
             if file.stat().st_size>MAX_RECEIPT_BYTES:
                 continue
             doc,_=environment_manifest.read_json(file,MAX_RECEIPT_BYTES)
+            # A decoded receipt is only a locator here. Exclude unrelated
+            # build/level/track/SHA before expensive manifest verification.
+            # No field from a rejected receipt is used as budget evidence.
+            # Every candidate that can be returned still passes ALL original
+            # manifest, catalog, source-stage and installed-stage checks.
+            key=doc.get("manifest_sha256") if type(doc) is dict else None
+            if (type(key) is not str or
+                    not season_budget_contract.SHA.fullmatch(key) or
+                    (expected_installed_manifest_sha256 is not None and
+                     key!=expected_installed_manifest_sha256) or
+                    (required_reference_G_track is not None and
+                     doc.get("official_G_reference_track","general")!=
+                         required_reference_G_track) or
+                    file.name!="v212_installed_"+key[:20]+".json" or
+                    doc.get("game_build")!=expected_game_build or
+                    doc.get("game_build")!=root.name[5:] or
+                    doc.get("target_ilevel")!=target_ilevel):
+                continue
             environment_manifest.verify_fresh_installed_environment(doc)
-            key=doc["manifest_sha256"]
-            if (expected_installed_manifest_sha256 is not None and
-                    key!=expected_installed_manifest_sha256):
-                continue
-            if (required_reference_G_track is not None and
-                    doc.get("official_G_reference_track","general")!=
-                        required_reference_G_track):
-                continue
-            if (file.name!="v212_installed_"+key[:20]+".json" or
-                doc["game_build"]!=expected_game_build or
-                doc["game_build"]!=root.name[5:] or
-                doc["target_ilevel"]!=target_ilevel):
-                continue
             physical_O=doc.get("official_O_physical_source")
             installed_oils=(
                 physical_O.get("selected_oil_item_ids_by_hand")

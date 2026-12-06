@@ -1131,9 +1131,20 @@ class FreshEnvironmentSourceStageTests(unittest.TestCase):
             self.assertEqual(reused["B"],3110)
             self.assertEqual(reused["network_calls"],0)
             self.assertFalse(reused["active_season_reverified_in_this_lookup"])
-            self.assertIsNone(
-                environment_build.find_verified_installed_season_environment(
-                    root,335,expected_game_build=catalog["game_build"]))
+            # A wrong target is a locator miss, not a request to revalidate
+            # an unrelated installed budget. A matching target still needs
+            # the original authenticated manifest and linked stage proofs.
+            verifier=environment_build.environment_manifest
+            with mock.patch.object(verifier,"verify_fresh_installed_environment",
+                    wraps=verifier.verify_fresh_installed_environment) as verify:
+                self.assertIsNone(
+                    environment_build.find_verified_installed_season_environment(
+                        root,335,expected_game_build=catalog["game_build"]))
+                verify.assert_not_called()
+                self.assertIsNotNone(
+                    environment_build.find_verified_installed_season_environment(
+                        root,334,expected_game_build=catalog["game_build"]))
+                self.assertGreaterEqual(verify.call_count,1)
             manual=p.compile_fresh_installed_environment(
                 source_catalog=catalog,source_artifact_sha256=artifact_sha,
                 staged_source_environment=staged_data,
@@ -1188,6 +1199,17 @@ class FreshEnvironmentSourceStageTests(unittest.TestCase):
             self.assertIsNotNone(
                 environment_build.find_verified_installed_season_environment(
                     root,334,expected_game_build=catalog["game_build"]))
+            # Correct locator identity must not admit altered numeric data.
+            altered=json.loads(original_bytes)
+            altered["official_G"]+=1
+            installed_file.write_text(json.dumps(altered),encoding="utf8")
+            with mock.patch.object(verifier,"verify_fresh_installed_environment",
+                    wraps=verifier.verify_fresh_installed_environment) as verify:
+                self.assertIsNone(
+                    environment_build.find_verified_installed_season_environment(
+                        root,334,expected_game_build=catalog["game_build"]))
+                self.assertGreaterEqual(verify.call_count,1)
+            installed_file.write_bytes(original_bytes)
             original_source=source_path.read_bytes()
             source_path.write_bytes(b'{}\\n')
             self.assertIsNone(
