@@ -86,7 +86,7 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
                 rows=rows,baseline=baseline,plan=plan,owners=owners,
                 gem_tokens=tokens,user=user,installed_path="synthetic",
                 source_consumer=source)
-            source.assert_called_once_with(rows)
+            source.assert_called_once_with(rows,scope)
             # Unaffected wrist retains exact verified bonus; no extra
             # static cache variant simply to use an available intrinsic slot.
             self.assertEqual(final["wrists"],baseline["wrists"])
