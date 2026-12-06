@@ -1546,7 +1546,8 @@ class LocalJobs:
             previous=_verified_saved_profile_snapshot(dest.parent,doc,dest)
             if previous is not None and previous!=payload:
                 # Never rewrite original snapshots for optional locator drift.
-                if "common_preparation_sources" in payload["environment_result"]:
+                if ("common_preparation_sources" in payload["environment_result"] or
+                        "common_preparation_sources" in previous["environment_result"]):
                     old_context=previous["environment_result"].get("common_preparation_sources")
                     runtime={k:v for k,v in payload["environment_result"].items()
                              if k!="common_preparation_sources"}

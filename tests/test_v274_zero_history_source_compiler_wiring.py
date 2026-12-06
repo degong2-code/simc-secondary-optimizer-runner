@@ -243,6 +243,69 @@ class ZeroHistorySourceCompilerWiring(unittest.TestCase):
         replay.assert_not_called()
         native.assert_not_called()
 
+    def test_saved_common_projection_checks_original_seals_and_current_character(self):
+        # Use real v217 COMPLETE receipts and file bytes, with synthetic
+        # source producers. The representative/profile and compiler owners
+        # are mocked here; they have separate existing contract tests.
+        def sealed(sid,relative):
+            path=self.stage/relative
+            def emit():
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_text("fixture",encoding="utf8")
+            stamp=build.stage_engine.execute_stage(root=self.stage,stage_id=sid,
+                stage_version="fixture-v1",inputs={"build":self.build},
+                outputs={"candidate":relative},execute=emit)
+            return {"source_stage":{k:v for k,v in stamp.items() if k!="result"},
+                    "candidate_path":str(path)}
+        result={**self.source,"environment_installed":True,"environment_ready":True,
+                "G":2850,"J":92,"F":165,"O":{"crit":0},"B":3107,"T":3107,
+                "fresh_one_spec_simc_representative":{"candidate_path":"OLD_REPRESENTATIVE"},
+                "fresh_one_spec_physical_G_probe":{"profile_path":"OLD_CHARACTER"}}
+        result["source_stage"]=sealed("fresh-wago-db2","wago/receipt.json")["source_stage"]
+        for idx,key in enumerate(build._COMMON_REQUIRED_STAGE_ROWS):
+            result[key]=sealed("fixture-"+str(idx),"source/fixture-"+str(idx)+".json")
+        result["fresh_lazy_full_pinned_simc_item_source"]["source_dir"]=str(self.stage/"source")
+        installed={"game_build":self.build,"simc_revision":self.original_revision,
+                   "source_catalog_artifact_sha256":"a"*64}
+        context=build.common_preparation_source_projection(result,installed)
+        self.assertIsNotNone(context)
+        self.assertNotIn("G",context["sources"])
+        self.assertNotIn("fresh_one_spec_simc_representative",context["sources"])
+        self.assertNotIn("fresh_one_spec_physical_G_probe",context["sources"])
+        self.assertIsNone(build.common_preparation_source_projection(self.source,installed))
+        path=self.stage/"fresh_source/v213_candidate_catalog.json"
+        ref={"owner":{"component":{"game_build":self.build},"source_catalog_artifact_sha256":"a"*64},
+             "revision":self.original_revision,"catalog_path":str(path)}
+        request={"class":"mage","spec":"frost","target_ilevel":334}
+        character={"race":"dwarf"}
+        current={"candidate_path":"CURRENT_REPRESENTATIVE"}
+        physical={"profile_path":"CURRENT_CHARACTER"}
+        compilation={"installed_common_compiler_outputs_reused":True,"source_catalog_path":str(path)}
+        kwargs={"sessions_root":self.stage.parent.parent,"reference":ref,"context":context,
+                "request":request,"character":character,"notify":lambda phase:None}
+        with (mock.patch.object(build,"_reuse_existing_tier_source_stage",
+                                return_value={"selected_for_request":{"fixture":True}}),
+              mock.patch.object(build,"_one_spec_ordinary_simc_stage",return_value=current) as rep,
+              mock.patch.object(build,"_one_spec_source_G_probe_stage",return_value=physical) as probe,
+              mock.patch.object(wiring,"compile_collected",return_value=compilation) as compile):
+            selected,compiled=build.prepare_selected_from_saved_common_sources(**kwargs)
+            self.assertEqual(compiled,compilation)
+            self.assertEqual(selected["fresh_one_spec_physical_G_probe"],physical)
+            self.assertEqual(selected["fresh_one_spec_simc_representative"]["candidate_path"],"CURRENT_REPRESENTATIVE")
+            self.assertFalse(selected["environment_ready"])
+            self.assertIsNone(selected["G"])
+            self.assertEqual(rep.call_args.kwargs["request"],request)
+            self.assertEqual(probe.call_args.kwargs["character"],character)
+            self.assertEqual(selected["network_calls_by_stage"],0)
+            self.assertIsNone(build.prepare_selected_from_saved_common_sources(**{
+                **kwargs,"context":{**context,"simc_revision":"b"*40}}))
+            changed=pathlib.Path(result["fresh_ordinary_gear"]["candidate_path"])
+            changed.write_bytes(changed.read_bytes()+b"tampered")
+            self.assertIsNone(build.prepare_selected_from_saved_common_sources(**kwargs))
+            rep.assert_called_once()
+            probe.assert_called_once()
+            compile.assert_called_once()
+
     def test_selected_preparation_consumes_verified_common_sources_without_collection(self):
         self.complete_producer_outputs()
         path=self.emit("fresh_source/v213_candidate_catalog.json",{})
