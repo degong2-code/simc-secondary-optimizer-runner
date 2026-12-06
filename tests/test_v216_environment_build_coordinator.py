@@ -165,7 +165,8 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
             "game_build":build,"simc_revision":rev,
             "simc_generated_gem_source_build":build,
             "exact_link_count":len(rows),"joins":rows}
-        source_file=items/"v221_new_season_gem_item_candidates.json"
+        suffix="-g"+"d"*20
+        source_file=items/("v221_new_season_gem_item_candidates"+suffix+".json")
         source_file.write_text(json.dumps(v221),encoding="utf8")
         receipt={
             "schema":v216.simc_source.SCHEMA,
@@ -200,7 +201,9 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
             return {"receipt_sha256":"d"*64,"status":"EXECUTED_AND_SEALED"}
         compiled={"stage_root":str(root),"simc_revision":rev}
         gem_source={"candidate_path":str(source_file),
-                    "source_stage":{"receipt_sha256":"e"*64}}
+                    "source_stage":{"receipt_sha256":"e"*64,
+                        "stage_id":"fresh-v221-gem-item-source"+suffix,
+                        "output_paths":{"candidate":"fresh_source/"+source_file.name}}}
         collected={"expected_game_build":build,
                    "fresh_lazy_full_pinned_simc_item_source":{
                        "source_dir":str(item_folder)}}
@@ -1667,6 +1670,87 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
         self.assertFalse(evidence["automatic_ui_promotion"])
         self.assertTrue(all(not x["ui_selectable"] for x in
                             evidence["joins"]))
+
+    def test_v1059_changed_gem_join_identity_uses_new_generation_not_old_install(self):
+        """Real v221/v217 join, same raw DB2, legacy receipt and changed catalogue."""
+        from tests.test_v221_gem_item_db2_relation import GemPropertyRelationTests
+        GemPropertyRelationTests.setUpClass()
+        sample=GemPropertyRelationTests(
+            "test_exact_two_items_may_share_one_gem_property_no_admission")
+        sample.setUp()
+        self.addCleanup(sample.doCleanups)
+        catalog=self.root/"v213_gem_catalog.json"
+        catalog.write_text(json.dumps(sample.catalog),encoding="utf8")
+        original_catalog=catalog.read_bytes()
+        root=self.root/"gem_generation"
+        root.mkdir()
+        build=sample.catalog["game_build"]
+        engine=v216.stage_engine
+        base="fresh-v221-gem-item-source"
+        version="source-only-same-build-v1"
+        relative="fresh_source/v221_new_season_gem_item_candidates.json"
+        legacy=root/relative
+        legacy_receipt=root/".stage_receipts"/(base+".json")
+        db2=v216.gem_item_join._verify_db2(sample.folder,build)
+        _,source_sha=v216.environment_manifest.read_json(catalog)
+        inputs={"source_artifact_sha256":source_sha,"game_build":build,
+                "wago_receipt_sha256":v216.digest((sample.folder/"receipt.json").read_bytes()),
+                "wago_core_db2_sha256":db2,
+                "code_sha256":engine.module_dependency_fingerprint([
+                    pathlib.Path(v216.gem_item_join.__file__),
+                    pathlib.Path(engine.__file__)])["sha256"]}
+        def legacy_execute():
+            legacy.parent.mkdir(parents=True)
+            result=v216.gem_item_join.join(sample.catalog,sample.folder,
+                                           verified_tables=db2)
+            legacy.write_text(json.dumps(result),encoding="utf8")
+        engine.execute_stage(root=root,stage_id=base,stage_version=version,
+            inputs=inputs,outputs={"candidate":relative},execute=legacy_execute)
+        old_bytes=legacy.read_bytes()
+        old_receipt=legacy_receipt.read_bytes()
+        raw_before={p.name:p.read_bytes() for p in sample.folder.iterdir() if p.is_file()}
+        opts=dict(stage_root=root,wago_folder=sample.folder,
+                  source_catalog_path=catalog,expected_game_build=build)
+        with mock.patch.object(v216.gem_item_join,"join",
+                wraps=v216.gem_item_join.join) as joined:
+            first=v216._fresh_gem_item_source_stage(**opts)
+            self.assertEqual(first["source_stage"]["status"],"REUSED_VERIFIED")
+            self.assertEqual(first["source_stage"]["stage_id"],base)
+            self.assertEqual(joined.call_count,0)
+            # The manifest is still valid; the exact catalogue bytes changed.
+            catalog.write_text(json.dumps(sample.catalog,indent=2),encoding="utf8")
+            changed=v216._fresh_gem_item_source_stage(**opts)
+            self.assertEqual(changed["source_stage"]["status"],"EXECUTED_AND_SEALED")
+            self.assertRegex(changed["source_stage"]["stage_id"],base+r"-g[a-f0-9]{20}$")
+            self.assertNotEqual(changed["candidate_path"],first["candidate_path"])
+            self.assertEqual(changed["physical_gem_item_links"],2)
+            self.assertEqual(joined.call_count,1)
+            repeat=v216._fresh_gem_item_source_stage(**opts)
+            self.assertEqual(repeat["source_stage"]["status"],"REUSED_VERIFIED")
+            self.assertEqual(repeat["candidate_path"],changed["candidate_path"])
+            self.assertEqual(joined.call_count,1)
+            self.assertEqual((repeat["native_calls"],repeat["network_calls_by_stage"]),(0,0))
+            self.assertEqual(legacy.read_bytes(),old_bytes)
+            self.assertEqual(legacy_receipt.read_bytes(),old_receipt)
+            catalog.write_bytes(original_catalog)
+            self.assertEqual(v216._fresh_gem_item_source_stage(**opts)["candidate_path"],
+                             first["candidate_path"])
+            self.assertEqual(joined.call_count,1)
+            # A new current identity has no dependency on an unusable old
+            # derived output; exact current generation integrity remains strict.
+            legacy.unlink()
+            catalog.write_text(json.dumps(sample.catalog,indent=4),encoding="utf8")
+            independent=v216._fresh_gem_item_source_stage(**opts)
+            self.assertEqual(independent["source_stage"]["status"],"EXECUTED_AND_SEALED")
+            self.assertEqual(joined.call_count,2)
+            self.assertFalse(legacy.exists())
+            self.assertEqual(legacy_receipt.read_bytes(),old_receipt)
+            target=pathlib.Path(independent["candidate_path"])
+            target.write_bytes(target.read_bytes()+b" ")
+            with self.assertRaisesRegex(v216.EnvironmentBuildBlocked,"STAGE_OUTPUT_HASH_MISMATCH"):
+                v216._fresh_gem_item_source_stage(**opts)
+            self.assertEqual(joined.call_count,2)
+        self.assertEqual(raw_before,{p.name:p.read_bytes() for p in sample.folder.iterdir() if p.is_file()})
 
     def test_fresh_gem_item_source_hash_drift_blocks_on_cache_hit(self):
         from tests.test_v221_gem_item_db2_relation import (
