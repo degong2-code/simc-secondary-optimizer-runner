@@ -2617,6 +2617,36 @@ assert.equal(state.verifiedInstalledBuildFromThisPage,null);
 assert(f.gearInstalls.slice(before).every(x=>x.gear===null));
 """)
 
+    def test_v1048_ordinary_preparation_never_requires_internal_budget_selection(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const calls=[];
+node("season-verified-budget").value="";
+node("season-selected-flask-id").value="";
+node("season-existing-special-gem-id").value="";
+oilUseIntent=false;
+state.verifiedBaseFlaskInstalls=[{installed_manifest_sha256:f.sha,
+ flask_item_id:241324,reference_G_track:"general",socket_total:4}];
+state.oilCatalog.verified_gem_installs=[{installed_manifest_sha256:f.sha,
+ flask_item_id:241324,reference_G_track:"general",socket_total:4,
+ special_gem_id:null,selected_oil_item_ids_by_hand:{}}];
+bindExactInstalledGearVariant=async args=>{
+ calls.push(["bind",args.sha]);assert(args.stillMatches());return true;
+};
+buildSeasonEnvironment=async (...args)=>{calls.push(["build",...args]);return {prepared:true};};
+assert.equal(await prepareUserSelectedEnvironment(),true);
+assert.deepEqual(calls,[["bind",f.sha]]);
+state.oilCatalog.verified_gem_installs=[];
+state.seasonGearTargetIlevel=null;
+assert.deepEqual(await prepareUserSelectedEnvironment(),{prepared:true});
+assert.deepEqual(calls[1],["build",false,true]);
+node("season-selected-flask-id").value="241324";
+assert.deepEqual(await prepareUserSelectedEnvironment(),{prepared:true});
+assert.deepEqual(calls[2],["build",true]);
+assert.equal(field("season-verified-budget"),"");
+""")
+
     def test_v1048_character_change_keeps_independent_scenario_intent(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
@@ -2654,7 +2684,9 @@ assert.equal(field("optimizer-oil-off-id"),"");
 node("simc-import-text").value="hunter=X\nspec=survival\nrace=human\ntalents=ABCDEFGHIJK";
 node("simc-import-file").files=[];
 const hunter={...frost,class:"hunter",spec:"survival"};
-state.defaults.push(hunter);
+// The shared fixture starts with a minimal hunter identity; replace it
+// with the complete defaults row that the real /options supplies.
+state.defaults=[frost,hunter];
 await importSimcCharacter();
 assert.equal(field("spec"),"hunter/survival");
 assert.equal(manualFinalTOrNull(),3123);

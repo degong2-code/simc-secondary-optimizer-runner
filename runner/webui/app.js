@@ -4197,24 +4197,17 @@ async function prepareUserSelectedEnvironment() {
   }
   if(field("season-verified-budget"))
     return prepareSelectedExistingEnvironment();
-  // An explicit F-only change also has an exact F/J/O installation path.
-  // Returning to four ordinary gems must not use the prior expanded SHA.
-  const explicitFlask=field("season-selected-flask-id");
-  if((explicitFlask||activeExpandedGemLayout()||activeOilRequiresPreparation())&&
-     typeof reuseVerifiedGemVariant==="function" &&
+  // The user selects gameplay inputs, not an internal saved receipt.
+  // The existing resolver can reuse an active exact F or explicit F,
+  // including equivalent receipts, with no hidden budget selection.
+  if(typeof reuseVerifiedGemVariant==="function" &&
      await reuseVerifiedGemVariant())return true;
-  // No accidental Native run simply because a valid ordinary installation
-  // has not been chosen yet. Advanced variants retain explicit Build consent.
-  if(!oilUseIntent && Number(field("season-target-socket-count"))===4 &&
-     !field("season-existing-special-gem-id") &&
-     installedConsumableScopeMatches(state.oilCatalog) &&
-     state.verifiedBaseFlaskInstalls.some(x=>
-       (!explicitFlask||String(x.flask_item_id)===explicitFlask) &&
-       (x.reference_G_track||"general")===
-       (field("spec")==="warrior/fury"&&!$("manual-t-mode").checked?
-         "fury_dual_2h":"general")))
-    throw Error("검증된 기존 환경을 먼저 선택하세요. 새 측정은 시작하지 않았습니다.");
-  return buildSeasonEnvironment(true);
+  // If F was explicitly chosen, prepare that choice. Otherwise use the
+  // ordinary optimizer entry: it already resolves an installed default,
+  // exposes distinct physical F choices, or prepares the current default
+  // from source. Never require the user to choose an internal SHA.
+  return field("season-selected-flask-id")?
+    buildSeasonEnvironment(true):buildSeasonEnvironment(false,true);
 }
 function selectedInstalledEnvironmentConflict() {
   if(!state.oilCatalog||!installedConsumableScopeMatches(state.oilCatalog))return false;

@@ -373,9 +373,11 @@ const funcs=Function('state','field','$','oilUseIntent',
  $('season-verified-budget').value='';
  assert(await funcs.prepareUserSelectedEnvironment());
  assert.equal(binds,1);
- // No explicit F or exact choice: never trigger Native by default.
+ // No explicit F or hidden budget selection: the active exact physical F
+ // can still be resolved internally, without starting Native or a Build.
  $('season-selected-flask-id').value='';
- await assert.rejects(funcs.prepareUserSelectedEnvironment(),/먼저 선택/);
+ assert(await funcs.prepareUserSelectedEnvironment());
+ assert.equal(binds,2);
  // Same F with two exact receipts and no active identity cannot be guessed
  // once the independently verified equivalence proof is unavailable.
  state.oilCatalog.verified_gem_installs.forEach(r=>delete r.automatic_reuse_group);
@@ -384,7 +386,7 @@ const funcs=Function('state','field','$','oilUseIntent',
  await assert.rejects(funcs.prepareUserSelectedEnvironment(),/여러 개/);
  assert.equal(native,0);
  assert.equal(calls.length,1);
- assert.equal(binds,1);
+ assert.equal(binds,2);
  console.log('V677_EXISTING_INSTALL_BUTTON_NATIVE0_PASS');
 })().catch(e=>{console.error(e.stack||e);process.exitCode=1});
 """
