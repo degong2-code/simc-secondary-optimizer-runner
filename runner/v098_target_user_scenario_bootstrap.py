@@ -59,9 +59,15 @@ def _profile_supplier_registry():
 
 
 def _profile_supplier_registry_from_source_bytes(gear_raw,tier_raw,budget_raw):
-    """Same exact 26-spec contract for either real v191 bundle or package."""
-    # Resolve all 26 user-input routes from explicit source bytes; never
-    # substitute a prior-season package for fresh v212 source.
+    """Historical raw-byte identities, unchanged for packaged sources."""
+    return _profile_supplier_registry_from_documents(
+        json.loads(gear_raw.decode("utf8")),json.loads(tier_raw.decode("utf8")),
+        {name:hashlib.sha256(raw).hexdigest() for name,raw in
+         (("gear",gear_raw),("tier",tier_raw),("budget",budget_raw))})
+
+
+def _profile_supplier_registry_from_documents(gear_doc,tier_doc,source_hashes):
+    """Same 26-spec contract; use already decoded original source documents."""
     import v106_user_session_controller as sessions
     contracts=tuple(sorted(source_first.contracts.CONTRACTS))
     legacy=tuple(sorted("/".join(x) for x in ARCHETYPES))
@@ -71,8 +77,6 @@ def _profile_supplier_registry_from_source_bytes(gear_raw,tier_raw,budget_raw):
         set(sessions.starter_examples()) |
         {"/".join(x) for x in sessions.PURE_STARTERS}))
     season_catalog=tuple(sorted(pure.catalog()["specializations"]))
-    gear_doc=json.loads(gear_raw.decode("utf8"))
-    tier_doc=json.loads(tier_raw.decode("utf8"))
     digest=lambda raw:hashlib.sha256(raw).hexdigest()
     code_hashes={
         "contracts":digest(pathlib.Path(source_first.contracts.__file__).read_bytes()),
@@ -85,9 +89,7 @@ def _profile_supplier_registry_from_source_bytes(gear_raw,tier_raw,budget_raw):
             "starter_defaults":starters,"season_catalog":season_catalog,
             "season_build":gear_doc["season_build"],
             "tier_build":tier_doc["retail_build"],
-            "source_input_sha256":{
-                "gear":digest(gear_raw),"tier":digest(tier_raw),
-                "budget":digest(budget_raw)},
+            "source_input_sha256":source_hashes,
             "supplier_code_sha256":code_hashes}
 
 
@@ -107,10 +109,17 @@ def _current_season_profile_supplier_coverage(season_override, selected_key, *,
              and original_source_bundle["tier"].get("retail_build")==
                  original_source_bundle["gear"]["season_build"],
              "CURRENT_SEASON_SUPPLIER_ORIGINAL_BUILD_SOURCE_REQUIRED")
-        registry=_profile_supplier_registry_from_source_bytes(
-            canonical(original_source_bundle["gear"]).encode("utf8"),
-            canonical(original_source_bundle["tier"]).encode("utf8"),
-            canonical(original_source_bundle["budget"]).encode("utf8"))
+        # Fresh documents already passed original-byte verification in build.
+        # The coverage receipt uses canonical document identities, not raw
+        # v191 file identities; preserve both separate contracts.
+        hashes={name:hashlib.sha256(canonical(
+            original_source_bundle[name]).encode("utf8")).hexdigest()
+                for name in ("gear","tier","budget")}
+        if "settings" in original_source_bundle:
+            hashes["settings"]=hashlib.sha256(canonical(
+                original_source_bundle["settings"]).encode("utf8")).hexdigest()
+        registry=_profile_supplier_registry_from_documents(
+            original_source_bundle["gear"],original_source_bundle["tier"],hashes)
     expected=registry["contracts"]
     supplied=tuple(sorted(season_override["specializations"]))
     need(set(registry["legacy_source_backed"]) |
@@ -1783,10 +1792,6 @@ def build(user,folder,binary,revision,static_cache_path=None,
                 profile_supplier_coverage={
                     **profile_supplier_coverage,
                     "season_build":actual_season_build,
-                    "source_input_sha256":{
-                        name:hashlib.sha256(canonical(
-                            season_source_bundle[name]).encode("utf8")).hexdigest()
-                        for name in ("gear","tier","budget","settings")},
                     "season_catalog_source_only":True,
                     "native_evidence_not_promoted":True}
     if pure_stage or source_free:
