@@ -2890,7 +2890,24 @@ class LocalJobs:
         conflicting_flasks=set()
         prep_by_id={}
         conflicting_gems=set()
+        other_level_gem_locators=[]
         verified_layout_inputs={}
+
+        def project_gem_preparation(doc,profile_doc):
+            runtime=profile_doc.get("environment_result")
+            compilation=(runtime.get("source_compilation")
+                         if type(runtime) is dict else None)
+            for row in _special_gem_preparation_rows(
+                    (compilation or {}).get("primary_gem_rank_source_unadmitted"),
+                    game_build=build,simc_revision=doc.get("simc_revision"),
+                    target_ilevel=ilevel):
+                i=row["physical_item_id"]
+                if i in conflicting_gems:continue
+                prior=prep_by_id.get(i)
+                if prior is not None and prior!=row:
+                    prep_by_id.pop(i,None);conflicting_gems.add(i)
+                else:prep_by_id[i]=row
+
         # Each receipt is admitted independently, never by comparison
         # against another installation with the same F/J.
         for _,path in sorted(candidates,key=lambda p:(-p[0],str(p[1]))):
@@ -2906,13 +2923,20 @@ class LocalJobs:
                 key=preview.get("manifest_sha256") if type(preview) is dict else None
                 if (type(key) is not str or not re.fullmatch(r"[a-f0-9]{64}",key)
                     or preview.get("game_build")!=build
-                    or preview.get("target_ilevel")!=ilevel
                     or path.name!="v212_installed_"+key[:20]+".json"):
+                    continue
+                origin_level=preview.get("target_ilevel")
+                if type(origin_level) is not int or not 1<=origin_level<=1000:
                     continue
                 # Without a saved v113 profile the user's plan cannot resume.
                 snapshot=docs/("v113_profile_"+key[:20]+".json")
                 if (snapshot.is_symlink() or not snapshot.is_file() or
                     not 0<snapshot.stat().st_size<=8_000_000):continue
+                if origin_level!=ilevel:
+                    # Locate optional SAME-BUILD gem source only. No old
+                    # level supplies an install, budget, oil or flask here.
+                    other_level_gem_locators.append((origin_level,key,snapshot))
+                    continue
                 matched=environment_build.find_verified_installed_season_environment(
                     self.root,ilevel,expected_game_build=build,
                     expected_installed_manifest_sha256=key,
@@ -2941,16 +2965,7 @@ class LocalJobs:
                              if type(runtime) is dict else None)
                 layout=(compilation.get("physical_gem_layout_unadmitted")
                         if type(compilation) is dict else None)
-                for row in _special_gem_preparation_rows(
-                        (compilation or {}).get("primary_gem_rank_source_unadmitted"),
-                        game_build=build,simc_revision=doc.get("simc_revision"),
-                        target_ilevel=ilevel):
-                    i=row["physical_item_id"]
-                    if i in conflicting_gems:continue
-                    prior=prep_by_id.get(i)
-                    if prior is not None and prior!=row:
-                        prep_by_id.pop(i,None);conflicting_gems.add(i)
-                    else:prep_by_id[i]=row
+                project_gem_preparation(doc,profile_doc)
                 if type(layout) is dict and type(flask) is dict:
                     special=layout.get("special_gem_id")
                     sockets=layout.get("socket_total")
@@ -3069,6 +3084,33 @@ class LocalJobs:
             except (OSError,ValueError,TypeError,KeyError,
                     environment_manifest.EnvironmentBlocked):
                 continue
+        # Only when current-level source choices are absent, recover the
+        # existing same-build source cohort from its own authenticated level.
+        # Compare all usable fallback projections; never pick a conflicting
+        # item by receipt recency. No other-level runtime variant is published.
+        if not prep_by_id and not conflicting_gems:
+            for origin_level,key,snapshot in other_level_gem_locators:
+                try:
+                    matched=environment_build.find_verified_installed_season_environment(
+                        self.root,origin_level,expected_game_build=build,
+                        expected_installed_manifest_sha256=key,
+                        exact_catalog_documents=True)
+                    if matched is None:continue
+                    doc,_=matched
+                    if (doc.get("manifest_sha256")!=key or
+                            doc.get("game_build")!=build or
+                            doc.get("target_ilevel")!=origin_level):
+                        continue
+                    profile_doc=_verified_saved_profile_snapshot(docs,doc,snapshot)
+                    if profile_doc is not None:
+                        # Reproject with the REQUESTED level's enchant bounds,
+                        # not the level in the original install receipt.
+                        project_gem_preparation(doc,profile_doc)
+                except (OSError,ValueError,TypeError,KeyError,
+                        environment_manifest.EnvironmentBlocked,
+                        environment_build.EnvironmentBuildBlocked,
+                        stage_engine.StageExecutionBlocked):
+                    continue
         _annotate_equivalent_installed_layouts(result,verified_layout_inputs,docs)
         # An original source disagreement is not a static cache correction.
         # Keep all receipts, withhold only the affected new calculation choice.

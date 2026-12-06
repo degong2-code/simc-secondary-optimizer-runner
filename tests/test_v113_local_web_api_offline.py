@@ -1666,6 +1666,64 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(web._special_gem_preparation_rows(rank,**{**args,"game_build":"12.1.5.0"}),[])
         self.assertEqual(web._special_gem_preparation_rows({**rank,"v221_stage_receipt_sha256":"bad"},**args),[])
 
+    def test_v1052_special_gem_preparation_cross_level_without_runtime_reuse(self):
+        # Historical source cohort, synthetic installation/authentication.
+        # Exercise the actual HTTP projection and target-level DBC bounds.
+        source=ROOT/"docs/development/research_receipts/p1_v821_70961_primary_gem_enchant_compact.json"
+        original=json.loads(source.read_text("utf8"))
+        build=original["game_build"]
+        rev=original["simc_revision"]
+        key="e"*64
+        docs=(self.app.state.jobs.root/"_fresh_season_sources"/
+              ("wago_"+build)/"fresh_source")
+        docs.mkdir(parents=True)
+        (docs/("v212_installed_"+key[:20]+".json")).write_text("{}")
+        (docs/("v113_profile_"+key[:20]+".json")).write_text("{}")
+        doc={"manifest_sha256":key,"game_build":build,
+             "target_ilevel":334,"simc_revision":rev,
+             "official_F":165,"official_J":92,"official_G":2850}
+        rank={"status":"PRIMARY_GEM_RANK_SOURCE_PROJECTED_UNADMITTED",
+              "game_build":build,"simc_revision":rev,
+              "candidate_rows":original["candidate_rows"],
+              "v221_stage_receipt_sha256":"a"*64,
+              "v230_stage_receipt_sha256":"b"*64,
+              "enchant_source_sha256":"c"*64}
+        profile={"environment_result":{"source_compilation":{
+            "primary_gem_rank_source_unadmitted":rank}}}
+        with (mock.patch.object(web.environment_manifest,"read_json",
+                                return_value=(doc,"sha")),
+              mock.patch.object(web.environment_build,
+                  "find_verified_installed_season_environment",
+                  return_value=(doc,{})) as finder,
+              mock.patch.object(web,"_verified_saved_profile_snapshot",
+                                return_value=profile) as verified,
+              mock.patch.object(web.subprocess,"Popen",
+                                side_effect=AssertionError("NO_NATIVE"))):
+            url="/api/v1/verified-oil-loadouts?ilevel=333&game_build="+build
+            data=self.client.get(url,headers=self.headers).json()
+            rows=data["gem_preparation_source"]["items"]
+            self.assertEqual({r["physical_item_id"] for r in rows},
+                             {240967,240969,240971,240983})
+            self.assertTrue(all(r["user_selectable"] is False for r in rows))
+            for field in ("verified_gem_installs","verified_base_flask_installs",
+                          "verified_flasks","items"):
+                self.assertEqual(data[field],[])
+            self.assertEqual(data["target_ilevel"],333)
+            finder.assert_called_once_with(self.app.state.jobs.root,334,
+                expected_game_build=build,expected_installed_manifest_sha256=key,
+                exact_catalog_documents=True)
+            self.assertEqual(verified.call_count,1)
+            too_low=self.client.get(url.replace("ilevel=333","ilevel=79"),
+                                    headers=self.headers).json()
+            self.assertEqual(too_low["gem_preparation_source"]["items"],[])
+            verified.return_value=None
+            rejected=self.client.get(url,headers=self.headers).json()
+            self.assertEqual(rejected["gem_preparation_source"]["items"],[])
+            verified.return_value=profile
+            finder.return_value=({**doc,"game_build":"12.1.5.0"}, {})
+            wrong=self.client.get(url,headers=self.headers).json()
+            self.assertEqual(wrong["gem_preparation_source"]["items"],[])
+
     def test_v763_verified_special_gem_layout_is_a_selectable_exact_install(self):
         build="12.1.5.70783"
         docs=(self.app.state.jobs.root/"_fresh_season_sources"/
