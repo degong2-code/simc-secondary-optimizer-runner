@@ -14387,7 +14387,11 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                  and zero_history_budget_evidence is None and effect_probe_requests is None)),
              "V216_REUSE_REFERENCE_G_SELECTED_PREPARATION_SCOPE_REQUIRED")
         common_provider=fresh_collection_inputs.get("common_preparation_source_provider")
-        need(common_provider is None or (reuse_reference and callable(common_provider)),
+        need(common_provider is None or (callable(common_provider) and
+             user is None and auto_native_G and source_selected_gem_roles is not None
+             and verified_install_provider is None and zero_history_budget_evidence is None
+             and effect_probe_requests is None and
+             (reuse_reference or default_auto_core or auto_four_stat_source_requested)),
              "V216_COMMON_PREPARATION_PROVIDER_INTERNAL_ONLY")
         source_inputs={
             k:v for k,v in fresh_collection_inputs.items()
@@ -14408,15 +14412,16 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                          "default_auto_core_build_requested")}
         if auto_four_stat_default or auto_four_stat_source_requested:
             source_inputs["auto_four_stat_gems"]=True
-        # Only selected installed-source preparation opts in. Never bypass
-        # injected transports, cold start or explicit source refresh.
+        # A normal user preparation may reuse sources even without an exact G
+        # owner or an explicit flask. The trusted web adapter opts in; injected
+        # transports and explicit source refresh retain their original paths.
         common_reference=(_selected_installed_common_reference(
             sessions_root=sessions_root,
             game_build=fresh_collection_inputs["expected_game_build"],
             request=fresh_collection_inputs["representative_request"],
             revision_hint=fresh_collection_inputs["simc_revision_hint"],
             allow_source_only=common_provider is not None)
-            if reuse_reference and not any(
+            if (reuse_reference or common_provider is not None) and not any(
                 (k=="fetch" or k.endswith("_transport")) and v is not None
                 for k,v in source_inputs.items()) else None)
         saved_preparation=None
@@ -14432,7 +14437,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
             collected=collect_wago_new_season_source(
                 sessions_root=sessions_root,**source_inputs,
                 **({"installed_common_source_reuse":True}
-                   if common_reference is not None and
+                   if reuse_reference and common_reference is not None and
                       common_reference.get("owner") is not None else {}),
                 **({"stage_observer":stage_observer} if stage_observer is not None else {}))
             saved_compilation=None
@@ -14482,7 +14487,8 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         # configured local binary and existing v233 source profile may trigger
         # one real G probe. The content-addressed v236 output folder forbids
         # repeat executions on cache hits, failures and interrupted runs.
-        reference_G=(common_reference["owner"] if saved_compilation is not None else None)
+        reference_G=(common_reference["owner"]
+                     if reuse_reference and saved_compilation is not None else None)
         native_G={"schema":zero_history_G_native.SCHEMA,
                   "status":"G_NATIVE_SOURCE_PROFILE_OR_BINARY_PENDING",
                   "observed_G_total":None,"standardized_G":None,

@@ -2533,8 +2533,11 @@ function renderInstalledFlaskChoices(data) {
   const stored=field("season-selected-flask-id");
   // Automatic selection follows current verified scope. Explicit intent
   // survives catalogue refresh, including an unavailable old choice.
-  const prior=stored===state.autoActiveFlaskId?"":stored;
+  const priorAuto=stored&&stored===state.autoActiveFlaskId?stored:"";
+  const priorAutoScope=state.autoActiveFlaskScope;
+  const prior=priorAuto?"":stored;
   state.autoActiveFlaskId=null;
+  state.autoActiveFlaskScope=null;
   const baseInstalled=state.verifiedBaseFlaskInstalls.some(item=>
     item.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256 &&
     state.seasonGear?.source_scope===
@@ -2584,12 +2587,17 @@ function renderInstalledFlaskChoices(data) {
     }
   }
   const baseChoice=choices.get(baseId);
-  // Auto-select only the already bound F ID. No change event, GET, Build,
-  // or numeric admission is caused by presenting that same physical choice.
-  const selectedId=prior||(baseChoice?String(baseId):"");
+  // Preserve an automatic PHYSICAL choice for the same verified build/spec
+  // only if the current source list still contains that exact item. The old
+  // F/J/O installation and numbers are never re-bound for a new target.
+  const carryAuto=preparationScoped&&priorAuto&&
+    priorAutoScope?.build===data?.game_build&&priorAutoScope?.spec===field("spec")&&
+    choices.has(Number(priorAuto));
+  const selectedId=prior||(baseChoice?String(baseId):carryAuto?priorAuto:"");
   if(!prior){
     $("season-selected-flask-id").value=selectedId;
     state.autoActiveFlaskId=selectedId||null;
+    state.autoActiveFlaskScope=selectedId?{build:data.game_build,spec:field("spec")}:null;
   }
   blank.disabled=Boolean(selectedId);
   const counts=new Map();

@@ -563,8 +563,6 @@ def _verified_common_preparation_sources(root,reference,request):
         build=anchor["game_build"]
         docs=pathlib.Path(root)/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
         if docs.is_symlink() or docs.parent.is_symlink() or not docs.is_dir():return None
-        track=("fury_dual_2h" if (request["class"],request["spec"])==
-               ("warrior","fury") else "general")
         for snap_path in sorted(docs.glob("v113_profile_*.json")):
             if (snap_path.is_symlink() or not snap_path.is_file() or
                     snap_path.stat().st_size>8_000_000):continue
@@ -575,12 +573,13 @@ def _verified_common_preparation_sources(root,reference,request):
                 if (type(key) is not str or not re.fullmatch(r"[a-f0-9]{64}",key)
                         or preview.get("source_catalog_artifact_sha256")!=anchor["source_catalog_artifact_sha256"]):
                     continue
-                # A source-only locator never borrows the old G. Authenticate
-                # that snapshot at ITS original level, not the requested one.
-                level=request["target_ilevel"]
-                if source_only:
-                    level=(preview.get("environment_result") or {}).get("verified_target_ilevel")
-                    if type(level) is not int or not 1<=level<=1000:continue
+                # Source locators are independent of G, even if an exact
+                # current G owner is also known. Authenticate the original
+                # source snapshot at its original level and never copy G here.
+                level=(preview.get("environment_result") or {}).get("verified_target_ilevel")
+                if level is None and not source_only:
+                    level=request["target_ilevel"]  # legacy exact-level snapshot
+                if type(level) is not int or not 1<=level<=1000:continue
                 # Legacy snapshots without embedded metadata only need
                 # authentication if their exact optional extension exists.
                 extension=docs/("v113_common_sources_"+key[:20]+".json")
@@ -590,8 +589,7 @@ def _verified_common_preparation_sources(root,reference,request):
                     expected_installed_manifest_sha256=key,exact_catalog_documents=True)
                 if verified is None:continue
                 installed,_=verified
-                if ((not source_only and installed.get("official_G_reference_track","general")!=track) or
-                        installed.get("source_catalog_artifact_sha256")!=anchor["source_catalog_artifact_sha256"]
+                if (installed.get("source_catalog_artifact_sha256")!=anchor["source_catalog_artifact_sha256"]
                         or installed.get("simc_revision")!=reference["revision"]):continue
                 snap=_verified_saved_profile_snapshot(docs,installed,snap_path)
                 if snap is None:continue
@@ -2607,10 +2605,14 @@ class LocalJobs:
                     "auto_native_F_requested":auto_native_F_requested,
                     "auto_native_O_requested":auto_native_O_requested,
                     "auto_native_G_requested":native_G_binary is not None,
-                    **({"reuse_installed_reference_G":True,
-                        "common_preparation_source_provider":lambda reference,request:
-                            _verified_common_preparation_sources(self.root,reference,request)}
+                    **({"reuse_installed_reference_G":True}
                        if selected_reuse and native_G_binary is not None else {}),
+                    **({"common_preparation_source_provider":lambda reference,request:
+                            _verified_common_preparation_sources(self.root,reference,request)}
+                       if refresh_reason is None and native_G_binary is not None and
+                          (selected_reuse or auto_initial_core_build or
+                           (prefer_installed_variant and auto_select_observed_F_no_oil))
+                       else {}),
                     # Only this ordinary USER default mode may defer G
                     # Native if the original source compiler is incomplete.
                     # Advanced explicit G+F probes retain their authority.

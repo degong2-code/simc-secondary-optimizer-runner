@@ -5294,6 +5294,32 @@ assert.equal(field("season-selected-flask-id"),"");
 assert.equal(field("season-verified-flask"),"");
 """)
 
+    def test_v1047_auto_flask_physical_intent_survives_same_build_level_edit(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,
+ target_ilevel:334,verified_base_flask_installs:[],verified_gem_installs:[
+ {installed_manifest_sha256:f.sha,flask_item_id:241324,socket_total:4}],
+ verified_flasks:[{physical_item_id:241324,crafting_quality:2,F_rating:165,
+ simc_input_token:"verified_flask",official_name_ko:"검증 영약"}]};
+node("season-selected-flask-id").value="";
+renderInstalledFlaskChoices(data);
+assert.equal(field("season-verified-flask"),"241324");
+node("ilevel").value="333";
+const changed={...data,target_ilevel:333,verified_gem_installs:[],verified_flasks:[],
+ flask_preparation_source:{status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",items:[
+ {physical_item_id:241324,crafting_quality:2,simc_input_token:"verified_flask",
+ status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false}]}};
+renderInstalledFlaskChoices(changed);
+assert.equal(field("season-verified-flask"),"241324");
+assert.equal(state.autoActiveFlaskId,"241324");
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,333),false);
+renderInstalledFlaskChoices({...changed,flask_preparation_source:{items:[]}});
+assert.equal(field("season-selected-flask-id"),"");
+assert.equal(state.autoActiveFlaskId,null);
+""")
+
     def test_v1045_optional_default_labels_follow_spec_without_overriding_choice(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""

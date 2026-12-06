@@ -85,6 +85,11 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(web._verified_common_preparation_sources(root,ref,request),context)
             authenticate.assert_called_once_with(root,334,expected_game_build=build,
                 expected_installed_manifest_sha256=key,exact_catalog_documents=True)
+            # A separate current G owner also cannot restrict source locators
+            # to the current level or G track.
+            current={**ref,"owner":{"component":{"game_build":build},
+                "source_catalog_artifact_sha256":artifact}}
+            self.assertEqual(web._verified_common_preparation_sources(root,current,request),context)
             self.assertIsNone(web._verified_common_preparation_sources(root,
                 {**ref,"revision":"c"*40},request))
         with mock.patch.object(coordinator,"find_verified_installed_season_environment",
