@@ -109,22 +109,26 @@ def current_season_approved_optional_choices(installed_environment=None,*,instal
     browser-submitted token list. Historical installs with no registry retain
     exactly the old source_default/disabled behavior and identity.
     """
-    choices={name:["source_default"] for name in
-             ("food","potion","augmentation")}
     if installed_environment is None:
-        return choices
-    # v212 itself owns the installed identity and optional menu integrity.
+        return _optional_choices_from_verified_registry(None)
+    # Independent callers still authenticate the installed identity.
     installed_manifest.verify_fresh_installed_environment(
         installed_environment)
     from v995_optional_consumable_refresh import effective_registry
     optional=(optional_registry if optional_registry is not None else
               effective_registry(installed_path,installed_environment))
-    if optional is None:
-        return choices
-    for name in choices:
-        choices[name].extend(
-            row["simc_token"] for row in
-            optional["categories"][name]["options"])
+    return _optional_choices_from_verified_registry(optional)
+
+
+def _optional_choices_from_verified_registry(optional):
+    """Pure projection of an already authenticated registry, never admission."""
+    choices={name:["source_default"] for name in
+             ("food","potion","augmentation")}
+    if optional is not None:
+        for name in choices:
+            choices[name].extend(
+                row["simc_token"] for row in
+                optional["categories"][name]["options"])
     return choices
 
 

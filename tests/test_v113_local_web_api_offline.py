@@ -825,6 +825,10 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(found.call_args.kwargs[
                          "expected_installed_manifest_sha256"],digest)
         self.assertEqual(found.call_count,1)
+        optional=data["installed_optional_consumable_choices"]
+        self.assertEqual(optional["installed_manifest_sha256"],digest)
+        for kind in ("food","potion","augmentation"):
+            self.assertEqual(optional[kind],["source_default"])
         # Mocked v216 owns the only full installed-manifest authentication.
         # Optional attachments may have separate readers; the exact installed
         # file must not be read a second time by this HTTP route itself.
@@ -852,6 +856,32 @@ class LocalWebAPIOffline(unittest.TestCase):
             "verified_weapon_enhancements"] if
             "verified_weapon_enhancements" in mismatch.json() else {},{})
         self.assertEqual(self.client.get(url).status_code,403)
+
+    def test_v1051_verified_optional_projection_keeps_independent_authentication(self):
+        # Exercise the actual shared projection with a synthetic registry.
+        # The mocked owner is the verification boundary, not a source proof.
+        import v995_optional_consumable_refresh as refresh
+        source={"categories":{name:{"options":[{"simc_token":name+"_example",
+                      "item_id":i+1}]} for i,name in enumerate(
+                          ("food","potion","augmentation"))}}
+        doc={"game_build":"12.1.5.70783","manifest_sha256":"a"*64}
+        with (mock.patch.object(refresh,"effective_registry",
+                                 return_value=source) as registry,
+              mock.patch.object(web.environment_manifest,
+                  "verify_fresh_installed_environment",
+                  side_effect=web.environment_manifest.EnvironmentBlocked(
+                      "UNAUTHENTICATED_TEST_DOCUMENT")) as verify,
+              mock.patch.object(web,"_v775_source_optional_defaults",return_value={})):
+            projected=web._v680_public_installed_optional_choices(doc)
+            for name in ("food","potion","augmentation"):
+                self.assertEqual(projected[name],["source_default",name+"_example"])
+            self.assertEqual(len(projected["items"]),3)
+            self.assertEqual(registry.call_count,1)
+            verify.assert_not_called()
+            with self.assertRaises(web.environment_manifest.EnvironmentBlocked):
+                web.profile_stage.current_season_approved_optional_choices(doc)
+            self.assertEqual(verify.call_count,1)
+            self.assertEqual(registry.call_count,1)
 
     def test_v460_installed_v212_gear_candidates_source_bound_and_fail_closed(self):
         """v857: actual v216/v217 file reads and HTTP projection; synthetic schemas."""

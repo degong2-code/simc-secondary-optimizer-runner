@@ -1361,13 +1361,18 @@ def _v775_source_optional_defaults(doc,approved,*,optional_registry=None):
 
 
 def _v680_public_installed_optional_choices(doc,*,root=None):
-    """Project display metadata only; the verified registry owns tokens."""
+    """Project display metadata from a v212 document authenticated by the caller.
+
+    Both internal callers verify the exact installed document before this
+    read-only projection. The optional attachment retains its own proof.
+    This helper is not a runtime admission or independent document reader.
+    """
     from v995_optional_consumable_refresh import effective_registry
     installed_path=(pathlib.Path(root)/"_fresh_season_sources"/("wago_"+doc["game_build"])/
                     "fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json")
                     if root is not None else None)
     source=effective_registry(installed_path,doc)
-    approved=profile_stage.current_season_approved_optional_choices(doc,optional_registry=source)
+    approved=profile_stage._optional_choices_from_verified_registry(source)
     items=([{"kind":name,**row}
             for name in ("food","potion","augmentation")
             for row in source["categories"][name]["options"]]
