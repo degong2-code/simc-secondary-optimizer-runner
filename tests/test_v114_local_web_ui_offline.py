@@ -2643,7 +2643,11 @@ assert.deepEqual(await prepareUserSelectedEnvironment(),{prepared:true});
 assert.deepEqual(calls[1],["build",false,true]);
 node("season-selected-flask-id").value="241324";
 assert.deepEqual(await prepareUserSelectedEnvironment(),{prepared:true});
-assert.deepEqual(calls[2],["build",true]);
+assert.equal(calls[2][0],"build");
+assert.equal(calls[2][1],true);
+assert.equal(Boolean(calls[2][2]),false,"explicit preparation retains settings consent");
+assert.deepEqual(await prepareUserSelectedEnvironment(true),{prepared:true});
+assert.deepEqual(calls[3],["build",true,true],"optimizer entry forwards its action context");
 assert.equal(field("season-verified-budget"),"");
 """)
 

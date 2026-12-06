@@ -760,7 +760,7 @@ const bind=id=>{state.seasonGear=gear(id);state.seasonGearTargetIlevel=334;};
 const run=Function("state","$","field","valueInt","syncOilUseToggle",
  "updateBudgetPreview","buttonState","setNotice","buildSeasonEnvironment",
  "prepareSelectedExistingEnvironment","bindExactInstalledGearVariant","switchView",
- "let oilUseIntent=true;"+sections+"\nreturn {chooseOilPreparationCandidate,prepareSeasonBeforeOptimizerStart,optimizerNeedsSeasonPreparation,matchingInstalledGemVariants};"
+ "let oilUseIntent=true,currentView='optimizer';const navigate=switchView;switchView=view=>{currentView=view;navigate(view);};"+sections+"\nreturn {chooseOilPreparationCandidate,prepareSeasonBeforeOptimizerStart,optimizerNeedsSeasonPreparation,matchingInstalledGemVariants,currentView:()=>currentView};"
 )(state,$,field,valueInt,()=>{},()=>{},()=>{},()=>{},
  async selected=>{
    calls.push("build:"+selected);
@@ -791,6 +791,7 @@ const run=Function("state","$","field","valueInt","syncOilUseToggle",
    "explicit unverified oil cannot borrow O=0");
  assert.equal(await run.prepareSeasonBeforeOptimizerStart(),true);
  assert.deepStrictEqual(calls,["build:true"],"selected-only Build on real miss");
+ assert.equal(run.currentView(),"optimizer","successful explicit preparation returns to optimizer");
  assert.equal(state.seasonGear.installed_manifest_sha256,newSha);
  assert.equal(run.optimizerNeedsSeasonPreparation(),false);
  calls.length=0;
