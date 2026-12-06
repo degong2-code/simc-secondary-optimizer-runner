@@ -7473,6 +7473,46 @@ async function retrySelectedCommonOptionCatalogBeforeStart(){
   // No runtime permission on read failure. Existing buildRequest validates
   // the preserved selection against the exact admitted catalogue.
 }
+async function repairSelectedOptionalBeforeStart(){
+  const gear=state.seasonGear,scope=state.seasonOptionCatalogScope;
+  const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+  const level=Number(field("ilevel")),sha=gear?.installed_manifest_sha256;
+  const approved=state.options?.current_season_product_choices;
+  // This is an actual missing option in a known exact catalogue, not a
+  // transient read gap. Never trigger another whole Environment Build.
+  if(!verifiedInstalledGearScopeMatchesRun(build,level)||
+     scope?.build!==build||scope?.level!==level||scope?.sha!==sha||
+     approved?.installed_manifest_sha256!==sha)return;
+  const names=["food","potion","augmentation"];
+  const selected=Object.fromEntries(names.map(name=>[name,field(name)])
+    .filter(([name,token])=>token&&token!=="source_default"&&token!=="disabled"&&
+      !approved[name]?.includes(token)));
+  if(!Object.keys(selected).length)return;
+  // Preserve ALL optional choices and user intent while the repair runs.
+  const snapshot=JSON.stringify(names.map(name=>[field(name),state.optionalAuto?.[name]]));
+  const spec=field("spec"),epoch=state.seasonOptionRequestEpoch;
+  const stillMatches=()=>state.seasonGear===gear&&state.seasonOptionCatalogScope===scope&&
+    state.seasonOptionRequestEpoch===epoch&&
+    (field("season-game-build")||state.verifiedInstalledBuildFromThisPage)===build&&
+    Number(field("ilevel"))===level&&field("spec")===spec&&
+    JSON.stringify(names.map(name=>[field(name),state.optionalAuto?.[name]]))===snapshot&&
+    verifiedInstalledGearScopeMatchesRun(build,level);
+  const result=await api("/api/v1/season-option-catalog",{method:"POST",payload:{
+    game_build:build,target_ilevel:level,installed_manifest_sha256:sha,selected_tokens:selected}});
+  if(!stillMatches()||optimizerNeedsSeasonPreparation())
+    throw Error("소모품 준비 중 실행 조건이 변경되었습니다. 현재 조건을 다시 확인하세요.");
+  const choices=result?.installed_optional_consumable_choices;
+  if(result?.schema!=="v1060_selected_optional_repair_v1"||
+     result.source_scope!=="VERIFIED_INSTALLED_V212_OPTION_CATALOG"||
+     result.season_build!==build||result.target_ilevel!==level||
+     result.installed_manifest_sha256!==sha||choices?.installed_manifest_sha256!==sha||
+     choices.schema!=="v113_current_season_optional_consumables_v1"||
+     choices.source_default_simc_token!=="disabled")return;
+  // Do not clear, downgrade or re-render unrelated gear/enchant choices.
+  // If the exact source remains incomplete, buildRequest keeps blocking
+  // the preserved explicit token. Never pretend an absent effect is off.
+  syncInstalledOptionalConsumables(result);
+}
 async function restoreInstalledSeasonOptionCatalog(inputs,stillMatches=()=>true) {
   if(inputs?.current_season_product!==true||!stillMatches())return;
   // Only the latest source-bound request can publish option approvals.
@@ -9265,6 +9305,7 @@ function registerHandlers() {
     markPhase("ENVIRONMENT_PREPARATION");
     await prepareMissingCraftedDefault();
     await retrySelectedCommonOptionCatalogBeforeStart();
+    await repairSelectedOptionalBeforeStart();
     markPhase("REQUEST_INPUT");
     // Validate once before asking consent. An unapproved user choice must
     // not present a misleading execution confirmation or submit a request.
