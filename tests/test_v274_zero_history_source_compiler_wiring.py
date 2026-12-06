@@ -243,6 +243,42 @@ class ZeroHistorySourceCompilerWiring(unittest.TestCase):
         replay.assert_not_called()
         native.assert_not_called()
 
+    def test_selected_preparation_consumes_verified_common_sources_without_collection(self):
+        self.complete_producer_outputs()
+        path=self.emit("fresh_source/v213_candidate_catalog.json",{})
+        reference={"owner":{"component":{"rating":2850},"source_catalog_artifact_sha256":"a"*64},
+                   "catalog_path":str(path),"revision":self.original_revision}
+        prepared={"status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+                  "installed_common_compiler_outputs_reused":True}
+        exe=self.root/"simc";exe.write_bytes(b"not executed")
+        provider=mock.Mock(return_value={"fixture":True})
+        inputs={"expected_game_build":self.build,
+                "representative_request":{"class":"mage","spec":"frost","target_ilevel":334},
+                "g_probe_character":{"race":"dwarf"},"simc_revision_hint":self.original_revision[:7],
+                "auto_native_G_requested":True,"reuse_installed_reference_G":True,
+                "common_preparation_source_provider":provider,
+                "selected_budget_items":{"flask_item_id":123,"oil_item_ids_by_hand":{}},
+                "source_selected_gem_roles":{"special_gem_id":None,"ordinary_gem_ids":None},
+                "source_target_socket_count":4}
+        with (mock.patch.object(build,"_selected_installed_common_reference",return_value=reference),
+              mock.patch.object(build,"prepare_selected_from_saved_common_sources",
+                                return_value=(self.source,prepared)) as prepare,
+              mock.patch.object(build,"collect_wago_new_season_source",
+                                side_effect=AssertionError("NO_COMMON_COLLECTION")),
+              mock.patch.object(wiring,"compile_collected",
+                                side_effect=AssertionError("NO_COMPILER_REPLAY")),
+              mock.patch.object(build.zero_history_G_native,"collect",
+                                side_effect=AssertionError("NO_UNNEEDED_PHYSICAL_G")),
+              mock.patch.object(build,"_fresh_v788_profile_default_observation",
+                                side_effect=AssertionError("REACHED_SELECTED_CONSUMER"))):
+            with self.assertRaisesRegex(AssertionError,"REACHED_SELECTED_CONSUMER"):
+                build.build_environment(sessions_root=self.stage.parent.parent,
+                    session_folder=None,user=None,binary=exe,revision=None,static_cache=None,
+                    source_catalog_path=None,bootstrap_result=None,fresh_collection_inputs=inputs)
+        provider.assert_called_once_with(reference,inputs["representative_request"])
+        self.assertEqual(prepare.call_args.kwargs["request"],inputs["representative_request"])
+        self.assertEqual(prepare.call_args.kwargs["character"],inputs["g_probe_character"])
+
     def test_weapon_mask_successor_is_passed_to_original_v191(self):
         self.complete_producer_outputs()
         derived=self.emit("source/v285_weapon_masks.json",{

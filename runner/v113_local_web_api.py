@@ -476,6 +476,42 @@ def _verified_saved_profile_snapshot(docs, installed, snapshot):
         return None
 
 
+def _verified_common_preparation_sources(root,reference,request):
+    """Authenticate the existing v212/v113 source metadata, not old user state."""
+    try:
+        owner=reference["owner"];build=owner["component"]["game_build"]
+        docs=pathlib.Path(root)/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
+        if docs.is_symlink() or docs.parent.is_symlink() or not docs.is_dir():return None
+        track=("fury_dual_2h" if (request["class"],request["spec"])==
+               ("warrior","fury") else "general")
+        for snap_path in sorted(docs.glob("v113_profile_*.json")):
+            if (snap_path.is_symlink() or not snap_path.is_file() or
+                    snap_path.stat().st_size>8_000_000):continue
+            try:
+                preview=json.loads(snap_path.read_text("utf8"))
+                context=(preview.get("environment_result") or {}).get("common_preparation_sources")
+                key=preview.get("installed_manifest_sha256")
+                if (type(context) is not dict or type(key) is not str
+                        or not re.fullmatch(r"[a-f0-9]{64}",key)
+                        or context.get("catalog_artifact_sha256")!=owner["source_catalog_artifact_sha256"]
+                        or context.get("game_build")!=build or context.get("simc_revision")!=reference["revision"]):
+                    continue
+                verified=environment_build.find_verified_installed_season_environment(
+                    root,request["target_ilevel"],expected_game_build=build,
+                    expected_installed_manifest_sha256=key,exact_catalog_documents=True)
+                if verified is None:continue
+                installed,_=verified
+                if (installed.get("official_G_reference_track","general")!=track or
+                        installed.get("source_catalog_artifact_sha256")!=owner["source_catalog_artifact_sha256"]
+                        or installed.get("simc_revision")!=reference["revision"]):continue
+                snap=_verified_saved_profile_snapshot(docs,installed,snap_path)
+                if snap is not None and snap["environment_result"].get(
+                        "common_preparation_sources")==context:return context
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):continue
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):pass
+    return None
+
+
 def _verified_runtime_inputs_snapshot(docs, installed, snapshot):
     """Return the same verified staged source and decoded profile bytes.
 
@@ -555,7 +591,9 @@ def _v672_verified_runtime_inputs_digest(docs, installed, snapshot, *,
                                       "staged_source_environment_sha256",
                                       "original_v216_preflight_sha256")}
         runtime_clean={k:v for k,v in runtime.items()
-                       if k!="source_compilation"}
+                       # Common preparation locators are not inputs to an
+                       # already installed exact runtime.
+                       if k not in ("source_compilation","common_preparation_sources")}
         runtime_clean["source_compilation"]={
             k:v for k,v in compilation.items()
             if k not in ("preflight_sha256","verified_environment_install")}
@@ -1428,8 +1466,11 @@ class LocalJobs:
                         socket_scope.get("source_socket_bonus_by_slot")):
                 raise environment_manifest.EnvironmentBlocked(
                     "WEB_FRESH_INSTALLED_J_SOCKET_LAYOUT_DRIFT")
+        common_sources=environment_build.common_preparation_source_projection(result,doc)
         self._verified_fresh_profile_result={
             "normal_build_entry":True,
+            **({"common_preparation_sources":common_sources}
+               if common_sources is not None else {}),
             "zero_history_build":{"environment_ready":True},
             "source_compilation":{k:compilation[k] for k in names},
             "fresh_one_spec_simc_representative":
@@ -1504,6 +1545,13 @@ class LocalJobs:
         if dest.is_file() and not dest.is_symlink():
             previous=_verified_saved_profile_snapshot(dest.parent,doc,dest)
             if previous is not None and previous!=payload:
+                # Never rewrite original snapshots for optional locator drift.
+                if "common_preparation_sources" in payload["environment_result"]:
+                    old_context=previous["environment_result"].get("common_preparation_sources")
+                    runtime={k:v for k,v in payload["environment_result"].items()
+                             if k!="common_preparation_sources"}
+                    if old_context is not None:runtime["common_preparation_sources"]=old_context
+                    payload={**payload,"environment_result":runtime}
                 prior=previous["environment_result"]["source_compilation"]
                 current=payload["environment_result"]["source_compilation"]
                 old_rank=prior.get("primary_gem_rank_source_unadmitted")
@@ -1523,6 +1571,12 @@ class LocalJobs:
                         payload=previous
                         self._verified_fresh_profile_result=previous["environment_result"]
         raw=(stage_engine.canonical(payload)+"\n").encode("utf8")
+        if len(raw)>8_000_000 and "common_preparation_sources" in payload["environment_result"]:
+            payload={**payload,"environment_result":{
+                k:v for k,v in payload["environment_result"].items()
+                if k!="common_preparation_sources"}}
+            raw=(stage_engine.canonical(payload)+"\n").encode("utf8")
+        self._verified_fresh_profile_result=payload["environment_result"]
         if not 0<len(raw)<=8_000_000:
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_SNAPSHOT_SIZE_INVALID")
@@ -2441,7 +2495,9 @@ class LocalJobs:
                     "auto_native_F_requested":auto_native_F_requested,
                     "auto_native_O_requested":auto_native_O_requested,
                     "auto_native_G_requested":native_G_binary is not None,
-                    **({"reuse_installed_reference_G":True}
+                    **({"reuse_installed_reference_G":True,
+                        "common_preparation_source_provider":lambda reference,request:
+                            _verified_common_preparation_sources(self.root,reference,request)}
                        if selected_reuse and native_G_binary is not None else {}),
                     # Only this ordinary USER default mode may defer G
                     # Native if the original source compiler is incomplete.
@@ -2487,6 +2543,11 @@ class LocalJobs:
             if type(digest) is str:
                 supplemental=refresh_snapshot(self.root,game_build,digest,snapshot)
                 if supplemental:observed={**observed,"supplemental_enchant_refresh":supplemental}
+        if ((observed.get("zero_history_build") or {}).get(
+                "selected_preparation_reused_common_sources") is True
+                and automatic_layout_rebuild is not None):
+            automatic_layout_rebuild={**automatic_layout_rebuild,
+                                      "fallback":"VERIFIED_COMMON_SOURCE_PREPARATION"}
         return self._with_verified_ko_localization(
             game_build,target_ilevel,{**observed,
             **({"automatic_installed_layout_resolution":automatic_layout_rebuild}

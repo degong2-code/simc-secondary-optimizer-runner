@@ -9603,6 +9603,153 @@ def _reuse_installed_reference_G(*,sessions_root,compilation,game_build,
     return owners[min(owners)]
 
 
+# Optional preparation locators in the existing sealed v113 snapshot.
+_COMMON_SOURCE_FIELDS=(
+    "schema","status","expected_game_build","source","fetched_at_utc",
+    "snapshot_receipt_path","source_stage","season_discovery","season_join",
+    "fresh_ordinary_gear","fresh_food_potion_item_sources",
+    "fresh_optional_food_potion_wago_effects","fresh_consumable_item_spell_source",
+    "fresh_consumable_simc_effect_relation","fresh_permanent_enchant_item_source",
+    "fresh_embellishment_recipe_source","fresh_consumable_weapon_source",
+    "fresh_gem_enchant_raw_source","fresh_one_spec_character_level_policy",
+    "fresh_tier","fresh_tier_raid_bonus_corroboration",
+    "fresh_selectable_bonus_effect_review","fresh_trinket_loot_spec_source",
+    "fresh_tier_simc_candidate_bridge","fresh_tier_first_party_simc_options",
+    "fresh_compiler_tier_source","fresh_pinned_first_party_simc_source",
+    "fresh_pinned_v211_source","fresh_pinned_simc_commit_resolution",
+    "simc_source_event","simc_source_collection_context",
+    "fresh_lazy_full_pinned_simc_item_source","tier_discovery_mode")
+_COMMON_REQUIRED_STAGE_ROWS=(
+    "fresh_ordinary_gear","fresh_food_potion_item_sources",
+    "fresh_consumable_item_spell_source","fresh_consumable_simc_effect_relation",
+    "fresh_tier_simc_candidate_bridge","fresh_tier_first_party_simc_options",
+    "fresh_compiler_tier_source","fresh_pinned_first_party_simc_source",
+    "fresh_pinned_v211_source","fresh_lazy_full_pinned_simc_item_source")
+
+
+def common_preparation_source_projection(result,installed):
+    """Save source locators, not old physical selections, GJFO or raw DB2."""
+    if type(result) is not dict or type(installed) is not dict:return None
+    scope={"game_build":installed.get("game_build"),
+           "simc_revision":installed.get("simc_revision"),
+           "catalog_artifact_sha256":installed.get("source_catalog_artifact_sha256")}
+    previous=result.get("common_preparation_sources")
+    if type(previous) is dict:
+        return previous if all(previous.get(k)==v for k,v in scope.items()) else None
+    if (result.get("environment_ready") is not True or
+            result.get("environment_installed") is not True or
+            result.get("schema")!="v216_fresh_source_stage_v1" or
+            not all(type(result.get(k)) is dict and
+                    type(result[k].get("source_stage")) is dict
+                    for k in _COMMON_REQUIRED_STAGE_ROWS)):
+        return None
+    def stable(value):
+        if type(value) is list:return [stable(x) for x in value]
+        if type(value) is not dict:return value
+        out={k:stable(v) for k,v in value.items()}
+        if "network_calls_by_stage" in out:out["network_calls_by_stage"]=0
+        if (out.get("schema")==stage_engine.SCHEMA and
+                out.get("status") in source_wiring.STAGED):
+            out.update(status="REUSED_VERIFIED",executed=False,reused=True,
+                       recovered=False,receipt_writes=0)
+        return out
+    payload={"schema":"v216_common_preparation_source_references_v1",**scope,
+        "sources":stable({k:result[k] for k in _COMMON_SOURCE_FIELDS if k in result})}
+    try:
+        if len(canonical(payload).encode("utf8"))>2_000_000:return None
+    except (ValueError,TypeError):return None
+    return payload
+
+
+def prepare_selected_from_saved_common_sources(*,sessions_root,reference,
+                                               context,request,character,notify):
+    """Authenticate original source seals; rebuild only current v232/v233.
+
+    The existing v113 snapshot supplies locators, v217 authenticates files,
+    and v274/v241 checks exact installed compiler inputs. Missing evidence
+    returns None before any Native; the original source path remains intact.
+    """
+    if type(context) is not dict or context.get("schema")!=(
+            "v216_common_preparation_source_references_v1"):return None
+    try:
+        build=context["game_build"];revision=context["simc_revision"]
+        owner=reference["owner"]
+        root=pathlib.Path(sessions_root).resolve()/"_fresh_season_sources"/("wago_"+build)
+        need(build==owner["component"]["game_build"] and revision==reference["revision"]
+             and context["catalog_artifact_sha256"]==owner["source_catalog_artifact_sha256"]
+             and not root.is_symlink() and not root.parent.is_symlink() and root.is_dir(),
+             "V216_COMMON_PREPARATION_SCOPE_DRIFT")
+        source=copy.deepcopy(context["sources"])
+        need(type(source) is dict and set(source)<=set(_COMMON_SOURCE_FIELDS)
+             and source.get("schema")=="v216_fresh_source_stage_v1"
+             and source.get("expected_game_build")==build
+             and pathlib.Path(source["snapshot_receipt_path"]).resolve()==root/"wago/receipt.json",
+             "V216_COMMON_PREPARATION_SOURCE_LOCATOR_DRIFT")
+        checked={}
+        def walk(value):
+            if type(value) is list:
+                for x in value:walk(x)
+            elif type(value) is dict:
+                if (value.get("schema")==stage_engine.SCHEMA and
+                        value.get("status") in source_wiring.STAGED):
+                    sid=value["stage_id"];identity=value["receipt_sha256"]
+                    if sid in checked:
+                        need(checked[sid]==identity,"V216_COMMON_PREPARATION_STAGE_CONFLICT")
+                    else:
+                        paths,stamp_path=stage_engine._safe_paths(root,sid,value["output_paths"])
+                        stamp=stage_engine._read_receipt(stamp_path)
+                        fingerprint=value["input_fingerprint"]
+                        need(type(fingerprint) is str and season_budget_contract.SHA.fullmatch(fingerprint)
+                             and stamp.get("status")=="COMPLETE" and stamp.get("receipt_sha256")==identity,
+                             "V216_COMMON_PREPARATION_STAGE_NOT_AUTHENTICATED")
+                        stage_engine._check_identity(stamp,sid,value["stage_version"],fingerprint,paths)
+                        stage_engine._verify_outputs(stamp,paths)
+                        checked[sid]=identity
+                for x in value.values():walk(x)
+        walk(source)
+        need(source["source_stage"]["stage_id"]=="fresh-wago-db2"
+             and "fresh-wago-db2" in checked
+             and all(source[name]["source_stage"]["stage_id"] in checked
+                     and source[name]["source_stage"]["receipt_sha256"]==
+                         checked[source[name]["source_stage"]["stage_id"]]
+                     for name in _COMMON_REQUIRED_STAGE_ROWS),
+             "V216_COMMON_PREPARATION_REQUIRED_SEALS_MISSING")
+        source.update(environment_ready=False,environment_installed=False,
+            source_season_verified=False,simc_source_verified=False,
+            G=None,J=None,F=None,O=None,B=None,T=None,native_calls=0,
+            network_calls_by_stage=0,existing_session_or_cache_mutated=False)
+        notify("REPRESENTATIVE_GEAR")
+        gear=source["fresh_ordinary_gear"];tier=source["fresh_tier_simc_candidate_bridge"]
+        first=source["fresh_tier_first_party_simc_options"]
+        seed=source["fresh_lazy_full_pinned_simc_item_source"]["source_dir"]
+        selected=_reuse_existing_tier_source_stage(
+            build=build,tier_bridge=tier,first_party=first,request=request)
+        if selected.get("selected_for_request") is None:return None
+        representative=_one_spec_ordinary_simc_stage(
+            stage_root=root,build=build,fresh_gear=gear,tier_bridge=tier,
+            seed_directory=seed,request=request)
+        if not representative.get("candidate_path"):return None
+        representative["tier_selected_from_existing_source_evidence"]=selected["selected_for_request"]
+        physical=_one_spec_source_G_probe_stage(
+            stage_root=root,build=build,one_spec=representative,fresh_gear=gear,
+            tier_bridge=tier,seed_directory=seed,character=character)
+        if not physical.get("profile_path"):return None
+        source.update(fresh_tier_selected_from_existing_evidence=selected,
+            fresh_one_spec_simc_representative=representative,
+            fresh_one_spec_physical_G_probe=physical)
+        def exact_compiler(**inputs):
+            compiled=source_wiring.reuse_installed_compiler_outputs(
+                **inputs,verified_catalog_artifact_sha256=context["catalog_artifact_sha256"])
+            need(compiled is not None,"V216_COMMON_PREPARATION_COMPILER_SOURCE_DRIFT")
+            return compiled
+        compilation=source_wiring.compile_collected(source,compiler=exact_compiler)
+        if (compilation.get("installed_common_compiler_outputs_reused") is not True
+                or compilation.get("source_catalog_path")!=reference["catalog_path"]):
+            return None
+        return source,compilation
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):return None
+
+
 def _selected_installed_common_reference(*,sessions_root,game_build,request,
                                          revision_hint):
     """Resolve the common owner before selected source acquisition.
@@ -13927,6 +14074,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                    "source_ordinary_nominal_by_stat",
                  "default_auto_core_build_requested",
                  "reuse_installed_reference_G",
+                 "common_preparation_source_provider",
                  "source_only_reference_enchant_scope_requested"},
              "V216_ZERO_HISTORY_SOURCE_INPUT_FIELDS")
         # A trusted internal source-owner adapter can provide independently
@@ -14108,6 +14256,9 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                  and not default_auto_core and verified_install_provider is None
                  and zero_history_budget_evidence is None and effect_probe_requests is None)),
              "V216_REUSE_REFERENCE_G_SELECTED_PREPARATION_SCOPE_REQUIRED")
+        common_provider=fresh_collection_inputs.get("common_preparation_source_provider")
+        need(common_provider is None or (reuse_reference and callable(common_provider)),
+             "V216_COMMON_PREPARATION_PROVIDER_INTERNAL_ONLY")
         source_inputs={
             k:v for k,v in fresh_collection_inputs.items()
             if k not in ("effect_probe_requests",
@@ -14123,6 +14274,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                          "source_ordinary_nominal_by_stat",
                          "verified_install_input_provider",
                          "reuse_installed_reference_G",
+                         "common_preparation_source_provider",
                          "default_auto_core_build_requested")}
         if auto_four_stat_default or auto_four_stat_source_requested:
             source_inputs["auto_four_stat_gems"]=True
@@ -14136,12 +14288,25 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
             if reuse_reference and not any(
                 (k=="fetch" or k.endswith("_transport")) and v is not None
                 for k,v in source_inputs.items()) else None)
-        collected=collect_wago_new_season_source(
-            sessions_root=sessions_root,**source_inputs,
-            **({"installed_common_source_reuse":True}
-               if common_reference is not None else {}),
-            **({"stage_observer":stage_observer} if stage_observer is not None else {}))
+        saved_preparation=None
+        if common_reference is not None and common_provider is not None:
+            context=common_provider(common_reference,fresh_collection_inputs["representative_request"])
+            saved_preparation=prepare_selected_from_saved_common_sources(
+                sessions_root=sessions_root,reference=common_reference,context=context,
+                request=fresh_collection_inputs["representative_request"],
+                character=fresh_collection_inputs["g_probe_character"],notify=notify)
+        if saved_preparation is not None:
+            collected,saved_compilation=saved_preparation
+        else:
+            collected=collect_wago_new_season_source(
+                sessions_root=sessions_root,**source_inputs,
+                **({"installed_common_source_reuse":True}
+                   if common_reference is not None else {}),
+                **({"stage_observer":stage_observer} if stage_observer is not None else {}))
+            saved_compilation=None
         progress=_zero_history_source_progress(collected)
+        if saved_compilation is not None:
+            progress["selected_preparation_reused_common_sources"]=True
         if common_reference is not None:
             progress["installed_common_source_prefix_reuse"]=collected.get(
                 "installed_common_source_prefix_reuse",{})
@@ -14185,7 +14350,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         # configured local binary and existing v233 source profile may trigger
         # one real G probe. The content-addressed v236 output folder forbids
         # repeat executions on cache hits, failures and interrupted runs.
-        reference_G=None
+        reference_G=(common_reference["owner"] if saved_compilation is not None else None)
         native_G={"schema":zero_history_G_native.SCHEMA,
                   "status":"G_NATIVE_SOURCE_PROFILE_OR_BINARY_PENDING",
                   "observed_G_total":None,"standardized_G":None,
@@ -14263,9 +14428,10 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                             reference_G=owner
                             return compiled
                 return fresh_stage.compile_fresh_candidate(**inputs)
-            source_compilation=source_wiring.compile_collected(
-                collected,compiler=(compile_selected_common if reuse_reference
-                                    else fresh_stage.compile_fresh_candidate))
+            source_compilation=(saved_compilation if saved_compilation is not None else
+                source_wiring.compile_collected(
+                    collected,compiler=(compile_selected_common if reuse_reference
+                                        else fresh_stage.compile_fresh_candidate)))
             if source_compilation.get("installed_common_compiler_outputs_reused") is True:
                 progress["installed_common_compiler_outputs_reused"]=True
             if reuse_reference and source_compilation.get("status")==(
