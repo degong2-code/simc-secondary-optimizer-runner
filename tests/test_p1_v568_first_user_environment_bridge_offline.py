@@ -169,62 +169,41 @@ assert.deepStrictEqual(f({allowPendingOil:true}),[oil]);
         self.assertEqual(p.returncode,0,p.stderr)
 
     def test_real_start_handler_checks_simc_before_any_season_or_dps_work(self):
-        """Execute production click handler: invalid SimC cannot spend API/Native."""
-        node=shutil.which("node")
-        if node is None:self.skipTest("node unavailable")
-        harness=r"""
-const fs=require("fs"),assert=require("assert");
-const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf('$("start-btn").addEventListener("click",');
-const b=raw.indexOf('\n  $("resume-btn").addEventListener("click",',a);
-assert(a>=0&&b>a);
-const source=raw.slice(a,b);
-assert(source.indexOf("checkValidity()")<
-       source.indexOf("if(await prepareSeasonBeforeOptimizerStart(!equipmentOnly)||equipmentOnly)return;"));
-function run(binaryOK,revisionOK,needsSeason) {
-  let handler=null;
-  const calls={season:0,dps:0,focus:null,view:null,reported:0};
-  const fields={
-    binary:{checkValidity:()=>binaryOK,
-      reportValidity:()=>{calls.reported++;return binaryOK;},
-      focus:()=>{calls.focus="binary";}},
-    revision:{checkValidity:()=>revisionOK,
-      reportValidity:()=>{calls.reported++;return revisionOK;},
-      focus:()=>{calls.focus="revision";}},
-    "simc-technical-panel":{open:false},
-    "simc-auto-prepare-btn":{focus:()=>{calls.focus="auto-prepare";}},
-    "filled-result":{hidden:false},"empty-result":{hidden:true},
-    "start-btn":{addEventListener:(event,fn)=>{handler=fn;}}
-  };
-  const $=id=>fields[id];
-  const params={
-    $,withBusy:cb=>cb(),manualFinalTOrNull:()=>null,
-    prepareSeasonBeforeOptimizerStart:async()=>{calls.season++;return needsSeason;},
-    switchView:name=>{calls.view=name;},window:{confirm:()=>true},
-    api:async()=>{calls.dps++;return {session_id:"mock-only"};},
-    buildRequest:()=>({}),markSession:()=>{},setNotice:()=>{},pollOnce:async()=>{}
-  };
-  new Function(...Object.keys(params),source)(...Object.values(params));
-  return {calls,invoke:()=>handler()};
-}
-(async()=>{
-  let t=run(false,true,false);
-  await assert.rejects(t.invoke(),/SimulationCraft/);
-  assert.deepStrictEqual([t.calls.season,t.calls.dps,t.calls.view,t.calls.focus],
-                         [0,0,"settings","auto-prepare"]);
-  t=run(true,false,false);
-  await assert.rejects(t.invoke(),/SimulationCraft/);
-  assert.deepStrictEqual([t.calls.season,t.calls.dps,t.calls.focus],
-                         [0,0,"auto-prepare"]);
-  t=run(true,true,true);
-  await t.invoke();assert.equal(t.calls.season,1);assert.equal(t.calls.dps,0);
-  t=run(true,true,false);
-  await t.invoke();assert.equal(t.calls.season,1);assert.equal(t.calls.dps,1);
-})().catch(err=>{console.error(err);process.exitCode=1;});
-"""
-        p=subprocess.run([node,"-e",harness,str(ROOT/"runner/webui/app.js")],
-                         cwd=ROOT,capture_output=True,text=True,timeout=15)
-        self.assertEqual(p.returncode,0,p.stderr)
+        """Run the actual registered handler rather than a sliced declaration."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.token="fixture";
+registerHandlers();
+let season=0,craft=0,dps=0,confirms=0,needsSeason=false;
+prepareSeasonBeforeOptimizerStart=async()=>{season++;return needsSeason;};
+prepareMissingCraftedDefault=async()=>{craft++;};
+window.confirm=()=>{confirms++;return true;};
+api=async(path,options)=>{
+  assert.equal(path,"/api/v1/longrun/start");
+  dps++;return {session_id:"mock-only"};
+};
+pollOnce=async()=>{};
+node("binary").checkValidity=()=>false;
+await emitControlEvent("start-btn","click");
+assert.equal(state.lastUserBlocker.technical,"USER_SIMC_CONNECTION_REQUIRED");
+assert.equal(state.lastUserBlocker.receipt.phase,"INITIAL_INPUT");
+assert.equal(currentView,"settings");
+assert.equal(node("simc-auto-prepare-btn").focused,true);
+assert.deepEqual([season,craft,dps,confirms],[0,0,0,0]);
+node("binary").checkValidity=()=>true;
+node("revision").checkValidity=()=>false;
+await emitControlEvent("start-btn","click");
+assert.equal(state.lastUserBlocker.technical,"USER_SIMC_CONNECTION_REQUIRED");
+assert.deepEqual([season,craft,dps,confirms],[0,0,0,0]);
+node("revision").checkValidity=()=>true;
+needsSeason=true;
+await emitControlEvent("start-btn","click");
+assert.deepEqual([season,craft,dps,confirms],[1,0,0,0]);
+needsSeason=false;
+await emitControlEvent("start-btn","click");
+assert.deepEqual([season,craft,dps,confirms],[2,1,1,1]);
+""")
 
     def test_v925_one_click_prepare_then_dps_only_with_complete_inputs(self):
         from tests.webui_behavior import run_web_behavior
