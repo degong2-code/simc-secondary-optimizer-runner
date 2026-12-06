@@ -1176,49 +1176,6 @@ class FreshEnvironmentSourceStageTests(unittest.TestCase):
                     source_ui=ui_catalog.public_options(source_path),
                     trusted_policy_A_receipts_by_id={},
                     target_ilevel=335)
-            # Legacy installed-profile compatibility: actual v212 install,
-            # v217 original snapshot and optional metadata extension. Source
-            # locator content is synthetic here; its physical file seals
-            # are independently checked by v216 before selected preparation.
-            from runner import v113_local_web_api as web
-            job=web.LocalJobs(root)
-            original_runtime={"normal_build_entry":True,
-                "zero_history_build":{"environment_ready":True},
-                "source_compilation":{**compilation,
-                    "verified_environment_install":first}}
-            job._verified_fresh_profile_result=original_runtime
-            old=job.persist_verified_fresh_profile()
-            self.assertEqual(old["status"],"EXECUTED_AND_SEALED")
-            key=first["manifest_sha256"]
-            docs=source_path.parent
-            legacy=docs/("v113_profile_"+key[:20]+".json")
-            old_bytes=legacy.read_bytes()
-            reference={"owner":{"component":{"game_build":catalog["game_build"]},
-                         "source_catalog_artifact_sha256":artifact_sha},
-                       "revision":catalog["simc_revision"],"catalog_path":str(source_path)}
-            request={"class":"mage","spec":"frost","target_ilevel":334}
-            self.assertIsNone(web._verified_common_preparation_sources(root,reference,request))
-            context={"schema":"v216_common_preparation_source_references_v1",
-                     "game_build":catalog["game_build"],"simc_revision":catalog["simc_revision"],
-                     "catalog_artifact_sha256":artifact_sha,"sources":{"fixture":True}}
-            job._verified_fresh_profile_result={**original_runtime,
-                                               "common_preparation_sources":context}
-            upgraded=job.persist_verified_fresh_profile()
-            self.assertEqual(upgraded["status"],"REUSED_VERIFIED")
-            self.assertTrue(upgraded["common_preparation_metadata_extension_saved"])
-            self.assertEqual(legacy.read_bytes(),old_bytes)
-            extension=docs/("v113_common_sources_"+key[:20]+".json")
-            extension_bytes=extension.read_bytes()
-            self.assertEqual(web._verified_common_preparation_sources(root,reference,request),context)
-            self.assertIsNone(web._verified_common_preparation_sources(root,reference,{**request,"target_ilevel":335}))
-            self.assertIsNone(web._verified_common_preparation_sources(root,reference,{**request,"class":"warrior","spec":"fury"}))
-            self.assertIsNone(web._verified_common_preparation_sources(root,{**reference,"revision":"wrong"},request))
-            extension.write_bytes(extension_bytes+b" ")
-            self.assertIsNone(web._verified_common_preparation_sources(root,reference,request))
-            self.assertEqual(legacy.read_bytes(),old_bytes)
-            self.assertIsNotNone(environment_build.find_verified_installed_season_environment(
-                root,334,expected_game_build=catalog["game_build"]))
-            extension.write_bytes(extension_bytes)
             # Neither a tampered installed file nor a modified source catalog
             # is a trusted READY candidate without the original v217 receipt.
             installed_file=Path(first["stage_output_path"])

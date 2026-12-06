@@ -75,6 +75,104 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
         ):
             return self.jobs.remember_verified_fresh_environment(self.original)
 
+    def test_legacy_common_source_metadata_extension_preserves_sealed_install(self):
+        # Genuine v212/v217 installation with synthetic component evidence.
+        # Keep this integration in the existing web-dependency test suite.
+        from runner import v213_source_to_catalog as source_bridge
+        from runner import v212_environment_manifest as p
+        from runner import v216_environment_build_coordinator as environment_build
+        from runner import v222_season_budget_contract as gjfo
+        from tests.test_v240_v211_v213_fresh_catalog_handoff import SameFreshCatalogChain
+        root=self.root/"legacy_common"
+        root.mkdir()
+        season,classification=SameFreshCatalogChain().inputs(root)
+        catalog=source_bridge.compile_catalog(season,"a"*64,classification,"b"*64)
+        artifact_sha=p.sha(p.canonical(catalog).encode("utf8"))
+        stage_root=root/"_fresh_season_sources"/("wago_"+catalog["game_build"])
+        source_path=stage_root/"fresh_source/v213_candidate_catalog.json"
+        source_path.parent.mkdir(parents=True)
+        source_path.write_bytes(p.canonical(catalog).encode("utf8"))
+        preflight={
+            "schema":"v216_new_season_source_preflight_v1",
+            "status":"FRESH_SOURCE_CANDIDATES_VALID_GJFO_PENDING_NOT_INSTALLED",
+            "game_build":catalog["game_build"],"simc_revision":catalog["simc_revision"],
+            "source_artifact_sha256":artifact_sha,
+            "source_catalog_manifest_sha256":catalog["manifest_sha256"],
+            "environment_ready":False,"approved_new_choices":0,
+            "G":None,"J":None,"F":None,"O":None,"B":None,"T":None,
+            "requires":["G/J/F/O_VERIFIED_SOURCE_RECEIPTS"]}
+        preflight["preflight_sha256"]=p.sha(p.canonical(preflight).encode("utf8"))
+        compilation={
+            "status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+            "simc_revision":catalog["simc_revision"],
+            "preflight_sha256":preflight["preflight_sha256"],
+            "environment_ready":False,"stage_root":str(stage_root),
+            "source_catalog_path":str(source_path),
+            **{key:{"status":"REUSED_VERIFIED","receipt_sha256":str(i)*64}
+               for i,key in enumerate(("v191_stage","v211_stage","v213_stage"),1)}}
+        staged=environment_build._stage_source_environment_only(
+            compilation=compilation,preflight=preflight,target_ilevel=334)
+        def component(value,kind):
+            return {"rating":value,"game_build":catalog["game_build"],
+                    "source_catalog_manifest_sha256":catalog["manifest_sha256"],
+                    "source_sha256":kind*64,"source_verification":"VALID_SAME_SEASON_SOURCE"}
+        zeros={stat:0 for stat in gjfo.STATS}
+        trusted_budget={"schema":gjfo.SCHEMA,"game_build":catalog["game_build"],
+            "simc_revision":catalog["simc_revision"],
+            "source_catalog_manifest_sha256":catalog["manifest_sha256"],
+            "source_catalog_artifact_sha256":artifact_sha,"target_ilevel":334,
+            "components":{"G":component(2800,"4"),"J":component(140,"5"),
+                          "F":component(170,"6"),"O":gjfo.explicit_no_oil_component(
+                game_build=catalog["game_build"],source_catalog_manifest_sha256=catalog["manifest_sha256"],
+                selected_oil_item_ids_by_hand={})},
+            "fixed_L":zeros,"fixed_E":zeros,"G_reference_excludes_selected_E":True}
+        first=environment_build._install_verified_fresh_environment_only(
+            compilation=compilation,staged=staged,trusted_budget_evidence=trusted_budget,
+            target_ilevel=334,trusted_policy_A_receipts_by_id={})
+        self.assertTrue(first["environment_ready"])
+        # Legacy installed-profile compatibility: actual v212 install,
+        # v217 original snapshot and optional metadata extension. Source
+        # locator content is synthetic here; its physical file seals
+        # are independently checked by v216 before selected preparation.
+        job=web.LocalJobs(root)
+        original_runtime={"normal_build_entry":True,
+            "zero_history_build":{"environment_ready":True},
+            "source_compilation":{**compilation,
+                "verified_environment_install":first}}
+        job._verified_fresh_profile_result=original_runtime
+        old=job.persist_verified_fresh_profile()
+        self.assertEqual(old["status"],"EXECUTED_AND_SEALED")
+        key=first["manifest_sha256"]
+        docs=source_path.parent
+        legacy=docs/("v113_profile_"+key[:20]+".json")
+        old_bytes=legacy.read_bytes()
+        reference={"owner":{"component":{"game_build":catalog["game_build"]},
+                     "source_catalog_artifact_sha256":artifact_sha},
+                   "revision":catalog["simc_revision"],"catalog_path":str(source_path)}
+        request={"class":"mage","spec":"frost","target_ilevel":334}
+        self.assertIsNone(web._verified_common_preparation_sources(root,reference,request))
+        context={"schema":"v216_common_preparation_source_references_v1",
+                 "game_build":catalog["game_build"],"simc_revision":catalog["simc_revision"],
+                 "catalog_artifact_sha256":artifact_sha,"sources":{"fixture":True}}
+        job._verified_fresh_profile_result={**original_runtime,
+                                           "common_preparation_sources":context}
+        upgraded=job.persist_verified_fresh_profile()
+        self.assertEqual(upgraded["status"],"REUSED_VERIFIED")
+        self.assertTrue(upgraded["common_preparation_metadata_extension_saved"])
+        self.assertEqual(legacy.read_bytes(),old_bytes)
+        extension=docs/("v113_common_sources_"+key[:20]+".json")
+        extension_bytes=extension.read_bytes()
+        self.assertEqual(web._verified_common_preparation_sources(root,reference,request),context)
+        self.assertIsNone(web._verified_common_preparation_sources(root,reference,{**request,"target_ilevel":335}))
+        self.assertIsNone(web._verified_common_preparation_sources(root,reference,{**request,"class":"warrior","spec":"fury"}))
+        self.assertIsNone(web._verified_common_preparation_sources(root,{**reference,"revision":"wrong"},request))
+        extension.write_bytes(extension_bytes+b" ")
+        self.assertIsNone(web._verified_common_preparation_sources(root,reference,request))
+        self.assertEqual(legacy.read_bytes(),old_bytes)
+        self.assertIsNotNone(environment_build.find_verified_installed_season_environment(
+            root,334,expected_game_build=catalog["game_build"]))
+        extension.write_bytes(extension_bytes)
+
     def test_only_original_verified_v212_receipt_is_accepted(self):
         self.assertEqual(self.remember(),self.digest)
         result=self.jobs._verified_fresh_profile_result
