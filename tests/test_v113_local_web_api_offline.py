@@ -1594,11 +1594,19 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual([r["physical_item_id"] for r in rows],[501])
         self.assertFalse(rows[0]["user_selectable"])
         self.assertNotIn("F_rating",rows[0])
+        self.assertEqual(data["flask_preparation_source"]["automatic_baseline_item_id"],501)
+        self.assertEqual(data["flask_preparation_source"]["automatic_baseline_basis"],
+                         "CANONICAL_HIGHEST_SOURCE_QUALITY_FLASK_FAMILY")
+        other=self.client.get(url.replace("ilevel=334","ilevel=333"),headers=self.headers).json()
+        self.assertEqual(other["flask_preparation_source"],data["flask_preparation_source"])
+        self.assertEqual(other["verified_gem_installs"],[])
+        self.assertEqual((other["native_calls"],other["network_calls"]),(0,0))
         self.assertEqual((data["native_calls"],data["network_calls"]),(0,0))
         self.assertEqual(before,{str(p):p.read_bytes() for p in root.rglob("*") if p.is_file()})
         output.write_text("{}",encoding="utf8")
         rejected=self.client.get(url,headers=self.headers).json()
         self.assertFalse(rejected.get("flask_preparation_source",{}).get("items"))
+        self.assertNotIn("automatic_baseline_item_id",rejected.get("flask_preparation_source",{}))
 
     def test_v928_duplicate_layout_proof_and_flask_preparation_intent(self):
         a,b,c,d=("a"*64,"b"*64,"c"*64,"d"*64)
