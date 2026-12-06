@@ -245,11 +245,8 @@ def propose(bundle,target,flask_vector,binary_sha,revision,iterations,path):
     out["v091_stat_effect_simc_owned"]=True
     return out
 
-def ingest_native(request,native,raw_bytes=None):
-    """Native acceptance: oil-inclusive static c, parsed oil selection, DPS.
-
-    Does NOT claim that post-talent buffed_stats necessarily equals c+O.
-    """
+def _check_native_oil(request,native):
+    """Validate the observed oil setting, not its independent proc effects."""
     need(type(request) is dict and
          "v091_expected_temporary_enchant" in request,
          "V091_REQUEST_REQUIRED")
@@ -260,10 +257,10 @@ def ingest_native(request,native,raw_bytes=None):
     got=players[0].get("temporary_enchant")
     expected=request["v091_expected_temporary_enchant"]
     need(got==expected,"NATIVE_OIL_SETTING_DIFFERENT_FROM_USER_CHOICE")
-    # v064 uses existing numeric.static-c and DPS/SEM acceptance.
-    actual=port.ingest_native(request,native,
-                            {"native_revision":request["native_revision"]},
-                            raw_bytes)
+    return got
+
+
+def _attach_native_oil(request,actual,got):
     actual["oil_reported_by_native"]=got
     actual["oil_hands_declared"]=request["v091_oil_hands"]
     actual["O_external_declared_not_double_injected"]=request["v091_declaration_O"]
@@ -275,3 +272,27 @@ def ingest_native(request,native,raw_bytes=None):
     actual["final_target_including_fixed_O"]=request["target"]
     actual["independent_proc_effect_certification"]=False
     return actual
+
+
+def ingest_native(request,native,raw_bytes=None):
+    """Accept document and optional original bytes, preserving parity checks."""
+    got=_check_native_oil(request,native)
+    actual=port.ingest_native(request,native,
+                            {"native_revision":request["native_revision"]},
+                            raw_bytes)
+    return _attach_native_oil(request,actual,got)
+
+
+def ingest_native_bytes(request,raw_bytes):
+    """Accept original bytes once; return the receipt and its own parsed report.
+
+    The independent caller's disk receipt and byte-digest comparison remains
+    authoritative. No caller-provided parsed report or digest is trusted here.
+    """
+    need(type(request) is dict and
+         "v091_expected_temporary_enchant" in request,
+         "V091_REQUEST_REQUIRED")
+    actual,native=port.ingest_native_bytes(
+        request,raw_bytes,{"native_revision":request["native_revision"]})
+    got=_check_native_oil(request,native)
+    return _attach_native_oil(request,actual,got),native
