@@ -3027,6 +3027,38 @@ assert.equal(f.calls[0].payload.source_target_socket_count,5);
 assert.equal(f.calls[0].payload.refresh_reason,null);
 """)
 
+    def test_v1070_optimizer_selected_preparation_no_redundant_prompt(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+setFields({"season-target-socket-count":7,"season-existing-special-gem-id":12345,
+ "season-selected-flask-id":241324});
+state.seasonGear=f.gear;state.seasonGearTargetIlevel=334;
+state.verifiedInstalledBuildFromThisPage=f.build;
+let prompts=0;
+window.confirm=()=>{prompts++;return false;};
+f.report=f.pending;
+await buildSeasonEnvironment(true,true);
+assert.equal(prompts,0);
+assert.equal(f.calls.length,1);
+assert.equal(f.calls[0].payload.source_target_socket_count,7);
+assert.equal(f.calls[0].payload.refresh_reason,null);
+const receipt=JSON.parse(compactSeasonBuildReceipt({native_calls:3,
+ native_G_numeric_source:{new_native_calls:0},
+ zero_history_build:{selected_socket_bonus_native:{new_native_calls:3,
+  linked_special_static:{new_native_calls:2}},
+  automatic_F_native_measurements_unadmitted:{new_native_calls:0},
+  automatic_O_native_measurements_unadmitted:{new_native_calls:0},
+  native_G_source_owner_status:"EXACT_INSTALLED_REFERENCE_G_REUSED_J_F_O_PENDING"},
+ source_compilation:{}},true));
+assert.equal(receipt.new_native_calls,3);
+assert.equal(receipt.native_call_breakdown.representative_G_or_physical_baseline,0);
+assert.equal(receipt.native_call_breakdown.selected_socket_and_special_gem,3);
+assert.equal(receipt.native_call_breakdown.linked_special_gem_subset,2);
+assert.equal(receipt.native_call_breakdown.automatic_flask,0);
+assert.equal(receipt.native_call_breakdown.permanent_enchant_repair,null);
+""")
+
     def test_v1032_common_source_observation_does_not_grant_selected_run_authority(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

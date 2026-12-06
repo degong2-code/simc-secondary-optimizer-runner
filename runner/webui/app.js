@@ -5562,6 +5562,18 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
     installed_by_v212:seenBoolean(owner?.full_environment_installed_verified_by_v212),
     requires:codes(progress.requires),
     native_G_status:cleanCode(progress.native_G_status),
+    // Observed component counts, not an inferred split of the total.
+    // Linked gem calls are a subset of the socket/special total.
+    native_call_breakdown:{
+      representative_G_or_physical_baseline:integer(data?.native_G_numeric_source?.new_native_calls),
+      ordinary_gem_fallback:integer(source.four_stat_simc_native_j_source_unadmitted?.new_native_calls),
+      selected_socket_and_special_gem:integer(progress.selected_socket_bonus_native?.new_native_calls),
+      linked_special_gem_subset:integer(progress.selected_socket_bonus_native?.linked_special_static?.new_native_calls),
+      automatic_flask:integer(progress.automatic_F_native_measurements_unadmitted?.new_native_calls),
+      scaled_oil:integer(progress.automatic_O_native_measurements_unadmitted?.new_native_calls),
+      permanent_enchant_repair:integer(source.optional_permanent_enchant_E_native_repair?.new_native_calls),
+      G_budget_owner:cleanCode(progress.native_G_source_owner_status)
+    },
     ...(data?.supplemental_enchant_refresh?{supplemental_enchants:{
       status:cleanCode(data.supplemental_enchant_refresh.status),
       reason:cleanCode(data.supplemental_enchant_refresh.reason),
