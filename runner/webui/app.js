@@ -7380,15 +7380,46 @@ async function loadResultContext(){
     status.textContent="현재 표시된 결과의 실제 입력 기록을 확인하지 못했습니다. 과거 기록을 추정하지 않습니다.";
   }finally{if(sameRequest())button.disabled=false;}
 }
+// Project the already recorded comparison, not a new statistical decision.
+function selectedPair95Presentation(payload) {
+  const r=payload.user_result,p=payload.confirmed_selected_pair_95;
+  const insufficient={label:"비교 근거 부족",detail:""};
+  if(r.selected_pair_95_only!==true || !p ||
+     p.schema!=="v291_selected_confirmed_pair_approx95_v1" ||
+     p.comparison_scope!=="SELECTED_CONFIRMED_PAIR_ONLY") {
+    // Legacy results may retain a verdict but not the actual pair/seed proof.
+    return {...insufficient,detail:r.confirmation_pair_direction_supported_at_95===true
+      ?" · 저장된 방향 지지 기록은 있으나 확인 쌍·seed 근거 미확인":""};
+  }
+  const keys=statOrder.map(([key])=>key);
+  const vector=v=>v && keys.every(k=>Number.isSafeInteger(v[k])&&v[k]>=0);
+  const sum=v=>keys.reduce((n,k)=>n+v[k],0);
+  const first=p.first_target,second=p.second_target,o=r.fixed_O;
+  if(!vector(first)||!vector(second)||!vector(o)||
+     !Number.isSafeInteger(r.base_B)||r.base_B<=0||
+     sum(first)!==r.base_B||sum(second)!==r.base_B||
+     r.base_B+sum(o)!==r.final_T||keys.every(k=>first[k]===second[k]))
+    return insufficient;
+  // Both pair vectors are in B; show the final T ratings using the same O once.
+  const show=v=>keys.map(k=>number(v[k]+o[k])).join("/");
+  const detail=" · 확인 후보 (치명/가속/특화/유연, 최종 rating): "+
+    show(first)+" ↔ "+show(second);
+  if(p.distinct_simc_seeds_observed!==true ||
+     typeof p.pairwise_direction_supported!=="boolean")
+    return {...insufficient,detail:detail+" · 독립 seed 근거 부족"};
+  return {label:p.pairwise_direction_supported
+    ?"선택된 두 후보의 방향 지지":"우열 미확정",
+    detail:detail+" · 선택 쌍만 95% 근사 비교 (다중선택 보정 없음)"};
+}
 function renderResult(payload) {
   const r=payload.user_result;
-  const warning=$("result-panel").querySelector(".result-warning");
-  if(warning) warning.textContent=(r.selected_pair_95_only
-    ?"관측 1순위 · 선택된 확인 쌍만 95% 근사 비교 (다중선택 보정 없음)"
-    :"관측 1순위 · 전역 최적해 입증 아님")+
-    (state.budgetPreviewDirty?" · 현재 입력이 변경됨: 이 결과는 이전 세션 기준":"");
   if(r.confidence_level!==0.95||r.global_optimum_proven!==false)
     throw Error("ONLY_95_RESULT_ALLOWED");
+  const comparison=selectedPair95Presentation(payload);
+  const warning=$("result-panel").querySelector(".result-warning");
+  if(warning) warning.textContent="관측 1순위 · 전역 최적해 입증 아님"+
+    comparison.detail+
+    (state.budgetPreviewDirty?" · 현재 입력이 변경됨: 이 결과는 이전 세션 기준":"");
   const best=r.observed_first_choice;
   const total=r.final_T;
   $("dps").textContent=number(best.observed_dps_mean,1);
@@ -7414,8 +7445,7 @@ function renderResult(payload) {
     fill.style.backgroundColor=color;fill.style.width=Math.max(0,Math.min(100,Number(pct)))+"%";
     line.appendChild(fill);container.append(head,line);bars.appendChild(container);
   }
-  $("conf95").textContent=r.confirmation_pair_direction_supported_at_95?
-    "선택된 두 후보의 방향 지지":"우열 미확정";
+  $("conf95").textContent=comparison.label;
   // Reuse the result adapter's existing observations; never infer new
   // candidates, confidence decisions, or approximate DPS in the browser.
   const alts=r.material_near_alternatives||[];

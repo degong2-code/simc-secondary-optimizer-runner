@@ -6302,12 +6302,19 @@ const pct=Object.fromEntries(keys.map(k=>[k,100*vec[k]/3000]));
 const best={observed_dps_mean:123456.7,simc_sem:123.45,absolute_rating_T:vec,percent_of_final_T:pct};
 const alt={...best,observed_dps_mean:122222.2,simc_sem:99.12,
  observed_dps_loss_pct:1.234,rating_moved_fraction_B:0.15};
+const oil=Object.fromEntries(keys.map((k,i)=>[k,i<2?16:0]));
+const first=Object.fromEntries(keys.map((k,i)=>[k,[884,784,700,600][i]]));
+const second=Object.fromEntries(keys.map((k,i)=>[k,[684,984,700,600][i]]));
+const pair={schema:"v291_selected_confirmed_pair_approx95_v1",
+ comparison_scope:"SELECTED_CONFIRMED_PAIR_ONLY",first_target:first,second_target:second,
+ distinct_simc_seeds_observed:true,pairwise_direction_supported:true};
 const r={confidence_level:.95,global_optimum_proven:false,selected_pair_95_only:true,
- observed_first_choice:best,final_T:3000,observed_unique_candidates:9,
+ observed_first_choice:best,final_T:3000,base_B:2968,fixed_O:oil,observed_unique_candidates:9,
  confirmation_pair_direction_supported_at_95:true,material_near_alternatives:[
  {...alt,pairwise_95_label:"OBSERVED_NEAR_BUT_LOWER_AT_95"},
  {...alt,pairwise_95_label:"OBSERVED_NEAR_UNRESOLVED_AT_95"}]};
-renderResult({user_result:r});
+const result={user_result:r,confirmed_selected_pair_95:pair};
+renderResult(result);
 assert.equal(node("dps").textContent,number(best.observed_dps_mean,1));
 assert.equal(node("sem").textContent,number(best.simc_sem,2));
 assert.match(node("budget").textContent,/3,000/);
@@ -6323,10 +6330,30 @@ assert.equal(values.join("|"),[number(alt.observed_dps_mean,1),"±"+number(alt.s
 for(const [key,label] of statOrder)
  assert(rows[0].children[2].textContent.includes(label+" "+number(vec[key])+" ("+number(pct[key],2)+"%)"));
 assert.match(node("conf95").textContent,/두 후보.*지지/);
+const warning=()=>node("result-panel").querySelector(".result-warning").textContent;
+assert(warning().includes("900/800/700/600 ↔ 700/1,000/700/600"));
+assert.match(warning(),/전역 최적해 입증 아님/);
+assert.match(warning(),/다중선택 보정 없음/);
 r.confirmation_pair_direction_supported_at_95=false;
 r.material_near_alternatives=[];
-renderResult({user_result:r});
+pair.pairwise_direction_supported=false;
+renderResult(result);
 assert.match(node("conf95").textContent,/미확정/);
+for(const bad of [null,{...pair,distinct_simc_seeds_observed:false},
+  {...pair,distinct_simc_seeds_observed:undefined},
+  {...pair,first_target:vec},{...pair,second_target:first},
+  {...pair,pairwise_direction_supported:undefined}]){
+ renderResult({...result,confirmed_selected_pair_95:bad});
+ assert.match(node("conf95").textContent,/근거 부족/);
+ assert.equal(node("dps").textContent,number(best.observed_dps_mean,1));
+}
+renderResult({user_result:{...r,selected_pair_95_only:false,
+ confirmation_pair_direction_supported_at_95:true}});
+assert.match(node("conf95").textContent,/근거 부족/);
+assert.match(warning(),/저장된 방향 지지 기록/);
+renderResult(result);
+assert.match(node("conf95").textContent,/미확정/);
+assert(!warning().includes("저장된 방향 지지 기록"));
 assert.match(node("alt-list").children[0].textContent,/미탐색/);
 assert.throws(()=>renderResult({user_result:{...r,confidence_level:.97}}),/ONLY_95_RESULT_ALLOWED/);
 assert.throws(()=>renderResult({user_result:{...r,global_optimum_proven:true}}),/ONLY_95_RESULT_ALLOWED/);
