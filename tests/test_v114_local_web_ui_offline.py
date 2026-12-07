@@ -332,7 +332,7 @@ assert.equal(calls,1);
         self.assertIn('$("optimizer-environment-state").textContent=ready?',js)
         self.assertIn('Number.isSafeInteger(Number(data?.T))',js)
         self.assertIn('selected_pair_95_only',js)
-        for color in ("#1D1F24","#09090B","#24262B","#E8B34B"):
+        for color in ("#161A32","#353D66","#FFC3AC","#F1F2FB","#E8B34B"):
             self.assertIn(color,css)
         self.assertIn(':focus-visible',css)
         self.assertIn('@media(max-width:680px)',css)
@@ -735,15 +735,15 @@ const apply=Function("state","$","field","valueInt",
         env=form.split('<section class="panel conditions-panel"',1)[1].split('</section>',1)[0]
         gear=form.split('<section class="panel fixed-gear-panel"',1)[1].split('</section>',1)[0]
         self.assertIn('class="env-input-grid"',env)
-        self.assertIn('grid-template-columns:repeat(12,minmax(0,1fr))',css)
-        for ident in ("targets","season-target-socket-count","duration",
+        self.assertIn('grid-template-columns:repeat(3,minmax(0,1fr))',css)
+        for ident in ("season-target-socket-count",
                       "optimizer-oil-enabled","food","omnium","augmentation",
-                      "raid_buffs","season-verified-flask","potion",
+                      "season-verified-flask","potion",
                       "optimizer-oil-loadout","oil_main","oil_off"):
             self.assertIn('id="'+ident+'"',env)
-        order=("targets","duration","season-verified-special-gem","oil-preparation-main",
+        order=("season-verified-special-gem","oil-preparation-main",
                "season-target-socket-count","food","season-verified-flask","potion",
-               "raid_buffs","augmentation-toggle","omnium")
+               "augmentation-toggle","omnium")
         positions=[env.index('id="'+ident+'"') for ident in order]
         self.assertEqual(positions,sorted(positions))
         self.assertIn('id="augmentation-toggle" type="checkbox"',env)
@@ -764,20 +764,23 @@ const apply=Function("state","$","field","valueInt",
         # Catalogue behavior is exercised by the whole-app v467/v1056/v1057 tests.
         self.assertIn('selector.disabled=true;',js)
         self.assertIn('selector.disabled=false;',js)
-        self.assertIn('--bg:#24252B',css)
+        self.assertIn('--bg:#161A32',css)
         # v647 user-approved editorial style: preserve main section rules,
         # remove repeated fold/gear-row underlines, not their DOM controls.
-        self.assertIn('#optimizer-form .section-head{border:0;border-bottom:1px solid #5D554D;',css)
-        self.assertIn('#optimizer-form .condition-group,#optimizer-form .gear-row{\n border:0!important',css)
+        self.assertIn('.panel{min-width:0;',css)
+        self.assertIn('.task-pane',css)
         self.assertIn('gear-section gear-trinkets',gear)
         self.assertIn('gear-section gear-special',gear)
         profile=form.split('<section class="panel profile-panel"',1)[1].split('</section>',1)[0]
-        self.assertIn('gear-section gear-embellishments profile-embellishments',profile)
+        craft=form.split('id="design-task-enhance"',1)[1].split('<section class="panel conditions-panel"',1)[0]
+        self.assertIn('gear-section gear-embellishments profile-embellishments',craft)
+        for ident in ('targets','duration','raid_buffs'):
+            self.assertIn('id="'+ident+'"',profile)
         self.assertIn('id="special-rows"',gear)
-        self.assertIn('id="crafted-rows"',profile)
+        self.assertIn('id="crafted-rows"',craft)
         self.assertNotIn('id="crafted-rows"',gear)
         self.assertLess(form.index('id="input-title"'),form.index('id="conditions-title"'))
-        self.assertLess(form.index('id="conditions-title"'),form.index('id="equipment-title"'))
+        self.assertLess(form.index('id="equipment-title"'),form.index('id="conditions-title"'))
         self.assertLess(form.index('id="equipment-title"'),form.index('id="start-btn"'))
         self.assertIn('class="equipment-source-controls"',gear)
         self.assertNotIn('https://fonts.googleapis.com',css)
@@ -789,11 +792,11 @@ const apply=Function("state","$","field","valueInt",
         css=self.client.get("/assets/styles.css").text
         self.assertLess(page.index('id="season_enchant_finger1"'),
                         page.index('id="season_enchant_finger2"'))
-        self.assertIn('grid-template-rows:17px 33px;',css)
+        self.assertIn('min-height:36px',css)
         self.assertIn('grid-template-columns:repeat(4,minmax(0,1fr))',css)
-        self.assertIn('border-top:0!important;border-bottom:0!important',css)
-        self.assertIn('#optimizer-form #talents-default-note',css)
-        self.assertIn('#optimizer-form .gear-section-heading{margin-bottom:10px}',css)
+        self.assertIn('.atelier-pair',css)
+        self.assertIn('id="talents-default-note"',page)
+        self.assertIn('.gear-section-heading',css)
         self.assertIn('@media(max-width:400px)',css)
         self.assertIn('id="trinket1"',page)
         self.assertIn('id="trinket2"',page)
@@ -813,9 +816,9 @@ const apply=Function("state","$","field","valueInt",
         self.assertIn('<label for="potion">물약</label><select id="potion" aria-describedby="potion-application-status"></select>',env)
         self.assertIn('id="food-application-status"',env)
         self.assertIn('id="potion-application-status"',env)
-        order=("targets","duration","season-verified-special-gem","oil-preparation-main",
+        order=("season-verified-special-gem","oil-preparation-main",
                "season-target-socket-count","food","season-verified-flask","potion",
-               "raid_buffs","augmentation-toggle","omnium")
+               "augmentation-toggle","omnium")
         positions=[env.index('id="'+ident+'"') for ident in order]
         self.assertEqual(positions,sorted(positions))
         self.assertIn('let oilUseIntent=true;',js)
@@ -830,8 +833,8 @@ const apply=Function("state","$","field","valueInt",
         self.assertIn('food:field("food"),potion:field("potion")',js)
         self.assertIn('potion:field("potion")',js)
         self.assertIn('selected_oil_item_ids_by_hand=exactOils',js)
-        self.assertIn('#view-settings .field input',css)
-        self.assertIn('#view-results .metrics>div',css)
+        self.assertIn('.field',css)
+        self.assertIn('.metrics',css)
         self.assertIn('grid-template-columns:repeat(5,minmax(0,1fr))',css)
         self.assertIn('grid-template-columns:repeat(4,minmax(0,1fr))',css)
         self.assertIn('grid-template-columns:repeat(3,minmax(0,1fr))',css)
@@ -1038,7 +1041,7 @@ assert.equal(gear.choices.special_effect_gear_candidate.length,5);
         marker=css.rsplit(".equipment-group-marker{",1)[1].split("}",1)[0]
         self.assertNotIn("border-inline-end",marker)
         self.assertIn('content:"〃"',css)
-        names=css.rsplit(".gear-section .inline-item-role{",1)[1].split("}",1)[0]
+        names=css.split(".inline-item-role{",1)[1].split("}",1)[0]
         for declaration in ("white-space:nowrap","overflow:hidden","text-overflow:ellipsis"):
             self.assertIn(declaration,names)
         from tests.webui_behavior import run_web_behavior
@@ -1287,8 +1290,9 @@ assert.equal(host.hidden,true);assert.equal(host.children.length,0);
         js=self.client.get("/assets/app.js").text
         css=self.client.get("/assets/styles.css").text
         self.assertEqual(page.count('id="max-single-stat-percent"'),1)
-        self.assertLess(page.index('id="budget-preview-total"'),
-                        page.index('id="max-single-stat-percent"'))
+        self.assertIn('class="atelier-rail"',page)
+        self.assertLess(page.index('id="max-single-stat-percent"'),
+                        page.index('id="budget-preview-total"'))
         self.assertLess(page.index('id="max-single-stat-percent"'),
                         page.index('id="conditions-title"'))
         for ident in ("equipment-trinket-grid","equipment-special-grid",
@@ -1302,7 +1306,7 @@ assert.equal(host.hidden,true);assert.equal(host.children.length,0);
         self.assertIn('data-equip-select="trinket1"',page)
         self.assertIn('data-equip-select="trinket2"',page)
         self.assertIn('function openEquipmentPicker(select,opener=null)',js)
-        self.assertIn('#optimizer-form .conditions-panel .hint:not([role="status"])',css)
+        self.assertIn('.conditions-panel',css)
         self.assertIn('role="status"',page)
         self.assertIn('document.createElement("button")',js)
         self.assertIn('item.name_ko||item.name',js)
@@ -1315,7 +1319,8 @@ assert.equal(host.hidden,true);assert.equal(host.children.length,0);
         self.assertIn('id="recent-open-btn"',history)
         self.assertIn('id="restore-id"',history)
         self.assertEqual(page.count('id="recent-session-id"'),1)
-        self.assertIn('data-view="history">계산 기록',page)
+        self.assertIn('data-view="history"',page)
+        self.assertIn('id="design-history-list"',history)
         optimizer=page.split('id="view-optimizer"',1)[1].split('id="view-settings"',1)[0]
         self.assertNotIn('id="equipment-prepare-btn"',optimizer)
         self.assertNotIn('id="equipment-refresh-btn"',optimizer)
@@ -1378,30 +1383,34 @@ assert.equal(panels[0].hidden,true);
         # is clipped. Full-size environment rules must not override it.
         self.assertIn('select.classList.add("choice-native-select")',js)
         self.assertIn('select.setAttribute("aria-hidden","true")',js)
-        final=css.split('/* v867: visual-only proxy selects',1)[1]
-        proxy=final.split('#optimizer-form select.choice-native-select[aria-hidden="true"]{',1)[1].split('}',1)[0]
+        proxy=css.split('.choice-native-select{',1)[1].split('}',1)[0]
         for rule in ('position:absolute!important','inset-inline-start:0',
                      'width:1px!important','min-width:1px!important','max-width:1px!important',
                      'height:1px!important','min-height:1px!important','max-height:1px!important',
                      'opacity:0!important','pointer-events:none!important','clip-path:inset(50%)'):
             self.assertIn(rule,proxy)
-        self.assertIn('.equipment-preparation .actions .btn{flex:0 0 auto;white-space:nowrap',final)
+        self.assertIn('clip-path:inset(50%)',proxy)
 
     def test_v866_form_restores_user_preferred_compact_two_columns(self):
         page=self.client.get("/").text
         css=self.client.get("/assets/styles.css").text
         js=self.client.get("/assets/app.js").text
-        self.assertIn('#optimizer-form{\n  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)',css)
-        self.assertIn('#optimizer-form>.profile-panel{grid-column:1;grid-row:1}',css)
-        self.assertIn('#optimizer-form>.conditions-panel{grid-column:2;grid-row:1}',css)
-        self.assertIn('#optimizer-form>.fixed-gear-panel{grid-column:1/-1;grid-row:2}',css)
-        self.assertIn('#optimizer-form>.submit-panel{grid-column:1/-1;grid-row:3',css)
-        editorial=css.split('/* v866 — retain',1)[1]
-        self.assertIn('font-size:13px!important;min-height:36px!important',editorial)
-        self.assertIn('border-left-color:#E8B34B!important',editorial)
-        self.assertIn('max-height:none;overflow:visible',editorial)
-        self.assertIn('white-space:normal;overflow:visible;text-overflow:clip',editorial)
-        self.assertIn('#view-results .stat-heading>span:last-child{font-size:16px;font-weight:750}',editorial)
+        # V1085 replaces the old fixed two-column arrangement with F4
+        # task panes and a single real form plus a derived summary rail.
+        self.assertIn('#optimizer-form{display:grid;grid-template-columns:minmax(0,1fr) 288px',css)
+        self.assertIn('id="design-task-character" class="task-pane"',page)
+        self.assertIn('id="design-task-enhance" class="task-pane" hidden',page)
+        self.assertIn('class="atelier-rail"',page)
+        self.assertIn('.task-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))',css)
+        self.assertIn('border-radius:34px',css)
+        self.assertIn('border-radius:30px',css)
+        self.assertIn('min-height:56px',css)
+        for theme in ("charcoal","indigo","obsidian","steel","teal","slate","petrol","graphite"):
+            self.assertIn('body[data-theme='+theme+']',css)
+        self.assertIn('function designSetTask(key)',js)
+        self.assertIn('function designObserved(row)',js)
+        self.assertIn('function designRenderCompare()',js)
+        self.assertIn('data:image/svg+xml;base64,',css)
         self.assertIn('@media(max-width:970px)',css)
         self.assertIn('<details class="fold profile-import">',page)
         self.assertIn('id="class-choice-tiles" hidden',page)
@@ -5008,8 +5017,8 @@ assert.equal(state.seasonGearTargetIlevel,334);
         self.assertIn('id="equipment-selected-specials"',page)
         self.assertIn('renderSelectedSpecialControls(selectedRows);',js)
         self.assertIn('row.querySelector(".gear-clear").click()',js)
-        self.assertIn('.result-workspace .stat-bars{width:100%;max-width:none;min-width:0}',css)
-        self.assertIn('.alt-stat-summary{color:#D7D0C5;font-size:13px;',css)
+        self.assertIn('.stat-bars{width:100%;max-width:none;min-width:0',css)
+        self.assertIn('.alt-stat-summary{font-size:13px;',css)
         self.assertIn('.alt-metric strong{font-size:13px;',css)
 
     def test_special_effect_gear_has_eight_dynamic_rows_not_two(self):

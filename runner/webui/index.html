@@ -11,15 +11,15 @@
 <body>
   <header class="topbar">
   <div class="topbar-inner">
-    <div class="brand"><div class="brand-mark" aria-hidden="true">S<span>✦</span></div><div><strong>SIMC SECONDARY</strong><small>SECONDARY STAT OPTIMIZER</small></div></div>
+    <button type="button" class="brand" data-view="home" aria-label="시작 안내"><span class="brand-mark" aria-hidden="true">S✦</span><span><strong>SSFINDOUT</strong><small>SECONDARY OPTIMIZER</small></span></button>
     <nav class="top-nav" aria-label="화면 구획 이동">
-      <button type="button" class="nav-item" data-view="home">시작</button>
-      <button type="button" class="nav-item is-active" data-view="optimizer" aria-current="page">최적 스탯 찾기</button>
-      <button type="button" class="nav-item" data-view="results" id="results-nav-btn" hidden>계산 결과</button>
-      <button type="button" class="nav-item" data-view="history">계산 기록</button>
-      <button type="button" class="nav-item" data-view="settings">설정</button>
+      <button type="button" class="nav-item" data-view="home" hidden>시작</button>
+      <button type="button" class="nav-item is-active" data-view="optimizer" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg><span>최적 스탯 찾기</span></button>
+      <button type="button" class="nav-item" data-view="results" id="results-nav-btn" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V11h4v9m2 0V4h4v16m2 0V8h4v12M2 20h20"/></svg><span>계산 결과</span></button>
+      <button type="button" class="nav-item" data-view="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 3 6.7M3 4v8h8M12 7v5l3 2"/></svg><span>계산 기록</span></button>
+      <button type="button" class="nav-item" data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3"/></svg><span>환경 관리</span></button>
     </nav>
-    <div class="local-indicator"><span class="dot"></span> 로컬 SimC</div>
+    <details class="design-settings" id="design-settings"><summary>디자인 설정</summary><div class="design-settings-body"><label for="design-theme">색상 테마</label><select id="design-theme"><option value="charcoal">Charcoal &amp; Gold</option><option value="indigo" selected>Indigo &amp; Pink</option><option value="obsidian">Obsidian &amp; Vermilion</option><option value="steel">Steel &amp; Citron</option><option value="teal">Midnight Teal</option><option value="slate">Slate &amp; Copper</option><option value="petrol">Petrol &amp; Sand</option><option value="graphite">Graphite &amp; Ice Blue</option></select><label for="design-a-intensity">A 그라데이션 강도 <output id="design-a-value">92</output></label><input id="design-a-intensity" type="range" min="35" max="100" value="92"><label for="design-b-intensity">B 이미지 강도 <output id="design-b-value">110</output></label><input id="design-b-intensity" type="range" min="5" max="140" value="110"><label><input type="checkbox" id="design-heading-icons" checked> 소제목 아이콘</label></div></details>
   </div>
 
 </header>
@@ -34,6 +34,7 @@
   </div>
   </aside>
   <div class="shell">
+    <div class="scene-toolbar"><span><i class="scene-dot"></i> SSfindout · <span id="design-scene-name">Editorial Glass</span></span><div class="scene-choices" role="group" aria-label="배경"><button type="button" data-design-scene="a" aria-pressed="false">A · 그라데이션</button><button type="button" data-design-scene="b" aria-pressed="true">B · 이미지</button></div></div>
    <main>
     <div id="notice" class="notice" role="status" aria-live="polite">로컬 서버에 연결 중…</div>
     <div class="actions"><button id="start-recovery-btn" type="button" class="btn secondary" hidden>이전 실행 요청 확인</button><button id="start-recovery-dismiss" type="button" class="btn secondary" hidden>미확인 요청 추적 해제</button></div>
@@ -55,14 +56,9 @@
 </div>
       <span id="optimizer-environment-state" hidden>계산 준비 상태 확인 중</span>
       <form id="optimizer-form" autocomplete="off">
-  <section class="panel profile-panel" aria-labelledby="input-title">
+<div class="atelier-main"><div class="task-tabs" role="group" aria-label="계산 조건 작업 탭"><button type="button" data-task-pane="character" aria-pressed="true" aria-controls="design-task-character"><span><b>01</b> 캐릭터 · 전투 · 장비</span><small>목표 · 특성 · 장신구 · 특수효과 장비</small></button><button type="button" data-task-pane="enhance" aria-pressed="false" aria-controls="design-task-enhance"><span><b>02</b> 강화 및 소모품</span><small>제작 장식 · 보석 · 영약 · 마법부여</small></button></div><div id="design-task-character" class="task-pane">  <section class="panel profile-panel" aria-labelledby="input-title">
     <div class="section-head"><div><p class="eyebrow">01</p><h2 id="input-title">캐릭터 및 목표</h2></div></div>
-    <details class="fold profile-import"><summary><span>SimC 프로필 가져오기</span><small>현재 장비·스탯은 가져오지 않음</small></summary>
-              <div class="field"><label for="simc-import-text">SimC 프로필 텍스트 붙여넣기</label><textarea id="simc-import-text" rows="4" spellcheck="false" maxlength="250000" placeholder="druid=character&#10;spec=feral&#10;race=night_elf&#10;talents=..."></textarea></div>
-              <div class="field"><label for="simc-import-file">또는 로컬 SimC 프로필 파일 선택</label><input id="simc-import-file" type="file" accept=".simc,.txt,text/plain"></div>
-              <button type="button" id="simc-import-btn" class="btn secondary">직업·전문화·종족·특성만 적용</button>
-              <p class="hint">파일은 브라우저에서만 처리합니다. 직업·전문화·종족·특성만 가져옵니다.</p>
-            </details>
+
             
     <div class="two class-spec-fields">
               <div class="field"><label for="class-choice">직업</label><select id="class-choice" required disabled><option value="">직업 조회 중…</option></select></div>
@@ -78,34 +74,67 @@
               <div class="field"><label for="ilevel">목표 아이템레벨</label><input id="ilevel" type="number" min="1" max="1000" step="1" value="334" required></div>
             </div>
             
-    <div class="budget-mode">
-  <div class="budget-mode-heading">
-    <div><strong>최종 2차 스탯 총합</strong><p id="budget-preview-note" class="hint">목표 레벨과 선택한 조건에 맞춰 자동 계산합니다.</p></div>
-    <label class="manual-toggle"><input id="manual-t-mode" type="checkbox"> 2차 스탯 합계 직접 입력</label>
-  </div>
-  <div id="budget-preview" class="budget-figure" role="status" aria-live="polite"><span>자동 계산</span><strong id="budget-preview-total">시즌 검증 후 표시</strong></div>
-  <div class="field" id="manual-t-field" hidden><label for="final_T">직접 입력할 최종 스탯 총합 <small>기름의 스탯 포함</small></label><input id="final_T" type="number" min="1" max="100000" placeholder="최종 2차스탯 합계"></div>
-</div>
-    <div class="stat-cap-line">
+
+
+        
+
+            
+  
+
+<div class="atelier-pair"><div class="atelier-col"><h2 class="subheading" data-design-icon="⚔">전투 조건</h2><div class="combat-grid"><div class="env-grid-cell"><div class="field"><label for="targets">대상 수</label><input id="targets" type="number" min="1" max="40" value="1" required></div></div><div class="env-grid-cell"><div class="field"><label for="duration">전투 시간 (초)</label><input id="duration" type="number" min="1" max="3600" value="300" required></div></div><div class="check-row"><label><input id="raid_buffs" type="checkbox" checked> 공대 버프</label></div></div><h2 class="subheading" data-design-icon="☷">계산 제약</h2>    <div class="stat-cap-line">
       <label for="max-single-stat-percent">개별 스탯 최대 비율</label>
       <div class="stat-cap-control"><input id="max-single-stat-percent" type="number" min="25" max="100" step="1" value="60" required><span>%</span></div>
     </div>
-            <details class="compact-guidance"><summary>스탯 총합 계산 기준</summary><p class="hint">목표 아이템레벨과 선택한 소모품에 맞게 스탯 총합을 계산합니다. 직접 입력한 총합이 우선합니다.</p></details>
-        
-    <div class="field"><label for="talents">특성 코드 <small>선택</small></label><textarea id="talents" rows="2" placeholder="비우면 기본 특성 사용" spellcheck="false"></textarea><p class="hint" id="talents-default-note">특성 미입력 시 연결한 SimC revision의 공식 대표 특성을 처음 한 번 확보해 재사용합니다.</p></div>
-            
-  
-  <div class="gear-section gear-embellishments profile-embellishments">
+            <details class="compact-guidance"><summary>스탯 총합 계산 기준</summary><p class="hint">목표 아이템레벨과 선택한 소모품에 맞게 스탯 총합을 계산합니다. 직접 입력한 총합이 우선합니다.</p></details></div><div class="atelier-col"><h2 class="subheading" data-design-icon="⌘">특성</h2>    <div class="field"><label for="talents">특성 코드 <small>선택</small></label><textarea id="talents" rows="2" placeholder="비우면 기본 특성 사용" spellcheck="false"></textarea><p class="hint" id="talents-default-note">특성 미입력 시 연결한 SimC revision의 공식 대표 특성을 처음 한 번 확보해 재사용합니다.</p></div>    <details class="fold profile-import"><summary><span>SimC 프로필 가져오기</span><small>현재 장비·스탯은 가져오지 않음</small></summary>
+              <div class="field"><label for="simc-import-text">SimC 프로필 텍스트 붙여넣기</label><textarea id="simc-import-text" rows="4" spellcheck="false" maxlength="250000" placeholder="druid=character&#10;spec=feral&#10;race=night_elf&#10;talents=..."></textarea></div>
+              <div class="field"><label for="simc-import-file">또는 로컬 SimC 프로필 파일 선택</label><input id="simc-import-file" type="file" accept=".simc,.txt,text/plain"></div>
+              <button type="button" id="simc-import-btn" class="btn secondary">직업·전문화·종족·특성만 적용</button>
+              <p class="hint">파일은 브라우저에서만 처리합니다. 직업·전문화·종족·특성만 가져옵니다.</p>
+            </details></div></div></section>
+<section class="panel fixed-gear-panel" aria-labelledby="equipment-title">
+    <div class="section-head"><div><p class="eyebrow">03</p><h2 id="equipment-title">장비 선택</h2></div></div>
+
+    
+<div class="gear-section gear-trinkets">
+  <div class="gear-section-heading"><h3>장신구</h3><span>2개 필수</span></div>
+  <div class="equipment-source-controls"><div class="two">
+              <div class="field equipment-source"><label for="trinket1">장신구 1 · 필수</label><select id="trinket1" required><option value="">시즌 목록 확인 중…</option></select><button type="button" class="btn equipment-open" data-equip-select="trinket1">장신구 선택 · 카드 목록 열기</button><p class="equipment-selected" data-equip-label="trinket1">선택된 장신구 없음</p></div>
+              <div class="field equipment-source"><label for="trinket2">장신구 2 · 필수</label><select id="trinket2" required><option value="">시즌 목록 확인 중…</option></select><button type="button" class="btn equipment-open" data-equip-select="trinket2">장신구 선택 · 카드 목록 열기</button><p class="equipment-selected" data-equip-label="trinket2">선택된 장신구 없음</p></div>
+            </div></div>
+  <div class="inline-equipment">
+  <label class="equipment-filter"><span class="visually-hidden">장신구 검색</span><input id="equipment-trinket-search" type="search" autocomplete="off" placeholder="장신구 이름·ItemID 검색" aria-controls="equipment-trinket-grid"></label>
+  <div id="equipment-trinket-grid" class="inline-equipment-grid" role="group" aria-label="이번 시즌 장신구 바로 선택">
+    <p class="equipment-inline-empty">장신구 목록 확인 중…</p>
+  </div>
+  <p id="equipment-trinket-status" class="equipment-inline-status" role="status" aria-live="polite"></p>
+</div><p class="hint" id="season-gear-note">이번 시즌 장신구·특수효과 선택 목록 확인 중 · 일반장비·티어·무기는 내부 자동 구성</p>
+</div>
+<div class="gear-section gear-special">
+  <div class="gear-section-heading"><h3>특수효과 장비</h3><span>선택</span></div>
+  <div class="inline-equipment inline-equipment-special">
+  <label class="equipment-filter"><span class="visually-hidden">특수효과 장비 검색</span><input id="equipment-special-search" type="search" autocomplete="off" placeholder="특수효과 장비 이름·ItemID 검색" aria-controls="equipment-special-grid"></label>
+  <div id="equipment-special-grid" class="inline-equipment-grid" role="group" aria-label="이번 시즌 특수효과 장비 바로 선택">
+    <p class="equipment-inline-empty">특수효과 장비 목록 확인 중…</p>
+  </div>
+  <p id="equipment-special-status" class="equipment-inline-status" role="status" aria-live="polite"></p>
+  <div id="equipment-selected-specials" aria-label="선택한 특수효과 장비 설정" hidden></div>
+</div>
+<div hidden class="gear-special-details" aria-hidden="true">
+<p class="hint" hidden>일반 장비·티어4세트와 선택한 장식 제작장비의 정확한 ID는 내부에서 구성합니다. 특수장비의 보너스·촉매 원본 ID도 일반 사용자에게 입력받지 않습니다. 이미 저장된 로컬 정적 캐시는 자동으로 찾아 사용하며, 정확한 L이 있는 경우 그대로 재사용합니다. 누락된 경우 '예산 미리 확인'(Native 0회)은 차단될 수 있으나, 사용자가 'SimC 최적화 실행'을 승인하면 내부 생성한 대표 프로필에서 정적 SimC Native 최대 1회로 선택 장비의 정확한 L을 확보·캐시합니다. 이후 최적화 계산을 진행하며, 미확정 L을 0으로 간주하지 않습니다. 현재 검증된 장식은 일반 방어구용 안감 2종입니다. 목걸이·반지·무기용 장식은 별도의 실제 호환 토큰이 검증되기 전까지 선택할 수 없습니다.</p><div id="special-rows"></div>
+</div>
+</div>
+
+</section>
+</div><div id="design-task-enhance" class="task-pane" hidden><section class="panel craft-panel" aria-label="제작 장식">  <div class="gear-section gear-embellishments profile-embellishments">
   <div class="gear-section-heading"><h3>장식</h3><span>최대 2개</span></div>
   <p id="craft-compatibility-note" class="hint" role="note">선택 가능한 부위만 표시됩니다.</p><div id="crafted-rows"></div>
 </div>
-</section>
-  <section class="panel conditions-panel" aria-labelledby="conditions-title">
- <div class="section-head"><div><p class="eyebrow">02</p><h2 id="conditions-title">소모품 및 전투조건</h2></div></div>
+</section>  <section class="panel conditions-panel" aria-labelledby="conditions-title">
+ <div class="section-head"><div><p class="eyebrow">02</p><h2 id="conditions-title">강화 및 소모품</h2></div></div>
  
-<div class="env-input-grid" aria-label="전투 및 소모품 입력">
-   <div class="env-grid-cell"><div class="field"><label for="targets">대상 수</label><input id="targets" type="number" min="1" max="40" value="1" required></div></div>
-   <div class="env-grid-cell"><div class="field"><label for="duration">전투 시간 (초)</label><input id="duration" type="number" min="1" max="3600" value="300" required></div></div>
+<div class="env-input-grid" aria-label="강화 및 소모품 입력">
+   
+   
 <div class="env-grid-cell"><div class="field"><label for="season-verified-special-gem">특수보석</label><select id="season-verified-special-gem" disabled><option value="">검증된 특수보석 조회 중</option></select></div></div>
 <div class="env-grid-cell" id="env-oil-options"><div id="oil-preparation-panel"><div class="field" id="oil-choice-main-field"><label for="oil-preparation-main">무기 기름</label><select id="oil-preparation-main"><option value="">기름 선택</option></select></div><div class="field" id="oil-choice-off-field" hidden><label for="oil-preparation-off">두 번째 무기</label><select id="oil-preparation-off"><option value="">기름 선택</option></select></div><p id="oil-preparation-status" class="hint" role="status">기름 목록 확인 중</p></div><div hidden aria-hidden="true"><div class="field"><label for="optimizer-oil-loadout">기름 조합</label><select id="optimizer-oil-loadout"><option value="">기름 사용 안 함 (O=0)</option></select><button id="optimizer-oil-apply-btn" type="button" class="btn secondary" hidden disabled>검증된 기름 설치본 연결</button><p id="optimizer-oil-loadout-status" class="hint" role="status" aria-live="polite">검증된 기름 조합 확인 중…</p></div></div><div hidden aria-hidden="true"><div class="field">
   <label for="optimizer-oil-use-mode">무기 기름</label>
@@ -121,12 +150,12 @@
 <div class="env-grid-cell">
   <div class="field"><label for="season-verified-flask">영약</label><select id="season-verified-flask"><option value="">영약 목록 확인 중…</option></select><span id="env-flask-summary" hidden>시즌 기본값</span><p class="hint" id="season-verified-flask-status" hidden role="status">영약을 선택하세요. 필요한 준비는 계산을 시작할 때 진행합니다.</p></div>
 </div>
-<div class="env-grid-cell"><div class="field"><label for="potion">물약</label><select id="potion" aria-describedby="potion-application-status"></select><span id="env-potion-summary" hidden></span><span id="potion-application-status" class="env-compact-status" role="status" aria-live="polite">현재 시즌 적용 상태 확인 중</span></div></div>
+<div class="env-grid-cell"><div class="field"><label for="potion">딜 물약</label><select id="potion" aria-describedby="potion-application-status"></select><span id="env-potion-summary" hidden></span><span id="potion-application-status" class="env-compact-status" role="status" aria-live="polite">현재 시즌 적용 상태 확인 중</span></div></div>
  
 <div hidden aria-hidden="true"><div id="season-verified-budget-group" class="season-budget-choice" hidden><label for="season-verified-budget">기존 계산 환경 선택</label><select id="season-verified-budget"><option value="">기존 계산 환경 선택</option></select><p class="hint" id="season-verified-budget-status" role="status">동일 시즌·목표 레벨의 기존 검증 예산만 표시합니다.</p><details id="season-verified-budget-diagnostic-detail" class="season-budget-diagnostic" hidden><summary>원본 차이 자세히</summary><p id="season-verified-budget-diagnostic-detail-text" class="hint">동일 시즌의 설치 원본을 검증한 후 표시합니다.</p></details><button type="button" id="season-verified-fj-diagnostic-copy" class="btn secondary" hidden disabled>중복 원본 진단 복사</button></div></div>
 </div>
 <div class="env-bottom-row">
-  <div class="check-row"><label><input id="raid_buffs" type="checkbox" checked> 공대 버프</label><label><input id="augmentation-toggle" type="checkbox" disabled> 증강 룬</label></div>
+  <div class="check-row"><label><input id="augmentation-toggle" type="checkbox" disabled> 증강 룬</label></div>
   <div class="field" id="augmentation-choice-field" hidden><label for="augmentation">증강 룬 종류</label><select id="augmentation"></select></div><span id="augmentation-toggle-status" class="hint" role="status"></span>
 </div>
 <div class="env-grid-cell env-omnium"><div class="field"><label for="omnium" title="Omnium Folio · 4열 스탯">Omnium Folio <small>4열 변경 미승인</small></label><select id="omnium"></select></div></div>
@@ -195,41 +224,15 @@
  </details>
 
 </section>
-<section class="panel fixed-gear-panel" aria-labelledby="equipment-title">
-    <div class="section-head"><div><p class="eyebrow">03</p><h2 id="equipment-title">장비 선택</h2></div></div>
-
-    
-<div class="gear-section gear-trinkets">
-  <div class="gear-section-heading"><h3>장신구</h3><span>2개 필수</span></div>
-  <div class="equipment-source-controls"><div class="two">
-              <div class="field equipment-source"><label for="trinket1">장신구 1 · 필수</label><select id="trinket1" required><option value="">시즌 목록 확인 중…</option></select><button type="button" class="btn equipment-open" data-equip-select="trinket1">장신구 선택 · 카드 목록 열기</button><p class="equipment-selected" data-equip-label="trinket1">선택된 장신구 없음</p></div>
-              <div class="field equipment-source"><label for="trinket2">장신구 2 · 필수</label><select id="trinket2" required><option value="">시즌 목록 확인 중…</option></select><button type="button" class="btn equipment-open" data-equip-select="trinket2">장신구 선택 · 카드 목록 열기</button><p class="equipment-selected" data-equip-label="trinket2">선택된 장신구 없음</p></div>
-            </div></div>
-  <div class="inline-equipment">
-  <label class="equipment-filter"><span class="visually-hidden">장신구 검색</span><input id="equipment-trinket-search" type="search" autocomplete="off" placeholder="장신구 이름·ItemID 검색" aria-controls="equipment-trinket-grid"></label>
-  <div id="equipment-trinket-grid" class="inline-equipment-grid" role="group" aria-label="이번 시즌 장신구 바로 선택">
-    <p class="equipment-inline-empty">장신구 목록 확인 중…</p>
+</div></div><aside class="atelier-rail" aria-label="현재 계산 조건"><div class="rail-title"><h2 data-design-icon="▤">현재 계산 조건</h2><small>실시간 반영</small></div><div class="rail-identity"><span class="hint">계산 대상</span><strong id="design-summary-character">확인 중</strong><span id="design-summary-combat" class="hint">–</span><span id="design-summary-gear" class="hint">–</span></div>    <div class="budget-mode">
+  <div class="budget-mode-heading">
+    <div><strong>최종 2차 스탯 총합</strong><p id="budget-preview-note" class="hint">목표 레벨과 선택한 조건에 맞춰 자동 계산합니다.</p></div>
+    <label class="manual-toggle"><input id="manual-t-mode" type="checkbox"> 2차 스탯 합계 직접 입력</label>
   </div>
-  <p id="equipment-trinket-status" class="equipment-inline-status" role="status" aria-live="polite"></p>
-</div><p class="hint" id="season-gear-note">이번 시즌 장신구·특수효과 선택 목록 확인 중 · 일반장비·티어·무기는 내부 자동 구성</p>
+  <div id="budget-preview" class="budget-figure" role="status" aria-live="polite"><span>자동 계산</span><strong id="budget-preview-total">시즌 검증 후 표시</strong></div>
+  <div class="field" id="manual-t-field" hidden><label for="final_T">직접 입력할 최종 스탯 총합 <small>기름의 스탯 포함</small></label><input id="final_T" type="number" min="1" max="100000" placeholder="최종 2차스탯 합계"></div>
 </div>
-<div class="gear-section gear-special">
-  <div class="gear-section-heading"><h3>특수효과 장비</h3><span>선택</span></div>
-  <div class="inline-equipment inline-equipment-special">
-  <label class="equipment-filter"><span class="visually-hidden">특수효과 장비 검색</span><input id="equipment-special-search" type="search" autocomplete="off" placeholder="특수효과 장비 이름·ItemID 검색" aria-controls="equipment-special-grid"></label>
-  <div id="equipment-special-grid" class="inline-equipment-grid" role="group" aria-label="이번 시즌 특수효과 장비 바로 선택">
-    <p class="equipment-inline-empty">특수효과 장비 목록 확인 중…</p>
-  </div>
-  <p id="equipment-special-status" class="equipment-inline-status" role="status" aria-live="polite"></p>
-  <div id="equipment-selected-specials" aria-label="선택한 특수효과 장비 설정" hidden></div>
-</div>
-<div hidden class="gear-special-details" aria-hidden="true">
-<p class="hint" hidden>일반 장비·티어4세트와 선택한 장식 제작장비의 정확한 ID는 내부에서 구성합니다. 특수장비의 보너스·촉매 원본 ID도 일반 사용자에게 입력받지 않습니다. 이미 저장된 로컬 정적 캐시는 자동으로 찾아 사용하며, 정확한 L이 있는 경우 그대로 재사용합니다. 누락된 경우 '예산 미리 확인'(Native 0회)은 차단될 수 있으나, 사용자가 'SimC 최적화 실행'을 승인하면 내부 생성한 대표 프로필에서 정적 SimC Native 최대 1회로 선택 장비의 정확한 L을 확보·캐시합니다. 이후 최적화 계산을 진행하며, 미확정 L을 0으로 간주하지 않습니다. 현재 검증된 장식은 일반 방어구용 안감 2종입니다. 목걸이·반지·무기용 장식은 별도의 실제 호환 토큰이 검증되기 전까지 선택할 수 없습니다.</p><div id="special-rows"></div>
-</div>
-</div>
-
-</section>
-<section class="panel submit-panel" aria-label="최적화 실행">
+<div class="rail-prepare" id="design-preparation" role="status" aria-live="polite"><p><span>○</span> 입력 조건 <strong id="design-input-state">확인 중</strong></p><p><span>○</span> 계산 환경 <strong id="design-env-state">확인 중</strong></p><p><span>○</span> 최종 실행 검증 <strong id="design-run-state">미수행</strong></p><div id="design-preparation-activity" hidden><div class="season-activity-track" aria-hidden="true"><span></span></div><p id="design-preparation-text" class="hint"></p></div></div><section class="panel submit-panel" aria-label="최적화 실행">
     <p class="hint" id="optimizer-submit-note" role="status" aria-live="polite">실행 준비 상태를 확인 중입니다. 필요한 선택 사항을 여기에 안내합니다.</p>
     <div class="actions"><button type="button" id="plan-btn" hidden class="btn secondary" disabled>최적화 예산 미리 확인 · Native 0회</button><button type="button" id="start-btn" class="btn primary" disabled>최적 스탯 찾기</button></div>
             <details class="fold" id="longrun-panel" hidden><summary><span>장기 적응형 SimC 탐색 · 중단/재개</span><small>일반 최적화와 별개인 고급 실행</small></summary>
@@ -243,12 +246,52 @@
             </details>
           
   </section>
+</aside>
 </form>
     </section>
     <section id="view-settings" data-view-panel="settings" hidden>
- <div class="view-intro"><div><h1>환경 설정</h1></div><button type="button" class="btn secondary" data-view="optimizer">최적화 화면으로</button></div>
+ <div class="view-intro"><div><h1>환경 관리</h1></div><button type="button" class="btn secondary" data-view="optimizer">최적화 화면으로</button></div>
+<section class="panel simc-settings-panel" aria-labelledby="simc-settings-title">
+ <div class="section-head"><div><p class="eyebrow">A · 시뮬레이터</p><h2 id="simc-settings-title">SimulationCraft</h2></div></div>
+ <div class="actions"><button type="button" class="btn primary" id="simc-auto-prepare-btn">SimC 자동 확보·설치</button></div>
+ <div id="simc-prepare-running" class="season-running" role="status" aria-live="polite" hidden>
+   <div class="season-running-head"><strong>SimC 확보·설치 중</strong><span id="simc-prepare-elapsed">0초 경과</span></div>
+   <div class="season-activity-track" aria-hidden="true"><span></span></div>
+   <p class="hint">현재 작업이 끝날 때까지 프로그램을 유지하세요.</p>
+ </div>
+ <div id="simc-auto-prepare-facts" class="settings-status-facts" role="group" aria-label="현재 SimC 및 게임 빌드" hidden></div>
+ <p class="hint settings-live-status" id="simc-auto-prepare-status" role="status" aria-live="polite">기존 SimC를 먼저 확인하고, 호환 배포본이 없으면 공식 소스를 이 PC에서 빌드합니다. 연결 확인과 저장도 자동으로 수행합니다.</p>
+ <details class="fold simc-technical-panel" id="simc-technical-panel"><summary>고급 설정 및 복구</summary><div class="field"><label for="binary">simc.exe 경로 <small>실행 파일은 서버로 업로드하지 않습니다</small></label><input id="binary" placeholder="C:\SimC\simc.exe" required spellcheck="false"></div>
+            <div class="two"><div class="field"><label for="revision">SimC Git revision</label><input id="revision" required pattern="[a-fA-F0-9]{7,12}|[a-fA-F0-9]{40}" placeholder="예: 9933ffb" spellcheck="false"></div><div class="field"><label for="static_cache">정적 캐시 JSON 경로 <small>고급 · 선택</small></label><input id="static_cache" spellcheck="false" placeholder="기본 로컬 정적 캐시가 있으면 자동 사용"></div></div>
+            <div class="actions simc-connection-actions"><button type="button" id="simc-connection-confirm-btn" class="btn primary">SimC 연결 확인·저장</button></div>
+            <div id="simc-connection-status-facts" class="settings-status-facts" role="group" aria-label="SimC 연결 검증 결과" hidden></div>
+            <p id="simc-connection-status" class="hint" role="status" aria-live="polite">경로와 Git revision을 입력한 뒤 확인·저장하세요. SimC를 짧게 한 번 실행해 기동을 확인하며 DPS 계산은 하지 않습니다.</p>
+            <p class="hint">수동 입력한 Git revision은 실행파일만으로 자동 인증되지 않을 수 있습니다. 내장 게임 데이터 빌드가 표시되더라도 현재 WoW 빌드와의 호환성은 시즌 구축에서 별도 검증합니다.</p>
+            <details class="fold simc-update-panel" id="simc-update-panel"><summary>수동 설치 및 이전 버전 복구</summary>
+              <p class="hint">공식 Windows x64 nightly를 우선 사용합니다. 공식 배포가 없다면 정확한 소스 SHA에서 별도로 빌드한 CLI ZIP을 직접 선택할 수 있습니다. 현재 지정한 simc.exe는 덮어쓰지 않으며 버전 변경으로 시즌 DB를 자동 갱신하지 않습니다.</p>
+              <p class="hint settings-live-status" id="simc-update-status" role="status" aria-live="polite">관리 중인 SimC 조회 전 · 기존 직접 지정 경로도 계속 사용할 수 있습니다.</p>
+              <div class="simc-update-actions">
+                
+                <button type="button" class="btn secondary" id="simc-check-btn">공식 업데이트 확인</button>
+                <button type="button" class="btn primary" id="simc-install-btn" disabled>확인한 버전 설치</button>
+                <button type="button" class="btn secondary" id="simc-rollback-btn" disabled>이전 버전 복원</button>
+              </div>
+              
+              <p class="hint settings-live-status" id="simc-update-candidate" role="status" aria-live="polite">새 버전 확인은 버튼을 누른 경우에만 인터넷에 접속합니다.</p>
+              <div class="field"><label for="simc-local-archive">공식 사이트에서 직접 내려받은 .7z 경로 <small>자동 조회가 실패할 때 사용</small></label><input id="simc-local-archive" spellcheck="false" placeholder="C:\\Users\\...\\Downloads\\simc-1215-01-win64-xxxxxxx.7z"></div>
+              <button type="button" class="btn secondary" id="simc-install-local-btn">내 PC의 .7z 파일 설치</button>
+              <p id="simc-local-install-status" class="hint settings-live-status" role="status" aria-live="polite">.7z 설치에는 7-Zip의 7z.exe가 필요합니다. Windows PATH 또는 기본 설치 폴더(Program Files\\7-Zip, Program Files (x86)\\7-Zip)에서 자동 탐색하며, 설치할 .7z 파일의 저장 위치에는 제한이 없습니다.</p>
+              <div class="field"><label for="simc-self-built-artifact">자체 빌드 SimC Actions ZIP 경로 <small>공식 배포가 없는 경우에만 · build_receipt.json 포함</small></label><input id="simc-self-built-artifact" spellcheck="false" placeholder="C:\\Users\\...\\Downloads\\simc-win64-cli-xxxxx.zip"></div>
+              <button type="button" class="btn secondary" id="simc-install-self-built-btn">검증된 자체 빌드 ZIP 설치</button>
+              <p id="simc-self-built-status" class="hint" role="status" aria-live="polite">공식·공개 캐시 자동 확보는 위 ‘SimC 자동 확보·설치’를 사용하세요. 별도 Windows CLI 빌드의 Actions artifact ZIP은 수동 대체 경로입니다. 관리자는 내부 영수증·SHA·실제 내장 빌드를 검사하지만, 사용자가 제공한 ZIP 자체의 GitHub 출처 서명까지 인증하지는 않습니다. <a href="https://github.com/degong2-code/simc-secondary-optimizer-runner/actions/workflows/p3_v658_generic_simc_windows_cli.yml" target="_blank" rel="noopener noreferrer">Windows CLI 빌드 기록</a></p>
+              <p class="hint">로컬 파일 설치는 파일명·형식·압축 경로·SHA를 검사하지만, 공식 출처나 배포 서명을 독립 확인하지 못합니다. 반드시 공식 페이지에서 직접 다운로드한 파일만 선택하세요. 자동 설치가 실패해도 7-Zip으로 직접 안전하게 압축 해제한 다음, 위의 ‘SimC 실행파일 경로’에 simc.exe와 Git revision을 지정하고 ‘SimC 연결 확인·저장’을 눌러 수동 연결할 수 있습니다. 최신 Windows 배포본과 최신 SimC 소스·한국 Live 게임 빌드는 서로 다를 수 있습니다.</p>
+              <p class="hint">공식 배포가 .7z이더라도 프로그램 Python 환경에 7z 해제 기능을 함께 설치하므로 별도 7-Zip은 필수가 아닙니다. 아카이브 서명 검증은 제공되지 않으며, HTTPS 공식 배포 출처·형식·다운로드 SHA 및 실행 파일 SHA를 검사합니다. <a href="https://www.7-zip.org/download.html" target="_blank" rel="noopener noreferrer">7-Zip 공식 설치 안내</a> · <a href="https://www.simulationcraft.org/download.html" target="_blank" rel="noopener noreferrer">SimC 공식 다운로드 안내</a> · <a href="https://github.com/simulationcraft/simc-publish/actions" target="_blank" rel="noopener noreferrer">공식 nightly 배포 기록</a></p>
+            </details>
+            </details>
+            
+ </section>
        <section class="panel environment-setup" aria-labelledby="season-build-title">
-        <div class="section-head"><div><p class="eyebrow">준비 단계</p><h2 id="season-build-title">시즌 환경</h2></div><span class="micro">시즌 최초 1회 구축 · 이후 재사용</span></div>
+        <div class="section-head"><div><p class="eyebrow">B · 시즌 공통 자료</p><h2 id="season-build-title">시즌 공통 환경</h2></div><span class="micro">시즌 최초 1회 구축 · 이후 재사용</span></div>
         <details class="fold" id="season-credentials-panel">
           <summary>Blizzard · Warcraft Logs 인증정보 (선택)</summary>
           <p class="hint">본인에게 발급된 Client ID와 Client Secret을 Windows 자격 증명 관리자에만 보관합니다. 한 번 저장하면 이후 시즌 업데이트에서 재사용합니다. 기존 시즌·캐시 이용에는 인증이 필요하지 않습니다. 현재 시즌·레이드가 검증되지 않으면 키를 저장해도 READY로 처리하지 않습니다.</p>
@@ -309,45 +352,7 @@
       </section>
 
  
-<section class="panel simc-settings-panel" aria-labelledby="simc-settings-title">
- <div class="section-head"><div><p class="eyebrow">시뮬레이터</p><h2 id="simc-settings-title">SimulationCraft 설정</h2></div></div>
- <div class="actions"><button type="button" class="btn primary" id="simc-auto-prepare-btn">SimC 자동 확보·설치</button></div>
- <div id="simc-prepare-running" class="season-running" role="status" aria-live="polite" hidden>
-   <div class="season-running-head"><strong>SimC 확보·설치 중</strong><span id="simc-prepare-elapsed">0초 경과</span></div>
-   <div class="season-activity-track" aria-hidden="true"><span></span></div>
-   <p class="hint">현재 작업이 끝날 때까지 프로그램을 유지하세요.</p>
- </div>
- <div id="simc-auto-prepare-facts" class="settings-status-facts" role="group" aria-label="현재 SimC 및 게임 빌드" hidden></div>
- <p class="hint settings-live-status" id="simc-auto-prepare-status" role="status" aria-live="polite">기존 SimC를 먼저 확인하고, 호환 배포본이 없으면 공식 소스를 이 PC에서 빌드합니다. 연결 확인과 저장도 자동으로 수행합니다.</p>
- <details class="fold simc-technical-panel" id="simc-technical-panel"><summary>고급 설정 및 복구</summary><div class="field"><label for="binary">simc.exe 경로 <small>실행 파일은 서버로 업로드하지 않습니다</small></label><input id="binary" placeholder="C:\SimC\simc.exe" required spellcheck="false"></div>
-            <div class="two"><div class="field"><label for="revision">SimC Git revision</label><input id="revision" required pattern="[a-fA-F0-9]{7,12}|[a-fA-F0-9]{40}" placeholder="예: 9933ffb" spellcheck="false"></div><div class="field"><label for="static_cache">정적 캐시 JSON 경로 <small>고급 · 선택</small></label><input id="static_cache" spellcheck="false" placeholder="기본 로컬 정적 캐시가 있으면 자동 사용"></div></div>
-            <div class="actions simc-connection-actions"><button type="button" id="simc-connection-confirm-btn" class="btn primary">SimC 연결 확인·저장</button></div>
-            <div id="simc-connection-status-facts" class="settings-status-facts" role="group" aria-label="SimC 연결 검증 결과" hidden></div>
-            <p id="simc-connection-status" class="hint" role="status" aria-live="polite">경로와 Git revision을 입력한 뒤 확인·저장하세요. SimC를 짧게 한 번 실행해 기동을 확인하며 DPS 계산은 하지 않습니다.</p>
-            <p class="hint">수동 입력한 Git revision은 실행파일만으로 자동 인증되지 않을 수 있습니다. 내장 게임 데이터 빌드가 표시되더라도 현재 WoW 빌드와의 호환성은 시즌 구축에서 별도 검증합니다.</p>
-            <details class="fold simc-update-panel" id="simc-update-panel"><summary>수동 설치 및 이전 버전 복구</summary>
-              <p class="hint">공식 Windows x64 nightly를 우선 사용합니다. 공식 배포가 없다면 정확한 소스 SHA에서 별도로 빌드한 CLI ZIP을 직접 선택할 수 있습니다. 현재 지정한 simc.exe는 덮어쓰지 않으며 버전 변경으로 시즌 DB를 자동 갱신하지 않습니다.</p>
-              <p class="hint settings-live-status" id="simc-update-status" role="status" aria-live="polite">관리 중인 SimC 조회 전 · 기존 직접 지정 경로도 계속 사용할 수 있습니다.</p>
-              <div class="simc-update-actions">
-                
-                <button type="button" class="btn secondary" id="simc-check-btn">공식 업데이트 확인</button>
-                <button type="button" class="btn primary" id="simc-install-btn" disabled>확인한 버전 설치</button>
-                <button type="button" class="btn secondary" id="simc-rollback-btn" disabled>이전 버전 복원</button>
-              </div>
-              
-              <p class="hint settings-live-status" id="simc-update-candidate" role="status" aria-live="polite">새 버전 확인은 버튼을 누른 경우에만 인터넷에 접속합니다.</p>
-              <div class="field"><label for="simc-local-archive">공식 사이트에서 직접 내려받은 .7z 경로 <small>자동 조회가 실패할 때 사용</small></label><input id="simc-local-archive" spellcheck="false" placeholder="C:\\Users\\...\\Downloads\\simc-1215-01-win64-xxxxxxx.7z"></div>
-              <button type="button" class="btn secondary" id="simc-install-local-btn">내 PC의 .7z 파일 설치</button>
-              <p id="simc-local-install-status" class="hint settings-live-status" role="status" aria-live="polite">.7z 설치에는 7-Zip의 7z.exe가 필요합니다. Windows PATH 또는 기본 설치 폴더(Program Files\\7-Zip, Program Files (x86)\\7-Zip)에서 자동 탐색하며, 설치할 .7z 파일의 저장 위치에는 제한이 없습니다.</p>
-              <div class="field"><label for="simc-self-built-artifact">자체 빌드 SimC Actions ZIP 경로 <small>공식 배포가 없는 경우에만 · build_receipt.json 포함</small></label><input id="simc-self-built-artifact" spellcheck="false" placeholder="C:\\Users\\...\\Downloads\\simc-win64-cli-xxxxx.zip"></div>
-              <button type="button" class="btn secondary" id="simc-install-self-built-btn">검증된 자체 빌드 ZIP 설치</button>
-              <p id="simc-self-built-status" class="hint" role="status" aria-live="polite">공식·공개 캐시 자동 확보는 위 ‘SimC 자동 확보·설치’를 사용하세요. 별도 Windows CLI 빌드의 Actions artifact ZIP은 수동 대체 경로입니다. 관리자는 내부 영수증·SHA·실제 내장 빌드를 검사하지만, 사용자가 제공한 ZIP 자체의 GitHub 출처 서명까지 인증하지는 않습니다. <a href="https://github.com/degong2-code/simc-secondary-optimizer-runner/actions/workflows/p3_v658_generic_simc_windows_cli.yml" target="_blank" rel="noopener noreferrer">Windows CLI 빌드 기록</a></p>
-              <p class="hint">로컬 파일 설치는 파일명·형식·압축 경로·SHA를 검사하지만, 공식 출처나 배포 서명을 독립 확인하지 못합니다. 반드시 공식 페이지에서 직접 다운로드한 파일만 선택하세요. 자동 설치가 실패해도 7-Zip으로 직접 안전하게 압축 해제한 다음, 위의 ‘SimC 실행파일 경로’에 simc.exe와 Git revision을 지정하고 ‘SimC 연결 확인·저장’을 눌러 수동 연결할 수 있습니다. 최신 Windows 배포본과 최신 SimC 소스·한국 Live 게임 빌드는 서로 다를 수 있습니다.</p>
-              <p class="hint">공식 배포가 .7z이더라도 프로그램 Python 환경에 7z 해제 기능을 함께 설치하므로 별도 7-Zip은 필수가 아닙니다. 아카이브 서명 검증은 제공되지 않으며, HTTPS 공식 배포 출처·형식·다운로드 SHA 및 실행 파일 SHA를 검사합니다. <a href="https://www.7-zip.org/download.html" target="_blank" rel="noopener noreferrer">7-Zip 공식 설치 안내</a> · <a href="https://www.simulationcraft.org/download.html" target="_blank" rel="noopener noreferrer">SimC 공식 다운로드 안내</a> · <a href="https://github.com/simulationcraft/simc-publish/actions" target="_blank" rel="noopener noreferrer">공식 nightly 배포 기록</a></p>
-            </details>
-            </details>
-            
- </section>
+ <section class="panel current-request-environment"><div class="section-head"><div><p class="eyebrow">C · 현재 계산 조건</p><h2>선택 조건 준비</h2></div><button type="button" class="btn secondary" data-view="optimizer">현재 조건으로 이동 →</button></div><p class="hint">선택 장비·영약·보석·기름 등 현재 조건에 필요한 자료만 최적화 실행 전에 확인합니다. 시즌 공통 환경과 별개입니다.</p></section>
  <section class="panel" id="environment-workspace-panel" aria-labelledby="environment-workspace-title" hidden>
    <div class="section-head"><h2 id="environment-workspace-title">환경 초기화</h2></div>
    <p class="hint">시즌 자료·계산 기록을 새 환경으로 분리합니다. 기존 자료와 공통 SimC 설치·연결은 보존됩니다.</p>
@@ -357,11 +362,11 @@
 </section>
     <section id="view-history" data-view-panel="history" hidden>
       <div class="view-intro"><div><h1>계산 기록</h1></div><button type="button" class="btn secondary" data-view="optimizer">최적 스탯 찾기</button></div>
-      <section class="panel history-panel" aria-labelledby="history-title"><h2 id="history-title">저장된 계산</h2>
+      <section class="panel history-panel" aria-labelledby="history-title"><div class="history-header"><h2 id="history-title">저장된 계산</h2><button id="recent-refresh-btn" type="button" class="btn secondary">목록 새로고침</button><div class="history-filters"><label class="visually-hidden" for="design-history-search">계산 기록 검색</label><input type="search" id="design-history-search" placeholder="전문화 · 계산 ID 검색"><label class="visually-hidden" for="design-history-sort">정렬</label><select id="design-history-sort"><option value="recent">최근 기록순</option><option value="dps">관측 DPS순</option></select></div></div><p class="hint" id="design-history-message">저장 기록을 확인 중입니다.</p><section id="design-history-compare" class="history-compare" hidden aria-label="선택 기록 비교"><div class="history-compare-head"><h2>선택 기록 비교</h2><label><input id="design-compare-diff" type="checkbox"> 차이 · 미확인만</label><button type="button" id="design-compare-clear" class="btn secondary">비교 해제</button></div><div id="design-compare-pair" class="history-compare-pair"></div><p class="hint">저장 관측의 조건·수치 비교입니다. 서로 다른 실행의 통계적 우위를 판정하지 않습니다.</p></section><div id="design-history-list" class="history-list" aria-label="계산 기록 카드"></div><details class="fold history-native-list"><summary>계산 ID 목록 · 기존 열람 방식</summary>
               <div class="field recent-session-controls"><label for="recent-session-id">계산 기록 선택</label><select id="recent-session-id" size="6"><option value="">저장된 세션 조회 중…</option></select></div>
-              <div class="restore-controls"><button id="recent-open-btn" type="button" class="btn secondary" disabled>선택한 계산 열기</button><button id="recent-refresh-btn" type="button" class="btn secondary">목록 새로고침</button></div>
+              <div class="restore-controls"><button id="recent-open-btn" type="button" class="btn secondary" disabled>선택한 계산 열기</button></div>
               <p class="hint" id="recent-session-note">이 PC에 저장된 계산입니다. 결과를 열어도 새 계산은 시작되지 않습니다. 재개는 기존 계산의 원래 조건을 사용하며, 새 계산은 현재 SimC 연결 설정을 사용합니다.</p>
-              <details class="fold history-advanced"><summary>고급: 계산 ID로 열기</summary><div class="restore-controls"><input id="restore-id" aria-label="기존 세션 ID" maxlength="20" placeholder="기존 20자리 세션 ID 직접 입력" spellcheck="false"><button id="restore-btn" type="button" class="btn tiny">ID로 열기</button></div>
+              </details><details class="fold history-advanced"><summary>고급: 계산 ID로 열기</summary><div class="restore-controls"><input id="restore-id" aria-label="기존 세션 ID" maxlength="20" placeholder="기존 20자리 세션 ID 직접 입력" spellcheck="false"><button id="restore-btn" type="button" class="btn tiny">ID로 열기</button></div>
               <p class="hint">과거 세션의 특성·SimC 경로는 목록 응답에 포함하지 않고, 선택 시에만 기존 서버 인증 경로로 가져옵니다. 다른 PC의 세션은 여기에 자동 표시되지 않습니다.</p>
               </details>
       </section>
@@ -372,7 +377,7 @@
             <div class="section-head"><div><p class="eyebrow">2 · 실행</p><h2 id="run-title">실행 현황</h2></div><span id="run-label" class="pill">대기</span></div>
             <div class="session-meta" hidden><span>세션 ID</span><code id="session-id">없음</code></div>
             <div class="progress-info"><strong id="progress-label">평가 0회</strong><span id="progress-pct">0%</span></div><div class="progress-track"><div id="progress-bar"></div></div>
-            <p id="stage-text" class="subtle">기존 세션이나 새 조건을 선택해 주세요.</p>
+            <div id="design-run-metrics" class="run-facts" hidden></div><p id="stage-text" class="subtle">기존 세션이나 새 조건을 선택해 주세요.</p>
             <p class="hint">이 영역의 진행도·중단·재개는 실행 관리 대상 기준입니다. 과거 결과 열람과 독립적입니다.</p>
             <p id="environment-build-status" class="hint settings-live-status" role="status" aria-live="polite">실행 세션의 환경 준비 상세 기록 확인 전 · 현재 설치 상태와 별개</p>
             <div class="two-button"><button class="btn secondary" id="resume-btn" type="button" disabled>계산 재개</button><button class="btn secondary" id="cache-btn" hidden type="button" disabled>캐시 6/6 재검증</button></div><button class="btn danger" id="cancel-btn" type="button" disabled>계산 중단</button>
@@ -398,7 +403,7 @@
               <p class="result-warning">관측 1순위 · 전역 최적해 입증 아님</p>
               <div class="metrics"><div><span>관측 DPS</span><strong id="dps">–</strong></div><div><span>표준오차 (SEM)</span><strong id="sem">–</strong></div></div>
               <p class="budget" id="budget">–</p>
-              <div id="stat-bars" class="stat-bars"></div>
+              <div id="design-result-band" class="rating-band" aria-label="절대 보조능력치 분배" hidden></div><div id="stat-bars" class="stat-bars"></div>
               <div class="result-footer"><div><span>선택 후보 95% 비교</span><strong id="conf95">–</strong></div><div><span>관측된 근접 대안</span><strong id="alt-count">–</strong></div></div>
               <div id="alt-list" class="alt-list"></div><p class="hint">미관측은 대안이 없다는 뜻이 아닙니다. DPS·효과는 SimC가 계산합니다.</p>
               <details class="fold" id="result-context" hidden><summary>이 결과의 실제 계산 조건</summary>

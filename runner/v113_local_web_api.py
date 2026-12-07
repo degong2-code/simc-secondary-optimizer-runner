@@ -3933,6 +3933,11 @@ class LocalJobs:
                 if include_summary:
                     summary["selection_preview"]=self.history_selection_preview(user)
                     summary["simc_revision"]=identity["simc_revision"]
+                    source_scope=identity.get("current_season_source_catalog")
+                    game_build=(source_scope.get("game_build")
+                                if type(source_scope) is dict else None)
+                    if type(game_build) is str and re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}",game_build):
+                        summary["game_build"]=game_build
                     # Keep only the scalar status fields needed after sorting.
                     if latest is not None:
                         latest={"native_budget":latest["native_budget"],
