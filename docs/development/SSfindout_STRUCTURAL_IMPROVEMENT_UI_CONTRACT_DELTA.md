@@ -1,8 +1,11 @@
 # SSfindout — 구조 개선 UI 연결 계약 변경분
 
-V1075 (production 66229dc493ba540a31e74d281ed20ee802b3c3ce, focused evidence 0e2e645490a15639694013980a966c8936a0eab2). Lab49/50 design handoff. [구현·35항목 원장](SSfindout_STRUCTURAL_IMPROVEMENT_IMPLEMENTATION_REPORT.md).
+V1076 (production 7409bbabba4881e4d726c120ff4d11e8a05b93f9); previous V1075 (production 66229dc493ba540a31e74d281ed20ee802b3c3ce, focused evidence 0e2e645490a15639694013980a966c8936a0eab2). Lab49/50 design handoff. [구현·35항목 원장](SSfindout_STRUCTURAL_IMPROVEMENT_IMPLEMENTATION_REPORT.md).
 
-## 이번 실제 변경
+## V1076 budget contract delta
+- Existing manual final T remains authoritative. Selected automatic G delta, projected G and effective G may be null when their exact records are absent. This is an unobserved diagnostic, not 0, not an error, and must not overwrite T or be presented as verified G. Installed season reference remains separately scoped. Actual selected L, J/F/E/O and final B/T, physical profile and minima remain required; auto T still requires the selected G delta. No endpoint, schema of public response, DOM, event, or visual changes. Internal v432 proof permits null G diagnostics. Native count continues to report actual attempted prep, not total time. New mocked boundary tests demonstrate crafted-only G probes 2→0 and special 2→1 when no prior exact variants; no PC timing. UX-33/34 unresolved (per-session cases/provenance). No fresh design package needed solely for unchanged UI; use this living delta.
+
+## V1074–V1075 actual changes
 - **API endpoint, request/response schema, frontend state, DOM ID, event, CSS, HTML 변경 없음.** V1074는 기존 season-build selected-reuse의 내부 source locator selection, V1075는 selected v435 future session identity의 물리 item match 수정이다.
 - 기존 `prefer_installed_variant=true` + explicit flask/O/J request: current matching layout is located before unrelated source authentication. Unreadable unpinned locator is not evidence; exact selected install still authenticated. Existing automatic_installed_layout_resolution statuses unchanged: UNIQUE_REQUESTED_LAYOUT/EQUIVALENT_RUNTIME_INPUTS, NO_REQUESTED_LAYOUT/PROOF_UNAVAILABLE fallback, DIFFERENT_VERIFIED_RUNTIME_INPUTS remains protected. Do not show excluded historical cache as current input error. No fresh READY inferred.
 - Original selected special ID may differ from final tier ID when exact `redirected_base_stats` binds it. Display user's original selected item; actual generated physical profile and result conditions own tier/redirect information. Never silently replace user selection by tier ID or require manual tier selection. Crafted group/slot and 4pc constraints retained. Budget L/G/E/O/T and SimC profile schema unchanged. Existing error codes unchanged.
