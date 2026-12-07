@@ -244,10 +244,10 @@ function updateBudgetPreview() {
   const t=Number(field("final_T"));
   const reused=state.verifiedExistingBudget &&
     verifiedExistingBudgetScopeMatchesRun();
-  $("budget-preview-total").textContent=manual?
+  designBudgetTotal(manual?
     (Number.isSafeInteger(t)&&t>0?number(t)+" rating (수동 T)":"수동 T 입력 대기"):
     reused?number(state.verifiedExistingBudget.T)+" rating (검증된 설치본)":
-    "시즌 구성 검증 후 표시";
+    "시즌 구성 검증 후 표시");
   $("budget-preview-note").textContent=manual?
     "수동 입력 T가 자동 예산보다 우선합니다. 기름 O 포함, 고정치·분배 가능성은 실행 전 검증합니다.":
     reused?"기존 설치 원본의 G "+number(state.verifiedExistingBudget.G)+
@@ -417,16 +417,11 @@ function attachEquipmentPreview(card,item,type){
   card.addEventListener("pointerleave",()=>closeEquipmentPreview(card));
   card.addEventListener("blur",()=>closeEquipmentPreview(card));
 }
-function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
-  const b=document.createElement("button");
-  b.type="button";b.className="inline-item";
-  b.dataset.itemId=String(item.item_id);
-  b.disabled=disabled;
-  if(disabled&&reason)b.title=reason;
-  b.setAttribute("aria-pressed",String(selected));
+// Presentation-only icon reuse; no new lookup or unverified icon URL.
+function designEquipmentIcon(itemId){
   const icon=document.createElement("span");
   icon.className="inline-item-icon";icon.setAttribute("aria-hidden","true");
-  const imageUrl=state.equipmentIconUrls.get(item.item_id);
+  const imageUrl=state.equipmentIconUrls.get(itemId);
   if(typeof imageUrl==="string"&&
      /^https:\/\/render\.worldofwarcraft\.com\/[a-z]{2}\/icons\/(?:18|36|56|64|128)\/[a-z0-9_/-]+\.(?:jpg|png|webp)$/.test(imageUrl)) {
     const image=document.createElement("img");
@@ -438,6 +433,16 @@ function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
     // The exact ItemID alone is not an image ID; never draw a wrong icon.
     icon.textContent="◆";
   }
+  return icon;
+}
+function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
+  const b=document.createElement("button");
+  b.type="button";b.className="inline-item";
+  b.dataset.itemId=String(item.item_id);
+  b.disabled=disabled;
+  if(disabled&&reason)b.title=reason;
+  b.setAttribute("aria-pressed",String(selected));
+  const icon=designEquipmentIcon(item.item_id);
   const text=document.createElement("span");text.className="inline-item-label";
   const itemName=item.name_ko||item.name||"아이템 #"+item.item_id;
   text.textContent=itemName;
@@ -456,7 +461,7 @@ function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
     text.replaceChildren(name,role);
   }
   const mark=document.createElement("span");mark.className="inline-item-mark";
-  mark.textContent=selected?"✓":"";
+  mark.textContent=selected?"✓":disabled?"":"+";
   b.append(icon,text,mark);
   b.setAttribute("aria-label",itemName+(sourceLabel?" · "+sourceLabel:"")+(roleLabel?" · "+roleLabel+" (획득 전문화 정보, DPS 판정 아님)":"")+
     (limitLabel?" · "+limitLabel:"")+
@@ -509,13 +514,38 @@ function groupSpecialEquipment(items){
     key,label:labels[key]||slotNames[key],items:groups.get(key)}));
 }
 function appendGroupedEquipmentCard(parent,card,label=""){
-  if(!label){parent.appendChild(card);return;}
-  // One grid cell contains both the narrow marker and its first card.
-  // They cannot wrap independently or leave a marker stranded at row end.
-  const pair=document.createElement("div"),marker=document.createElement("span");
-  pair.className="equipment-group-first";
-  marker.className="equipment-group-marker";marker.textContent=label;
-  pair.append(marker,card);parent.appendChild(pair);
+  if(label){
+    const marker=document.createElement("div");
+    marker.className="equipment-group-marker";marker.textContent=label;
+    parent.appendChild(marker);
+  }
+  parent.appendChild(card);
+}
+// Selected summary is derived from the existing native owners, including historic IDs.
+function designRenderTrinketSummary(){
+  const host=$("design-selected-trinkets");if(!host)return;
+  host.replaceChildren();
+  for(const [i,id] of ["trinket1","trinket2"].entries()){
+    const select=$(id),value=select.value;
+    const card=document.createElement("div");card.className="selected-trinket";
+    const label=document.createElement("small");label.textContent="장신구 "+(i+1);
+    const line=document.createElement("div");line.className="selected-trinket-line";
+    const name=document.createElement("span");name.className="selected-equipment-name";
+    name.textContent=value?(select.selectedOptions[0]?.textContent||"#"+value):"미선택";
+    if(value){
+      line.appendChild(designEquipmentIcon(Number(value)));
+      const item=state.seasonGear?.choices?.trinket?.find(x=>x.item_id===Number(value));
+      if(item){name.textContent=item.name_ko||item.name||name.textContent;attachEquipmentPreview(name,item,"trinket");}
+    }
+    line.appendChild(name);
+    if(value){
+      const clear=document.createElement("button");clear.type="button";clear.className="equipment-compact-clear";
+      clear.textContent="×";clear.setAttribute("aria-label",name.textContent+" 선택 해제");
+      clear.addEventListener("click",()=>{select.value="";syncTrinketSelectionOrder();activeTrinketSlot=id;select.dispatchEvent(new Event("change",{bubbles:true}));});
+      line.appendChild(clear);
+    }
+    card.append(label,line);host.appendChild(card);
+  }
 }
 // The DOM row owns the item and physical slot. Only chronology is extra.
 let specialSelectionSerial=0;
@@ -579,6 +609,7 @@ function drawInlineEquipment(){
     p.textContent=message;parent.appendChild(p);
   };
   syncTrinketSelectionOrder();
+  designRenderTrinketSummary();
   const limits=equipmentLimitSelection();
   const trinkets=eligibleEquipment("trinket");
   const tQuery=equipNorm($("equipment-trinket-search").value);
@@ -685,18 +716,24 @@ function renderSelectedSpecialControls(rows){
     const wrap=document.createElement("div");
     wrap.className="selected-special-control";
     wrap.dataset.itemId=itemId;
-    const name=document.createElement("span");
-    name.textContent=(select.selectedOptions[0]?.textContent||"#"+itemId)+
+    const identity=document.createElement("div");identity.className="selected-special-identity";
+    const name=document.createElement("span");name.className="selected-equipment-name";
+    const item=state.seasonGear?.choices?.special_effect_gear_candidate?.find(item=>item.item_id===Number(itemId));
+    name.textContent=(item?.name_ko||item?.name||select.selectedOptions[0]?.textContent||"#"+itemId)+
       (!seasonChoice("special_effect_gear_candidate",itemId)||
        !row.querySelector('[data-field="slot"]').value?" · 재확인 필요":"");
-    const set=state.seasonGear?.choices?.special_effect_gear_candidate
-      ?.find(item=>item.item_id===Number(itemId))?.crafted_set_input;
+    const set=item?.crafted_set_input;
     if(set?.name&&Array.isArray(set.bonuses)&&Array.isArray(set.member_ids)){
       const count=selected.filter(x=>set.member_ids.includes(Number(x.select.value))).length;
       name.textContent+=" · "+set.name+" ("+count+"/"+Math.min(...set.bonuses.map(x=>x.threshold))+"세트)";
     }
     const label=document.createElement("label");
-    label.textContent="아이템 레벨";
+    const slot=row.querySelector('[data-field="slot"]')?.value;
+    const meta=document.createElement("small");meta.textContent=slotNames[slot]||"부위 재확인 필요";
+    const text=document.createElement("div");text.className="selected-special-text";text.append(name,meta);
+    identity.append(designEquipmentIcon(Number(itemId)),text);
+    if(item)attachEquipmentPreview(identity,item,"special");
+    label.textContent="ilvl";label.className="selected-special-level";
     const input=document.createElement("input");
     input.type="number";input.min="1";input.max="1000";input.step="1";
     input.placeholder="목표 ilvl";
@@ -710,12 +747,12 @@ function renderSelectedSpecialControls(rows){
     });
     label.appendChild(input);
     const clear=document.createElement("button");
-    clear.type="button";clear.className="btn secondary";
-    clear.textContent="선택 해제";
+    clear.type="button";clear.className="equipment-compact-clear";
+    clear.textContent="×";clear.title="선택 해제";
     clear.setAttribute("aria-label",name.textContent+" 선택 해제");
     // Use the existing complete-row clear path, including private options.
     clear.addEventListener("click",()=>row.querySelector(".gear-clear").click());
-    wrap.append(name,label,clear);host.appendChild(wrap);
+    wrap.append(identity,label,clear);host.appendChild(wrap);
   }
 }
 
@@ -848,6 +885,17 @@ function refreshCombinedEmbellishmentStatus(){
     (pending?" · 선택한 제작 장신구의 장착 제한 미확인":" · 추가 가능 "+status.remaining+"개")+
     (status.reason?" · "+status.reason:"")+
     (selectedPhysicalSlotConflict()?" · "+selectedPhysicalSlotConflict().message:"");
+  const meter=$("design-craft-usage-meter");
+  if(meter){
+    // Only visualize the existing known shared-limit observation. Unknown
+    // crafted trinket restrictions stay textual, never an asserted count.
+    meter.hidden=pending||![1,2].includes(status.cap);
+    meter.dataset.blocked=String(status.blocked);
+    [...meter.children].forEach((part,i)=>{
+      part.hidden=i>=status.cap;
+      part.classList.toggle("is-used",i<status.total);
+    });
+  }
   return status;
 }
 // Physical slot ownership is independent of item or embellishment token.
@@ -2211,6 +2259,12 @@ function craftChoiceMatrix(){
   }
   return matrix;
 }
+function designSyncCraftPresentation(row){
+  if(row.dataset.group!=="crafted-rows")return;
+  const read=key=>row.querySelector('[data-field="'+key+'"]')?.value||"";
+  const detail=["embellishment","stat_a","stat_b","ilevel","item_id","bonus_id","redirected_base_stats"].some(read);
+  row.dataset.craftDisplay=detail?"detail":read("slot")?"slot":"empty";
+}
 function syncCraftRow(row,preserveSelection=true,matrix=null) {
   const kind=row.querySelector('[data-field="embellishment"]');
   const slot=row.querySelector('[data-field="slot"]');
@@ -2260,6 +2314,7 @@ function syncCraftRow(row,preserveSelection=true,matrix=null) {
     kind.value&&!options.some(([token])=>token===kind.value)?
     "이전 장식과 현재 부위가 일치하지 않습니다. 다시 선택하세요.":
     "선택 부위에 적용 가능한 장식 "+options.length+"종";
+  designSyncCraftPresentation(row);
   syncSearchChoices();
 }
 
@@ -3846,6 +3901,7 @@ function syncGearOptionOwnership(row,reset=false) {
   row.dataset.optionItem=item;
   row.dataset.optionCraftScope=craftScope;
   row.dataset.optionBonusScope=bonusScope;
+  designSyncCraftPresentation(row);
 }
 function gearInputs(nodeId, config) {
   const parent=$(nodeId),isSpecial=nodeId==="special-rows";
@@ -3858,14 +3914,18 @@ function gearInputs(nodeId, config) {
     const note=document.createElement("p");
     note.id="combined-embellishment-note";note.className="hint";
     note.setAttribute("aria-live","polite");
-    group.appendChild(note);
+    const meter=document.createElement("div");
+    meter.id="design-craft-usage-meter";meter.className="craft-usage-meter";
+    meter.hidden=true;meter.setAttribute("aria-hidden","true");
+    meter.append(document.createElement("span"),document.createElement("span"));
+    group.append(meter,note);
   }
   for (let i=0;i<limit;i++) {
     const row=document.createElement("div");row.className="gear-row";
     if(isSpecial&&i>=2)row.hidden=true;
     row.dataset.group=nodeId;row.dataset.index=String(i);
     const heading=document.createElement("p");heading.className="gear-row-title";
-    heading.textContent=config.title+" "+(i+1);row.appendChild(heading);
+    heading.textContent=(isSpecial?config.title:"장식")+" "+(i+1);row.appendChild(heading);
     const grid=document.createElement("div");grid.className="gear-fields";
     for(const name of config.fields) {
       const label=document.createElement("label");
@@ -5026,6 +5086,7 @@ function markSession(id) {
     // A new plan is not the result of the previously selected session.
     $("filled-result").hidden=true;
     $("empty-result").hidden=false;
+    designRunDetails(false);
     $("run-label").textContent="대기";
     $("progress-label").textContent="평가 0회";
     $("progress-pct").textContent="0%";
@@ -5564,10 +5625,19 @@ function updateUserGuide(needsEnvironment){
     !hasError&&tone!=="error"&&
     (currentView==="home"||currentView==="history"||
       (currentView==="results"&&!$("filled-result").hidden))));
-  if(designUi.ready)designSummary(needsEnvironment);
+  if(designUi.ready){designSummary(needsEnvironment);designEnvironmentSummary();}
   action.dataset.next=next;
   action.hidden=!next;
   if(action.textContent!==label)action.textContent=label;
+  // Only collapse routine guidance, never active work or an actionable failure.
+  const readyGuide=next==="start"&&!state.running&&!state.busy&&!hasError&&tone!=="error";
+  const disclosure=$("design-guide-checklist");
+  if(disclosure){
+    const mode=readyGuide?"routine":"attention";
+    if(disclosure.dataset.mode!==mode){disclosure.dataset.mode=mode;disclosure.open=!readyGuide;}
+    disclosure.hidden=rows.length===0;
+  }
+  panel.dataset.duplicateNotice=String(Boolean(!state.token&&!state.running&&!state.busy&&!next&&message&&notice?.textContent===message));
   const signature=JSON.stringify(rows);
   if(checklist.dataset.signature!==signature){
     checklist.dataset.signature=signature;
@@ -6168,8 +6238,11 @@ function renderSettingsStatusFacts(id,stateLabel,headline,items=[],footnote=""){
   root.dataset.state=state;
   root.replaceChildren(...children);
   root.hidden=false;
+  if(id==="season-environment-status-facts"||id==="simc-auto-prepare-facts"||id==="simc-connection-status-facts")designEnvironmentSummary();
 }
 function displaySeasonEnvironmentFacts(data,forUserVariant=false){
+  const facts=$("season-environment-status-facts");
+  if(facts)facts.dataset.designReceiptScope=forUserVariant?"선택 구성":"시즌 공통";
   const scope=data?.web_environment_scope||{};
   const ready=scope.environment_ready===true&&
               scope.environment_installed===true;
@@ -6206,6 +6279,8 @@ function displaySeasonEnvironmentFacts(data,forUserVariant=false){
     "수집한 후보·미승인 수치는 최종 예산으로 표시하지 않습니다. 미완료 사유는 아래 진단에서 확인합니다.");
 }
 function displaySeasonEnvironmentAttempt(state,headline,build,level,reason=""){
+  const facts=$("season-environment-status-facts");
+  if(facts)facts.dataset.designReceiptScope="환경 요청";
   renderSettingsStatusFacts("season-environment-status-facts",state,headline,[
     {label:"요청한 게임 빌드",value:
       typeof build==="string"&&/^\d+(?:\.\d+){3}$/.test(build)?build:"확인 필요"},
@@ -6242,7 +6317,7 @@ function showSeasonEnvironmentBuild(data,forUserVariant=false) {
   // Source-only numeric previews or unadmitted candidate joins are not budgets.
   if(ready&&forUserVariant&&!$("manual-t-mode").checked&&
      Number.isSafeInteger(Number(data?.T))&&Number(data.T)>0){
-    $("budget-preview-total").textContent=number(Number(data.T))+" rating · 개인 구성 검증";
+    designBudgetTotal(number(Number(data.T))+" rating · 개인 구성 검증");
     $("budget-preview-note").textContent=
       "같은 시즌 원본에서 검증한 G/J/F/O · B/T입니다. 구성 변경 후에는 다시 확인해야 합니다.";
   }
@@ -7417,7 +7492,7 @@ function showPlan(plan) {
     supplierText:
     "";
   if(!$("manual-t-mode").checked && !state.budgetPreviewDirty) {
-    $("budget-preview-total").textContent=number(plan.plan.final_T)+" rating · 검증된 계획";
+    designBudgetTotal(number(plan.plan.final_T)+" rating · 검증된 계획");
     $("budget-preview-note").textContent="선택한 조건의 서버 계획 결과입니다. 입력 변경 시 다시 확인해야 합니다.";
   }
   setNotice("계산 준비 확인 · B "+number(plan.plan.base_B)+
@@ -7454,6 +7529,11 @@ function historicalExecutionLabel(data){
     worker==="BUDGET_EXHAUSTED"?"탐색 상한 도달":
     worker.startsWith("PAUSED_")?"회차 중단":
     worker.startsWith("PASS")?"완료 기록":worker==="NOT_STARTED"?"계산 대기":"실행 상태 미확인";
+}
+function designRunDetails(compact){
+  const el=$("design-run-details");if(!el)return;
+  const mode=compact?"compact":"full";
+  if(el.dataset.mode!==mode){el.dataset.mode=mode;el.open=!compact;}
 }
 function renderProgress(data) {
   state.runStatusKnown=true;
@@ -7557,6 +7637,7 @@ function renderProgress(data) {
     worker==="BUDGET_EXHAUSTED"?"탐색 상한 도달 · 결과 확인 필요":
     state.longrunEnabled&&data.result_ready?"관측 결과 저장 · 재개 가능":
     data.result_ready&&worker.startsWith("PASS")?"완료":"대기";
+  if(data.active||!data.result_ready||!((worker==="BUDGET_EXHAUSTED"&&finished)||worker.startsWith("PASS"))||diagnostic||state.savedResultOnly)designRunDetails(false);
   buttonState(Boolean(data.active),Boolean(data.result_ready));
 }
 function resultContextKey(payload) {
@@ -7569,7 +7650,9 @@ function resultContextKey(payload) {
 function clearResultContext(){
   state.resultContextKey=null;
   state.resultContextRequest=(state.resultContextRequest||0)+1;
-  $("result-context").hidden=true;$("result-context").open=false;
+  $("result-context").hidden=true;$("design-context-details").open=false;$("design-context-details").hidden=true;
+  $("design-context-summary").replaceChildren();$("design-context-summary").hidden=true;
+  $("design-context-unavailable").hidden=false;
   $("result-context-rows").replaceChildren();
   $("result-context-status").textContent="";
   $("result-context-load").disabled=false;
@@ -7580,6 +7663,7 @@ function renderResultContextState(payload){
     clearResultContext();state.resultContextKey=key;
   }
   $("result-context").hidden=!key;
+  $("design-context-unavailable").hidden=Boolean(key);
 }
 function renderResultContext(doc){
   const root=$("result-context-rows");root.replaceChildren();
@@ -7595,6 +7679,17 @@ function renderResultContext(doc){
     root.append(heading,list);
   };
   const u=doc.user,ch=u.character,p=doc.profile_settings;
+  // Same already authenticated saved-context response, never the draft.
+  const summary=$("design-context-summary"),dl=document.createElement("dl");
+  summary.replaceChildren();
+  for(const [label,value] of [["전문화",classLabel(ch.class)+" · "+specLabel(ch.class+"/"+ch.spec)],
+      ["종족",displayRace(p.race??ch.race)],["목표 ilvl",u.target.ilevel],
+      ["대상 수",p.desired_targets],["전투 시간(초)",p.max_time],
+      ["최종 CHMV 입력",u.target.final_T??"자동"],["게임 빌드",doc.game_build],
+      ["영약",p.flask],["전투 물약",p.potion],["무기 기름",p.temporary_enchant]]){
+    dl.append(designNode("dt","",label),designNode("dd","",show(value)));
+  }
+  summary.append(dl);summary.hidden=false;$("design-context-details").hidden=false;
   section("캐릭터·목표",[
     ["전문화",classLabel(ch.class)+" · "+specLabel(ch.class+"/"+ch.spec)],
     ["종족",displayRace(p.race??ch.race)],["실제 특성 코드",p.talents],
@@ -7660,6 +7755,7 @@ async function loadResultContext(){
   }catch(error){
     if(!current())return;
     $("result-context-rows").replaceChildren();
+    $("design-context-summary").replaceChildren();$("design-context-summary").hidden=true;$("design-context-details").hidden=true;
     status.textContent="현재 표시된 결과의 실제 입력 기록을 확인하지 못했습니다. 과거 기록을 추정하지 않습니다.";
   }finally{if(sameRequest())button.disabled=false;}
 }
@@ -7710,12 +7806,13 @@ function renderResult(payload,scope="") {
   $("dps").textContent=number(best.observed_dps_mean,1);
   $("sem").textContent=number(best.simc_sem,2);
   if(scope!=="saved" && !state.viewedSession && !$("manual-t-mode").checked && !state.budgetPreviewDirty) {
-    $("budget-preview-total").textContent=number(total)+" rating · 검증된 세션";
+    designBudgetTotal(number(total)+" rating · 검증된 세션");
     $("budget-preview-note").textContent="현재 표시된 값은 이 세션의 확정된 T입니다. 입력을 변경하면 재검증해야 합니다.";
   }
   $("budget").textContent="최종 보조능력치 합계 "+number(total)+" rating (기름 포함)";
   if(designUi.ready){const band=$("design-result-band");band.replaceChildren(...designRatingBand(best.absolute_rating_T,total).children);band.hidden=!band.children.length;}
   const bars=$("stat-bars");bars.replaceChildren();
+  $("design-copy-status").textContent="";
   for(const [key,label,color] of statOrder){
     const value=best.absolute_rating_T[key],pct=best.percent_of_final_T[key];
     const container=document.createElement("div");
@@ -7724,8 +7821,10 @@ function renderResult(payload,scope="") {
     const dot=document.createElement("span");dot.className="stat-dot";dot.style.backgroundColor=color;
     name.append(dot,document.createTextNode(label));
     const val=document.createElement("span");
-    val.textContent=number(value)+" · "+number(pct,2)+"%";
-    head.append(name,val);
+    val.className="result-stat-value";
+    val.textContent=number(value);
+    const percent=designNode("span","result-stat-percent",number(pct,2)+"%");
+    head.append(name,val,percent);
     const line=document.createElement("div");line.className="stat-line";
     const fill=document.createElement("div");fill.className="stat-fill";
     fill.style.backgroundColor=color;fill.style.width=Math.max(0,Math.min(100,Number(pct)))+"%";
@@ -7757,17 +7856,23 @@ function renderResult(payload,scope="") {
       ["DPS",number(alt.observed_dps_mean,1)],
       ["SEM","±"+number(alt.simc_sem,2)],
       ["관측 DPS 차이",number(alt.observed_dps_loss_pct,3)+"%"],
-      ["분배 이동",number(100*alt.rating_moved_fraction_B,1)+"%"]]){
+      ["분배 이동 (B 기준)",number(100*alt.rating_moved_fraction_B,1)+"%"]]){
       const kv=document.createElement("div");kv.className="alt-metric";
       const k=document.createElement("span");k.textContent=label;
       const v=document.createElement("strong");v.textContent=value;
       kv.append(k,v);metrics.appendChild(kv);
     }
     const stats=document.createElement("p");stats.className="alt-stat-summary";
-    stats.textContent=statOrder.map(([key,label])=>label+" "+
-      number(alt.absolute_rating_T[key])+" ("+
-      number(alt.percent_of_final_T[key],2)+"%)").join(" · ");
-    row.append(head,metrics,stats);
+    stats.className="alt-stat-summary alt-rating-grid";
+    for(const [key,label,color] of statOrder){
+      const cell=designNode("span","alt-rating-cell"),name=designNode("span","",label);
+      name.style.color=color;
+      cell.append(name,designNode("strong","",number(alt.absolute_rating_T[key])),
+        designNode("small","",number(alt.percent_of_final_T[key],2)+"%"));stats.append(cell);
+    }
+    const band=designRatingBand(alt.absolute_rating_T,total);
+    band.hidden=!band.children.length;
+    row.append(head,stats,band,metrics);
     list.appendChild(row);
   }
   $("empty-result").hidden=true;$("filled-result").hidden=false;
@@ -7799,6 +7904,7 @@ async function readSession(id,includeResult=true,history=false) {
 function renderExecutionSnapshot(snapshot){
   renderProgress(snapshot.progress);
   if(snapshot.resultScope==="saved"||snapshot.resultError){
+    designRunDetails(false);
     state.savedResultOnly=Boolean(snapshot.progress?.result_ready&&!snapshot.progress?.active);
     if(!state.viewedSession){
       clearResultContext();
@@ -7815,8 +7921,12 @@ function renderExecutionSnapshot(snapshot){
       recordedWorkerStatus(snapshot.progress)==="BUDGET_EXHAUSTED");
     buttonState(Boolean(snapshot.progress?.active),false);
   }
-  if(snapshot.result&&!state.viewedSession)
+  if(snapshot.result&&!state.viewedSession){
     renderResult(snapshot.result,snapshot.resultScope);
+    const worker=recordedWorkerStatus(snapshot.progress);
+    designRunDetails(snapshot.resultScope==="current"&&!snapshot.progress.active&&
+      !snapshot.progress.failure_diagnostic&&(worker==="BUDGET_EXHAUSTED"||worker.startsWith("PASS")));
+  }
 }
 async function pollOnce() {
   if(!state.session)return;
@@ -7828,6 +7938,7 @@ async function pollOnce() {
 }
 function handlePollFailure(err,id) {
   if(id!==state.session)return;
+  designRunDetails(false);
   if(err.message==="SESSION_NOT_FOUND") {
     // A remembered ID from another PC is not evidence of a local session.
     state.session="";
@@ -9855,6 +9966,7 @@ async function requestSessionCancel() {
 }
 function renderEnvironmentWorkspace(workspace){
   state.environmentWorkspace=workspace||null;
+  designEnvironmentSummary();
   const panel=$("environment-workspace-panel");
   if(!panel)return;
   panel.hidden=!workspace;
@@ -9924,6 +10036,14 @@ function registerHandlers() {
   $("environment-reset-btn").addEventListener("click",()=>withBusy(()=>requestEnvironmentWorkspaceChange("reset")));
   $("environment-restore-btn").addEventListener("click",()=>withBusy(()=>requestEnvironmentWorkspaceChange("restore")));
   $("result-context-load").addEventListener("click",loadResultContext);
+  $("design-copy-ratings").addEventListener("click",async()=>{
+    if($("filled-result").hidden)return;
+    const values=[...$("stat-bars").querySelectorAll(".result-stat-value")];
+    if(values.length!==statOrder.length)return;
+    const status=$("design-copy-status"),text=statOrder.map(([,label],i)=>label+" "+values[i].textContent).join(" / ")+" · "+$("budget").textContent;
+    try{await navigator.clipboard.writeText(text);status.textContent="목표 스탯 복사 완료";}
+    catch{status.textContent="복사할 수 없습니다. 표시된 rating을 직접 복사하세요.";}
+  });
   // The existing result continues to belong to its sealed session.
   // Ignore search text and unapplied profile drafts; track actual user choices.
   const resultBoundInputIds=new Set([
@@ -10473,22 +10593,26 @@ async function initialize() {
 }
 /* V1085 Lab50O production presentation. No second draft, execution owner,
    solver, remote data provider, timer or persisted calculation identity. */
-const designUi={ready:false,task:"character",history:[],selected:[],hydrated:false,pending:null,settings:null,indexReady:false,historyRequest:0};
+const designUi={ready:false,task:"character",history:[],selected:[],detailId:null,historyFilter:"all",hydrated:false,pending:null,settings:null,indexReady:false,historyRequest:0};
 const designPrefsKey="ssfindout_design_v1";
 const designThemes=["charcoal","indigo","obsidian","steel","teal","slate","petrol","graphite"];
-const designDefault={theme:"indigo",scene:"b",a:92,b:110,icons:true};
+const designTabStyles=["f4","e8","e10","e11"];
+const designDefault={theme:"indigo",scene:"b",a:92,b:110,icons:true,tabStyle:"f4"};
 function designPrefs(raw){
   const x=raw&&typeof raw==="object"?raw:{};
   const bound=(v,min,max,fallback)=>Number.isInteger(v)&&v>=min&&v<=max?v:fallback;
   return {theme:designThemes.includes(x.theme)?x.theme:designDefault.theme,
     scene:["a","b"].includes(x.scene)?x.scene:designDefault.scene,
-    a:bound(x.a,35,100,92),b:bound(x.b,5,140,110),icons:typeof x.icons==="boolean"?x.icons:true};
+    a:bound(x.a,35,100,92),b:bound(x.b,5,140,110),icons:typeof x.icons==="boolean"?x.icons:true,
+    tabStyle:designTabStyles.includes(x.tabStyle)?x.tabStyle:designDefault.tabStyle};
 }
 function designApplyPrefs(save=false){
   if(!designUi.ready)return;
   const p=designUi.settings=designPrefs(designUi.settings);
   document.body.dataset.theme=p.theme;document.body.dataset.scene=p.scene;
   document.body.dataset.headingIcons=String(p.icons);
+  document.body.dataset.tabStyle=p.tabStyle;
+  const tabStyleControl=$("design-tab-style");if(tabStyleControl)tabStyleControl.value=p.tabStyle;
   document.documentElement.style.setProperty("--a-strength",String(p.a/100));
   document.documentElement.style.setProperty("--b-strength",String(p.b/100));
   $("design-theme").value=p.theme;$("design-a-intensity").value=String(p.a);
@@ -10506,8 +10630,38 @@ function designSetTask(key){
   for(const el of document.querySelectorAll("[data-task-pane]"))el.setAttribute("aria-pressed",String(el.dataset.taskPane===key));
   for(const name of ["character","enhance"])$("design-task-"+name).hidden=name!==key;
 }
+// Display only. All callers retain their original budget authority and exact text.
+function designBudgetTotal(value){
+  const node=$("budget-preview-total");if(!node)return;
+  const match=/^([\d,]+)( rating.*)$/.exec(value);
+  const empty=$("design-budget-empty");
+  if(empty){empty.hidden=Boolean(match);empty.textContent=value==="수동 T 입력 대기"?"입력 대기":"미확정";}
+  if(node.dataset)node.dataset.numeric=String(Boolean(match));
+  if(node.textContent===value&&(!match||node.querySelector?.(".budget-number")))return;
+  if(match&&node.replaceChildren&&document.createElement){
+    node.replaceChildren(designNode("span","budget-number",match[1]),designNode("span","budget-source",match[2]));
+  }else node.textContent=value;
+}
 function designText(id,value){const e=$(id);if(e&&e.textContent!==value)e.textContent=value;}
 function designNode(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
+function designEnvironmentSummary(){
+  if(typeof document==="undefined"||!document.getElementById?.("design-environment-simc"))return;
+  const simc=state.simcPrepareActivity?"확보·설치 중":
+    guideSimcConnectionConfirmed()?"현재 입력 연결 확인":
+    field("binary")&&field("revision")?"재확인 가능":"확인 필요";
+  designText("design-environment-simc",simc);
+  const facts=$("season-environment-status-facts");
+  const building=state.busy&&!$("season-build-running").hidden;
+  const scope=facts?.dataset.designReceiptScope||"환경 요청";
+  const verdict=facts?.dataset.state;
+  designText("design-environment-receipt-label", "최근 "+scope+" 확인 기록 · 현재 선택 조건과 별개");
+  designText("design-environment-receipt",building?(state.seasonVariantActivity?"선택 구성 준비 중":"환경 준비 중"):
+    !facts||facts.hidden?"기록 확인 전":scope+" · "+(verdict==="ok"?"확인 기록":verdict==="error"?"실패 기록":verdict==="pending"?"미완료 기록":"상태 확인"));
+  const label=$("design-environment-current");
+  if(label)designText(label.id,state.optimizerStartActivity||building&&state.seasonVariantActivity?"선택 조건 확인 중":"실행 전 별도 확인");
+  const workspace=state.environmentWorkspace;
+  designText("design-environment-workspace",!workspace?"확인 전":workspace.restart_required?"전환 안내 확인":workspace.can_restore?"이전 환경 복원 가능":"현재 환경 사용");
+}
 function designSummary(needs){
   if(!designUi.ready)return;
   const spec=field("spec"),race=field("race"),level=field("ilevel");
@@ -10585,16 +10739,42 @@ function designHistoryDps(row){const p=designObserved(row),n=designNode("div","h
 function designHistoryStats(row){const p=designObserved(row),grid=designNode("div","history-stats");for(const [key,label] of statOrder){const v=designNode("div");v.append(designNode("small","",label),designNode("strong","",p?number(p.absolute_rating_T[key]):"–"));grid.append(v);}return grid;}
 function designOpenRecord(id){if(!designUi.ready||state.busy)return;$("recent-session-id").value=id;$("recent-open-btn").disabled=false;return openHistoryResult(id);}
 function designRecordCard(row){
-  const card=designNode("article","history-card"),head=designNode("div","history-card-head"),left=designNode("div","history-card-left"),identity=designNode("div","history-card-identity");
-  identity.append(designNode("strong","",designRecordTitle(row)),designNode("small","",designRecordScope(row)));left.append(identity,designHistoryIcons(row));
+  const card=designNode("article","history-card"),head=designNode("div","history-card-head"),identity=designNode("div","history-card-identity");
+  card.dataset.recordId=row.session_id;
+  identity.append(designNode("strong","",designRecordTitle(row)),designNode("small","",designRecordScope(row)));
   const right=designNode("div","history-card-status"),p=designObserved(row);
   right.append(designNode("span","",designHistoryStatus(row)),designNode("small","",Number.isFinite(row.updated_unix)?new Date(row.updated_unix*1000).toLocaleDateString("ko-KR"):"날짜 미확인"));
-  head.append(left,designHistoryDps(row),right);card.append(head,designHistoryStats(row));
-  if(p)card.append(designRatingBand(p.absolute_rating_T,p.final_T));
+  right.dataset.observed=p?.state||"none";
+  head.append(identity,designHistoryIcons(row),designHistoryDps(row),right);card.append(head);
+  if(p){card.append(designHistoryStats(row),designRatingBand(p.absolute_rating_T,p.final_T));}
+  else card.append(designNode("p","hint history-no-observation","저장된 관측 수치 없음 · "+designHistoryStatus(row)));
   const foot=designNode("div","history-card-foot"),scope=designNode("small","",(p?"최종 T "+number(p.final_T)+" · SEM "+number(p.simc_sem,2)+" · ":"")+"ID "+row.session_id.slice(-6));
-  const actions=designNode("div","actions"),label=designNode("label","history-compare-check"),check=designNode("input");check.type="checkbox";check.checked=designUi.selected.includes(row.session_id);check.disabled=!check.checked&&designUi.selected.length>=2;check.setAttribute("aria-label",designRecordTitle(row)+" 비교 선택");
-  check.addEventListener("change",()=>{if(check.checked){if(designUi.selected.length<2)designUi.selected.push(row.session_id);}else designUi.selected=designUi.selected.filter(id=>id!==row.session_id);designRenderHistory();});label.append(check,document.createTextNode("비교 선택"));
-  const open=designNode("button","btn secondary","결과 보기 →");open.type="button";open.addEventListener("click",()=>designOpenRecord(row.session_id));actions.append(label,open);foot.append(scope,actions);card.append(foot);return card;
+  const label=designNode("label","history-compare-check"),check=designNode("input");check.type="checkbox";check.dataset.compareRecord=row.session_id;check.setAttribute("aria-label",designRecordTitle(row)+" 비교 선택");
+  check.addEventListener("change",()=>{if(check.checked){if(designUi.selected.length<2)designUi.selected.push(row.session_id);}else designUi.selected=designUi.selected.filter(id=>id!==row.session_id);designUpdateHistorySelection();});label.append(check,document.createTextNode("조건 비교"));
+  const actions=designNode("div","actions"),detail=designNode("button","btn secondary history-detail-action","기록 상세");detail.type="button";detail.dataset.detailRecord=row.session_id;detail.addEventListener("click",()=>{designUi.detailId=row.session_id;designUpdateHistoryDetail();const rail=$("design-history-detail-title");if(rail&&window.matchMedia("(max-width:1100px)").matches){rail.focus({preventScroll:true});rail.scrollIntoView({block:"start"});}});
+  const open=designNode("button","btn secondary history-open-action",p?"결과 보기 →":"기록 열기 →");open.type="button";open.addEventListener("click",()=>designOpenRecord(row.session_id));actions.append(detail,open);foot.append(label,scope,actions);card.append(foot);return card;
+}
+function designUpdateHistorySelection(){
+  for(const e of $("design-history-list").querySelectorAll("[data-compare-record]")){e.checked=designUi.selected.includes(e.dataset.compareRecord);e.disabled=!e.checked&&designUi.selected.length>=2;}
+  const jump=$("design-compare-jump");jump.hidden=!designUi.selected.length;jump.textContent="선택 비교 보기 ("+designUi.selected.length+"/2)";
+  designRenderCompare();
+}
+function designUpdateHistoryDetail(){
+  const panel=$("design-history-detail");if(!panel)return;
+  for(const card of $("design-history-list").querySelectorAll("[data-record-id]")){const on=card.dataset.recordId===designUi.detailId;card.dataset.detailSelected=String(on);card.querySelector("[data-detail-record]")?.setAttribute("aria-pressed",String(on));}
+  panel.replaceChildren();const row=designUi.history.find(x=>x.session_id===designUi.detailId);
+  if(!row){panel.append(designNode("p","hint","기록 상세를 선택하면 저장된 요약을 확인할 수 있습니다."));return;}
+  const p=designObserved(row),status=designNode("p","history-detail-status",designHistoryStatus(row));status.dataset.observed=p?.state||"none";
+  panel.append(status,designNode("h3","",designRecordTitle(row)),designNode("p","hint",designRecordScope(row)),designHistoryIcons(row));
+  const facts=designNode("dl","history-detail-facts"),add=(label,value)=>{facts.append(designNode("dt","",label),designNode("dd","",value));};
+  add("기록 갱신",Number.isFinite(row.updated_unix)?new Date(row.updated_unix*1000).toLocaleDateString("ko-KR"):"미제공");
+  add("게임 빌드",row.game_build||"미제공");add("SimC revision",row.simc_revision||"미제공");
+  add("총량 입력",Object.hasOwn(row,"requested_final_T")?(row.requested_final_T===null?"자동":String(row.requested_final_T)):"미제공");
+  add("최종 T",p?number(p.final_T):"관측 없음");add(p?.state==="PREVIOUS_SAVED_OBSERVATION"?"이전 관측 DPS":"관측 DPS",p?number(p.observed_dps_mean,1):"관측 없음");add("SEM",p?number(p.simc_sem,2):"미제공");panel.append(facts);
+  if(p)panel.append(designHistoryStats(row),designRatingBand(p.absolute_rating_T,p.final_T));
+  panel.append(designNode("p","hint","저장 요청 기준 · 실제 적용 미확인"));
+  const choices=designNode("dl","history-detail-facts");for(const [key,label] of designSlotOrder){choices.append(designNode("dt","",label),designNode("dd","",designChoice(row,key)?.value||"미제공"));}const detail=designNode("details","history-request-detail"),summary=designNode("summary","","요청한 장비·소모품 세부값");detail.append(summary,choices);
+  const open=designNode("button","btn",p?"결과 보기 →":"기록 열기 →");open.type="button";open.addEventListener("click",()=>designOpenRecord(row.session_id));panel.append(open,detail,designNode("p","hint","열람은 현재 편집 및 실행 대상을 변경하지 않습니다."));
 }
 function designCompareValues(row){
   const p=designObserved(row),choice=key=>{const v=designChoice(row,key);return v?{value:v.value,known:v.known}:null;};
@@ -10605,22 +10785,31 @@ function designRenderCompare(){
   const panel=$("design-history-compare"),pair=$("design-compare-pair");if(!panel||!pair)return;
   const selected=designUi.selected.map(id=>designUi.history.find(x=>x.session_id===id)).filter(Boolean);panel.hidden=!selected.length;pair.replaceChildren();if(!selected.length)return;
   const a=selected[0],b=selected[1];for(const row of [a,b]){
-    const cell=designNode("div","history-compare-hero");if(row){cell.append(designNode("strong","",designRecordTitle(row)),designNode("small","",designRecordScope(row)),designHistoryDps(row),designHistoryIcons(row),designHistoryStats(row));const p=designObserved(row);if(p)cell.append(designRatingBand(p.absolute_rating_T,p.final_T));const remove=designNode("button","btn secondary","선택 해제");remove.type="button";remove.addEventListener("click",()=>{designUi.selected=designUi.selected.filter(x=>x!==row.session_id);designRenderHistory();});cell.append(remove);}else cell.append(designNode("p","hint","비교할 두 번째 기록을 선택하세요."));pair.append(cell);
+    const cell=designNode("div","history-compare-hero");if(row){cell.append(designNode("strong","",designRecordTitle(row)),designNode("small","",designRecordScope(row)),designHistoryDps(row),designHistoryIcons(row),designHistoryStats(row));const p=designObserved(row);if(p)cell.append(designRatingBand(p.absolute_rating_T,p.final_T));const remove=designNode("button","btn secondary","선택 해제");remove.type="button";remove.addEventListener("click",()=>{designUi.selected=designUi.selected.filter(x=>x!==row.session_id);designUpdateHistorySelection();$(designUi.selected.length?"design-compare-clear":"design-history-search").focus();});cell.append(remove);}else cell.append(designNode("p","hint","비교할 두 번째 기록을 선택하세요."));pair.append(cell);
   }
   const av=designCompareValues(a),bv=b?designCompareValues(b):[];
   for(let i=0;i<av.length;i++){const [label,x]=av[i],y=bv[i]?.[1];const same=Boolean(x?.known&&y?.known&&(x.key??x.value)===(y.key??y.value));if($("design-compare-diff").checked&&same)continue;
     for(const v of [x,y]){const cell=designNode("div","history-compare-field");cell.dataset.compare=!v?.known||!x?.known||!y?.known?"unknown":same?"same":"different";cell.append(designNode("small","",label),designNode("strong","",v?.value||"미제공"));pair.append(cell);}}
 }
+function designHistoryMatches(row,filter){
+  if(filter==="observed")return Boolean(designObserved(row));
+  if(filter==="unobserved")return !designObserved(row);
+  if(filter==="paused")return Boolean(row.recorded_status?.startsWith("PAUSED_"));
+  return true;
+}
 function designRenderHistory(){
   if(!designUi.ready)return;
   const list=$("design-history-list"),query=$("design-history-search").value.trim().normalize("NFKC").toLocaleLowerCase("ko-KR");
-  const rows=designUi.history.filter(r=>!query||[designRecordTitle(r),r.session_id,String(r.target_ilevel),r.simc_revision||""].join(" ").normalize("NFKC").toLocaleLowerCase("ko-KR").includes(query));
+  const searched=designUi.history.filter(r=>!query||[designRecordTitle(r),r.session_id,String(r.target_ilevel),r.simc_revision||""].join(" ").normalize("NFKC").toLocaleLowerCase("ko-KR").includes(query));
+  for(const b of $("design-history-filters").querySelectorAll("[data-history-filter]")){const f=b.dataset.historyFilter;b.setAttribute("aria-pressed",String(f===designUi.historyFilter));b.textContent=({all:"전체",observed:"결과 기록",unobserved:"관측 없음",paused:"중단 기록"})[f]+" "+searched.filter(r=>designHistoryMatches(r,f)).length;}
+  const rows=searched.filter(r=>designHistoryMatches(r,designUi.historyFilter));
   if($("design-history-sort").value==="dps")rows.sort((a,b)=>(designObserved(b)?.observed_dps_mean??-1)-(designObserved(a)?.observed_dps_mean??-1));
-  list.replaceChildren(...rows.map(designRecordCard));if(!rows.length)list.append(designNode("p","hint history-empty",query?"검색 결과가 없습니다.":"저장된 계산 기록이 없습니다."));
-  designText("design-history-message",rows.length+" / "+designUi.history.length+"개 · 최대 48개 · 6개 아이콘은 저장 요청 기준 (실제 적용 미확인)");designRenderCompare();
+  list.replaceChildren(...rows.map(designRecordCard));if(!rows.length)list.append(designNode("p","hint history-empty",query||designUi.historyFilter!=="all"?"해당 조건의 기록이 없습니다.":"저장된 계산 기록이 없습니다."));
+  designText("design-history-message",rows.length+" / "+designUi.history.length+"개 · 현재 저장 환경 · 최대 48개 · 아이콘은 저장 요청 기준 (실제 적용 미확인)");
+  designUpdateHistorySelection();designUpdateHistoryDetail();
 }
 function designReceiveHistory(rows,summary){
-  if(!designUi.ready)return;designUi.indexReady=true;designUi.history=rows.filter(x=>typeof x.session_id==="string"&&/^[a-f0-9]{20}$/.test(x.session_id)).slice(0,48);designUi.selected=designUi.selected.filter(id=>designUi.history.some(x=>x.session_id===id));designUi.hydrated=summary===true;designRenderHistory();
+  if(!designUi.ready)return;designUi.indexReady=true;designUi.history=rows.filter(x=>typeof x.session_id==="string"&&/^[a-f0-9]{20}$/.test(x.session_id)).slice(0,48);designUi.selected=designUi.selected.filter(id=>designUi.history.some(x=>x.session_id===id));if(!designUi.history.some(x=>x.session_id===designUi.detailId))designUi.detailId=null;designUi.hydrated=summary===true;designRenderHistory();
 }
 function designHistoryEnter(){
   if(!designUi.ready||!state.token||!designUi.indexReady||designUi.hydrated||designUi.pending)return;
@@ -10633,6 +10822,8 @@ function designInitialize(){
   designApplyPrefs();
   for(const b of document.querySelectorAll("[data-design-scene]"))b.addEventListener("click",()=>{designUi.settings.scene=b.dataset.designScene;designApplyPrefs(true);});
   $("design-theme").addEventListener("change",()=>{designUi.settings.theme=$("design-theme").value;designApplyPrefs(true);});
+  const tabStyleControl=$("design-tab-style");
+  if(tabStyleControl)tabStyleControl.addEventListener("change",()=>{designUi.settings.tabStyle=tabStyleControl.value;designApplyPrefs(true);});
   for(const key of ["a","b"])$("design-"+key+"-intensity").addEventListener("input",()=>{designUi.settings[key]=Number($("design-"+key+"-intensity").value);designApplyPrefs(true);});
   $("design-heading-icons").addEventListener("change",()=>{designUi.settings.icons=$("design-heading-icons").checked;designApplyPrefs(true);});
   for(const b of document.querySelectorAll("[data-task-pane]"))b.addEventListener("click",()=>designSetTask(b.dataset.taskPane));
@@ -10641,7 +10832,9 @@ function designInitialize(){
   $("optimizer-form").addEventListener("invalid",event=>{if(invalidShown)return;invalidShown=true;queueMicrotask(()=>{invalidShown=false;});const pane=event.target.closest(".task-pane");if(pane)designSetTask(pane.id.endsWith("enhance")?"enhance":"character");},true);
   $("optimizer-form").addEventListener("input",()=>{if(!state.busy)designSummary();});
   $("design-history-search").addEventListener("input",designRenderHistory);$("design-history-sort").addEventListener("change",designRenderHistory);
-  $("design-compare-diff").addEventListener("change",designRenderCompare);$("design-compare-clear").addEventListener("click",()=>{designUi.selected=[];designRenderHistory();});
+  $("design-compare-jump").addEventListener("click",()=>{const title=$("design-compare-title");title.focus({preventScroll:true});$("design-history-compare").scrollIntoView({block:"start"});});
+  $("design-history-filters").addEventListener("click",event=>{const b=event.target.closest("[data-history-filter]");if(b){designUi.historyFilter=b.dataset.historyFilter;designRenderHistory();}});
+  $("design-compare-diff").addEventListener("change",designRenderCompare);$("design-compare-clear").addEventListener("click",()=>{designUi.selected=[];designUpdateHistorySelection();$("design-history-search").focus();});
   designSetTask("character");
 }
 
