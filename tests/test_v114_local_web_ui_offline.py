@@ -2839,6 +2839,71 @@ node("manual-t-mode").checked=true;updateManualTMode();
 assert.equal(manualFinalTOrNull(),3160);assert.equal(node("final_T").required,true);
 """)
 
+    def test_v1087_character_change_retains_explicit_draft_and_rechecks_gear(self):
+        """Keep independent intent; incompatible old IDs must not become approved."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+const g=setupGearRowsFixture();
+const frost={class:"mage",spec:"frost",race:"dwarf",trinket_ids:[11,12],
+ ilevel:334,targets:1,duration_seconds:300,raid_buffs:true};
+state.defaults.push(frost);state.allowedRacesBySpec["mage/frost"]=["human","dwarf"];
+state.seasonGear.weapon_forms["mage/frost"]="two_hand";
+state.seasonGear.selected_slot_inventory={two_hand:{neck:[2],finger1:[11],finger2:[11]}};
+state.seasonGear.choices.trinket=[
+ {item_id:270175,compatible_dps_specs:["hunter/survival","mage/frost"]},
+ {item_id:270173,compatible_dps_specs:["hunter/survival"]}];
+state.seasonGear.choices.special_effect_gear_candidate=[
+ {item_id:201,inventory_type:2,compatible_dps_specs:["mage/frost","hunter/survival"]},
+ {item_id:202,inventory_type:11,compatible_dps_specs:["hunter/survival"]}];
+const [s1,s2]=g.rows("special-rows");
+g.assign(s1,{item_id:"201",slot:"neck",ilevel:"338"});
+g.assign(s2,{item_id:"202",slot:"finger1",ilevel:"339"});
+s1.dataset.optionSourceBuild=f.build;
+const [craft]=g.rows("crafted-rows");
+g.assign(craft,{slot:"feet",embellishment:"saved_unknown_recipe",item_id:"222222",ilevel:"337",stat_a:"crit",stat_b:"haste"});
+state.oilCatalog=null;
+renderInstalledOilLoadouts=()=>{};
+refreshEquipmentSelectionUI=()=>{};
+buttonState=()=>{};
+setFields({spec:"mage/frost",race:displayRace("human"),ilevel:"",talents:"old-spec",
+ "season_enchant_finger1":"9999","env-enchant-helm":"head:1234",
+ "env-enchant-weapon":"main_hand:5555","season_enchant_other":"head:1234"});
+state.userTargetIlevelManualOverride=true;
+const epoch=state.seasonOptionRequestEpoch;
+fillDefault(frost,{preserveScenario:true});
+assert.equal(field("ilevel"),"");assert.equal(validTargetIlevel(),false);
+assert.equal(field("race"),displayRace("human"));assert.equal(field("talents"),"");
+assert.equal(field("trinket1"),"270175");assert.equal(field("trinket2"),"270173");
+assert.equal(seasonChoice("trinket","270175"),true);
+assert.equal(seasonChoice("trinket","270173"),false);
+assert.equal(trinketReplacementSlot(),"trinket2");
+assert.equal(g.fieldOf(s1,"item_id").value,"201");
+assert.equal(g.fieldOf(s1,"slot").value,"neck");assert.equal(g.fieldOf(s1,"ilevel").value,"338");
+assert.equal(s1.dataset.optionSourceBuild,f.build);
+assert.equal(g.fieldOf(s2,"item_id").value,"202");
+assert.equal(g.fieldOf(s2,"slot").value,"");
+assert.throws(()=>selectedGear("special-rows","special_items"),/부위/);
+assert.equal(g.fieldOf(craft,"item_id").value,"222222");
+assert.equal(g.fieldOf(craft,"ilevel").value,"337");
+assert.equal(g.fieldOf(craft,"embellishment").value,"saved_unknown_recipe");
+assert.equal(g.fieldOf(craft,"stat_a").value,"crit");
+assert.throws(()=>selectedGear("crafted-rows","embellishments"),/장식/);
+assert.equal(field("season_enchant_finger1"),"9999");
+assert.equal(field("env-enchant-helm"),"head:1234");
+assert.equal(field("season_enchant_other"),"head:1234");
+assert.equal(field("env-enchant-weapon"),"");
+assert.equal(state.seasonOptionRequestEpoch,epoch+1);
+assert.match(node("notice").textContent,/장신구 1개 재선택 필요/);
+assert.match(node("notice").textContent,/특수효과 장비 1개 재확인 필요/);
+node("trinket2").value="";
+node("ilevel").value="1001";
+state.allowedRacesBySpec["mage/frost"]=["dwarf"];
+fillDefault(frost,{preserveScenario:true});
+assert.equal(field("trinket2"),"");assert.equal(field("ilevel"),"1001");
+assert.equal(field("race"),displayRace("dwarf"));
+""")
+
     def test_v1048_character_change_keeps_independent_scenario_intent(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""

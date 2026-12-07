@@ -686,7 +686,9 @@ function renderSelectedSpecialControls(rows){
     wrap.className="selected-special-control";
     wrap.dataset.itemId=itemId;
     const name=document.createElement("span");
-    name.textContent=select.selectedOptions[0]?.textContent||"#"+itemId;
+    name.textContent=(select.selectedOptions[0]?.textContent||"#"+itemId)+
+      (!seasonChoice("special_effect_gear_candidate",itemId)||
+       !row.querySelector('[data-field="slot"]').value?" · 재확인 필요":"");
     const set=state.seasonGear?.choices?.special_effect_gear_candidate
       ?.find(item=>item.item_id===Number(itemId))?.crafted_set_input;
     if(set?.name&&Array.isArray(set.bonuses)&&Array.isArray(set.member_ids)){
@@ -1428,7 +1430,7 @@ async function importSimcCharacter() {
   updateBudgetPreview();
   drawClassSpecTiles();
   showCharacterDefaultHint();
-  setNotice("SimC 캐릭터 정보만 적용됨 · 미입력 종족/특성은 기본값 사용 · 장비/스탯은 가져오지 않음 · Native 0회");
+  setNotice("SimC 캐릭터 정보만 적용됨 · 미입력 종족은 호환 시 기존 선택 유지 · 특성은 프로필 기준 · 장비/스탯은 가져오지 않음 · Native 0회");
 }
 // The only user-selectable non-crafted equipment is seasonal trinkets and
 // optional special-effect gear. General plain equipment stays internal.
@@ -2148,7 +2150,8 @@ function refreshSpecialSlots() {
       ?.find(x=>x.item_id===Number(id.value));
     if(!item){note.textContent="이전 세션 장비 또는 시즌 목록에 없는 ID · 재선택 필요";continue;}
     const valid=specialAllowedSlots(item);
-    if(!valid.length||ids.has(item.item_id)){
+    if(!equipmentSpecCompatible(item,"special_effect_gear_candidate",field("spec"))||
+       !valid.length||ids.has(item.item_id)){
       note.textContent="이 전문화에서 장착할 수 없거나 중복된 장비입니다.";continue;
     }
     ids.add(item.item_id);entries.push({slot,note,prior,valid});
@@ -2299,21 +2302,35 @@ function fillDefault(item,{preserveScenario=false}={}) {
   // Character-dependent gear and hand bindings still use the new spec.
   // Explicitly display the SOURCE-approved race instead of letting the
   // server silently choose dwarf (invalid for druid/DH/evoker).
+  const previousRace=simcRace(field("race"));
+  const allowed=state.allowedRacesBySpec[item.class+"/"+item.spec];
+  const keepRace=preserveScenario&&Array.isArray(allowed)&&allowed.includes(previousRace);
+  const hadWeaponChoices=preserveScenario&&["optimizer-oil-main-id","optimizer-oil-off-id",
+    "season-oil-main-id","season-oil-off-id","dk_rune_main","dk_rune_off",
+    "env-enchant-weapon","env-enchant-offhand"].some(id=>field(id));
+  // An old asynchronous option response must not publish after a new spec.
+  if(preserveScenario)state.seasonOptionRequestEpoch++;
   setRaceSuggestions(item);
-  setRaceSelection(item.race);
+  setRaceSelection(keepRace?previousRace:item.race);
   $("talents").value="";
   showCharacterDefaultHint();
-  setTrinketSelection("trinket1",item.trinket_ids[0]);
-  setTrinketSelection("trinket2",item.trinket_ids[1]);
-  // Startup/defaults have no recorded click chronology: slot order fallback.
-  syncTrinketSelectionOrder(true);
+  // Defaults belong to startup, not to a user's existing draft.
+  // Keep explicit IDs (including currently unapproved IDs) and empty slots.
+  // The same seasonChoice/buildRequest and slot rules still own admission.
+  if(!preserveScenario){
+    setTrinketSelection("trinket1",item.trinket_ids[0]);
+    setTrinketSelection("trinket2",item.trinket_ids[1]);
+  }
+  syncTrinketSelectionOrder(!preserveScenario);
   // A specialization change never reverts a verified new-season target to
   // historical 334, or overwrites an ilvl typed by the user.
-  const chosen=state.userTargetIlevelManualOverride?
-    Number(field("ilevel")):state.lastVerifiedSeasonTarget?.target_ilevel;
-  if(Number.isSafeInteger(chosen)&&chosen>=1&&chosen<=1000)
-    $("ilevel").value=chosen;
-  else $("ilevel").value=item.ilevel;
+  // An incomplete/invalid explicit draft stays editable; do not silently
+  // convert it into a valid default and potentially run a different target.
+  if(!state.userTargetIlevelManualOverride){
+    const chosen=state.lastVerifiedSeasonTarget?.target_ilevel;
+    $("ilevel").value=Number.isSafeInteger(chosen)&&chosen>=1&&chosen<=1000?
+      chosen:item.ilevel;
+  }
   syncSeasonTargetIlevel();
   if(!preserveScenario){
     $("final_T").value=item.final_T??"";
@@ -2347,23 +2364,46 @@ function fillDefault(item,{preserveScenario=false}={}) {
   if(!preserveScenario)
     for (const id of ["augmentation","diamond","omnium"]) $(id).selectedIndex=0;
   refreshDefaultConsumableSummaries();
-  $("season_enchant_finger1").value="";
-  $("season_enchant_finger2").value="";
-  $("season_enchant_other").value="";
-  for(const id of ["env-enchant-helm","env-enchant-neck","env-enchant-shoulders",
-      "env-enchant-back","env-enchant-chest","env-enchant-wrists",
-      "env-enchant-hands","env-enchant-waist","env-enchant-legs",
-      "env-enchant-boots","env-enchant-weapon","env-enchant-offhand"])
-    $(id).value="";
+  // Body enchants keep their selected physical IDs as draft intent.
+  // Weapon enchant/rune/oil hand binding requires a separate compatibility
+  // decision; retain the previous conservative reset for those fields.
+  const bodyEnchantIds=["season_enchant_finger1","season_enchant_finger2",
+    "env-enchant-helm","env-enchant-neck","env-enchant-shoulders",
+    "env-enchant-back","env-enchant-chest","env-enchant-wrists",
+    "env-enchant-hands","env-enchant-waist","env-enchant-legs","env-enchant-boots"];
+  if(!preserveScenario)for(const id of bodyEnchantIds)$(id).value="";
+  for(const id of ["env-enchant-weapon","env-enchant-offhand"])$(id).value="";
+  if(!preserveScenario||/^(?:main_hand|off_hand):/.test(field("season_enchant_other")))
+    $("season_enchant_other").value="";
   syncOffhandEnchantAvailability();
-  // Reset optional slots on specialization changes, including hidden extra rows.
-  fillGearRows("special-rows",[]);
-  fillGearRows("crafted-rows",[]);
-  for(const row of $("crafted-rows").querySelectorAll(".gear-row"))syncCraftRow(row);
+  if(!preserveScenario){
+    fillGearRows("special-rows",[]);
+    fillGearRows("crafted-rows",[]);
+    for(const row of $("crafted-rows").querySelectorAll(".gear-row"))syncCraftRow(row);
+  }else{
+    // Re-evaluate existing rows against the new spec without rewriting
+    // exact item IDs, explicit levels, recipe fields or hidden provenance.
+    refreshSpecialSlots();
+    refreshCraftChoices();
+    refreshExactEnchantAvailability();
+  }
   showRepresentativeScope();
   syncSearchChoices();
   drawClassSpecTiles();
   refreshEquipmentSelectionUI();
+  if(preserveScenario){
+    const pendingTrinkets=["trinket1","trinket2"].filter(id=>
+      field(id)&&!seasonChoice("trinket",field(id))).length;
+    const pendingSpecial=specialSelectionRows().filter(({select,row})=>
+      select?.value&&(!seasonChoice("special_effect_gear_candidate",select.value)||
+        !row.querySelector('[data-field="slot"]').value)).length;
+    setNotice("전문화 변경 · 기존 목표·장비·비무기 마법부여 입력 유지"+
+      (!keepRace&&previousRace?" · 종족은 새 전문화 기본값 적용":"")+
+      (pendingTrinkets?" · 장신구 "+pendingTrinkets+"개 재선택 필요":"")+
+      (pendingSpecial?" · 특수효과 장비 "+pendingSpecial+"개 재확인 필요":"")+
+      (hadWeaponChoices?" · 무기 강화·기름은 새 무기 조건에서 확인":"")+
+      " · 장식 및 선택 조건은 새 전문화에서 검증됩니다.");
+  }
   return defaultOilChosen;
 }
 
@@ -3193,7 +3233,7 @@ function renderInstalledOilLoadouts(data) {
 // Preparation/start still validates the exact installation server-side.
 async function refreshCharacterConsumables(defaultOilChosen=false) {
   const data=state.oilCatalog;
-  if(!data)return;
+  if(!data||!validTargetIlevel())return;
   if(!installedConsumableScopeMatches(data))
     return refreshInstalledOilLoadouts();
   renderInstalledFlaskChoices(data);
