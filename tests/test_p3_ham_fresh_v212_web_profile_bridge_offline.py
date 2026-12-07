@@ -578,7 +578,10 @@ class VerifiedFreshWebProfileBridge(unittest.TestCase):
             target_ilevel=334,game_build=self.build,
             selected_oil_item_ids_by_hand=selected,
             expected_installed_manifest_sha256=digest,
-            required_gem_layout=None,_verified_install=verified)
+            required_gem_layout=None,_verified_install=verified,
+            _candidate_snapshot=(
+                (docs/("v113_profile_"+digest[:20]+".json")).read_bytes(),
+                {"environment_result":{}}))
         self.assertIs(restore.call_args.kwargs["_verified_install"],verified)
 
     def test_exact_oil_selection_requires_same_hands_and_real_install(self):
