@@ -6014,6 +6014,107 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertFalse(recorded("BLOCKED_OR_PARTIAL",4)["result_saved"])
         self.assertTrue((result_dir/"V291_RESULT.json").is_file())
 
+    def test_v1084_history_preview_is_bounded_advisory_and_opt_in(self):
+        sid=self.plan()["session_id"]
+        folder=self.root/"runs"/sid
+        lr=web.longrun_sessions
+        manifest=folder/"generated"/"manifest.json"
+        lr.config_path(folder).write_text(json.dumps({
+            "schema":lr.SCHEMA,"native_budget":64,
+            "manifest_sha256":web.hashlib.sha256(manifest.read_bytes()).hexdigest()
+        }),encoding="utf8")
+        output=lr.stage_path(folder,64)/"simc_results"
+        output.mkdir(parents=True,exist_ok=True)
+        report_path=output/"V291_RESULT.json"
+        progress=output/"V291_PROGRESS.json"
+        worker=lr.worker_state_path(folder)
+        keys=("crit_rating","haste_rating","mastery_rating","versatility_rating")
+        ratings=dict(zip(keys,(769,933,1141,317)))
+        report={"schema":lr.durable.SCHEMA,"status":"BUDGET_EXHAUSTED",
+                "completed_cases":64,"confidence_for_display":0.95,
+                "no_global_optimum_proof":True,
+                "summary":{"final_T":3160,"underlying_B":3160,
+                    "fixed_O":dict.fromkeys(keys,0),"observed_best_T":ratings,
+                    "observed_best_dps":185303.2,"observed_best_sem":287.14,
+                    "observed_unique_targets":56,"material_alternatives":[]}}
+        report_path.write_text(json.dumps(report),encoding="utf8")
+        def record(status,count):
+            progress.write_text(json.dumps({"status":status,
+                "completed_cases":count,"native_attempts_cumulative":count}),encoding="utf8")
+            worker.write_text(json.dumps({"schema":lr.SCHEMA,"status":status}),encoding="utf8")
+        def get(summary=True):
+            url="/api/v1/sessions"+("?include_summary=true" if summary else "")
+            before={str(p):p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+            with mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE")), \
+                 mock.patch.object(lr,"result_context",side_effect=AssertionError("NO_CONTEXT")), \
+                 mock.patch.object(lr.durable,"_load_journal",side_effect=AssertionError("NO_JOURNAL")):
+                response=self.client.get(url,headers=self.headers)
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertTrue(response.json()["read_only"])
+            self.assertEqual(response.json()["native_calls_now"],0)
+            self.assertEqual(before,{str(p):p.read_bytes() for p in folder.rglob("*") if p.is_file()})
+            return next(row for row in response.json()["sessions"] if row["session_id"]==sid)
+        record("BUDGET_EXHAUSTED",64)
+        self.assertNotIn("result_preview",get(False))
+        row=get()
+        self.assertEqual(row["result_preview"],{
+            "state":"MATCHING_RECORDED_STATE","source":"V291_RESULT",
+            "report_status":"BUDGET_EXHAUSTED","completed_cases":64,
+            "final_T":3160,"absolute_rating_T":ratings,
+            "observed_dps_mean":185303.2,"simc_sem":287.14})
+        choices=row["selection_preview"]["choices"]
+        self.assertEqual(choices["trinket1"]["state"],"REQUESTED")
+        self.assertEqual(row["selection_preview"]["source"],"SEALED_USER_INTENT")
+        self.assertFalse(set(row)&{"user","talents","options","trinkets","binary"})
+        record("BLOCKED_OR_PARTIAL",64)
+        self.assertEqual(get()["result_preview"]["state"],"PREVIOUS_SAVED_OBSERVATION")
+        record("BUDGET_EXHAUSTED",63)
+        self.assertEqual(get()["result_preview"]["state"],"PREVIOUS_SAVED_OBSERVATION")
+        with mock.patch.object(web.LocalJobs,"is_active",return_value=True):
+            self.assertEqual(get()["result_preview"],{"state":"ACTIVE_NOT_READ"})
+        report["summary"]["observed_best_dps"]=float("nan")
+        report_path.write_text(json.dumps(report),encoding="utf8")
+        self.assertEqual(get()["result_preview"],{"state":"DETAIL_REQUIRED"})
+        report_path.write_bytes(b"x"*524289)
+        self.assertEqual(get()["result_preview"],{"state":"DETAIL_REQUIRED"})
+        report_path.unlink()
+        self.assertEqual(get()["result_preview"],{"state":"NOT_RECORDED"})
+
+    def test_v1084_history_projection_only_reads_returned_records(self):
+        sid=self.plan()["session_id"]
+        root=self.root/"runs"
+        identity=json.loads((root/sid/"V106_SESSION_IDENTITY.json").read_text("utf8"))
+        for i in range(50):
+            doc=copy.deepcopy(identity)
+            doc["user"]["target"]["final_T"]=3000+i
+            key=sessions.sha(sessions.canonical(doc).encode("utf8"))[:20]
+            d=root/key;d.mkdir()
+            (d/"V106_SESSION_IDENTITY.json").write_text(json.dumps(doc),encoding="utf8")
+            (d/"user.json").write_text(json.dumps(doc["user"]),encoding="utf8")
+        jobs=web.LocalJobs(root)
+        with mock.patch.object(jobs,"history_result_preview",return_value={"state":"NOT_RECORDED"}) as read:
+            plain=jobs.recent_sessions()
+            read.assert_not_called()
+            self.assertEqual(len(plain["sessions"]),48)
+            enriched=jobs.recent_sessions(include_summary=True)
+            self.assertEqual(read.call_count,48)
+            self.assertEqual([c.args[0].name for c in read.call_args_list],
+                             [r["session_id"] for r in enriched["sessions"]])
+            self.assertEqual([r["session_id"] for r in plain["sessions"]],
+                             [r["session_id"] for r in enriched["sessions"]])
+        choices=web.LocalJobs.history_selection_preview({
+            "consumable_choices":{"flask":"source_default","potion":"disabled"},
+            "embellishments":[{"options":{"embellishment":"123"}}],
+            "trinkets":[{"slot":"trinket2","item_id":123456}]})
+        self.assertEqual(choices["embellishment_scope"],"EXPLICIT_CRAFTED_ROWS_ONLY")
+        self.assertEqual(choices["choices"],{
+            "flask":{"state":"REQUESTED_DEFAULT","token":"source_default"},
+            "potion":{"state":"REQUESTED_DISABLED","token":"disabled"},
+            "trinket1":{"state":"UNKNOWN"},
+            "trinket2":{"state":"REQUESTED","item_id":123456},
+            "embellishment1":{"state":"REQUESTED","token":"123"},
+            "embellishment2":{"state":"NO_REQUESTED_CRAFTED_ROW"}})
+
     def test_v895_verified_torn_journal_tail_recovers_without_native(self):
         import hashlib,json,pathlib,tempfile,types
         from unittest import mock
