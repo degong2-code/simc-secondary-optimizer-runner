@@ -1860,8 +1860,12 @@ class LocalJobs:
                    if common_extension else {}),
                 "new_native_calls":0}
 
-    def _read_verified_fresh_profile_snapshot(self,doc):
-        """Read exactly one sealed snapshot without changing active user state."""
+    def _read_verified_fresh_profile_snapshot(self,doc,*,_candidate_snapshot=None):
+        """Authenticate one snapshot; reuse only this lookup's candidate bytes.
+
+        Candidate data is not authority. Canonical bytes, exact manifest/source
+        identity and the original v217 on-disk output hash remain mandatory.
+        """
         digest=doc["manifest_sha256"]
         root,stage_id,out=self._verified_profile_stage(doc)
         file=root/out
@@ -1871,13 +1875,17 @@ class LocalJobs:
             file.stat().st_size>8_000_000):
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_SNAPSHOT_FILE_INVALID")
-        raw=file.read_bytes()
-        try:
-            payload=json.loads(raw)
-        except (ValueError,UnicodeError) as exc:
-            raise environment_manifest.EnvironmentBlocked(
-                "WEB_FRESH_PROFILE_SNAPSHOT_JSON_INVALID") from exc
-        if (type(payload) is not dict or
+        if _candidate_snapshot is None:
+            raw=file.read_bytes()
+            try:
+                payload=json.loads(raw)
+            except (ValueError,UnicodeError) as exc:
+                raise environment_manifest.EnvironmentBlocked(
+                    "WEB_FRESH_PROFILE_SNAPSHOT_JSON_INVALID") from exc
+        else:
+            raw,payload=_candidate_snapshot
+        if (type(raw) is not bytes or not 0<len(raw)<=8_000_000 or
+            type(payload) is not dict or
             payload.get("schema")!=
                 "v113_verified_v212_profile_source_snapshot_v1" or
             payload.get("installed_manifest_sha256")!=digest or
@@ -1905,11 +1913,13 @@ class LocalJobs:
             self, *, target_ilevel, game_build,
             selected_oil_item_ids_by_hand=None, required_gem_layout=None,
             expected_installed_manifest_sha256=None,
-            required_reference_G_track="general", _verified_install=None):
+            required_reference_G_track="general", _verified_install=None,
+            _candidate_snapshot=None):
         """Recover only the exact selected installed environment, no Native.
 
-        Internal candidate selection can pass its just-verified v216 result.
-        Public calls without that result always authenticate the original.
+        Internal candidate selection can pass its just-verified v216 result
+        and candidate snapshot bytes. The original stage is still verified.
+        Public calls without those inputs always authenticate the original.
         """
         found=_verified_install
         if found is None:
@@ -1944,7 +1954,9 @@ class LocalJobs:
              doc.get("official_G_reference_track","general")!=required_reference_G_track)):
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_INSTALLED_DOCUMENT_DRIFT")
-        original=self._read_verified_fresh_profile_snapshot(doc)
+        original=self._read_verified_fresh_profile_snapshot(doc,**(
+            {"_candidate_snapshot":_candidate_snapshot}
+            if _candidate_snapshot is not None else {}))
         if original is None:return None
         if required_gem_layout is not None:
             if (type(required_gem_layout) is not dict or
@@ -2085,7 +2097,15 @@ class LocalJobs:
                         if (source.is_symlink() or not source.is_file() or
                                 not 0<source.stat().st_size<=8_000_000):
                             continue
-                        snapshot=json.loads(source.read_text("utf8"))
+                        # Keep the exact bounded bytes used for selection.
+                        # Restore authenticates this payload against the live
+                        # stage output rather than reading/parsing it again.
+                        candidate_raw=source.read_bytes()
+                        if not 0<len(candidate_raw)<=8_000_000:
+                            continue
+                        snapshot=json.loads(candidate_raw.decode("utf8"))
+                        if type(snapshot) is not dict:
+                            continue
                         original=snapshot.get("environment_result")
                         if (required_gem_layout is not None and
                                 not _verified_snapshot_gem_layout_matches(
@@ -2096,7 +2116,8 @@ class LocalJobs:
                             selected_oil_item_ids_by_hand=(selected_ids or {}),
                             expected_installed_manifest_sha256=digest)
                         if verified is not None:
-                            candidates.append((digest,verified))
+                            candidates.append((digest,verified,
+                                (candidate_raw,snapshot) if not candidates else None))
                             # Two authentic matches already prove ambiguity.
                             # No need to retain more source summaries or scan
                             # further installations in this read-only lookup.
@@ -2119,6 +2140,7 @@ class LocalJobs:
                 expected_installed_manifest_sha256=candidates[0][0],
                 required_gem_layout=required_gem_layout,
                 _verified_install=candidates[0][1],
+                _candidate_snapshot=candidates[0][2],
                 **({"required_reference_G_track":required_reference_G_track}
                    if required_reference_G_track!="general" else {}))
         else:

@@ -2219,7 +2219,8 @@ class LocalWebAPIOffline(unittest.TestCase):
                 selected_oil_item_ids_by_hand=ids,
                 expected_installed_manifest_sha256="b"*64,
                 required_gem_layout=None,
-                _verified_install={"installed_manifest_sha256":"b"*64})
+                _verified_install={"installed_manifest_sha256":"b"*64},
+                _candidate_snapshot=mock.ANY)
             self.assertEqual(checked,["b"*64])
             restore.reset_mock()
             checked.clear()
@@ -2299,7 +2300,8 @@ class LocalWebAPIOffline(unittest.TestCase):
                 selected_oil_item_ids_by_hand={},
                 expected_installed_manifest_sha256="b"*64,
                 required_gem_layout=None,
-                _verified_install={"installed_manifest_sha256":"b"*64})
+                _verified_install={"installed_manifest_sha256":"b"*64},
+                _candidate_snapshot=mock.ANY)
             self.assertEqual(inspected,["b"*64])
         # One uniquely verified O=0 installation remains usable by default.
         (directory/("v212_installed_"+("a"*20)+".json")).unlink()
@@ -2495,7 +2497,20 @@ class LocalWebAPIOffline(unittest.TestCase):
                       wraps=web.environment_build.find_verified_installed_season_environment) as finder,
                   mock.patch.object(web.stage_engine,"verify_stage",wraps=web.stage_engine.verify_stage) as verify,
                   mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE"))):
-                first=jobs.load_fresh_profile_for_user(**args)
+                # Candidate selection and restore share one parsed snapshot.
+                # v217 still streams the actual file to verify its hash.
+                snapshot_path=root/profile_rel
+                real_read=pathlib.Path.read_bytes
+                full_reads=[]
+                def count_read(path):
+                    if path==snapshot_path:full_reads.append(path)
+                    return real_read(path)
+                with (mock.patch.object(pathlib.Path,"read_bytes",count_read),
+                      mock.patch.object(web.json,"loads",wraps=web.json.loads) as decode):
+                    first=jobs.load_fresh_profile_for_user(**args)
+                self.assertEqual(len(full_reads),1)
+                self.assertEqual(sum(call.args[0] in (raw,raw.decode("utf8"))
+                                     for call in decode.call_args_list if call.args),1)
                 self.assertEqual(finder.call_count,1)
                 self.assertEqual(verify.call_count,3)
                 self.assertEqual(installed_verify.call_count,3)
@@ -2506,8 +2521,8 @@ class LocalWebAPIOffline(unittest.TestCase):
                 # semantic parse. The published in-memory selection survives.
                 saved_install=(root/install_rel).read_bytes()
                 snapshot_reader=jobs._read_verified_fresh_profile_snapshot
-                def drift_after_snapshot(document):
-                    observed=snapshot_reader(document)
+                def drift_after_snapshot(document,**kwargs):
+                    observed=snapshot_reader(document,**kwargs)
                     (root/install_rel).write_bytes(saved_install+b" ")
                     return observed
                 with mock.patch.object(jobs,"_read_verified_fresh_profile_snapshot",
@@ -2517,6 +2532,24 @@ class LocalWebAPIOffline(unittest.TestCase):
                         jobs.load_fresh_profile_for_user(**args)
                 self.assertIs(jobs._verified_fresh_profile_result,first)
                 (root/install_rel).write_bytes(saved_install)
+                # Change the selected snapshot after candidate read/parse,
+                # but before authoritative restoration. Cached candidate
+                # bytes must NEVER authorize the changed on-disk artifact.
+                def drift_after_candidate(*a,**kw):
+                    result=original_finder(*a,**kw)
+                    snapshot_path.write_bytes(raw+b" ")
+                    return result
+                # The outer finder is a wrapping mock; call its underlying
+                # real function to avoid recursively calling this side effect.
+                original_finder=finder._mock_wraps
+                with mock.patch.object(web.environment_build,
+                        "find_verified_installed_season_environment",
+                        side_effect=drift_after_candidate):
+                    with self.assertRaisesRegex(web.stage_engine.StageExecutionBlocked,
+                                               "STAGE_OUTPUT_HASH_MISMATCH"):
+                        jobs.load_fresh_profile_for_user(**args)
+                self.assertIs(jobs._verified_fresh_profile_result,first)
+                snapshot_path.write_bytes(raw)
                 self.assertEqual(first["verified_target_ilevel"],334)
                 self.assertEqual(first["source_compilation"]["verified_environment_install"]["manifest_sha256"],sha)
                 # Ordinary season preparation uses the same authenticated
