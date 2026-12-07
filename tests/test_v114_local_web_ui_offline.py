@@ -813,7 +813,7 @@ const apply=Function("state","$","field","valueInt",
         self.assertIn('<label for="season-target-socket-count">보석 소켓 수</label>',env)
         self.assertIn('id="season-socket-breakdown"',env)
         self.assertNotIn('보석 소켓 수 <small>',env)
-        self.assertIn('<label for="potion">물약</label><select id="potion" aria-describedby="potion-application-status"></select>',env)
+        self.assertIn('<label for="potion">딜 물약</label><select id="potion" aria-describedby="potion-application-status"></select>',env)
         self.assertIn('id="food-application-status"',env)
         self.assertIn('id="potion-application-status"',env)
         order=("season-verified-special-gem","oil-preparation-main",
@@ -1422,6 +1422,31 @@ assert.equal(panels[0].hidden,true);
         self.assertIn('id="trinket2"',page)
         self.assertIn('id="simc-import-btn"',page)
         self.assertIn('id="start-btn"',page)
+
+    def test_v1085_design_projection_is_not_an_execution_owner(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const prefs=designPrefs({theme:"bogus",scene:"a",a:65,b:137,icons:false});
+assert.equal(prefs.theme,"indigo");
+assert.equal(prefs.a,65);assert.equal(prefs.b,137);assert.equal(prefs.icons,false);
+const ratings={crit_rating:700,haste_rating:900,mastery_rating:1200,versatility_rating:360};
+const row={result_preview:{state:"MATCHING_RECORDED_STATE",final_T:3160,
+ absolute_rating_T:ratings,observed_dps_mean:185000,simc_sem:280},
+ selection_preview:{source:"SEALED_USER_INTENT",choices:{
+  flask:{state:"REQUESTED_DEFAULT",token:"source_default"},
+  potion:{state:"REQUESTED_DISABLED",token:"disabled"},
+  embellishment1:{state:"NO_REQUESTED_CRAFTED_ROW"},
+  trinket1:{state:"REQUESTED",item_id:123}}}};
+assert.equal(designObserved(row).final_T,3160);
+assert.equal(designObserved({...row,result_preview:{...row.result_preview,final_T:3161}}),null);
+assert.equal(designObserved({...row,result_preview:{state:"ACTIVE_NOT_READ"}}),null);
+assert.equal(designChoice(row,"flask").known,false);
+assert.equal(designChoice(row,"potion").state,"off");
+assert.equal(designChoice(row,"embellishment1").known,false);
+assert.equal(designChoice(row,"trinket1").id,123);
+assert.equal(designChoice(row,"trinket2"),null);
+assert.equal(designChoice({...row,selection_preview:{source:"UNKNOWN"}},"trinket1"),null);
+""")
 
     def test_v357_single_form_and_exact_controls_preserved_across_views(self):
         page=self.client.get("/").text
