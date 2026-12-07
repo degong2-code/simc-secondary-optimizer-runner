@@ -8035,12 +8035,14 @@ function refreshHistoryControls(){
   $("history-return-btn").textContent=state.session?"실행 결과로 돌아가기":"계산 기록으로 돌아가기";
   $("history-return-btn").disabled=state.busy;
   $("history-draft-btn").disabled=state.busy||state.running;
+  refreshSelectiveDraftControls();
   $("history-manage-btn").disabled=state.busy||state.running||Boolean(state.pendingStartId)||state.executionStatusUncertain||state.viewedSession===state.session;
 }
 function clearHistoryView(){
   state.historyEpoch++;
   state.viewedSession="";
   state.viewedStatus="";
+  resetSelectiveDraftControls();
   refreshHistoryControls();
 }
 async function openHistoryResult(id){
@@ -8050,6 +8052,7 @@ async function openHistoryResult(id){
     if(!/^[a-f0-9]{20}$/.test(id))throw Error("세션 ID는 20자리 해시여야 합니다.");
     const snapshot=await readSession(id,true,true);
     if(epoch!==state.historyEpoch||state.busy)return;
+    if(state.viewedSession!==id)resetSelectiveDraftControls();
     state.viewedSession=id;
     state.viewedStatus=historicalExecutionLabel(snapshot.progress)+" · "+
       (snapshot.result?(snapshot.resultScope==="saved"?"이전 저장 관측":"저장 결과"):
@@ -8081,6 +8084,96 @@ async function refreshStoredDraftOil(){
   try{await refreshInstalledOilLoadouts();}
   catch(error){$("optimizer-oil-loadout-status").textContent=
     "검증 설치 기름 목록 조회 실패 · 복원한 세션은 그대로 유지";}
+}
+// Partial draft copying has no authority over the stored session or installed
+// source. Only explicitly selected, present input fields can be copied.
+const selectiveDraftGroups=["combat","talents","total","cap"];
+function selectedDraftGroups(){
+  return selectiveDraftGroups.filter(key=>$("history-copy-"+key)?.checked);
+}
+function refreshSelectiveDraftControls(){
+  const apply=$("history-selective-apply");
+  if(!apply)return;
+  const disabled=!state.viewedSession||state.busy||state.running;
+  for(const key of selectiveDraftGroups){
+    const input=$("history-copy-"+key);
+    if(input)input.disabled=disabled;
+  }
+  apply.disabled=disabled||!selectedDraftGroups().length;
+}
+function resetSelectiveDraftControls(){
+  for(const key of selectiveDraftGroups){
+    const input=$("history-copy-"+key);
+    if(input)input.checked=false;
+  }
+  const details=$("history-selective-draft");
+  if(details)details.open=false;
+  refreshSelectiveDraftControls();
+}
+function planSelectiveDraft(inputs,groups,currentSpec){
+  const u=inputs?.user;
+  if(!u||typeof u!=="object")throw Error("저장 계산 조건을 확인할 수 없습니다.");
+  const selected=new Set(groups);
+  const plan={},has=(obj,key)=>obj!=null&&Object.prototype.hasOwnProperty.call(obj,key);
+  const integer=(value,min,max,label)=>{
+    if(!Number.isSafeInteger(value)||value<min||value>max)
+      throw Error("저장된 "+label+" 값이 유효하지 않습니다.");
+    return value;
+  };
+  if(selected.has("combat")){
+    const b=u.combat;
+    if(has(b,"targets"))plan.targets=integer(b.targets,1,40,"대상 수");
+    if(has(b,"duration_seconds"))plan.duration=integer(b.duration_seconds,1,3600,"전투 시간");
+    if(has(b,"raid_buffs")){
+      if(typeof b.raid_buffs!=="boolean")throw Error("저장된 공대 버프 값이 유효하지 않습니다.");
+      plan.raid_buffs=b.raid_buffs;
+    }
+  }
+  if(selected.has("talents")&&has(u.character,"talents")){
+    const c=u.character;
+    if(c.class+"/"+c.spec!==currentSpec)throw Error("특성 코드는 같은 전문화의 기록에서만 가져올 수 있습니다.");
+    if(typeof c.talents!=="string")throw Error("저장된 특성 코드가 유효하지 않습니다.");
+    plan.talents=c.talents;
+  }
+  if(selected.has("total")&&has(u.target,"final_T")){
+    const t=u.target.final_T;
+    plan.final_T=t===null?null:integer(t,1,100000,"최종 T");
+  }
+  if(selected.has("cap")&&has(u,"max_single_stat_percent"))
+    plan.cap=integer(u.max_single_stat_percent,25,100,"개별 스탯 상한");
+  return plan;
+}
+function applySelectiveDraft(plan){
+  const has=key=>Object.prototype.hasOwnProperty.call(plan,key);
+  for(const key of ["targets","duration","talents"])if(has(key))$(key).value=String(plan[key]);
+  if(has("raid_buffs"))$("raid_buffs").checked=plan.raid_buffs;
+  if(has("cap"))$("max-single-stat-percent").value=String(plan.cap);
+  if(has("final_T")){
+    const manual=plan.final_T!==null;
+    const changed=$("manual-t-mode").checked!==manual;
+    // A saved automatic mode is explicit, but owns no dormant manual draft.
+    if(manual)$("final_T").value=String(plan.final_T);
+    $("manual-t-mode").checked=manual;
+    updateManualTMode();
+    if(changed&&field("spec")==="warrior/fury"&&state.oilCatalog)
+      renderInstalledFlaskChoices(state.oilCatalog);
+  }else updateBudgetPreview();
+  if(state.lastUserBlocker)clearUserBlocker();
+}
+async function loadSelectedViewedDraft(){
+  const id=state.viewedSession,epoch=state.historyEpoch,groups=selectedDraftGroups();
+  if(!id||state.running||!groups.length)return;
+  const inputs=await api("/api/v1/sessions/"+id+"/inputs");
+  if(id!==state.viewedSession||epoch!==state.historyEpoch||state.running)return;
+  const plan=planSelectiveDraft(inputs,groups,field("spec"));
+  if(!Object.keys(plan).length){
+    setNotice("선택한 조건이 저장 기록에 없습니다. 현재 입력을 유지합니다.");return;
+  }
+  applySelectiveDraft(plan);
+  resetSelectiveDraftControls();
+  switchView("optimizer");
+  if(designUi.ready)designSetTask("character");
+  setNotice("선택한 이전 조건만 반영했습니다. 기록에 없는 값과 나머지 입력·실행 대상은 유지됩니다.");
 }
 async function loadViewedDraft(){
   const id=state.viewedSession;
@@ -10003,6 +10096,8 @@ function registerHandlers() {
   $("previous-result-btn").addEventListener("click",()=>openHistoryResult(state.session));
   $("history-return-btn").addEventListener("click",()=>withBusy(returnToExecution));
   $("history-draft-btn").addEventListener("click",()=>withBusy(loadViewedDraft));
+  for(const key of selectiveDraftGroups)$("history-copy-"+key)?.addEventListener("change",refreshSelectiveDraftControls);
+  $("history-selective-apply")?.addEventListener("click",()=>withBusy(loadSelectedViewedDraft));
   $("history-manage-btn").addEventListener("click",()=>withBusy(selectViewedForExecution));
 }
 async function initialize() {

@@ -6672,6 +6672,57 @@ assert.equal(node("run-label").textContent,"실행 상태 미확인");
 assert.equal(node("filled-result").hidden,true);
 """)
 
+    def test_v1086_selective_draft_is_explicit_and_read_only(self):
+        """Selective copy is one GET; absent and unselected values stay untouched."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupHistoryFixture(),A="a".repeat(20),B="b".repeat(20);
+state.token="fixture";registerHandlers();markSession(A);
+state.viewedSession=B;state.viewedStatus="saved";
+setFields({ilevel:"333",talents:"current",targets:"7",duration:"301",
+           final_T:"2999","max-single-stat-percent":"61","season-game-build":"12.1.7.71319"});
+node("manual-t-mode").checked=true;node("raid_buffs").checked=true;
+const before={spec:field("spec"),ilevel:field("ilevel"),talents:field("talents"),
+  t:field("final_T"),cap:field("max-single-stat-percent"),build:field("season-game-build"),
+  trinket1:field("trinket1"),trinket2:field("trinket2")};
+const calls=[];
+let input={user:{combat:{targets:3,raid_buffs:false},target:{final_T:null}}};
+api=async(path,opt)=>{calls.push([path,opt?.method||"GET"]);return input;};
+restoreInstalledSeasonGearChoices=async()=>{throw Error("unexpected gear restore");};
+restoreInstalledSeasonOptionCatalog=async()=>{throw Error("unexpected option restore");};
+refreshStoredDraftOil=async()=>{throw Error("unexpected oil refresh");};
+refreshHistoryControls();assert.equal(node("history-selective-apply").disabled,true);
+node("history-copy-combat").checked=true;await emitControlEvent("history-copy-combat","change");
+assert.equal(node("history-selective-apply").disabled,false);
+await emitControlEvent("history-selective-apply","click");
+assert.deepEqual(calls,[["/api/v1/sessions/"+B+"/inputs","GET"]]);
+assert.equal(field("targets"),"3");assert.equal(field("duration"),"301");
+assert.equal(node("raid_buffs").checked,false);
+for(const [key,id] of Object.entries({spec:"spec",ilevel:"ilevel",talents:"talents",t:"final_T",cap:"max-single-stat-percent",build:"season-game-build",trinket1:"trinket1",trinket2:"trinket2"}))
+  assert.equal(field(id),before[key]);
+assert.equal(state.session,A);assert.equal(state.viewedSession,B);
+assert.equal(storage.get("simc_secondary_session_id"),A);
+node("history-copy-total").checked=true;await loadSelectedViewedDraft();
+assert.equal(node("manual-t-mode").checked,false);assert.equal(field("final_T"),"2999");
+assert.equal(manualFinalTOrNull(),null);
+node("history-copy-total").checked=true;input={user:{target:{}}};
+await loadSelectedViewedDraft();assert.equal(field("final_T"),"2999");
+assert.equal(node("manual-t-mode").checked,false);
+assert.throws(()=>planSelectiveDraft({user:{combat:{targets:2,duration_seconds:0}}},["combat"],before.spec));
+assert.throws(()=>planSelectiveDraft({user:{combat:{targets:2},character:{class:"different",spec:"different",talents:"x"}}},["combat","talents"],before.spec));
+assert.equal(field("targets"),"3");
+const [cls,spec]=before.spec.split("/");
+const plan=planSelectiveDraft({user:{character:{class:cls,spec,talents:""},max_single_stat_percent:60,target:{final_T:3100}}},["talents","cap","total"],before.spec);
+applySelectiveDraft(plan);assert.equal(field("talents"),"");assert.equal(field("max-single-stat-percent"),"60");
+assert.equal(manualFinalTOrNull(),3100);
+resetSelectiveDraftControls();node("history-copy-combat").checked=true;
+let finish;api=()=>new Promise(resolve=>finish=resolve);
+const pending=loadSelectedViewedDraft();state.historyEpoch++;
+finish({user:{combat:{targets:39}}});await pending;assert.equal(field("targets"),"3");
+state.running=true;refreshSelectiveDraftControls();assert.equal(node("history-selective-apply").disabled,true);
+await loadSelectedViewedDraft();assert.equal(field("targets"),"3");
+""")
+
     def test_v1080_history_view_preserves_draft_and_execution_owner(self):
         """Open B while A runs; polling, cancel, explicit draft and management stay separate."""
         from tests.webui_behavior import run_web_behavior
