@@ -3766,14 +3766,14 @@ class LocalJobs:
 
     def history_result_preview(self, folder, status, longrun):
         """Advisory, bounded read of a stored report, not a replay admission."""
-        if self.is_active(folder):
-            return {"state":"ACTIVE_NOT_READ"}
-        if longrun is None:
-            path=folder/"V106_USER_RESULT.json"
-        else:
-            path=(longrun_sessions.stage_path(folder,longrun["native_budget"])/
-                  "simc_results"/"V291_RESULT.json")
         try:
+            if self.is_active(folder):
+                return {"state":"ACTIVE_NOT_READ"}
+            if longrun is None:
+                path=folder/"V106_USER_RESULT.json"
+            else:
+                path=(longrun_sessions.stage_path(folder,longrun["native_budget"])/
+                      "simc_results"/"V291_RESULT.json")
             if not path.is_file():
                 return {"state":"NOT_RECORDED"}
             if path.is_symlink() or path.resolve()!=path or path.stat().st_size>524288:
@@ -3832,8 +3832,8 @@ class LocalJobs:
                     "report_status":recorded,"completed_cases":count,
                     "final_T":total,"absolute_rating_T":ratings,
                     "observed_dps_mean":dps,"simc_sem":sem}
-        except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError,
-                RecursionError):
+        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,AttributeError,
+                RuntimeError):
             return {"state":"DETAIL_REQUIRED"}
 
     def recent_sessions(self, limit=48, *, include_summary=False):
@@ -3933,6 +3933,11 @@ class LocalJobs:
                 if include_summary:
                     summary["selection_preview"]=self.history_selection_preview(user)
                     summary["simc_revision"]=identity["simc_revision"]
+                    # Keep only the scalar status fields needed after sorting.
+                    if latest is not None:
+                        latest={"native_budget":latest["native_budget"],
+                                "result_ready":latest["result_ready"],
+                                "progress":{"completed_jobs":latest["progress"]["completed_jobs"]}}
                 candidates.append((source.stat().st_mtime,{
                     **summary,
                     "session_id":folder.name,

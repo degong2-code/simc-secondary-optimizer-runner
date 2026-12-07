@@ -7771,11 +7771,12 @@ function beginPolling() {
     }).finally(()=>{state.pollBusy=false;});
   },1400);
 }
-async function loadRecentSessions() {
-  // Existing local v106 sessions only, never a remote or GitHub search.
-  // GET is read-only: no Native, user input contents or executable hashing.
+async function loadRecentSessions(includeSummary=true) {
+  // Startup uses the original lightweight index. Explicit refresh additionally
+  // requests bounded saved observations; neither path starts any calculation.
   const selected=$("recent-session-id").value;
-  const data=await api("/api/v1/sessions");
+  const base="/api/v1/sessions";
+  const data=await api(includeSummary?base+"?include_summary=true":base);
   if(data.read_only!==true||data.native_calls_now!==0||
      !Array.isArray(data.sessions))throw Error("SESSION_LIST_READ_ONLY_CONTRACT");
   const list=$("recent-session-id");
@@ -7813,6 +7814,13 @@ async function loadRecentSessions() {
     if(Number.isInteger(item.combat_duration_seconds)&&
       item.combat_duration_seconds>=1&&item.combat_duration_seconds<=3600)
       scope.push(item.combat_duration_seconds+"초");
+    const observation=item.result_preview;
+    const hasObservation=["MATCHING_RECORDED_STATE","PREVIOUS_SAVED_OBSERVATION"].includes(observation?.state)&&
+      Number.isFinite(observation.observed_dps_mean)&&observation.observed_dps_mean>=0&&
+      Number.isInteger(observation.final_T)&&observation.final_T>0&&observation.final_T<=100000;
+    if(hasObservation)scope.push(
+      (observation.state==="PREVIOUS_SAVED_OBSERVATION"?"이전 저장 관측 DPS ":"관측 DPS ")+
+      number(observation.observed_dps_mean,1)+" / 최종 T "+number(observation.final_T));
     list.appendChild(option(item.session_id,
       [label,...scope,status,stamp,"ID "+item.session_id.slice(-6)]
         .filter(Boolean).join(" · ")));
@@ -10034,7 +10042,7 @@ async function initialize() {
     }
     // Normal setup is the visible automatic install action; manual linkage remains optional.
     $("simc-technical-panel").open=false;
-    try{await loadRecentSessions();}
+    try{await loadRecentSessions(false);}
     catch(err){$("recent-session-note").textContent="세션 목록 조회 오류: "+err.message;}
     const paladin=state.defaults.find(v=>v.class==="paladin"&&v.spec==="retribution");
     if(paladin) {

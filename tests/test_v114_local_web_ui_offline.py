@@ -2228,7 +2228,7 @@ assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION
         self.assertIn('"/api/v1/options"',js.text)
         self.assertNotIn('"/api/v1/native-batches"',js.text)
         self.assertIn('"/api/v1/sessions"',js.text)
-        self.assertIn("async function loadRecentSessions()",js.text)
+        self.assertIn("async function loadRecentSessions(includeSummary=true)",js.text)
         self.assertIn('withBusy(loadRecentSessions)',js.text)
         self.assertNotIn('async function showNativeBatch()',js.text)
         self.assertNotIn("fetch(\"file://",js.text)
@@ -6330,15 +6330,18 @@ assert.match(node("notice").textContent,/상태 조회 오류/);
 const base={class:"paladin",spec:"retribution",target_ilevel:334,result_saved:true,recorded_status:"PASS",updated_unix:1700000000};
 const ids=["a".repeat(20),"b".repeat(20),"c".repeat(20)];
 const rows=[
- {...base,session_id:ids[0],requested_final_T:null,combat_targets:1,combat_duration_seconds:300},
- {...base,session_id:ids[1],requested_final_T:3500,combat_targets:5,combat_duration_seconds:180},
- {...base,session_id:ids[2],combat_targets:true,combat_duration_seconds:"300"},
+ {...base,session_id:ids[0],requested_final_T:null,combat_targets:1,combat_duration_seconds:300,
+  result_preview:{state:"MATCHING_RECORDED_STATE",observed_dps_mean:185303.2,final_T:3160}},
+ {...base,session_id:ids[1],requested_final_T:3500,combat_targets:5,combat_duration_seconds:180,
+  result_preview:{state:"PREVIOUS_SAVED_OBSERVATION",observed_dps_mean:100.5,final_T:3400}},
+ {...base,session_id:ids[2],combat_targets:true,combat_duration_seconds:"300",
+  result_preview:{state:"DETAIL_REQUIRED",observed_dps_mean:123,final_T:3000}},
  {...base,session_id:"invalid"}
 ];
 const select=node("recent-session-id");
 select.value=ids[1];
 let calls=0;
-api=async(path,opt)=>{assert.equal(path,"/api/v1/sessions");assert.equal(opt?.method||"GET","GET");calls++;
+api=async(path,opt)=>{assert.equal(path,"/api/v1/sessions?include_summary=true");assert.equal(opt?.method||"GET","GET");calls++;
  return {read_only:true,native_calls_now:0,sessions:rows};};
 await loadRecentSessions();
 assert.equal(calls,1);assert.equal(select.options.length,4);
@@ -6346,7 +6349,9 @@ const labels=Array.from(select.options,x=>x.textContent);
 assert.match(labels[1],/자동 총합 · 대상 1명 · 300초/);
 assert.match(labels[2],/수동 총합 3,?500 · 대상 5명 · 180초/);
 assert.match(labels[3],/총합 입력 미확인/);
-assert.doesNotMatch(labels[3],/자동 총합|300초/);
+assert.doesNotMatch(labels[3],/자동 총합|300초|DPS|최종 T/);
+assert.match(labels[1],/관측 DPS 185,?303\.2 \/ 최종 T 3,?160/);
+assert.match(labels[2],/이전 저장 관측 DPS 100\.5 \/ 최종 T 3,?400/);
 assert.match(labels[2],/ID bbbbbb/);
 assert.equal(select.value,ids[1]);assert.equal(node("recent-open-btn").disabled,false);
 assert.equal(node("results-nav-btn").hidden,false);assert.equal(state.session,"");
@@ -6370,7 +6375,7 @@ const list=node("recent-session-id");list.appendChild=function(o){this.options.p
 let calls=0;
 api=async path=>{assert.equal(path,"/api/v1/sessions");calls++;
  return {read_only:true,native_calls_now:0,sessions:entries};};
-await loadRecentSessions();
+await loadRecentSessions(false);
 assert.equal(calls,1);
 assert.equal(list.options.length,7);
 for(let i=0;i<statuses.length;i++){
