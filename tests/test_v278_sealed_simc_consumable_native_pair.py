@@ -82,6 +82,90 @@ class TwoNativeOptions(unittest.TestCase):
         self.assertTrue(all(v["cache_reused"]
                             for v in two["native_case_receipts"]))
 
+    def linked_case(self,item_id,*,profile=None,original_G_sha="b"*64,
+                    revision=REV,binary_sha=None):
+        profile=profile or (
+            'paladin="sample"\nspec=retribution\n'
+            'head=sample,id=12345,ilevel=334,source=local\n'
+            'chest=sample2,id=23456,ilevel=334,source=local\n')
+        layout={"socket_counts":{"head":2,"chest":1},
+                "special_slot":"head","special_gem_id":item_id,
+                "ordinary_gem_ids":[240906,240907]}
+        special={"item_id":item_id,"enchant_id":item_id+100}
+        return build._linked_special_gem_native(
+            root=self.root,socket_profile=profile,layout=layout,special=special,
+            binary=self.binary,binary_sha=binary_sha or pair.file_sha(self.binary),
+            revision=revision,game_build="12.2.0.99999",
+            original_G_sha=original_G_sha)
+
+    def execute_linked(self,cmd,*,cwd,stdout,stderr,check,timeout):
+        # Real generated physical tokens and original v269/v046 comparison;
+        # only the external SimC process is replaced by a deterministic fixture.
+        source=pathlib.Path(cmd[1]).read_text(encoding="utf8")
+        self.commands.append(source)
+        gear={}
+        for line in source.splitlines():
+            slot,_,encoded=line.partition("=")
+            if slot in ("head","chest"):
+                gear[slot]={"encoded_item":encoded}
+        raw=json.loads(report({}))
+        raw["sim"]["players"][0]["gear"]=gear
+        (pathlib.Path(cwd)/"native.json").write_text(json.dumps(raw),encoding="utf8")
+        stdout.write(b"fixture linked gem static snapshot\n")
+        return SimpleNamespace(returncode=0)
+
+    def test_linked_special_shared_exact_baseline_across_choices(self):
+        with mock.patch.object(pair.subprocess,"run",side_effect=self.execute_linked) as run:
+            first=self.linked_case(240967)
+            second=self.linked_case(240968)
+            repeated=self.linked_case(240968)
+            self.assertEqual(run.call_count,3)
+            for result in (first,second,repeated):
+                self.assertEqual(result["status"],"EXACT_LINKED_SPECIAL_STATIC_ZERO",result)
+                self.assertTrue(result["exact_physical_gem_options_observed"])
+            self.assertEqual([x["new_native_calls"] for x in (first,second,repeated)],[2,1,0])
+            self.assertEqual(first["baseline_native_sha256"],second["baseline_native_sha256"])
+            self.assertNotEqual(first["active_native_sha256"],second["active_native_sha256"])
+            # Same bytes but changed original G authority or binary cannot
+            # use the previously observed baseline or active measurement.
+            changed_G=self.linked_case(240968,original_G_sha="c"*64)
+            self.assertEqual(changed_G["new_native_calls"],2)
+            self.assertEqual(changed_G["status"],"EXACT_LINKED_SPECIAL_STATIC_ZERO",changed_G)
+            self.binary.write_bytes(b"changed mock binary")
+            changed_binary=self.linked_case(240968)
+            self.assertEqual(changed_binary["new_native_calls"],2)
+            self.assertEqual(changed_binary["status"],"EXACT_LINKED_SPECIAL_STATIC_ZERO",changed_binary)
+            self.assertEqual(run.call_count,7)
+
+    def test_linked_special_legacy_pair_reused_and_tamper_not_bypassed(self):
+        profile=('paladin="sample"\nspec=retribution\n'
+                 'head=sample,id=12345,ilevel=334,source=local\n'
+                 'chest=sample2,id=23456,ilevel=334,source=local\n')
+        layout={"socket_counts":{"head":2,"chest":1},
+                "special_slot":"head","special_gem_id":240967,
+                "ordinary_gem_ids":[240906,240907]}
+        special={"item_id":240967,"enchant_id":241067}
+        identity=build.digest(build.canonical({"layout":layout,"source":special,
+                    "original_G_native_sha256":"b"*64}).encode("utf8"))
+        baseline,active,_=build._linked_special_gem_pair_profiles(profile,layout)
+        with mock.patch.object(pair.subprocess,"run",side_effect=self.execute_linked) as run:
+            cases=[pair.run_case(stage_root=self.root,profile=p,source_identity=identity,
+                    binary=self.binary,binary_sha256=pair.file_sha(self.binary),
+                    revision=REV,variant=v,timeout_seconds=180)
+                   for v,p in (("baseline",baseline),("active",active))]
+            before=[(c["folder"]/"receipt.json").read_bytes() for c in cases]
+            replay=self.linked_case(240967,profile=profile)
+            self.assertEqual(replay["status"],"EXACT_LINKED_SPECIAL_STATIC_ZERO",replay)
+            self.assertEqual(replay["new_native_calls"],0)
+            self.assertEqual(run.call_count,2)
+            self.assertEqual(before,[(c["folder"]/"receipt.json").read_bytes() for c in cases])
+            (cases[0]["folder"]/"native.json").write_bytes(b"tampered")
+            blocked=self.linked_case(240967,profile=profile)
+            self.assertEqual(blocked["status"],"LINKED_SPECIAL_STATIC_ACCOUNTING_PENDING")
+            self.assertIn("V278_CACHED_NATIVE_OUTPUT_TAMPERED",blocked["reason"])
+            self.assertEqual(blocked["new_native_calls"],0)
+            self.assertEqual(run.call_count,2)
+
     def test_cache_only_pair_missing_never_launches(self):
         with mock.patch.object(pair.subprocess,"run",side_effect=self.execute) as run:
             kw=dict(stage_root=self.root,source_profile_path=self.profile,

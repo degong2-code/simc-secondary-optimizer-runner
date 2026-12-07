@@ -11942,11 +11942,30 @@ def _linked_special_gem_native(*,root,socket_profile,layout,special,binary,binar
         b,a,ordinary=_linked_special_gem_pair_profiles(socket_profile,layout)
         identity=digest(canonical({"layout":layout,"source":special,
                     "original_G_native_sha256":original_G_sha}).encode("utf8"))
+        # The no-special baseline does not depend on the selected linked
+        # gem source. The immutable v278 key already binds the exact profile
+        # bytes, binary, revision and iterations; keep the same build and
+        # original G evidence boundary. Preserve existing exact-pair receipts
+        # and only fall through on a genuinely absent legacy attempt.
+        baseline_identity=digest(canonical({
+            "kind":"linked_special_gem_shared_baseline_v1",
+            "game_build":game_build,
+            "original_G_native_sha256":original_G_sha}).encode("utf8"))
         raws=[]
         for variant,profile in (("baseline",b),("active",a)):
-            case=native_effect_pair.run_case(stage_root=root,profile=profile,
-                source_identity=identity,binary=binary,binary_sha256=binary_sha,
-                revision=revision,variant=variant,timeout_seconds=180)
+            inputs=dict(stage_root=root,profile=profile,source_identity=identity,
+                binary=binary,binary_sha256=binary_sha,revision=revision,
+                variant=variant,timeout_seconds=180)
+            if variant=="baseline":
+                try:
+                    case=native_effect_pair.run_case(**inputs,cache_only=True)
+                except native_effect_pair.NativePairBlocked as exc:
+                    if str(exc)!="V278_CACHED_NATIVE_REQUIRED_NO_EXECUTION":
+                        raise
+                    inputs["source_identity"]=baseline_identity
+                    case=native_effect_pair.run_case(**inputs)
+            else:
+                case=native_effect_pair.run_case(**inputs)
             calls+=case["new_native_calls"]
             receipt=case["receipt"]
             need(receipt["status"]=="NATIVE_JSON2_CAPTURED",
