@@ -144,6 +144,77 @@ class SelectedV436Receipt(unittest.TestCase):
             "selected_static_cache_path"],self.cache)
         self.assertFalse((self.folder/"V094_RESULT.json").exists())
 
+    def test_v1078_replay_preserves_old_identity_only_for_code_fingerprint_change(self):
+        # Real historical identity comparison at the v096 admission
+        # boundary. Upstream v098 physical proof is the existing fixture.
+        import v106_user_session_controller as sessions
+        import v218_v098_profile_stage_adapter as stage
+        def sha(value):
+            return sessions.sha(sessions.canonical(value).encode("utf8"))
+        def make(code,**changes):
+            fingerprint={"schema":stage.SCHEMA,"stage_id":stage.STAGE_ID,
+                "stage_version":stage.STAGE_VERSION,"code_sha256":code*64,
+                "code_module_count":80,"data_fingerprints":{"catalog":{"sha256":"a"*64,"size":1}},
+                "mode":{"current_season_product":True}}
+            fingerprint["identity_sha256"]=sha(fingerprint)
+            base={"schema":sessions.SCHEMA,"user":self.user,
+                "simc_binary_sha256":hashlib.sha256(self.binary.read_bytes()).hexdigest(),
+                "simc_revision":self.args["revision"],
+                "static_cache_sha256":hashlib.sha256(self.cache.read_bytes()).hexdigest(),
+                "profile_stage":fingerprint,**changes}
+            payload={"schema":"v435_selected_fresh_session_key_preview_v1",
+                "v106_original_session_identity_sha256":sha(base),
+                "v434_final_source_identity_sha256":self.computed["final_source_identity_sha256"],
+                "v434_source_profile_sha256":self.digest,
+                "selected_budget_identity_sha256":"7"*64}
+            full={**base,"v435_selected_source_identity":payload}
+            return {"identity_sha256":sha(full),"session_key_preview":sha(full)[:20],
+                    "full_session_identity":full,"identity_components":payload}
+        original=make("b")
+        old_folder=self.folder
+        self.folder=self.root/original["session_key_preview"]/"generated"
+        self.folder.parent.mkdir()
+        old_folder.rename(self.folder)
+        self.receipt=self.folder/self.receipt.name
+        identity=self.folder.parent/"V106_SESSION_IDENTITY.json"
+        identity.write_bytes((canonical(original["full_session_identity"])+"\n").encode("utf8"))
+        self.future=original["identity_sha256"]
+        self.replay["selected_v435_identity_sha256"]=self.future
+        self.receipt.write_bytes((canonical(self.replay)+"\n").encode("utf8"))
+        self.season.update(selected_replay_sha256=hashlib.sha256(
+            self.receipt.read_bytes()).hexdigest(),selected_v435_identity_sha256=self.future)
+        self.args["manifest_path"]=self.folder/"manifest.json"
+        self.computed["v435_future_v106_session_key_unadmitted"]=original
+        before,_,_=self.invoke()
+        saved={p:p.read_bytes() for p in (identity,self.receipt)}
+        current=make("c")
+        self.assertNotEqual(original["identity_sha256"],current["identity_sha256"])
+        self.computed["v435_future_v106_session_key_unadmitted"]=current
+        after,_,_=self.invoke()
+        self.assertEqual(before,after)
+        self._stage_selected_longrun()
+        staged,_,_=self.invoke()
+        self.assertEqual(staged,before)
+        self.assertEqual(saved,{p:p.read_bytes() for p in saved})
+        # A code change does not excuse changed source data or binary.
+        for changed in (make("c",simc_binary_sha256="0"*64),
+                        make("c",static_cache_sha256="0"*64)):
+            self.computed["v435_future_v106_session_key_unadmitted"]=changed
+            with self.assertRaisesRegex(entry.EntryBlocked,"EFFECTIVE_SESSION_DRIFT"):
+                self.invoke()
+        self.computed["v435_future_v106_session_key_unadmitted"]=current
+        identity.write_bytes(saved[identity]+b" ")
+        # Whitespace is not a change in canonical identity; semantic drift is.
+        old=json.loads(saved[identity])
+        old["simc_revision"]="different"
+        identity.write_bytes((canonical(old)+"\n").encode("utf8"))
+        with self.assertRaisesRegex(entry.EntryBlocked,"HISTORICAL_SESSION_SHA_DRIFT"):
+            self.invoke()
+        identity.write_bytes(saved[identity])
+        self.computed["final_source_identity_sha256"]="0"*64
+        with self.assertRaisesRegex(entry.EntryBlocked,"RECOMPUTED_PHYSICAL_PROFILE_OR_BUDGET"):
+            self.invoke()
+
     def test_joint_replay_propagates_signed_e_and_requires_exact_profile(self):
         # The v098 replayer remains the authority; exercise the real v436
         # admission boundary with its synthetic recomputed proof.

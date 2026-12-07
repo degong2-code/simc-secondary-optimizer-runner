@@ -805,6 +805,61 @@ def _selected_replay_origin(manifest_path, season, user_scenario):
     return owner,baseline
 
 
+def _selected_replay_session_identity(owner, future, expected_sha):
+    """Keep an original seal only when recomputed effective proof is equal.
+
+    v435 includes the v218 transitive code fingerprint. Replaying the same
+    actual source with newer code must not require rewriting an old session.
+    All fields other than the historical profile_stage code fingerprint
+    (and its derived hashes) must still reproduce exactly.
+    """
+    if future.get("identity_sha256")==expected_sha:
+        return future
+    import v106_user_session_controller as sessions
+    from v218_v098_profile_stage_adapter import SCHEMA as stage_schema
+    path=owner.parent/"V106_SESSION_IDENTITY.json"
+    need(owner.name=="generated" and not owner.is_symlink() and
+         not owner.parent.is_symlink() and path.is_file() and
+         not path.is_symlink() and 0<path.stat().st_size<=1_000_000,
+         "B8_SELECTED_HISTORICAL_SESSION_IDENTITY_REQUIRED")
+    old=read_object(path)
+    new=future.get("full_session_identity")
+    def digest(obj):
+        return sessions.sha(sessions.canonical(obj).encode("utf8"))
+    need(type(old) is dict and type(new) is dict and
+         digest(old)==expected_sha and owner.parent.name==expected_sha[:20] and
+         digest(new)==future.get("identity_sha256") and
+         future.get("session_key_preview")==digest(new)[:20],
+         "B8_SELECTED_HISTORICAL_SESSION_SHA_DRIFT")
+    def effective(full):
+        base=dict(full)
+        proof=base.pop("v435_selected_source_identity",None)
+        need(type(proof) is dict and
+             proof.get("v106_original_session_identity_sha256")==digest(base),
+             "B8_SELECTED_HISTORICAL_BASE_IDENTITY_DRIFT")
+        stage=base.get("profile_stage")
+        need(type(stage) is dict and stage.get("schema")==stage_schema and
+             stage.get("identity_sha256")==digest({
+                 k:v for k,v in stage.items() if k!="identity_sha256"}) and
+             type(stage.get("code_module_count")) is int and
+             stage["code_module_count"]>0 and
+             type(stage.get("code_sha256")) is str and
+             re.fullmatch(r"[a-f0-9]{64}",stage["code_sha256"]) is not None,
+             "B8_SELECTED_HISTORICAL_PROFILE_STAGE_DRIFT")
+        base["profile_stage"]={k:v for k,v in stage.items()
+            if k not in ("code_sha256","code_module_count","identity_sha256")}
+        proof={k:v for k,v in proof.items()
+               if k!="v106_original_session_identity_sha256"}
+        return {**base,"v435_selected_source_identity":proof}
+    need(effective(old)==effective(new),
+         "B8_SELECTED_RECOMPUTED_EFFECTIVE_SESSION_DRIFT")
+    # Historical provenance is retained in the admitted source hash. Do
+    # not save the recomputed new identity or change any original file.
+    return {**future,"full_session_identity":old,
+            "identity_components":old["v435_selected_source_identity"],
+            "identity_sha256":expected_sha,"session_key_preview":owner.parent.name}
+
+
 def _admitted_selected_fresh_source(*, manifest_path, season, revision,
                                    user_scenario, flask_F, oil_hands,
                                    profile, fillers, cache_path, binary,
@@ -881,13 +936,13 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
          and computed.get("selected_weapon_layout_source_only")==
              weapon_layout
          and computed["budget_preflight"]["installed_v212_manifest_sha256"]==
-             doc["manifest_sha256"]
-         and computed.get("v435_future_v106_session_key_unadmitted",{}).get(
-             "identity_sha256")==season["selected_v435_identity_sha256"],
+             doc["manifest_sha256"],
          "B8_SELECTED_V096_RECOMPUTED_PHYSICAL_PROFILE_OR_BUDGET_DRIFT")
     _assert_installed_J_socket_profile(doc=doc,profile=profile,
         final_layout=computed.get("final_J_socket_layout"))
-    future=computed["v435_future_v106_session_key_unadmitted"]
+    future=_selected_replay_session_identity(
+        replay_owner,computed["v435_future_v106_session_key_unadmitted"],
+        season["selected_v435_identity_sha256"])
     need(type(future.get("session_key_preview")) is str and
          replay_owner.name=="generated" and
          replay_owner.parent.name==future["session_key_preview"],
