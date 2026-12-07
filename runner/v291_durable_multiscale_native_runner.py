@@ -709,10 +709,12 @@ def run(context, flask_vector, binary, output, *,
     # Normal local product runs can reuse the original v292 exact-case
     # validator before sealing a new output. Never alter an existing
     # session or enable reuse for research policies / explicit cache-only.
+    local_reuse_started = None
     if (local_reuse_root is not None and not output.exists() and
             not cache_only and not special_enabled and not percent_enabled and
             not sem_precision_priority_optin):
         import v292_portable_native_case_cache as portable
+        local_reuse_started = time.monotonic()
         portable.reuse_local_verified_prefix(context,flask_vector,output,
             local_reuse_root,seal=seal,bounds=(B,lower,upper),
             cancel_file=cancel_file,max_elapsed_seconds=max_elapsed_seconds)
@@ -949,7 +951,8 @@ def run(context, flask_vector, binary, output, *,
         pending = None
     new_this_invocation = 0
     cached_this_invocation = len(stored)
-    started = time.monotonic()
+    started = (local_reuse_started if local_reuse_started is not None
+               else time.monotonic())
     status = "STARTED"
     # Opt-in telemetry is not part of the policy, cache, or source seal.
     # Missing case timestamps after a crash are visible gaps, not estimates.

@@ -154,6 +154,64 @@ class PortableReuse(unittest.TestCase):
             self.assertEqual(original_files,{str(p.relative_to(origin)):p.read_bytes()
                             for p in origin.rglob("*") if p.is_file()})
 
+    def test_v1077_changed_provenance_reuses_real_validated_case_bytes_and_seed(self):
+        # Only the SimC process is replaced. v065, v064, v091, v292 and
+        # v291 execute their actual input/JSON2/seed verification paths.
+        from test_v063_numeric_injection import fake_doc
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            ctx,binary,_=V291LongRun().fixture(folder,cap=12)
+            root=pathlib.Path(folder)
+            def rebind(letter):
+                bundle=dict(ctx["bundle"],admitted_season_environment_identity={
+                    "environment_build_receipt_sha256":letter*64,
+                    "environment_manifest_sha256":letter*64,
+                    "source_catalog_artifact_sha256":"c"*64,
+                    "source_input_sha256":letter*64})
+                identity=ctx["identity"]
+                return reuse.runner.adaptive.prepare(bundle,identity["binary_sha256"],
+                    identity["revision"],identity["scout_iterations"],
+                    identity["confirm_iterations"])
+            origin_ctx,current_ctx=rebind("a"),rebind("b")
+            self.assertNotEqual(origin_ctx["identity"],current_ctx["identity"])
+            def output(letter):
+                dest=root/(letter*20)/"generated"/"v291_longrun_12"/"simc_results"
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                return dest
+            origin,dest=output("a"),output("b")
+            calls=[]
+            def native(cmd,**kwargs):
+                profile=pathlib.Path(cmd[1]).read_text("utf8")
+                doc=fake_doc(profile,revision=ctx["identity"]["revision"])
+                doc["sim"]["options"]={"seed":1000+len(calls)}
+                doc["sim"]["players"][0]["temporary_enchant"]=ctx["identity"]["oil_temporary_enchant"]
+                result=pathlib.Path(next(l.split("=",1)[1] for l in
+                    profile.splitlines() if l.startswith("json2=")))
+                result.write_bytes(json.dumps(doc,sort_keys=True).encode())
+                calls.append(profile)
+                return SimpleNamespace(returncode=0,stdout=b"",stderr=b"")
+            with mock.patch.object(reuse.runner.engine.subprocess,"run",side_effect=native):
+                first=reuse.runner.run(origin_ctx,F,binary,origin,max_native_calls=12,
+                    max_new_native_this_invocation=4)
+                self.assertEqual(first["new_native_this_invocation"],4)
+                second=reuse.runner.run(current_ctx,F,binary,dest,max_native_calls=12,
+                    max_new_native_this_invocation=1,local_reuse_root=root)
+                self.assertEqual((second["completed_cases"],second["new_native_this_invocation"],
+                    second["verified_cache_cases_this_invocation"]),(5,1,4))
+                self.assertEqual(len(calls),5)
+                old=reuse.runner._load_journal(origin/"V291_JOURNAL.jsonl")
+                new=reuse.runner._load_journal(dest/"V291_JOURNAL.jsonl")
+                self.assertEqual([r["simc_seed"] for r in new],[1000,1001,1002,1003,1004])
+                self.assertEqual([r["native_sha256"] for r in old],
+                                 [r["native_sha256"] for r in new[:4]])
+                self.assertEqual([r["case_key"] for r in old],[r["case_key"] for r in new[:4]])
+                self.assertNotEqual(reuse.runner.read_json(origin/"V291_SESSION.json"),
+                                    reuse.runner.read_json(dest/"V291_SESSION.json"))
+                # Same existing session still cannot use a different seal.
+                with self.assertRaisesRegex(reuse.runner.LongRunBlocked,"SEALED_SESSION_IDENTITY_DRIFT"):
+                    reuse.runner.run(origin_ctx,F,binary,dest,max_native_calls=12,
+                        max_new_native_this_invocation=0,local_reuse_root=root)
+
     def test_v1077_optional_origin_corruption_and_changed_context_do_not_block_new_run(self):
         with tempfile.TemporaryDirectory() as folder:
             context,binary,original,archive,sha=self.fixture(folder)

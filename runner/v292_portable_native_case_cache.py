@@ -234,6 +234,7 @@ class _LocalCaseReader:
     def __init__(self, root, output):
         self.root = root
         self.output = output
+        self.bytes_read = 0
 
     def read(self, name):
         parts = pathlib.PurePosixPath(name).parts
@@ -241,8 +242,10 @@ class _LocalCaseReader:
              re.fullmatch(r"case_[0-9]{5}", parts[1]) and
              parts[2] in ("input.simc", "result.json", "native_receipt.json"),
              "LOCAL_CASE_MEMBER_INVALID")
-        return _local_read(self.root, self.output / parts[0] /
-                           parts[1] / "native" / parts[2])
+        raw = _local_read(self.root, self.output / parts[0] /
+                          parts[1] / "native" / parts[2])
+        self.bytes_read += len(raw)
+        return raw
 
 
 def reuse_local_verified_prefix(context, flask, destination, sessions_root,
@@ -327,6 +330,11 @@ def reuse_local_verified_prefix(context, flask, destination, sessions_root,
                     plan, req, receipt, native, row, provenance = _verify_case(
                         reader, old, context, flask, destination, index,
                         bounds, history, seal["max_native_calls"])
+                    # Reuse the existing archive expansion budget as a
+                    # bounded local copy budget. A longer valid prefix
+                    # can continue normally after the copied prefix.
+                    if reader.bytes_read > MAX_EXPANDED_BYTES:
+                        break
                     folder = runner.case_folder(stage,index)
                     folder.mkdir(parents=True)
                     (folder/"input.simc").write_bytes(req["input"].encode("utf8"))
@@ -337,6 +345,8 @@ def reuse_local_verified_prefix(context, flask, destination, sessions_root,
                     runner.atomic(folder.parent/"V292_ORIGIN.json",provenance)
                     runner._append_journal(stage/"V291_JOURNAL.jsonl",row)
                     history.append(row)
+                if not history:
+                    return False
                 runner.atomic(stage/"V292_IMPORT.json",{
                     "schema":"v292_local_verified_case_import_v1",
                     "original_session_id":source.relative_to(root).parts[0],
