@@ -1447,12 +1447,18 @@ api=async(path,opt)=>{
 };
 assert.equal((await readSession(id)).result.user_result.selected_pair_95_only,true);
 assert.deepEqual(requests,[[prefix+"/longrun/status","GET"],[prefix+"/longrun/result","GET"]]);
+requests.length=0;
+assert.equal((await readSession(id,false)).result,null);
+assert.deepEqual(requests,[[prefix+"/longrun/status","GET"]]);
 requests.length=0;status={...status,active:true};
 assert.equal((await readSession(id)).result,null);
 assert.deepEqual(requests,[[prefix+"/longrun/status","GET"]]);
 requests.length=0;status={enabled:false};
 assert.equal((await readSession(id)).result.legacy,true);
 assert.deepEqual(requests,[[prefix+"/longrun/status","GET"],[prefix+"/status","GET"],[prefix+"/result","GET"]]);
+requests.length=0;
+assert.equal((await readSession(id,false)).result,null);
+assert.deepEqual(requests,[[prefix+"/longrun/status","GET"],[prefix+"/status","GET"]]);
 """)
 
     def test_default_oil_on_does_not_invent_fixed_O_or_override_restored_zero_o(self):
@@ -6443,7 +6449,10 @@ api=async(path,opt)=>{calls.push([path,opt?.method||"GET"]);
  if(path.endsWith("/cancel")){active=false;done=true;return {};}
  if(path.endsWith("/resume"))return {};
  throw Error("UNEXPECTED "+path);};
-readSession=async id=>{calls.push([id,"GET"]);return snapshots(id);};
+readSession=async (id,includeResult=true)=>{
+ calls.push([id,"GET",includeResult]);const snapshot=snapshots(id);
+ return includeResult?snapshot:{...snapshot,result:null};
+};
 restoreInstalledSeasonGearChoices=async()=>{};
 restoreInstalledSeasonOptionCatalog=async()=>{};
 state.token="fixture";
@@ -6458,9 +6467,11 @@ assert.equal(storage.get("simc_secondary_session_id"),A);
 assert.equal(field("talents"),"draft-not-A-or-B");assert.equal(field("ilevel"),"333");
 assert.equal(node("budget-preview-total").textContent,"draft budget");
 assert.equal(node("dps").textContent,number(222,1));assert.equal(node("filled-result").hidden,false);
+assert.equal(JSON.parse(state.resultContextKey)[0],B);
 assert.equal(node("history-draft-btn").disabled,true);assert.equal(node("history-manage-btn").disabled,true);
 assert.equal(node("cancel-btn").disabled,false);
 await pollOnce();assert.equal(node("dps").textContent,number(222,1));
+assert.deepEqual(calls.at(-1),[A,"GET",false]);
 assert.equal(node("filled-result").hidden,false);assert.match(node("progress-label").textContent,/8/);
 await emitControlEvent("cancel-btn","click");
 assert(calls.some(x=>x[0]==="/api/v1/sessions/"+A+"/longrun/cancel"&&x[1]==="POST"));
@@ -6488,6 +6499,15 @@ const older=openHistoryResult(A),newer=openHistoryResult(C);
 pending[1].resolve(snapshots(C));await newer;
 pending[0].resolve(snapshots(A));await older;
 assert.equal(state.viewedSession,C);assert.equal(state.session,B);
+assert.equal(field("talents"),"new draft");
+assert.equal(calls.filter(x=>x[1]==="POST").length,2);
+// A known missing prior record is not an execution lock; uncertain status is.
+readSession=async id=>{if(id===B)throw Error("NETWORK_FAILURE");return snapshots(id);};
+await emitControlEvent("history-manage-btn","click");
+assert.equal(state.session,B);assert.equal(state.viewedSession,C);
+readSession=async id=>{if(id===B)throw Error("SESSION_NOT_FOUND");return snapshots(id);};
+await emitControlEvent("history-manage-btn","click");
+assert.equal(state.session,C);assert.equal(state.viewedSession,"");
 assert.equal(field("talents"),"new draft");
 assert.equal(calls.filter(x=>x[1]==="POST").length,2);
 """)

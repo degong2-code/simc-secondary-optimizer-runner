@@ -7498,25 +7498,26 @@ function renderResult(payload) {
   renderResultContextState(payload);
   if(typeof updateUserGuide==="function")updateUserGuide();
 }
-async function readSession(id) {
+async function readSession(id,includeResult=true) {
   // GET only: no SimC Native, no session file writes.
   const longrun=await api("/api/v1/sessions/"+id+"/longrun/status");
   if(longrun.enabled===true){
-    const result=longrun.result_ready&&!longrun.active&&
+    const result=includeResult&&longrun.result_ready&&!longrun.active&&
       longrunSavedResultDisplayable(longrun)
       ? await api("/api/v1/sessions/"+id+"/longrun/result") : null;
     return {progress:longrun,result,longrun:true};
   }
   const progress=await api("/api/v1/sessions/"+id+"/status");
   const worker=progress.progress?.worker?.status||progress.progress?.status||"";
-  const result=progress.result_ready && !progress.active && worker.startsWith("PASS")
+  const result=includeResult && progress.result_ready && !progress.active && worker.startsWith("PASS")
     ? await api("/api/v1/sessions/"+id+"/result") : null;
   return {progress,result};
 }
 async function pollOnce() {
   if(!state.session)return;
   const id=state.session,epoch=state.pollEpoch;
-  const snapshot=await readSession(id);
+  // While B is viewed, A needs only status; fetch A's result on return.
+  const snapshot=await readSession(id,!state.viewedSession);
   if(id!==state.session||epoch!==state.pollEpoch)return;
   renderProgress(snapshot.progress);
   if(snapshot.result&&!state.viewedSession)renderResult(snapshot.result);
@@ -7868,8 +7869,14 @@ async function selectViewedForExecution(){
   if(!id||id===prior||state.running)return;
   // Selecting a management target is not starting or resuming a worker.
   if(prior){
-    const existing=await readSession(prior);
-    if(existing.progress?.active){
+    let existing;
+    try{existing=await readSession(prior,false);}
+    catch(error){
+      // A removed historical record does not prove an active worker.
+      // Other status failures cannot safely authorize a change of target.
+      if(error.message!=="SESSION_NOT_FOUND")throw error;
+    }
+    if(existing?.progress?.active){
       renderProgress(existing.progress);
       throw Error("기존 계산이 실행 중입니다. 완료 또는 중단 후 실행 대상을 변경하세요.");
     }
