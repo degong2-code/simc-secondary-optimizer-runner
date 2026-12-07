@@ -1156,6 +1156,34 @@ node("trinket1").value="";
 assert.equal(nextUnapprovedTrinketSlot("trinket2"),"trinket1");
 """)
 
+    def test_v1083_inline_trinket_fifo_and_reclick_without_native(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+state.seasonGear.choices.trinket=[910001,910002,910003,910004].map(item_id=>({item_id}));
+globalThis.Event=class {constructor(type,options){this.type=type;this.bubbles=options?.bubbles;}};
+let events=0;
+for(const id of ["trinket1","trinket2"])node(id).dispatchEvent=()=>events++;
+api=async()=>{throw Error("UNEXPECTED_NETWORK");};
+function click(id){
+ drawInlineEquipment();
+ const card=node("equipment-trinket-grid").children.find(b=>b.dataset.itemId===String(id));
+ assert(card&&!card.disabled);card.listeners.click[0]();
+}
+const ids=[910001,910002,910003,910004];
+const selected=()=>["trinket1","trinket2"].map(field).filter(Boolean).sort();
+function reset(){node("trinket1").value="";node("trinket2").value="";
+ syncTrinketSelectionOrder(true);}
+reset();click(ids[0]);click(ids[1]);activeTrinketSlot="trinket2";click(ids[2]);
+assert.deepEqual(selected(),["910002","910003"]);
+click(ids[3]);click(ids[0]);assert.deepEqual(selected(),["910001","910004"]);
+reset();click(ids[0]);click(ids[1]);click(ids[0]);assert.deepEqual(selected(),["910002"]);
+click(ids[2]);assert.deepEqual(selected(),["910002","910003"]);
+assert.equal(events,9);
+node("trinket1").value="910003";node("trinket2").value="910002";
+syncTrinketSelectionOrder(true);click(ids[3]);assert.deepEqual(selected(),["910002","910004"]);
+""")
+
     def test_v842_selected_special_visible_controls_keep_single_owner(self):
         """Real generated gear row, visible level proxy and complete-row clear."""
         from tests.webui_behavior import run_web_behavior
@@ -2704,6 +2732,20 @@ assert.equal(selectedFullVerifiedOil(),null);
 assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,333),false);
 """)
 
+    def test_v1083_manual_T_toggle_preserves_draft_not_payload(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+node("manual-t-mode").checked=true;node("final_T").value="3160";
+updateManualTMode();assert.equal(manualFinalTOrNull(),3160);
+node("manual-t-mode").checked=false;updateManualTMode();
+assert.equal(field("final_T"),"3160");
+assert.equal(node("final_T").disabled,true);assert.equal(node("final_T").required,false);
+assert.equal(manualFinalTOrNull(),null);
+node("manual-t-mode").checked=true;updateManualTMode();
+assert.equal(manualFinalTOrNull(),3160);assert.equal(node("final_T").required,true);
+""")
+
     def test_v1048_character_change_keeps_independent_scenario_intent(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
@@ -3777,7 +3819,10 @@ delete build.readiness.source_join_audit;
 showEnvironmentBuild(build);
 assert.match(status(),/DB Join Audit 없음/);
 showEnvironmentBuild(null);
-assert.match(status(),/환경 구축 전/);
+assert.match(status(),/현재 계획의 환경 준비 상세 기록 미제공/);
+assert.doesNotMatch(status(),/환경 구축 전/);
+showEnvironmentBuild(null,"execution");
+assert.match(status(),/실행 세션 기준.*상세 기록 미제공/);
 assert.equal(state.seasonGear,gear);
 assert.equal(state.verifiedExistingBudget,budget);
 """)

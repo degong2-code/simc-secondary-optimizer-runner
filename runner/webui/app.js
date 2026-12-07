@@ -208,7 +208,8 @@ function updateManualTMode() {
   $("final_T").disabled=!manual;
   // A checked manual mode must never submit an empty T as auto-budget.
   $("final_T").required=manual;
-  if(!manual)$("final_T").value="";
+  // The disabled input keeps its draft value; manualFinalTOrNull owns submission.
+  // Explicit full initialization/restore still replaces the value.
   updateBudgetPreview();
 }
 // Used by BOTH first-click season setup and the final request builder.
@@ -260,6 +261,8 @@ function updateBudgetPreview() {
 /* v359: image slots and names in always-visible source-bound item lists.
    Preserve the original selects as the only session/SimC ID owners. */
 let activeTrinketSlot="trinket1";
+// Chronology only; the original two selects remain the value owners.
+let trinketSelectionOrder=[];
 // Loot-spec roles describe the source designation, not equippability or
 // measured DPS. Never use this display helper as a candidate filter.
 function trinketLootRoleLabel(item){
@@ -466,6 +469,20 @@ function nextUnapprovedTrinketSlot(fallback){
   return ["trinket1","trinket2"].find(id=>
     !seasonChoice("trinket",field(id)))||fallback;
 }
+function syncTrinketSelectionOrder(reset=false){
+  if(reset)trinketSelectionOrder=[];
+  trinketSelectionOrder=trinketSelectionOrder.filter(x=>field(x.slot)===x.id&&x.id);
+  for(const slot of ["trinket1","trinket2"]){
+    const id=field(slot);
+    if(id&&!trinketSelectionOrder.some(x=>x.slot===slot))
+      trinketSelectionOrder.push({slot,id});
+  }
+}
+function trinketReplacementSlot(){
+  syncTrinketSelectionOrder();
+  // Unapproved historical IDs are still visible intent, not valid occupants.
+  return nextUnapprovedTrinketSlot(trinketSelectionOrder[0]?.slot||"trinket1");
+}
 // Presentation only: one existing eligible ID, one group. Fixed inherent
 // craft markers already come from the server's exact installed source.
 // A flexible weapon or ring belongs to one physical category, not each hand.
@@ -508,6 +525,7 @@ function drawInlineEquipment(){
     const p=document.createElement("p");p.className="equipment-inline-empty";
     p.textContent=message;parent.appendChild(p);
   };
+  syncTrinketSelectionOrder();
   const trinkets=eligibleEquipment("trinket");
   const tQuery=equipNorm($("equipment-trinket-search").value);
   const tFiltered=trinkets.filter(x=>!tQuery||
@@ -531,9 +549,10 @@ function drawInlineEquipment(){
         // A second click on an already-selected item must clear the slot
         // that actually owns that item, regardless of the current focus.
         const owned=used1?"trinket1":used2?"trinket2":null;
-        const target=owned||nextUnapprovedTrinketSlot(activeTrinketSlot);
+        const target=owned||trinketReplacementSlot();
         const node=$(target);
         node.value=owned?"":id;
+        syncTrinketSelectionOrder();
         activeTrinketSlot=owned||nextUnapprovedTrinketSlot(target);
         node.dispatchEvent(new Event("change",{bubbles:true}));
       }});
@@ -2196,6 +2215,8 @@ function fillDefault(item,{preserveScenario=false}={}) {
   showCharacterDefaultHint();
   setTrinketSelection("trinket1",item.trinket_ids[0]);
   setTrinketSelection("trinket2",item.trinket_ids[1]);
+  // Startup/defaults have no recorded click chronology: slot order fallback.
+  syncTrinketSelectionOrder(true);
   // A specialization change never reverts a verified new-season target to
   // historical 334, or overwrites an ilvl typed by the user.
   const chosen=state.userTargetIlevelManualOverride?
@@ -3844,6 +3865,8 @@ function fillSessionInputs(payload) {
   $("max-single-stat-percent").value=u.max_single_stat_percent??50;
   setTrinketSelection("trinket1",u.trinkets[0].item_id,true);
   setTrinketSelection("trinket2",u.trinkets[1].item_id,true);
+  // A restored snapshot does not contain the historical click order.
+  syncTrinketSelectionOrder(true);
   $("targets").value=b.targets;
   $("duration").value=b.duration_seconds;
   $("raid_buffs").checked=b.raid_buffs;
@@ -4808,6 +4831,7 @@ function markSession(id) {
     $("progress-pct").textContent="0%";
     $("progress-bar").style.width="0%";
     $("stage-text").textContent="이 세션의 상태를 조회 중입니다.";
+    showEnvironmentBuild(null,"execution");
     state.longrunEnabled=false;state.longrunResultReady=false;
     state.longrunCompleted=false;
     state.cancelPending=false;
@@ -7125,11 +7149,13 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     stopSeasonActivity();
   }
 }
-function showEnvironmentBuild(build) {
+function showEnvironmentBuild(build,scope="plan") {
   const node=$("environment-build-status");
   if(!node)return;
   if(!build) {
-    node.textContent="환경 구축 전 · 설치된 시즌 데이터는 예산 확인을 누르면 검사합니다.";
+    node.textContent=scope==="execution"?
+      "실행 세션 기준 · 환경 준비 상세 기록 미제공 · 현재 설치 상태와 별개":
+      "현재 계획의 환경 준비 상세 기록 미제공 · 설치 여부와 별개";
     return;
   }
   const labels={
@@ -7164,10 +7190,10 @@ function showEnvironmentBuild(build) {
   const coverageText=coverage?
     " · 계획 공급원 "+coverage.count+"/"+coverage.total+
     (coverage.adaptive_native_evidence_complete?"":" (adaptive Native 미완료)"):"";
-  node.textContent="환경 구축 "+(labels[build.status]||build.status)+
+  node.textContent=(scope==="execution"?"실행 세션의 환경 준비 기록 ":"계획의 환경 준비 기록 ")+(labels[build.status]||build.status)+
     " · 재사용 "+reused+" · 재구축 "+rebuilt+
     " · 변경 입력 "+changed+" · v213 artifact 재사용 "+hits+
-    coverageText+joinText+" · Native 0 · Network 0";
+    coverageText+joinText+" · 계획 단계 Native 0 · Network 0 (전체 준비 비용 아님)";
 }
 function showPlan(plan) {
   if(!plan?.plan) return;
@@ -7280,7 +7306,7 @@ function renderProgress(data) {
       (p.error||p.worker?.reason||worker);
   const environment=data?.environment_manifest;
   const environmentText=environment?" · 환경 "+environment.status:"";
-  showEnvironmentBuild(data?.environment_build);
+  showEnvironmentBuild(data?.environment_build,"execution");
   $("stage-text").textContent=state.cancelPending?
     "중단 요청이 접수되었습니다. 현재 후보의 계산이 끝나면 중단합니다. 완료된 계산은 보존됩니다.":
     data.active?"SimC에서 후보를 평가 중입니다. 현재 "+n+"회 완료 / 세션 상한 "+limit+"회 · 확정된 관측만 결과에 표시합니다.":
@@ -7603,6 +7629,7 @@ function handlePollFailure(err,id) {
     $("progress-pct").textContent="–";
     $("progress-bar").style.width="0%";
     $("stage-text").textContent="현재 PC에 세션 파일이 없습니다.";
+    $("environment-build-status").textContent="실행 세션 기록 없음 · 현재 설치 상태와 별개";
     if(!state.viewedSession){$("filled-result").hidden=true;$("empty-result").hidden=false;}
     refreshResultNavigation();
     try{localStorage.removeItem("simc_secondary_session_id");}catch{}
@@ -7614,6 +7641,7 @@ function handlePollFailure(err,id) {
   buttonState(state.running,false);
   $("run-label").textContent="실행 상태 미확인";
   $("stage-text").textContent="로컬 서버 상태 조회 실패 · 마지막 관측은 현재 실행 상태를 증명하지 않습니다.";
+  $("environment-build-status").textContent="실행 세션의 환경 준비 상태 미확인 · 현재 설치 상태와 별개";
   const saved=$("previous-result-btn");if(saved)saved.disabled=true;
   state.pollFailures=Math.min(state.pollFailures+1,5);
   state.nextPollAt=Date.now()+Math.min(30000,1400*Math.pow(2,state.pollFailures));
