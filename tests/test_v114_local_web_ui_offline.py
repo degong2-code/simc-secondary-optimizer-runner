@@ -6796,6 +6796,60 @@ assert.equal(node("run-label").textContent,"실행 상태 미확인");
 assert.equal(node("filled-result").hidden,true);
 """)
 
+    def test_v1089_selective_level_trinket_and_consumable_copy(self):
+        """Copy one bounded same-build draft, never its sealed authority."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.token="fixture";state.viewedSession="b".repeat(20);markSession("a".repeat(20));
+state.seasonGear.choices.trinket.push({item_id:270177});
+for(const id of ["trinket1","trinket2"])for(const n of [270175,270173,270177])
+ node(id).appendChild(option(n,String(n)));
+for(const [id,values] of Object.entries({food:["source_default","verified_food"],
+ potion:["source_default","verified_potion"],augmentation:["source_default"]}))
+ for(const v of values)node(id).appendChild(option(v,v));
+state.seasonOptionCatalogScope={build:f.build,level:334,sha:f.sha};
+state.optionalAuto={food:true,potion:true};
+node("season-target-ilevel").value="334";
+node("season-verified-budget").value=f.sha;
+node("season-selected-flask-id").value="241324";
+node("optimizer-oil-main-id").value="241123";
+state.verifiedExistingBudget={T:3000};
+const prior=state.seasonGear,epoch=state.seasonOptionRequestEpoch;
+refreshEquipmentSelectionUI=()=>{};buttonState=()=>{};
+registerHandlers();
+const saved={installed_season_game_build:f.build,installed_manifest_sha256:"c".repeat(64),
+ user:{target:{ilevel:340,final_T:2999},trinkets:[{item_id:270177},{item_id:270175}],
+ consumable_choices:{food:"source_default"},combat:{targets:39}}};
+const reads=[];api=async(path,opt)=>{reads.push([path,opt?.method||"GET"]);return saved;};
+for(const key of ["level","trinkets","consumables"])node("history-copy-"+key).checked=true;
+await loadSelectedViewedDraft();
+assert.deepEqual(reads,[["/api/v1/sessions/"+"b".repeat(20)+"/inputs","GET"]]);
+assert.equal(field("ilevel"),"340");assert.equal(field("season-target-ilevel"),"340");
+assert.equal(state.userTargetIlevelManualOverride,true);
+assert.equal(state.lastVerifiedSeasonTarget,null);
+assert.equal(state.seasonOptionRequestEpoch,epoch+1);
+assert.equal(state.verifiedExistingBudget,null);
+assert.equal(field("season-verified-budget"),"");
+assert.equal(field("season-selected-flask-id"),"241324");
+assert.equal(field("optimizer-oil-main-id"),"241123");
+assert.equal(field("trinket1"),"270177");assert.equal(field("trinket2"),"270175");
+assert.equal(field("food"),"source_default");assert.equal(field("potion"),"verified_potion");
+assert.equal(state.optionalAuto.food,false);assert.equal(state.optionalAuto.potion,true);
+assert.equal(field("targets"),"1");assert.equal(manualFinalTOrNull(),null);
+assert.equal(field("season-game-build"),f.build);assert.equal(state.seasonGear,prior);
+assert.equal(state.session,"a".repeat(20));assert.equal(state.viewedSession,"b".repeat(20));
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,340),false);
+assert.throws(()=>planSelectiveDraft({...saved,installed_season_game_build:"12.9.1.99999"},
+ ["level","trinkets"],f.spec),/같은 시즌/);
+assert.throws(()=>planSelectiveDraft({...saved,user:{...saved.user,trinkets:[{item_id:270177},{item_id:270177}]}},
+ ["trinkets"],f.spec),/선택할 수 없습니다/);
+assert.throws(()=>planSelectiveDraft({...saved,user:{consumable_choices:{potion:"unapproved"}}},
+ ["consumables"],f.spec),/검증 목록/);
+assert.deepEqual(planSelectiveDraft({user:{target:{}}},["level"],f.spec),{});
+assert.equal(field("ilevel"),"340");
+""")
+
     def test_v1086_selective_draft_is_explicit_and_read_only(self):
         """Selective copy is one GET; absent and unselected values stay untouched."""
         from tests.webui_behavior import run_web_behavior

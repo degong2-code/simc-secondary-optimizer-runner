@@ -2338,7 +2338,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
   const sameForm=Boolean(preserveScenario&&priorSpec&&forms?.[priorSpec]&&
     forms[priorSpec]===forms[nextSpec]);
   const sameClass=Boolean(priorSpec&&priorSpec.split("/")[0]===item.class);
-  const keepOils=sameForm&&oilUseIntent;
+  const keepOils=sameForm&&oilUseIntent&&state.oilSelectionTouched===true;
   const keepRunes=sameForm&&sameClass&&item.class==="deathknight";
   // Same class/form is a conservative draft-carry boundary, not a proof
   // that a new exact weapon profile admits the enchant.
@@ -2348,7 +2348,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
   const hadOilChoices=preserveScenario&&oilIds.some(id=>field(id));
   const hadRunes=preserveScenario&&["dk_rune_main","dk_rune_off"].some(id=>field(id));
   const hadWeaponEnchants=preserveScenario&&["env-enchant-weapon","env-enchant-offhand"].some(id=>field(id));
-  const weaponReset=(hadOilChoices&&!keepOils)||(hadRunes&&!keepRunes)||
+  const weaponReset=(hadOilChoices&&state.oilSelectionTouched&&!keepOils)||(hadRunes&&!keepRunes)||
     (hadWeaponEnchants&&!keepWeaponEnchants);
   // An old asynchronous option response must not publish after a new spec.
   if(preserveScenario)state.seasonOptionRequestEpoch++;
@@ -2389,8 +2389,8 @@ function fillDefault(item,{preserveScenario=false}={}) {
   if(!keepOils){
     // A changed/unknown form may require different physical choices.
     // Do not replace an existing selection with another oil automatically.
-    state.oilSelectionTouched=!oilUseIntent||Boolean(hadOilChoices)||
-      (preserveScenario&&state.oilSelectionTouched);
+    state.oilSelectionTouched=!oilUseIntent||
+      Boolean(preserveScenario&&state.oilSelectionTouched);
     for(const hand of ["main","off"]){
       $("season-oil-"+hand+"-id").value="";
       $("oil-preparation-"+hand).value="";
@@ -2697,8 +2697,8 @@ function syncAugmentationToggle(){
     (node.selectedOptions?.[0]?.textContent||"증강 룬 선택 유지"):
     choices.length?"":"시즌 증강 룬 확인 전";
 }
-function refreshDefaultConsumableSummaries(){
-  applyOptionalAutoDefaults();
+function refreshDefaultConsumableSummaries({applyAuto=true}={}){
+  if(applyAuto)applyOptionalAutoDefaults();
   syncAugmentationToggle();
   const fid=field("season-selected-flask-id");
   const fOption=[...$("season-verified-flask").options].find(o=>o.value===fid);
@@ -8183,7 +8183,7 @@ async function refreshStoredDraftOil(){
 }
 // Partial draft copying has no authority over the stored session or installed
 // source. Only explicitly selected, present input fields can be copied.
-const selectiveDraftGroups=["combat","talents","total","cap"];
+const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","consumables"];
 function selectedDraftGroups(){
   return selectiveDraftGroups.filter(key=>$("history-copy-"+key)?.checked);
 }
@@ -8231,17 +8231,95 @@ function planSelectiveDraft(inputs,groups,currentSpec){
     if(typeof c.talents!=="string")throw Error("저장된 특성 코드가 유효하지 않습니다.");
     plan.talents=c.talents;
   }
+  if(selected.has("level")&&has(u.target,"ilevel"))
+    plan.ilevel=integer(u.target.ilevel,1,1000,"목표 ilvl");
   if(selected.has("total")&&has(u.target,"final_T")){
     const t=u.target.final_T;
     plan.final_T=t===null?null:integer(t,1,100000,"최종 T");
   }
   if(selected.has("cap")&&has(u,"max_single_stat_percent"))
     plan.cap=integer(u.max_single_stat_percent,25,100,"개별 스탯 상한");
+  // Copy physical choice intent only against the current verified menu.
+  // Never import the previous installed SHA, numeric budget or build.
+  const requireSameBuild=()=>{
+    const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+    if(!/^\d+(?:\.\d+){3}$/.test(build||"")||
+       inputs.installed_season_game_build!==build||
+       state.seasonGear?.season_build!==build||
+       state.seasonGear?.source_scope!=="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"||
+       selectedSimcBuildMismatch(build))
+      throw Error("장신구·소모품은 현재 확인된 같은 시즌의 기록에서만 가져올 수 있습니다.");
+    return build;
+  };
+  const enabledChoice=(id,value)=>Array.from($(id).options).some(o=>
+    o.value===String(value)&&!o.disabled&&o.dataset?.historic!=="true");
+  if(selected.has("trinkets")&&has(u,"trinkets")){
+    requireSameBuild();
+    if(!Array.isArray(u.trinkets)||u.trinkets.length!==2)
+      throw Error("저장된 장신구 2개를 확인할 수 없습니다.");
+    const ids=u.trinkets.map(row=>integer(row?.item_id,1,999999999,"장신구 ID"));
+    if(ids[0]===ids[1]||ids.some((id,i)=>!seasonChoice("trinket",id)||
+       !enabledChoice("trinket"+(i+1),id)))
+      throw Error("저장된 장신구를 현재 전문화에서 선택할 수 없습니다. 현재 입력을 유지합니다.");
+    // Current product input owns the pair, not historical trinket ilvl/options.
+    plan.trinkets=ids;
+  }
+  if(selected.has("consumables")){
+    const choices=u.consumable_choices;
+    const keys=["food","potion","augmentation"].filter(key=>has(choices,key));
+    if(keys.length){
+      const build=requireSameBuild();
+      const approved=state.options?.current_season_product_choices;
+      const scope=state.seasonOptionCatalogScope;
+      const copy={};
+      for(const key of keys){
+        const value=choices[key];
+        // Only current admitted tokens, or explicit disabled. The old
+        // token by itself cannot approve a seasonal effect.
+        if(typeof value!=="string"||!Array.isArray(approved?.[key])||
+           !approved[key].includes(value)||!enabledChoice(key,value)||
+           (value!=="source_default"&&(scope?.build!==build||
+              scope?.level!==Number(field("ilevel"))||
+              scope?.sha!==state.seasonGear.installed_manifest_sha256)))
+          throw Error("저장된 음식·물약·증강 룬 중 현재 검증 목록에 없는 선택이 있습니다. 현재 입력을 유지합니다.");
+        copy[key]=value;
+      }
+      plan.consumables=copy;
+    }
+  }
   return plan;
 }
 function applySelectiveDraft(plan){
   const has=key=>Object.prototype.hasOwnProperty.call(plan,key);
   for(const key of ["targets","duration","talents"])if(has(key))$(key).value=String(plan[key]);
+  const levelChanged=has("ilevel")&&Number(field("ilevel"))!==plan.ilevel;
+  if(has("ilevel")){
+    $("ilevel").value=String(plan.ilevel);
+    state.userTargetIlevelManualOverride=true;
+    state.lastVerifiedSeasonTarget=null;
+    syncSeasonTargetIlevel();
+    if(levelChanged){
+      state.seasonOptionRequestEpoch++;
+      // Drop only old exact-budget authority. Keep current user's physical
+      // F/J/O and gear choices; the existing Start resolver rechecks them.
+      state.verifiedExistingBudget=null;
+      $("season-verified-budget").value="";
+    }
+    showRepresentativeScope();
+  }
+  if(has("trinkets")){
+    for(const [i,id] of plan.trinkets.entries())$("trinket"+(i+1)).value=String(id);
+    syncTrinketSelectionOrder(true);
+    refreshEquipmentSelectionUI();
+  }
+  if(has("consumables")){
+    for(const [key,value] of Object.entries(plan.consumables)){
+      $(key).value=value;
+      if(key==="food"||key==="potion")state.optionalAuto[key]=false;
+    }
+    refreshDefaultConsumableSummaries({applyAuto:false});
+    syncSearchChoices();
+  }
   if(has("raid_buffs"))$("raid_buffs").checked=plan.raid_buffs;
   if(has("cap"))$("max-single-stat-percent").value=String(plan.cap);
   if(has("final_T")){
@@ -8251,9 +8329,10 @@ function applySelectiveDraft(plan){
     if(manual)$("final_T").value=String(plan.final_T);
     $("manual-t-mode").checked=manual;
     updateManualTMode();
-    if(changed&&field("spec")==="warrior/fury"&&state.oilCatalog)
+    if(changed&&!levelChanged&&field("spec")==="warrior/fury"&&state.oilCatalog)
       renderInstalledFlaskChoices(state.oilCatalog);
   }else updateBudgetPreview();
+  if(levelChanged)renderVerifiedGemChoices();
   if(state.lastUserBlocker)clearUserBlocker();
 }
 async function loadSelectedViewedDraft(){
@@ -8268,8 +8347,11 @@ async function loadSelectedViewedDraft(){
   applySelectiveDraft(plan);
   resetSelectiveDraftControls();
   switchView("optimizer");
-  if(designUi.ready)designSetTask("character");
-  setNotice("선택한 이전 조건만 반영했습니다. 기록에 없는 값과 나머지 입력·실행 대상은 유지됩니다.");
+  if(designUi.ready)designSetTask(plan.consumables&&!plan.trinkets&&!Object.hasOwn(plan,"ilevel")&&
+    !Object.hasOwn(plan,"targets")&&!Object.hasOwn(plan,"talents")&&!Object.hasOwn(plan,"final_T")&&
+    !Object.hasOwn(plan,"cap")&&!Object.hasOwn(plan,"duration")&&!Object.hasOwn(plan,"raid_buffs")?"enhance":"character");
+  setNotice("선택한 이전 조건만 반영했습니다. 기록에 없는 값과 나머지 입력·실행 대상은 유지됩니다."+
+    (Object.hasOwn(plan,"ilevel")?" · 목표 레벨의 환경은 실행 전 확인":""));
 }
 async function loadViewedDraft(){
   const id=state.viewedSession;
@@ -9970,12 +10052,14 @@ function registerHandlers() {
       }
     });
   $("optimizer-oil-loadout").addEventListener("change",()=>withBusy(async()=>{
+    state.oilSelectionTouched=true;
     chooseInstalledOilLoadout();
     try{await bindUniqueInstalledOilVariant();}finally{renderVerifiedGemChoices();}
   }));
   // The one verified oil loadout may already be preselected by the default
   // oil intent, in which case the SELECT change handler will never fire.
   $("optimizer-oil-apply-btn").addEventListener("click",()=>withBusy(async()=>{
+    state.oilSelectionTouched=true;
     chooseInstalledOilLoadout();
     try{await bindUniqueInstalledOilVariant();}finally{renderVerifiedGemChoices();}
   }));
