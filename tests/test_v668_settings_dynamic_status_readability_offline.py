@@ -24,15 +24,21 @@ class SettingsStatusReadability(unittest.TestCase):
                         html.index('id="season-build-stage"'))
         self.assertLess(html.index('id="simc-connection-status-facts"'),
                         html.index('id="simc-connection-status"'))
+        js=(ROOT/"runner/webui/app.js").read_text("utf8")
+        self.assertIn("root.dataset.state=state",js)
+        self.assertIn("value.dataset.state=fact.tone",js)
+        for state,color in (("ok","ok"),("error","bad"),("pending","warn")):
+            self.assertIn(f'.settings-status-value[data-state="{state}"],.settings-status-facts[data-state="{state}"] .settings-status-head{{color:var(--{color})}}',css)
         for token in (
            ".settings-status-head",".settings-status-label",
            ".settings-status-value",".settings-status-rows",
            '.settings-status-facts[data-state="ok"]',
            '.settings-status-facts[data-state="error"]',
            '.settings-status-facts[data-state="pending"]',
-           ".settings-status-facts[hidden]",
+           '[hidden]{display:none!important}',
            ".settings-live-status",
-           "@media(max-width:580px)"
+           "@media(max-width:680px)",
+           ".stat-bars,.alt-row-metrics,.settings-status-rows{grid-template-columns:repeat(2,minmax(0,1fr))"
         ):
             self.assertIn(token,css)
 

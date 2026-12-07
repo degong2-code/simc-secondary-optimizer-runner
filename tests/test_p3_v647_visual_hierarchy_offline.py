@@ -58,24 +58,31 @@ class ThreeViewEditorial(unittest.TestCase):
         self.assertIn('r.global_optimum_proven!==false',js)
         self.assertIn('표준오차 (SEM)',html)
         self.assertIn('관측 1순위 · 전역 최적해 입증 아님',html)
-        for text in (
-            '.notice{\n padding:7px 11px;border:0;border-left:3px solid',
-            '.notice.error{\n border-left-color:',
-            '#view-optimizer .optimizer-environment-strip{\n border:0;border-left:2px solid',
-            '#view-settings .panel+.panel{\n margin-top:25px;border-top:1px solid',
-            '#view-settings .simc-update-panel{\n margin-top:20px;border-top:1px solid',
-            '#view-settings #season-setup-details{\n border-top:1px solid',
-            '#view-results .panel+.panel{\n  border-top:1px solid',
-            '#view-results .metrics>div:first-child{\n  border-left:2px solid',
-            '#view-results .alt-row+.alt-row{border-top:1px solid',
-            '#view-results .alt-metric{\n  border:0!important',
-            '#view-results .result-footer>div{\n  border:0!important',
-            '#optimizer-form .gear-section .inline-item{\n min-height:',
-            '#optimizer-form .fold,#optimizer-form .restore,\n#optimizer-form .condition-group,#optimizer-form .gear-row{\n border:0!important',
-            '#optimizer-form input:not([type=checkbox]),\n#optimizer-form select,#optimizer-form textarea,\n#optimizer-form .choice-picker input[type=search]{\n border:1px solid transparent!important',
+        # Lab50O intentionally replaces historical border widths and layout.
+        # Retain state distinction, result hierarchy, wrapping and focus contracts.
+        for selector, required in (
+            ('.notice', ('border-left:', 'white-space:pre-wrap')),
+            ('.notice.error', ('var(--bad)', 'color:')),
+            ('.rail-prepare', ('display:grid', 'min-width:0')),
+            ('#view-settings>.panel', ('padding:', 'margin:')),
+            ('.settings-status-facts', ('display:grid', 'gap:')),
+            ('.season-remedy', ('var(--warn)', 'padding:')),
+            ('.result-workspace', ('display:grid', 'min-width:0')),
+            ('.metrics>div>strong', ('font-size:', 'font-variant-numeric:tabular-nums')),
+            ('.alt-row', ('border-top:', 'min-width:0')),
+            ('.alt-metric', ('display:grid', 'gap:')),
+            ('.result-footer>div', ('display:grid', 'gap:')),
+            ('.inline-item', ('min-height:', 'min-width:0')),
+            ('.fold,.compact-guidance', ('min-width:0', 'padding:')),
+            ('[hidden]', ('display:none!important',)),
         ):
-            with self.subTest(selector=text[:68]):
-                self.assertIn(text,css)
+            with self.subTest(selector=selector):
+                self.assertIn(selector+"{",css)
+                declarations=css.split(selector+"{",1)[1].split("}",1)[0]
+                for property in required:
+                    self.assertIn(property,declarations)
+        self.assertIn('select,textarea{width:100%;min-width:0;',css)
+        self.assertIn(':focus-visible{outline:',css)
         self.assertIn('SimC 세트 효과 원본의 빌드 정보를 확인하지 못했습니다.',js)
         self.assertIn('게임 빌드 불일치가 확정된 것은 아닙니다.',js)
         self.assertIn('기술 진단:',js)

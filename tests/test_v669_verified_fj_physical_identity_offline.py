@@ -592,7 +592,21 @@ assert.deepEqual(Array.from($("food").options,o=>o.textContent),
         self.assertIn('<summary>원본 차이 자세히</summary>',html)
         self.assertIn('id="season-verified-budget-diagnostic-detail-text"',html)
         self.assertIn('[hidden]{display:none!important}',css)
-        self.assertIn('id="season-verified-budget-diagnostic-detail" hidden',html)
+        from html.parser import HTMLParser
+        class Detail(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.rows=[]
+            def handle_starttag(self,tag,attrs):
+                data=dict(attrs)
+                if data.get("id")=="season-verified-budget-diagnostic-detail":
+                    self.rows.append((tag,data))
+        parser=Detail()
+        parser.feed(html)
+        self.assertEqual(len(parser.rows),1)
+        self.assertEqual(parser.rows[0][0],"details")
+        self.assertIn("hidden",parser.rows[0][1])
+        self.assertNotIn("open",parser.rows[0][1])
         self.assertIn('overflow-wrap:anywhere',css)
 
 

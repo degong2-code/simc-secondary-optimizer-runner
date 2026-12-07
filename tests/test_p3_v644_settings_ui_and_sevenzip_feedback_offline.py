@@ -45,18 +45,23 @@ class SettingsUI(unittest.TestCase):
                         html.index('id="simc-update-candidate"'))
         self.assertLess(html.index('id="simc-install-local-btn"'),
                         html.index('id="simc-local-install-status"'))
+        # Approved Lab50O has shared controls rather than per-view CSS copies.
+        # Check the current presentation contracts and preserve live handler checks.
         for token in (
-             '#view-settings .panel{\n  border:0!important',
-             '#view-settings .section-head{\n  margin:0 0 15px;border:0',
-             '#view-settings .fold{\n  border:0!important',
-             '#view-settings .fold[open]>summary{\n  border:0!important',
-             '.simc-update-actions .btn{flex:0 1 auto',
-             '#view-settings .btn{\n  border:1px solid',
-             '#view-settings .field input',
-             '#view-settings :is(.two,.season-build-fields){grid-template-columns:minmax(0,1fr)}',
-             '#view-results .panel{',
-             '#optimizer-form>.profile-panel'):
+             '#view-settings>.panel{',
+             '.panel{min-width:0;',
+             '.section-head{display:flex;',
+             '.fold,.compact-guidance{',
+             '.fold[open]>summary{',
+             '.actions,.restore-controls,.simc-update-actions,',
+             '.btn:not(:disabled):hover{',
+             'select,textarea{width:100%;min-width:0;',
+             '[hidden]{display:none!important}',
+             '.result-workspace .panel{',
+             '#optimizer-form{'):
             self.assertIn(token,css)
+        self.assertIn(':focus-visible{outline:',css)
+        self.assertIn('@media(max-width:680px)',css)
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 const called=[];

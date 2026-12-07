@@ -22,15 +22,19 @@ class OptionsEditorial(unittest.TestCase):
         self.assertEqual(html.count('id="crafted-rows"'),1)
         self.assertEqual(html.count('id="special-rows"'),1)
         form=html.split('<form id="optimizer-form"',1)[1].split('</form>',1)[0]
-        profile=form.split('<section class="panel profile-panel"',1)[1].split('</section>',1)[0]
-        gear=form.split('<section class="panel fixed-gear-panel"',1)[1].split('</section>',1)[0]
-        self.assertNotIn('id="crafted-rows"',gear)
-        self.assertIn('id="crafted-rows"',profile)
-        self.assertIn('id="special-rows"',gear)
-        self.assertIn('profile-embellishments',profile)
-        for left,right in zip(("input-title","crafted-rows","conditions-title","equipment-title","special-rows"),
-                              ("crafted-rows","conditions-title","equipment-title","special-rows","start-btn")):
-            self.assertLess(form.index('id="'+left+'"'),form.index('id="'+right+'"'))
+        # Lab50O relocates the existing crafted controls into enhancement.
+        # Keep single form ownership and ensure special equipment is not moved.
+        character=form.split('id="design-task-character"',1)[1].split('id="design-task-enhance"',1)[0]
+        enhance=form.split('id="design-task-enhance"',1)[1]
+        self.assertIn('id="input-title"',character)
+        self.assertIn('id="equipment-title"',character)
+        self.assertIn('id="special-rows"',character)
+        self.assertNotIn('id="crafted-rows"',character)
+        self.assertIn('id="crafted-rows"',enhance)
+        self.assertIn('profile-embellishments',enhance)
+        self.assertNotIn('id="special-rows"',enhance)
+        self.assertLess(enhance.index('id="crafted-rows"'),enhance.index('id="conditions-title"'))
+        self.assertLess(form.index('id="conditions-title"'),form.index('id="start-btn"'))
 
     def test_source_identifier_and_optional_icon_routes_are_non_authoritative(self):
         js=(ROOT/"runner/webui/app.js").read_text("utf8")

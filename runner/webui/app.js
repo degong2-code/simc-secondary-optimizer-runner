@@ -5961,6 +5961,7 @@ function performSeasonBuildRecovery() {
     $("source-blizzard-id").focus();
   }else if(seasonBuildRemedyAction==="optimizer"){
     switchView("optimizer");
+    designSetTask("enhance");
     $("season-verified-flask").focus();
   }else if(seasonBuildRemedyAction==="retry"){
     guideSettingsIntent="season";switchView("settings");
@@ -6733,6 +6734,7 @@ async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant,o
   }
   updateBudgetPreview();
   switchView("optimizer");
+  designSetTask("enhance");
   $("season-verified-flask").focus();
   setNotice("환경 데이터가 여러 개입니다. 사용할 영약을 선택하세요. 같은 조건의 데이터가 충돌하면 내부 정합성 확인이 필요합니다. 새 측정은 시작하지 않았습니다.");
   return true;
