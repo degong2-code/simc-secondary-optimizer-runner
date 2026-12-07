@@ -851,7 +851,8 @@ renderVerifiedGemChoices=()=>{}; // Separate gem renderer has its own coverage.
 state.optionalAuto={food:false,potion:false};
 node("season-verified-flask").appendChild(option("241324","선택 영약"));
 node("season-selected-flask-id").value="241324";
-node("potion").selectedOptions=[option("verified_potion","선택 물약")];
+node("potion").appendChild(option("verified_potion","선택 물약"));
+node("potion").value="verified_potion";
 refreshDefaultConsumableSummaries();
 assert.equal(node("env-flask-summary").textContent,"선택 영약");
 assert.equal(node("env-potion-summary").textContent,"선택 물약");
