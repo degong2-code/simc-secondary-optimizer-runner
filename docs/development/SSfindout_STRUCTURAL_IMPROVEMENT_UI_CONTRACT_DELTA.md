@@ -1,0 +1,17 @@
+# SSfindout — 구조 개선 UI 연결 계약 변경분
+
+V1075 (production 66229dc493ba540a31e74d281ed20ee802b3c3ce, focused evidence 0e2e645490a15639694013980a966c8936a0eab2). Lab49/50 design handoff. [구현·35항목 원장](SSfindout_STRUCTURAL_IMPROVEMENT_IMPLEMENTATION_REPORT.md).
+
+## 이번 실제 변경
+- **API endpoint, request/response schema, frontend state, DOM ID, event, CSS, HTML 변경 없음.** V1074는 기존 season-build selected-reuse의 내부 source locator selection, V1075는 selected v435 future session identity의 물리 item match 수정이다.
+- 기존 `prefer_installed_variant=true` + explicit flask/O/J request: current matching layout is located before unrelated source authentication. Unreadable unpinned locator is not evidence; exact selected install still authenticated. Existing automatic_installed_layout_resolution statuses unchanged: UNIQUE_REQUESTED_LAYOUT/EQUIVALENT_RUNTIME_INPUTS, NO_REQUESTED_LAYOUT/PROOF_UNAVAILABLE fallback, DIFFERENT_VERIFIED_RUNTIME_INPUTS remains protected. Do not show excluded historical cache as current input error. No fresh READY inferred.
+- Original selected special ID may differ from final tier ID when exact `redirected_base_stats` binds it. Display user's original selected item; actual generated physical profile and result conditions own tier/redirect information. Never silently replace user selection by tier ID or require manual tier selection. Crafted group/slot and 4pc constraints retained. Budget L/G/E/O/T and SimC profile schema unchanged. Existing error codes unchanged.
+- V1073 final API CI success, V1074+V1075 offline tested. No new Native/actual PC run. No new progress metrics; measured lookup/call counts are fixture only.
+
+## Design-side protection / pending
+Existing Lab49 1/2 audit original UI references remain valid; no need to re-copy. UX-01~35 approved structural scope supersedes earlier recommendation to wait for visual integration: state/behavior can be implemented before Lab50. **Not yet implemented**: separate edit/run/view states, current invocation result validity, 95% tri-state display, B/T pair presentation, history pagination/preview, async response-loss recovery. No new favorite persistence, environment cancellation/resume or concurrent workers. Actual UI/DOM/response contracts must be updated after implementation, not projected as already supported.
+- 95% confirmed pair: valid independent seeds + direction true / valid independent seeds + false / insufficient pair or seed; compare B against B or B+O against final T exactly once. Near alternatives independent.
+- History view must not alter actual running session or current draft. Explicit load-as-draft, resume and cache-only separate. Existing worker/session identity, source/build and workspace scope checks remain.
+- Environment A/B/C responsibility, selected prep within optimizer where valid; no unsupported cancel/recovery. Readiness = actual required proof, not metadata or old result. Keep existing first-season/start/resume consent, explicit off, user selection, source defaults.
+- UX-33/34/35 current investigation only: session provenance vs effective DPS dependency, code dependency fingerprints, manual T auto G dependency. No changed cache key or added API yet.
+- Lab49/50 colors/layout/assets pending actual design; no production effect model, mock data or relaxed CSP. New tests check behavioral boundary; no old CSS assertion deletion. GitHub production diffs and exact SHA256 in implementation report; current design research should use only actual changed contracts.
