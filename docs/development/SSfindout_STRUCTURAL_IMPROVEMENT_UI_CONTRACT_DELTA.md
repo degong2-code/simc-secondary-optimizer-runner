@@ -2,6 +2,9 @@
 
 V1082 (production a5c7b0e1848e0f1e1b51d7e3010ec3c083960e16); previous V1081 (production 4674ab17d7d52a5209708fd83096b1141483acdf); previous V1080 (production efb92acfb40e79535da622dab6e0c938318b0450); previous V1079 (production 8719dac419293e32916df714aac6e6b1e8c5b6ed); previous V1078 (production b9458c0912fc819d73bfab573637431f7832046c); previous V1077 (production 6e03e5c74902523067f934bb28138cf9e83c8ab6); previous V1076 (production 7409bbabba4881e4d726c120ff4d11e8a05b93f9); previous V1075 (production 66229dc493ba540a31e74d281ed20ee802b3c3ce, focused evidence 0e2e645490a15639694013980a966c8936a0eab2). Lab49/50 design handoff. [구현·35항목 원장](SSfindout_STRUCTURAL_IMPROVEMENT_IMPLEMENTATION_REPORT.md).
 
+## V1082 PC feedback / design integration boundary
+User approves selection-dependent budget preparation; execution-stage visibility needs combined design integration, not interim redesign. Real PC screenshots show selected prep then 64/64 completion, pair-specific 95% unconfirmed and eight alternatives. Preserve actual stage evidence, distinguish prep from evaluation, avoid fake convergence/ETA. Result card stale "환경 구축 전" conflicts with observed completed result; functional state-label review separately. Environment T3162 vs result T3160 requires saved-session budget reconciliation, not UI-only correction. See CURRENT for scope and numbers. No visual/code change in this evidence update.
+
 ## V1082 actual package boundary
 V1082 verified Windows source beta delivered from a5c7b0e1, run 47762046792, 283/283 byte/production tree inventory match. No design integration or new UI change in delivery; user PC trial remains pending. See CURRENT for exact SHA and preservation procedure.
 
