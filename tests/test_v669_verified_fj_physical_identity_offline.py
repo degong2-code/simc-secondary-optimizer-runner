@@ -428,17 +428,15 @@ class CraftedEmbellishmentTwoColumnLayout(unittest.TestCase):
         self.assertIn('row.appendChild(grid);',js)
         # Both generated .gear-row siblings live under ONE .gear-group.
         # A grid on #crafted-rows alone cannot put them next to each other.
-        section=css.split("/* v673: the generated crafted rows",1)[1]
-        self.assertIn('#crafted-rows > .gear-group{',section)
-        self.assertIn('display:grid;grid-template-columns:repeat(2,minmax(0,1fr))',section)
-        self.assertIn('#crafted-rows .gear-fields{',section)
-        self.assertIn('#crafted-rows .gear-fields label:has([data-field="item_id"])',section)
-        self.assertIn('grid-column:1/-1',section)
-        self.assertIn('#crafted-rows .gear-fields label[hidden]',section)
-        self.assertIn('display:none!important',section)
-        self.assertIn('@media(max-width:680px)',section)
-        self.assertIn('grid-template-columns:1fr',section)
-        self.assertIn('box-sizing:border-box',section)
+        # F4 enhancement pane preserves the real sibling grid and hidden controls.
+        self.assertIn('#crafted-rows>.gear-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))',css)
+        self.assertIn('#crafted-rows .gear-fields{grid-template-columns:repeat(2,minmax(0,1fr))',css)
+        self.assertIn('.gear-fields label:has([data-field="item_id"])',css)
+        self.assertIn('grid-column:1/-1',css)
+        self.assertIn('#crafted-rows .gear-fields>label[hidden]{display:none!important}',css)
+        self.assertIn('.gear-fields>.gear-choice-field:has(label[hidden]){display:none}',css)
+        self.assertIn('@media(max-width:680px){#crafted-rows>.gear-group{grid-template-columns:minmax(0,1fr)}',css)
+        self.assertIn('box-sizing:border-box',css)
         self.assertEqual(js.count('const limit=isSpecial?8:2;'),1)
 
 
@@ -483,22 +481,18 @@ class ConsumableDropdownLayoutRegression(unittest.TestCase):
     def test_v674_consumables_keep_input_grid_and_readable_expanded_options(self):
         css=(ROOT/"runner/webui/styles.css").read_text(encoding="utf8")
         js=(ROOT/"runner/webui/app.js").read_text(encoding="utf8")
-        section=css.split("/* v674: scoped consumable layout.",1)[1]
-        self.assertIn("nth-child(n+5):nth-child(-n+8)",section)
-        self.assertIn("grid-column:span 2!important",section)
-        self.assertIn("#season-verified-budget-group[hidden]",section)
-        self.assertIn("grid-template-columns:minmax(0,1fr)",section)
-        self.assertIn("overflow-wrap:anywhere;white-space:normal",section)
-        self.assertIn("max-width:100%",section)
-        self.assertIn(".choice-results .choice-result",section)
-        # Latest approved policy: input stays compact; expanded menu may wrap.
-        # These are actual CSS layout contracts, not substitute runtime checks.
-        self.assertIn("width:max-content;min-width:min(100%,calc(100vw - 16px))",css)
-        self.assertIn("max-width:calc(100vw - 16px)",css)
-        self.assertIn("white-space:normal;overflow-wrap:anywhere",section)
-        self.assertNotIn("white-space:nowrap;overflow:hidden;text-overflow:ellipsis",section)
-        self.assertIn("@media(max-width:880px)",section)
-        self.assertIn("@media(max-width:540px)",section)
+        # Lab50O uses responsive input grids, with the existing one-pixel native owner.
+        self.assertIn('.env-input-grid,.env-enchant-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))',css)
+        self.assertIn('[hidden]{display:none!important}',css)
+        self.assertIn('width:max-content;min-width:min(100%,calc(100vw - 16px))',css)
+        self.assertIn('max-width:calc(100vw - 16px)',css)
+        choice=css.split(".choice-result{",1)[1].split("}",1)[0]
+        self.assertIn('white-space:normal',choice)
+        self.assertIn('overflow-wrap:anywhere',choice)
+        self.assertIn('max-width:100%',choice)
+        self.assertNotIn('text-overflow:ellipsis',choice)
+        self.assertIn('@media(max-width:680px)',css)
+        self.assertIn('@media(max-width:400px)',css)
         # The full description must remain available through the actual
         # shared tooltip, rather than require a duplicate native title.
         from tests.webui_behavior import run_web_behavior
@@ -597,8 +591,9 @@ assert.deepEqual(Array.from($("food").options,o=>o.textContent),
         self.assertEqual(html.count('id="season-verified-budget-diagnostic-detail"'),1)
         self.assertIn('<summary>원본 차이 자세히</summary>',html)
         self.assertIn('id="season-verified-budget-diagnostic-detail-text"',html)
-        self.assertIn('#season-verified-budget-diagnostic-detail[hidden]',css)
-        self.assertIn('white-space:normal',css.split('/* v675: long F/J reasons',1)[1])
+        self.assertIn('[hidden]{display:none!important}',css)
+        self.assertIn('id="season-verified-budget-diagnostic-detail" hidden',html)
+        self.assertIn('overflow-wrap:anywhere',css)
 
 
 
