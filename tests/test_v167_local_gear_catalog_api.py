@@ -115,7 +115,7 @@ assert.equal(buildRequest().controls.embellishments[0].ilevel,329);
 g.fieldOf(craft,"ilevel").value="";
 assert.equal(Object.hasOwn(request.controls,"season_gear"),false);
 exact.value="999";assert.throws(buildRequest,/다른 장비로 대체하지 않습니다/);exact.value="202";
-special.value="999";assert.throws(buildRequest,/시즌 특수장비/);special.value="100";
+special.value="999";assert.throws(buildRequest,{localInputCode:"USER_SPECIAL_SOURCE_INVALID"});special.value="100";
 setTrinketSelection("trinket1",999,true);
 assert.equal(node("trinket1").value,"999");
 assert.equal(node("trinket1").selectedOptions[0].dataset.historic,"true");
