@@ -6679,7 +6679,7 @@ assert.equal(node("filled-result").hidden,true);
 const f=setupHistoryFixture(),A="a".repeat(20),B="b".repeat(20);
 state.token="fixture";registerHandlers();markSession(A);
 state.viewedSession=B;state.viewedStatus="saved";
-setFields({ilevel:"333",talents:"current",targets:"7",duration:"301",
+setFields({"class-choice":"hunter",spec:"hunter/survival",ilevel:"333",talents:"current",targets:"7",duration:"301",
            final_T:"2999","max-single-stat-percent":"61","season-game-build":"12.1.7.71319"});
 node("manual-t-mode").checked=true;node("raid_buffs").checked=true;
 const before={spec:field("spec"),ilevel:field("ilevel"),talents:field("talents"),
