@@ -320,6 +320,37 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertNotIn("private",response.text)
         self.assertEqual(read(),{"phase":None})
 
+    def test_v1082_start_receipt_correlates_lost_response_without_reexecution(self):
+        """Actual authenticated routes, no worker or Native: a duplicate ID cannot rerun Start."""
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        entered=threading.Event(); release=threading.Event()
+        key="ef"*16
+        endpoint="/api/v1/longrun/start-receipt"
+        header=self.postheaders|{"x-simc-season-progress":key}
+        payload={**self.payload,"max_native_calls":12}
+        def launch(*args,**kwargs):
+            entered.set()
+            if not release.wait(10):raise AssertionError("TIMEOUT")
+            return {"session_id":"a"*20,"status":"LONGRUN_WORKER_STARTED"}
+        def get():
+            return self.client.get(endpoint,params={"request_id":key},headers=self.headers).json()
+        self.assertEqual(get(),{"state":"UNKNOWN"})
+        with mock.patch.object(self.app.state.jobs,"longrun_start",side_effect=launch) as run:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future=pool.submit(self.client.post,"/api/v1/longrun/start",json=payload,headers=header)
+                try:
+                    self.assertTrue(entered.wait(10))
+                    self.assertEqual(get(),{"state":"PENDING"})
+                    duplicate=self.client.post("/api/v1/longrun/start",json=payload,headers=header)
+                    self.assertEqual(duplicate.status_code,409,duplicate.text)
+                finally:release.set()
+                self.assertEqual(future.result(timeout=10).status_code,200)
+            self.assertEqual(get(),{"state":"ACCEPTED","session_id":"a"*20})
+            self.assertEqual(self.client.post("/api/v1/longrun/start",json=payload,headers=header).status_code,409)
+            run.assert_called_once()
+        self.assertEqual(self.client.get(endpoint,params={"request_id":key}).status_code,403)
+
     def test_v965_compiler_diagnostic_keeps_safe_cause_and_phase(self):
         def fail(*args,**kwargs):
             try:

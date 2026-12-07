@@ -150,6 +150,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 session:"", running:false, cancelPending:false,
                 viewedSession:"", viewedStatus:"", historyEpoch:0, runResultReady:false,
                 runStatusKnown:false, savedResultOnly:false,
+                pendingStartId:null, startRecoveryBusy:false, executionStatusUncertain:false,
                 longrunEnabled:false, longrunResultReady:false,
                 longrunCompleted:false,
                 busy:false, options:null, defaultOptionalChoices:null,
@@ -5066,19 +5067,24 @@ function clearUserBlocker(){
 function buttonState(active=false,ready=false) {
   state.running=active;
   const busy=state.busy;
+  const unresolved=Boolean(state.pendingStartId)||state.executionStatusUncertain;
+  const recovery=$("start-recovery-btn");
+  if(recovery){recovery.hidden=!state.pendingStartId;recovery.disabled=busy||state.startRecoveryBusy;}
+  const abandon=$("start-recovery-dismiss");
+  if(abandon){abandon.hidden=!state.pendingStartId;abandon.disabled=busy||state.startRecoveryBusy; }
   const reset=$("environment-reset-btn"),restoreWorkspace=$("environment-restore-btn");
   const workspace=state.environmentWorkspace;
-  if(reset)reset.disabled=busy||active||!state.token||!workspace||workspace.restart_required;
+  if(reset)reset.disabled=unresolved||busy||active||!state.token||!workspace||workspace.restart_required;
   if(restoreWorkspace){
     restoreWorkspace.hidden=!workspace?.can_restore;
-    restoreWorkspace.disabled=busy||active||!state.token||!workspace?.can_restore||workspace.restart_required;
+    restoreWorkspace.disabled=unresolved||busy||active||!state.token||!workspace?.can_restore||workspace.restart_required;
   }
   // Ignore overlapping flask changes while the exact install is rebinding.
   $("season-verified-flask").disabled=busy;
   $("optimizer-oil-use-mode").disabled=busy||active;
   $("optimizer-oil-apply-btn").disabled=busy||active||!state.token||
     !field("optimizer-oil-loadout");
-  $("plan-btn").disabled=busy||active||!state.token;
+  $("plan-btn").disabled=unresolved||busy||active||!state.token;
   $("season-build-btn").disabled=busy||active||!state.token;
   $("user-variant-prepare-btn").disabled=busy||active||!state.token;
   const equipmentRefresh=$("equipment-refresh-btn");
@@ -5114,7 +5120,8 @@ function buttonState(active=false,ready=false) {
   const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
     refreshCombinedEmbellishmentStatus():null;
   const gearConflict=selectedPhysicalSlotConflict();
-  const reason=busy?"다른 요청 처리 중입니다.":
+  const reason=unresolved?"이전 실행 요청·상태를 먼저 확인하세요.":
+    busy?"다른 요청 처리 중입니다.":
     active?"최적화가 실행 중입니다. 중단하거나 완료한 뒤 다시 시작하세요.":
     !state.token?"로컬 서버 연결을 확인하고 다시 시작하세요.":
     !validTargetIlevel()?"목표 아이템레벨을 1~1000의 정수로 입력하세요.":
@@ -5132,7 +5139,7 @@ function buttonState(active=false,ready=false) {
     oilPending?
       "무기 기름 사용을 선택했지만 이 전문화의 검증된 손별 기름 조합이 없습니다. 환경 구성을 검증하거나 ‘미사용’으로 변경하세요.":
     combined?.blocked?combined.reason:"";
-  $("start-btn").disabled=busy||active||!state.token||
+  $("start-btn").disabled=unresolved||busy||active||!state.token||
     !validTargetIlevel()||Boolean(oilIssue)||(!needsEnvironment&&
       (!hasRequiredSelections()||oilPending||combined?.blocked===true||Boolean(gearConflict)));
   // Store the reason beside the button where a disabled button can be read
@@ -5154,20 +5161,20 @@ function buttonState(active=false,ready=false) {
   $("start-btn").title=(!busy&&!active&&state.lastUserBlocker?
     state.lastUserBlocker.message:null)||reason||"선택한 조건으로 SimC 최적화 시작";
   $("start-btn").setAttribute?.("aria-describedby","optimizer-submit-note");
-  $("resume-btn").disabled=busy||active||!state.session||state.longrunCompleted;
-  $("cache-btn").disabled=busy||active||!state.session||!ready;
+  $("resume-btn").disabled=unresolved||busy||active||!state.session||state.longrunCompleted;
+  $("cache-btn").disabled=unresolved||busy||active||!state.session||!ready;
   $("cancel-btn").disabled=busy||!active||Boolean(state.cancelPending);
   $("cancel-btn").textContent=state.cancelPending?"중단 요청됨":"계산 중단";
-  $("longrun-prepare-btn").disabled=busy||active||!state.token;
-  $("longrun-start-btn").disabled=busy||active||!state.token;
-  $("longrun-resume-btn").disabled=busy||active||!state.session||
+  $("longrun-prepare-btn").disabled=unresolved||busy||active||!state.token;
+  $("longrun-start-btn").disabled=unresolved||busy||active||!state.token;
+  $("longrun-resume-btn").disabled=unresolved||busy||active||!state.session||
                                    !state.longrunEnabled||state.longrunCompleted;
-  $("longrun-cache-btn").disabled=busy||active||!state.longrunEnabled||
+  $("longrun-cache-btn").disabled=unresolved||busy||active||!state.longrunEnabled||
                                   !state.longrunResultReady;
   $("longrun-cancel-btn").disabled=busy||!active||!state.longrunEnabled||Boolean(state.cancelPending);
-  $("longrun-import-btn").disabled=busy||active||!state.longrunEnabled;
-  $("resume-btn").disabled=busy||active||!state.session||state.longrunCompleted;
-  $("cache-btn").disabled=busy||active||!state.session||!ready||state.longrunEnabled;
+  $("longrun-import-btn").disabled=unresolved||busy||active||!state.longrunEnabled;
+  $("resume-btn").disabled=unresolved||busy||active||!state.session||state.longrunCompleted;
+  $("cache-btn").disabled=unresolved||busy||active||!state.session||!ready||state.longrunEnabled;
   $("restore-btn").disabled=busy;
   const saved=$("previous-result-btn");
   if(saved){saved.hidden=!state.savedResultOnly; saved.disabled=busy||active||!state.runStatusKnown;}
@@ -7218,6 +7225,7 @@ function historicalExecutionLabel(data){
 }
 function renderProgress(data) {
   state.runStatusKnown=true;
+  state.executionStatusUncertain=false;
   state.runResultReady=Boolean(data?.result_ready);
   state.longrunEnabled=Boolean(data?.enabled);
   state.longrunResultReady=Boolean(data?.enabled && data?.result_ready);
@@ -7588,6 +7596,7 @@ function handlePollFailure(err,id) {
     state.cancelPending=false;
     state.runResultReady=false;
     state.runStatusKnown=false;state.savedResultOnly=false;
+    state.executionStatusUncertain=false;
     $("session-id").textContent="없음";
     $("run-label").textContent="기록 없음";
     $("progress-label").textContent="평가 기록 없음";
@@ -7601,7 +7610,8 @@ function handlePollFailure(err,id) {
     setNotice("현재 PC에 해당 세션이 없습니다. 다른 컴퓨터에서 만든 세션일 수 있습니다.",true);
     return; // Stop polling this missing ID.
   }
-  state.runStatusKnown=false;
+  state.runStatusKnown=false;state.executionStatusUncertain=true;
+  buttonState(state.running,false);
   $("run-label").textContent="실행 상태 미확인";
   $("stage-text").textContent="로컬 서버 상태 조회 실패 · 마지막 관측은 현재 실행 상태를 증명하지 않습니다.";
   const saved=$("previous-result-btn");if(saved)saved.disabled=true;
@@ -7870,7 +7880,7 @@ function refreshHistoryControls(){
   $("history-return-btn").textContent=state.session?"실행 결과로 돌아가기":"계산 기록으로 돌아가기";
   $("history-return-btn").disabled=state.busy;
   $("history-draft-btn").disabled=state.busy||state.running;
-  $("history-manage-btn").disabled=state.busy||state.running||state.viewedSession===state.session;
+  $("history-manage-btn").disabled=state.busy||state.running||Boolean(state.pendingStartId)||state.executionStatusUncertain||state.viewedSession===state.session;
 }
 function clearHistoryView(){
   state.historyEpoch++;
@@ -7930,7 +7940,7 @@ async function loadViewedDraft(){
 }
 async function selectViewedForExecution(){
   const id=state.viewedSession,prior=state.session;
-  if(!id||id===prior||state.running)return;
+  if(!id||id===prior||state.running||state.pendingStartId||state.executionStatusUncertain)return;
   // Selecting a management target is not starting or resuming a worker.
   if(prior){
     let existing;
@@ -9221,6 +9231,82 @@ function synchronizeInstalledEnchantChoice(sourceId) {
 }
 // Both existing stop controls use the same acknowledged server action.
 // No retry, new worker, cache mutation or cancellation on navigation.
+// The existing progress ID becomes a bounded start receipt lookup key.
+function rememberPendingStart(id){
+  state.pendingStartId=id;
+  try{if(id)window.sessionStorage?.setItem("simc_pending_start",id);
+      else window.sessionStorage?.removeItem("simc_pending_start");}catch{}
+}
+function validStartId(id){return typeof id==="string"&&/^[a-f0-9]{32}$/.test(id);}
+function startRequestId(){
+  return window.crypto?.getRandomValues?
+    Array.from(window.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join(""):null;
+}
+async function recoverPendingStart(){
+  const id=state.pendingStartId;
+  if(!id||state.startRecoveryBusy)return null;
+  state.startRecoveryBusy=true;
+  try{
+    const receipt=await api("/api/v1/longrun/start-receipt?request_id="+id);
+    if(state.pendingStartId!==id)return null;
+    if(receipt?.state==="ACCEPTED"&&/^[a-f0-9]{20}$/.test(receipt.session_id||"")){
+      rememberPendingStart(null);
+      markSession(receipt.session_id);
+      // Recovery may occur after refresh or draft edits, never certify the draft.
+      state.budgetPreviewDirty=true;
+      setNotice("이전 실행 요청 접수 확인 · 서버의 실제 세션 상태를 조회합니다.");
+      try{await pollOnce();}catch(error){handlePollFailure(error,state.session);}
+      return receipt;
+    }
+    if(receipt?.state==="REJECTED"){
+      rememberPendingStart(null);
+      setNotice("이전 실행 요청 거절 확인 · "+receipt.code,true);
+      return receipt;
+    }
+    setNotice(receipt?.state==="PENDING"?"이전 실행 요청 처리 중 · 새 실행 요청을 보내지 않습니다.":
+      "이전 실행 요청의 접수 여부 미확인 · 서버 재시작 또는 기록 만료 가능 · 계산 기록 확인 필요",true);
+    return receipt;
+  }catch(error){
+    setNotice("이전 실행 요청 조회 실패 · 새 실행을 보내지 않습니다.",true);
+    return null;
+  }finally{state.startRecoveryBusy=false;buttonState(state.running,state.runResultReady);}
+}
+async function submitTrackedStart(payload,progressId=null){
+  if(state.pendingStartId||state.executionStatusUncertain)throw Error("PREVIOUS_EXECUTION_UNRESOLVED");
+  const id=validStartId(progressId)?progressId:startRequestId();
+  if(id)rememberPendingStart(id);
+  try{
+    const response=await api("/api/v1/longrun/start",{method:"POST",payload,progressId:id});
+    if(!/^[a-f0-9]{20}$/.test(response?.session_id||""))throw Error("START_RESPONSE_UNCONFIRMED");
+    rememberPendingStart(null);
+    return response;
+  }catch(error){
+    // A structured 4xx is an explicit rejection, except a duplicate request
+    // ID which must be reconciled to its original receipt.
+    if(error.httpStatus>=400&&error.httpStatus<500&&error.message!=="START_REQUEST_ALREADY_RECORDED"){
+      rememberPendingStart(null);throw error;
+    }
+    if(id){await recoverPendingStart();return null;}
+    // Older environments without secure request IDs cannot correlate a lost response.
+    state.executionStatusUncertain=true;
+    setNotice("실행 응답 미확인 · 계산 기록 및 서버 상태 확인 필요",true);
+    return null;
+  }
+}
+async function resumeKnownSession(path,payload){
+  if(state.pendingStartId||state.executionStatusUncertain)return;
+  const id=state.session;
+  try{await api(path,{method:"POST",payload});}
+  catch(error){
+    if(error.httpStatus>=400&&error.httpStatus<500&&error.message!=="SESSION_ALREADY_RUNNING")throw error;
+    // Never replay a mutating request. Observe its known session instead.
+    try{await pollOnce();}
+    catch(statusError){handlePollFailure(statusError,id);throw error;}
+    setNotice("재개 응답 미확인 · 서버에서 조회한 현재 실행 상태를 표시합니다.",true);
+    return;
+  }
+  setNotice("동일 세션 재개 요청됨.");await pollOnce();
+}
 async function requestSessionCancel() {
   if(state.cancelPending)return;
   const id=state.session;
@@ -9230,7 +9316,11 @@ async function requestSessionCancel() {
   }catch(err){
     // A worker may have finished between the last status and the click.
     // Re-read once; never retry the cancellation or claim it was accepted.
-    if(!["LONGRUN_NOT_RUNNING","SESSION_NOT_RUNNING"].includes(err.message))throw err;
+    if(!["LONGRUN_NOT_RUNNING","SESSION_NOT_RUNNING"].includes(err.message)){
+      if(err.httpStatus>=400&&err.httpStatus<500)throw err;
+      try{await pollOnce();}catch(statusError){handlePollFailure(statusError,id);throw err;}
+      setNotice("중단 응답 미확인 · 서버의 현재 상태를 표시합니다.",true);return;
+    }
     await pollOnce();
     if(state.session===id&&!state.running){
       setNotice("계산이 이미 종료되었습니다. 현재 저장된 실행 상태를 확인하세요.");
@@ -9628,8 +9718,8 @@ function registerHandlers() {
     if(!window.confirm("현재 PC에서 적응형 장기 탐색을 시작할까요? 총 Native 상한 "+budget+"회, 이번 회차 최대 "+batch+"회입니다."))return;
     const payload={...buildRequest(),max_native_calls:budget,
                    max_new_native_this_invocation:batch};
-    const response=await api("/api/v1/longrun/start",
-                             {method:"POST",payload});
+    const response=await submitTrackedStart(payload);
+    if(!response)return;
     markSession(response.session_id);
     setNotice("장기 적응형 탐색 시작 · 이번 회차 Native 최대 "+batch+"회");
     await pollOnce();
@@ -9638,10 +9728,8 @@ function registerHandlers() {
     const batch=valueInt("longrun-batch");
     if(batch<1||batch>32)throw Error("회차 Native 상한은 1~32회여야 합니다.");
     if(!window.confirm("동일한 장기 세션을 최대 "+batch+"회 신규 SimC로 재개할까요?"))return;
-    await api("/api/v1/sessions/"+state.session+"/longrun/resume",{
-      method:"POST",payload:{max_new_native_this_invocation:batch}});
-    setNotice("장기 세션 재개 · 동일 후보 캐시는 중복 실행하지 않습니다.");
-    await pollOnce();
+    await resumeKnownSession("/api/v1/sessions/"+state.session+"/longrun/resume",
+      {max_new_native_this_invocation:batch});
   }));
   $("longrun-cache-btn").addEventListener("click",()=>withBusy(async()=>{
     await api("/api/v1/sessions/"+state.session+"/longrun/cache-only",{
@@ -9710,9 +9798,9 @@ function registerHandlers() {
     }
     markPhase("SESSION_START");
     activity.startServer();
-    const p=await api("/api/v1/longrun/start",{method:"POST",progressId:activity.progressId,
-        payload:{...request,max_native_calls:64,continuous:true}});
+    const p=await submitTrackedStart({...request,max_native_calls:64,continuous:true},activity.progressId);
     activity();
+    if(!p)return;
     markPhase("INITIAL_STATUS");
     markSession(p.session_id);$("filled-result").hidden=true;
     $("empty-result").hidden=false;
@@ -9722,9 +9810,8 @@ function registerHandlers() {
   },"optimizer"));
   $("resume-btn").addEventListener("click",()=>withBusy(async()=>{
     if(!window.confirm("동일 세션을 재개할까요? 캐시가 없으면 남은 Native 계산이 실행될 수 있습니다."))return;
-    await api("/api/v1/sessions/"+state.session+(state.longrunEnabled?"/longrun/resume":"/resume"),
-              {method:"POST",payload:state.longrunEnabled?{continuous:true}:{}});
-    setNotice("동일 세션 재개 요청됨.");await pollOnce();
+    await resumeKnownSession("/api/v1/sessions/"+state.session+(state.longrunEnabled?"/longrun/resume":"/resume"),
+              state.longrunEnabled?{continuous:true}:{});
   }));
   $("cache-btn").addEventListener("click",()=>withBusy(async()=>{
     await api("/api/v1/sessions/"+state.session+"/cache-only",
@@ -9739,6 +9826,15 @@ function registerHandlers() {
   $("recent-open-btn").addEventListener("click",()=>openHistoryResult(field("recent-session-id")));
   $("recent-refresh-btn").addEventListener("click",()=>withBusy(loadRecentSessions));
   $("restore-btn").addEventListener("click",()=>openHistoryResult(field("restore-id")));
+  $("start-recovery-btn").addEventListener("click",()=>withBusy(recoverPendingStart));
+  $("start-recovery-dismiss").addEventListener("click",()=>withBusy(async()=>{
+    const id=state.pendingStartId;if(!id)return;
+    const receipt=await recoverPendingStart();
+    if(state.pendingStartId!==id||receipt?.state!=="UNKNOWN")return;
+    if(window.confirm("요청 기록을 확인할 수 없습니다. 계산 기록과 실행 중인 작업을 직접 확인했습니까? 이 확인은 이전 요청을 취소하지 않습니다.")){
+      rememberPendingStart(null);setNotice("미확인 요청 추적 해제 · 이전 실행의 종료를 의미하지 않습니다.",true);
+    }
+  }));
   $("previous-result-btn").addEventListener("click",()=>openHistoryResult(state.session));
   $("history-return-btn").addEventListener("click",()=>withBusy(returnToExecution));
   $("history-draft-btn").addEventListener("click",()=>withBusy(loadViewedDraft));
@@ -9822,11 +9918,14 @@ async function initialize() {
       catch(err){$("season-terms-status").textContent=
         "공식 한국어 용어 조회 오류 · 기존 표기 유지";}
     }
+    try{const pending=window.sessionStorage?.getItem("simc_pending_start");
+      if(validStartId(pending))state.pendingStartId=pending;}catch{}
     buttonState();
     beginPolling();
     let previous=null;
     try{previous=localStorage.getItem("simc_secondary_session_id");}catch{}
-    if(previous&&/^[a-f0-9]{20}$/.test(previous)){
+    if(state.pendingStartId){await recoverPendingStart();}
+    else if(previous&&/^[a-f0-9]{20}$/.test(previous)){
       try{await restore(previous);}catch(err){
         if(err.message==="SESSION_NOT_FOUND") {
           try{localStorage.removeItem("simc_secondary_session_id");}catch{}

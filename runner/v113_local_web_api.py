@@ -6476,6 +6476,16 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     # persistent jobs, or admission changes. The ordinary POST owns execution.
     season_progress={}
     season_progress_lock=threading.Lock()
+    # Bounded, process-local receipts: opaque request ID and outcome only.
+    # No payload, credentials, profile, or persistent optimizer state.
+    start_receipts={}
+
+    @app.get("/api/v1/longrun/start-receipt")
+    async def longrun_start_receipt(request_id: str):
+        if not re.fullmatch(r"[a-f0-9]{32}",request_id):
+            raise HTTPException(422,detail={"code":"START_REQUEST_ID_INVALID"})
+        with season_progress_lock:
+            return dict(start_receipts.get(request_id,{"state":"UNKNOWN"}))
 
     @app.get("/api/v1/environment/season-build-progress")
     async def season_build_progress(request_id: str):
@@ -6617,8 +6627,17 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         # The phase describes actual work; it is not readiness or completion.
         tracked_id=http_request.headers.get("x-simc-season-progress","")
         with season_progress_lock:
-            if (re.fullmatch(r"[a-f0-9]{32}",tracked_id) and
-                    tracked_id not in season_progress):
+            if re.fullmatch(r"[a-f0-9]{32}",tracked_id):
+                if tracked_id in start_receipts or tracked_id in season_progress:
+                    raise HTTPException(409,detail={"code":"START_REQUEST_ALREADY_RECORDED"})
+                # Never evict in-flight requests; completed receipts are bounded.
+                while len(start_receipts)>=128:
+                    oldest=next((key for key,value in start_receipts.items()
+                                 if value["state"]!="PENDING"),None)
+                    if oldest is None:
+                        raise HTTPException(503,detail={"code":"START_RECEIPTS_BUSY"})
+                    del start_receipts[oldest]
+                start_receipts[tracked_id]={"state":"PENDING"}
                 season_progress[tracked_id]={"phase":"OPTIMIZER_INPUT","evidence":{}}
             else:
                 tracked_id=None
@@ -6629,12 +6648,23 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             with season_progress_lock:
                 entry=season_progress.get(tracked_id)
                 if entry is not None:entry["phase"]=phase
+        outcome={"state":"UNKNOWN"}
         try:
-            return jobs.longrun_start(request,**(
+            response=jobs.longrun_start(request,**(
                 {"progress":observe} if tracked_id is not None else {}))
+            sid=response.get("session_id")
+            if isinstance(sid,str) and KEY.fullmatch(sid):
+                outcome={"state":"ACCEPTED","session_id":sid}
+            return response
+        except HTTPException as exc:
+            code=exc.detail.get("code") if isinstance(exc.detail,dict) else None
+            outcome={"state":"REJECTED","code":code if isinstance(code,str) and
+                     re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",code) else "START_REJECTED"}
+            raise
         finally:
             if tracked_id is not None:
                 with season_progress_lock:
+                    start_receipts[tracked_id]=outcome
                     season_progress.pop(tracked_id,None)
 
     @app.post("/api/v1/sessions/{session_id}/longrun/resume")

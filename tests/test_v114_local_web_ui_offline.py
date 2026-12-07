@@ -6432,6 +6432,38 @@ tick();assert.equal(reads,1);
 assert.match(node("notice").textContent,/없습니다/);
 """)
 
+    def test_v1082_lost_start_response_reconciles_exact_receipt_no_retry(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();state.token="fixture";
+const id="ab".repeat(16),A="a".repeat(20),B="b".repeat(20);
+const saved=new Map();window.sessionStorage={setItem:(k,v)=>saved.set(k,v),
+ removeItem:k=>saved.delete(k),getItem:k=>saved.get(k)};
+let receipt={state:"PENDING"},posts=0,reads=0;
+api=async(path,opt)=>{
+ if(path==="/api/v1/longrun/start"){posts++;assert.equal(opt.progressId,id);throw Error("NETWORK");}
+ if(path.endsWith("request_id="+id)){reads++;return receipt;}
+ throw Error("UNEXPECTED "+path);
+};
+readSession=async sid=>{assert.equal(sid,B);return {progress:{enabled:true,active:true,
+ result_ready:false,progress:{worker:{status:"RUNNING"}}},result:null};};
+markSession(A);setFields({talents:"draft"});
+assert.equal(await submitTrackedStart({},id),null);
+assert.equal(state.pendingStartId,id);assert.equal(saved.get("simc_pending_start"),id);
+assert.equal(node("start-btn").disabled,true);assert.equal(state.session,A);
+await assert.rejects(submitTrackedStart({},id),/PREVIOUS_EXECUTION_UNRESOLVED/);
+assert.equal(posts,1);assert.equal(reads,1);
+receipt={state:"ACCEPTED",session_id:B};
+await recoverPendingStart();
+assert.equal(posts,1);assert.equal(state.pendingStartId,null);
+assert.equal(saved.has("simc_pending_start"),false);assert.equal(state.session,B);
+assert.equal(state.running,true);assert.equal(field("talents"),"draft");
+assert.equal(state.budgetPreviewDirty,true);
+handlePollFailure(Error("NETWORK"),B);
+assert.equal(state.executionStatusUncertain,true);assert.equal(node("resume-btn").disabled,true);
+await pollOnce();assert.equal(state.executionStatusUncertain,false);
+""")
+
     def test_v1081_saved_result_is_not_current_invocation_success(self):
         """Actual result/status routing: historical reads, count mismatch and result-only failure."""
         from tests.webui_behavior import run_web_behavior
