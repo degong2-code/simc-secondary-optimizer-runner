@@ -375,6 +375,7 @@ def read_result(folder):
     report = durable.read_json(path)
     return {"session_id":pathlib.Path(folder).name,
             "status":report["status"],
+            "completed_cases":report.get("completed_cases"),
             "native_calls_cumulative":report["native_attempts_cumulative"],
             "cache_hits_this_run":report["verified_cache_cases_this_invocation"],
             "scout_iterations_per_CHMV":selected_scout_iterations(saved),

@@ -149,6 +149,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 exactUserEnchantIds:new Set(), exactUserEnchantScope:null,
                 session:"", running:false, cancelPending:false,
                 viewedSession:"", viewedStatus:"", historyEpoch:0, runResultReady:false,
+                runStatusKnown:false, savedResultOnly:false,
                 longrunEnabled:false, longrunResultReady:false,
                 longrunCompleted:false,
                 busy:false, options:null, defaultOptionalChoices:null,
@@ -4810,6 +4811,7 @@ function markSession(id) {
     state.longrunCompleted=false;
     state.cancelPending=false;
     state.runResultReady=false;
+    state.runStatusKnown=false;state.savedResultOnly=false;
   }
   refreshHistoryControls();
   // This plan/restore is now sealed against its exact visible inputs.
@@ -5167,6 +5169,8 @@ function buttonState(active=false,ready=false) {
   $("resume-btn").disabled=busy||active||!state.session||state.longrunCompleted;
   $("cache-btn").disabled=busy||active||!state.session||!ready||state.longrunEnabled;
   $("restore-btn").disabled=busy;
+  const saved=$("previous-result-btn");
+  if(saved){saved.hidden=!state.savedResultOnly; saved.disabled=busy||active||!state.runStatusKnown;}
   refreshHistoryControls();
   if(typeof updateUserGuide==="function")updateUserGuide(needsEnvironment);
 }
@@ -7187,13 +7191,33 @@ function showPlan(plan) {
 // A prior V291_RESULT.json can outlive a failed or interrupted resume.
 // A saved result is still durable, but it is not the current invocation's
 // completed observation when its worker ended blocked or never finished.
+function recordedWorkerStatus(data){
+  return data?.progress?.worker?.status||data?.progress?.status||"";
+}
 function longrunSavedResultDisplayable(data) {
-  const worker=data?.progress?.worker?.status||
-    data?.progress?.status||"";
-  return !["BLOCKED_OR_PARTIAL","RUNNING","QUEUED","NOT_STARTED",
-           "PARTIAL_OR_BLOCKED"].includes(worker);
+  const worker=recordedWorkerStatus(data);
+  return ["BUDGET_EXHAUSTED","PAUSED_USER_CANCEL","PAUSED_ELAPSED_BUDGET",
+    "PAUSED_INVOCATION_NATIVE_BUDGET","PAUSED_CACHE_ONLY","PASS"].includes(worker);
+}
+function currentResultMatchesStatus(data,result,longrun){
+  const worker=recordedWorkerStatus(data);
+  if(!result||data.active||!data.result_ready)return false;
+  if(longrun)return longrunSavedResultDisplayable(data)&&
+    result.status===worker&&Number.isSafeInteger(result.completed_cases)&&
+    result.completed_cases>0&&result.completed_cases===data.progress?.completed_jobs;
+  return worker.startsWith("PASS")&&result.status?.startsWith("PASS");
+}
+function historicalExecutionLabel(data){
+  const worker=recordedWorkerStatus(data);
+  return data?.active?"실행 중":
+    ["BLOCKED_OR_PARTIAL","PARTIAL_OR_BLOCKED"].includes(worker)?"실행 차단":
+    ["RUNNING","QUEUED"].includes(worker)?"실행 중단":
+    worker==="BUDGET_EXHAUSTED"?"탐색 상한 도달":
+    worker.startsWith("PAUSED_")?"회차 중단":
+    worker.startsWith("PASS")?"완료 기록":worker==="NOT_STARTED"?"계산 대기":"실행 상태 미확인";
 }
 function renderProgress(data) {
+  state.runStatusKnown=true;
   state.runResultReady=Boolean(data?.result_ready);
   state.longrunEnabled=Boolean(data?.enabled);
   state.longrunResultReady=Boolean(data?.enabled && data?.result_ready);
@@ -7208,8 +7232,9 @@ function renderProgress(data) {
     ["RUNNING","QUEUED"].includes(observedWorker)?5000:15000);
   // A resumed v291 run may leave its previous V291_RESULT.json in place.
   // Do not present that older observation as the active run's final result.
-  const previousResultOnly=data?.enabled===true &&
-    !longrunSavedResultDisplayable(data);
+  const previousResultOnly=data?.enabled===true ?
+    !longrunSavedResultDisplayable(data):!recordedWorkerStatus(data).startsWith("PASS");
+  state.savedResultOnly=Boolean(!data?.active&&data?.result_ready&&previousResultOnly);
   if(!state.viewedSession && (data?.active || !data?.result_ready || previousResultOnly)) {
     if(state.resultContextKey||!$("result-context").hidden)clearResultContext();
     $("filled-result").hidden=true;
@@ -7270,7 +7295,7 @@ function renderProgress(data) {
     $("stage-text").textContent+=" · "+(stages[diagnostic.stage]?"실패 단계: "+stages[diagnostic.stage]+" · ":"")+
       detail+(diagnostic.code?" · 코드: "+diagnostic.code:"")+" · 로컬 로그: V293_WORKER.log";
   }
-  if(previousResultOnly && data.result_ready)
+  if(state.savedResultOnly)
     $("stage-text").textContent+=
       " · 이전 관측 파일은 보존되지만 이번 중단·차단 회차의 완료 결과는 아닙니다.";
   $("run-label").textContent=state.cancelPending?"중단 요청됨":
@@ -7420,7 +7445,7 @@ function selectedPair95Presentation(payload) {
     ?"선택된 두 후보의 방향 지지":"우열 미확정",
     detail:detail+" · 선택 쌍만 95% 근사 비교 (다중선택 보정 없음)"};
 }
-function renderResult(payload) {
+function renderResult(payload,scope="") {
   const r=payload.user_result;
   if(r.confidence_level!==0.95||r.global_optimum_proven!==false)
     throw Error("ONLY_95_RESULT_ALLOWED");
@@ -7428,13 +7453,14 @@ function renderResult(payload) {
   const warning=$("result-panel").querySelector(".result-warning");
   if(warning) warning.textContent="관측 1순위 · 전역 최적해 입증 아님"+
     comparison.detail+
+    (scope==="saved"?" · 이전 저장 관측 · 이번 실행 완료 결과 아님":"")+
     (state.viewedSession?" · 저장된 과거 계산 기준":
       state.budgetPreviewDirty?" · 현재 입력이 변경됨: 이 결과는 이전 세션 기준":"");
   const best=r.observed_first_choice;
   const total=r.final_T;
   $("dps").textContent=number(best.observed_dps_mean,1);
   $("sem").textContent=number(best.simc_sem,2);
-  if(!state.viewedSession && !$("manual-t-mode").checked && !state.budgetPreviewDirty) {
+  if(scope!=="saved" && !state.viewedSession && !$("manual-t-mode").checked && !state.budgetPreviewDirty) {
     $("budget-preview-total").textContent=number(total)+" rating · 검증된 세션";
     $("budget-preview-note").textContent="현재 표시된 값은 이 세션의 확정된 T입니다. 입력을 변경하면 재검증해야 합니다.";
   }
@@ -7498,20 +7524,50 @@ function renderResult(payload) {
   renderResultContextState(payload);
   if(typeof updateUserGuide==="function")updateUserGuide();
 }
-async function readSession(id,includeResult=true) {
-  // GET only: no SimC Native, no session file writes.
-  const longrun=await api("/api/v1/sessions/"+id+"/longrun/status");
-  if(longrun.enabled===true){
-    const result=includeResult&&longrun.result_ready&&!longrun.active&&
-      longrunSavedResultDisplayable(longrun)
-      ? await api("/api/v1/sessions/"+id+"/longrun/result") : null;
-    return {progress:longrun,result,longrun:true};
+async function readSession(id,includeResult=true,history=false) {
+  // GET only. Do not parse a result file during ordinary blocked/active polls.
+  const prefix="/api/v1/sessions/"+id;
+  const longrun=await api(prefix+"/longrun/status");
+  const extended=longrun.enabled===true;
+  const progress=extended?longrun:await api(prefix+"/status");
+  const eligible=extended?longrunSavedResultDisplayable(progress):
+    recordedWorkerStatus(progress).startsWith("PASS");
+  const snapshot={progress,result:null,longrun:extended};
+  if(!includeResult||progress.active||!progress.result_ready||(!eligible&&!history))
+    return snapshot;
+  try{
+    snapshot.result=await api(prefix+(extended?"/longrun/result":"/result"));
+    snapshot.resultScope=currentResultMatchesStatus(progress,snapshot.result,extended)?"current":"saved";
+    // A status/result mismatch is not a fresh successful invocation. Keep
+    // the actual result available only as an explicitly selected saved view.
+    if(snapshot.resultScope==="saved"&&!history)snapshot.result=null;
+  }catch(error){
+    snapshot.result=null;snapshot.resultError=error.message;
   }
-  const progress=await api("/api/v1/sessions/"+id+"/status");
-  const worker=progress.progress?.worker?.status||progress.progress?.status||"";
-  const result=includeResult && progress.result_ready && !progress.active && worker.startsWith("PASS")
-    ? await api("/api/v1/sessions/"+id+"/result") : null;
-  return {progress,result};
+  return snapshot;
+}
+function renderExecutionSnapshot(snapshot){
+  renderProgress(snapshot.progress);
+  if(snapshot.resultScope==="saved"||snapshot.resultError){
+    state.savedResultOnly=Boolean(snapshot.progress?.result_ready&&!snapshot.progress?.active);
+    state.longrunCompleted=false; // allow re-reading a missing/unmatched result
+    if(!state.viewedSession){
+      clearResultContext();
+      $("filled-result").hidden=true;$("empty-result").hidden=false;
+    }
+    $("stage-text").textContent+=snapshot.resultError?
+      " · 저장 결과 조회 실패: "+snapshot.resultError:
+      " · 저장 결과와 현재 실행 기록의 일치 미확인";
+    if(!snapshot.progress?.active && recordedWorkerStatus(snapshot.progress)==="BUDGET_EXHAUSTED")
+      $("run-label").textContent="탐색 상한 도달 · 결과 확인 필요";
+    // A verified ceiling still prohibits resume; result read failure is
+    // not permission to run more candidates.
+    state.longrunCompleted=Boolean(!snapshot.progress?.active&&
+      recordedWorkerStatus(snapshot.progress)==="BUDGET_EXHAUSTED");
+    buttonState(Boolean(snapshot.progress?.active),false);
+  }
+  if(snapshot.result&&!state.viewedSession)
+    renderResult(snapshot.result,snapshot.resultScope);
 }
 async function pollOnce() {
   if(!state.session)return;
@@ -7519,8 +7575,7 @@ async function pollOnce() {
   // While B is viewed, A needs only status; fetch A's result on return.
   const snapshot=await readSession(id,!state.viewedSession);
   if(id!==state.session||epoch!==state.pollEpoch)return;
-  renderProgress(snapshot.progress);
-  if(snapshot.result&&!state.viewedSession)renderResult(snapshot.result);
+  renderExecutionSnapshot(snapshot);
 }
 function handlePollFailure(err,id) {
   if(id!==state.session)return;
@@ -7529,6 +7584,7 @@ function handlePollFailure(err,id) {
     state.session="";
     state.cancelPending=false;
     state.runResultReady=false;
+    state.runStatusKnown=false;state.savedResultOnly=false;
     $("session-id").textContent="없음";
     $("run-label").textContent="기록 없음";
     $("progress-label").textContent="평가 기록 없음";
@@ -7542,6 +7598,10 @@ function handlePollFailure(err,id) {
     setNotice("현재 PC에 해당 세션이 없습니다. 다른 컴퓨터에서 만든 세션일 수 있습니다.",true);
     return; // Stop polling this missing ID.
   }
+  state.runStatusKnown=false;
+  $("run-label").textContent="실행 상태 미확인";
+  $("stage-text").textContent="로컬 서버 상태 조회 실패 · 마지막 관측은 현재 실행 상태를 증명하지 않습니다.";
+  const saved=$("previous-result-btn");if(saved)saved.disabled=true;
   state.pollFailures=Math.min(state.pollFailures+1,5);
   state.nextPollAt=Date.now()+Math.min(30000,1400*Math.pow(2,state.pollFailures));
   setNotice("로컬 서버 상태 조회 오류 · 연결을 확인하는 동안 재시도 간격을 늘립니다.",true);
@@ -7551,7 +7611,7 @@ function beginPolling() {
   state.pollTimer=setInterval(()=>{
     // A verified full-budget result cannot gain new cases by passive reads.
     // Keep polling if result rendering failed; explicit restore remains readable.
-    if(state.longrunCompleted && (state.viewedSession||!$("filled-result").hidden))return;
+    if(state.runStatusKnown&&state.longrunCompleted && (state.viewedSession||!$("filled-result").hidden))return;
     if(state.busy||state.pollBusy||!state.session||
        Date.now()<state.nextPollAt||Date.now()<state.nextPassivePollAt)return;
     state.pollBusy=true;
@@ -7792,8 +7852,7 @@ async function restore(id) {
     updateBudgetPreview();
   state.pollFailures=0;state.nextPollAt=0;
   $("filled-result").hidden=true;$("empty-result").hidden=false;
-  renderProgress(snapshot.progress);
-  if(snapshot.result)renderResult(snapshot.result);
+  renderExecutionSnapshot(snapshot);
   setNotice("기존 세션·입력 복원 성공 · "+id+" · 새 Native 계산 0회");
 }
 // A historical result view is neither a draft nor a worker selection.
@@ -7821,14 +7880,16 @@ async function openHistoryResult(id){
   const epoch=++state.historyEpoch;
   try{
     if(!/^[a-f0-9]{20}$/.test(id))throw Error("세션 ID는 20자리 해시여야 합니다.");
-    const snapshot=await readSession(id);
+    const snapshot=await readSession(id,true,true);
     if(epoch!==state.historyEpoch||state.busy)return;
     state.viewedSession=id;
-    state.viewedStatus=snapshot.result?"저장 결과":
-      snapshot.progress?.active?"실행 중 · 저장 결과 미표시":"열람 가능한 결과 없음";
+    state.viewedStatus=historicalExecutionLabel(snapshot.progress)+" · "+
+      (snapshot.result?(snapshot.resultScope==="saved"?"이전 저장 관측":"저장 결과"):
+        snapshot.resultError?"저장 결과 조회 실패: "+snapshot.resultError:
+        snapshot.progress?.active?"저장 결과 미표시":"열람 가능한 결과 없음");
     clearResultContext();
     $("filled-result").hidden=true;$("empty-result").hidden=false;
-    if(snapshot.result)renderResult(snapshot.result);
+    if(snapshot.result)renderResult(snapshot.result,snapshot.resultScope);
     refreshResultNavigation();refreshHistoryControls();
     switchView("results");
     setNotice("계산 기록 열람 · 현재 입력 및 실행 대상 유지 · 새 Native 0회");
@@ -7886,8 +7947,7 @@ async function selectViewedForExecution(){
   markSession(id);
   // The current draft was not restored from this session.
   state.budgetPreviewDirty=true;
-  renderProgress(snapshot.progress);
-  if(snapshot.result)renderResult(snapshot.result);
+  renderExecutionSnapshot(snapshot);
   setNotice("실행 관리 대상 변경 · 편집값 유지 · 새 Native 0회");
 }
 function exactUserEnchantInputsMatch() {
@@ -9676,6 +9736,7 @@ function registerHandlers() {
   $("recent-open-btn").addEventListener("click",()=>openHistoryResult(field("recent-session-id")));
   $("recent-refresh-btn").addEventListener("click",()=>withBusy(loadRecentSessions));
   $("restore-btn").addEventListener("click",()=>openHistoryResult(field("restore-id")));
+  $("previous-result-btn").addEventListener("click",()=>openHistoryResult(state.session));
   $("history-return-btn").addEventListener("click",()=>withBusy(returnToExecution));
   $("history-draft-btn").addEventListener("click",()=>withBusy(loadViewedDraft));
   $("history-manage-btn").addEventListener("click",()=>withBusy(selectViewedForExecution));

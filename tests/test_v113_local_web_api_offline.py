@@ -6213,6 +6213,7 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertTrue(got.json()["result_ready"])
             direct=self.client.get(url+"result",headers=self.headers)
             self.assertEqual(direct.status_code,200,direct.text)
+            self.assertEqual(direct.json()["completed_cases"],1)
             self.assertEqual(direct.json()["user_result"]["confidence_level"],0.95)
             self.assertEqual(direct.json()["user_result"]["observed_first_choice"][
                 "absolute_rating_T"],stats)

@@ -1435,14 +1435,14 @@ await emitControlEvent("cancel-btn","click");
 assert.deepEqual(requests.at(-1),[prefix+"/cancel","POST",{}]);
 assert.equal(reads,8);
 pollOnce=actualPoll;
-let status={enabled:true,active:false,result_ready:true,progress:{status:"PASS"}};
+let status={enabled:true,active:false,result_ready:true,progress:{status:"PASS",completed_jobs:1}};
 requests.length=0;
 api=async(path,opt)=>{
  requests.push([path,opt?.method||"GET"]);
  if(path===prefix+"/longrun/status")return status;
- if(path===prefix+"/longrun/result")return {user_result:{selected_pair_95_only:true}};
+ if(path===prefix+"/longrun/result")return {status:"PASS",completed_cases:1,user_result:{selected_pair_95_only:true}};
  if(path===prefix+"/status")return {active:false,result_ready:true,progress:{status:"PASS"}};
- if(path===prefix+"/result")return {legacy:true};
+ if(path===prefix+"/result")return {status:"PASS",legacy:true};
  throw Error("UNEXPECTED "+path);
 };
 assert.equal((await readSession(id)).result.user_result.selected_pair_95_only,true);
@@ -4986,7 +4986,7 @@ const calls=[];let response;
 api=async url=>{
  calls.push(url);
  if(url.endsWith("/longrun/status"))return response;
- if(url.endsWith("/longrun/result"))return {user_result:{final_T:3000}};
+ if(url.endsWith("/longrun/result"))return {status:response.progress.status,completed_cases:response.progress.completed_jobs,user_result:{final_T:3000}};
  throw Error("UNEXPECTED_GET_"+url);
 };
 showEnvironmentBuild=()=>{};buttonState=()=>{};
@@ -5004,6 +5004,11 @@ showEnvironmentBuild=()=>{};buttonState=()=>{};
  assert.strictEqual($("empty-result").hidden,false);
  assert.strictEqual($("run-label").textContent,"실행 차단");
  assert($("stage-text").textContent.includes("이전 관측 파일은 보존"));
+ assert.equal(state.savedResultOnly,true);
+ const historical=await readSession("abc",true,true);
+ assert.equal(historical.resultScope,"saved");
+ assert.equal(historical.result.user_result.final_T,3000);
+ calls.length=0;
  response={...base,progress:{...base.progress,
    worker:{status:"RUNNING"}}};
  assert.strictEqual((await readSession("abc")).result,null,
@@ -6424,6 +6429,60 @@ assert.equal(node("filled-result").hidden,true);
 assert.equal(node("empty-result").hidden,false);
 tick();assert.equal(reads,1);
 assert.match(node("notice").textContent,/없습니다/);
+""")
+
+    def test_v1081_saved_result_is_not_current_invocation_success(self):
+        """Actual result/status routing: historical reads, count mismatch and result-only failure."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();state.token="fixture";
+const id="a".repeat(20),vec=Object.fromEntries(statOrder.map(([k])=>[k,750]));
+const pct=Object.fromEntries(statOrder.map(([k])=>[k,25]));
+const report={session_id:id,status:"PAUSED_USER_CANCEL",completed_cases:4,
+ native_calls_cumulative:4,user_result:{confidence_level:.95,global_optimum_proven:false,
+ final_T:3000,observed_first_choice:{observed_dps_mean:111,simc_sem:10,
+ absolute_rating_T:vec,percent_of_final_T:pct},observed_unique_candidates:4,material_near_alternatives:[]}};
+let response={enabled:true,active:false,result_ready:true,result_file_saved:true,
+ progress:{status:"PARTIAL_OR_BLOCKED",completed_jobs:7,planned_jobs:64,
+ worker:{status:"BLOCKED_OR_PARTIAL",reason:"REAL_FAILURE"}}};
+let fail=false;const calls=[];
+api=async url=>{calls.push(url);if(url.endsWith("/status"))return response;
+ if(url.endsWith("/result")){if(fail)throw Error("RESULT_READ_FAILED");return report;}
+ throw Error("UNEXPECTED "+url);};
+registerHandlers();markSession(id);await pollOnce();
+assert.equal(node("run-label").textContent,"실행 차단");
+assert.equal(node("previous-result-btn").hidden,false);
+assert.equal(calls.filter(x=>x.endsWith("/result")).length,0);
+await emitControlEvent("previous-result-btn","click");
+assert.equal(state.session,id);assert.equal(state.viewedSession,id);
+assert.equal(node("filled-result").hidden,false);
+assert.match(node("result-panel").querySelector(".result-warning").textContent,/이번 실행 완료 결과 아님/);
+assert.match(node("history-view-note").textContent,/실행 차단.*이전 저장 관측/);
+assert.equal(node("run-label").textContent,"실행 차단");
+await emitControlEvent("history-return-btn","click");
+assert.equal(node("filled-result").hidden,true);
+response={...response,progress:{...response.progress,status:"PAUSED_USER_CANCEL",worker:{status:"PAUSED_USER_CANCEL"}}};
+await pollOnce();assert.equal(node("filled-result").hidden,true);
+assert.match(node("stage-text").textContent,/일치 미확인/);
+assert.equal(state.longrunCompleted,false);
+response.progress.completed_jobs=4;
+await pollOnce();assert.equal(node("filled-result").hidden,false);
+assert.match(node("run-label").textContent,/재개 가능/);
+fail=true;await pollOnce();
+assert.equal(node("filled-result").hidden,true);
+assert.match(node("stage-text").textContent,/저장 결과 조회 실패.*RESULT_READ_FAILED/);
+assert.match(node("run-label").textContent,/재개 가능/);
+response={...response,progress:{status:"BUDGET_EXHAUSTED",completed_jobs:64,planned_jobs:64,worker:{status:"BUDGET_EXHAUSTED"}}};
+await pollOnce();
+assert.equal(node("run-label").textContent,"탐색 상한 도달 · 결과 확인 필요");
+assert.equal(node("resume-btn").disabled,true);
+handlePollFailure(Error("NETWORK"),id);
+assert.equal(state.runStatusKnown,false);
+assert.equal(node("run-label").textContent,"실행 상태 미확인");
+fail=false;response.progress.worker.status="UNRECOGNIZED";
+const previous=calls.length;await pollOnce();
+assert.equal(calls.length,previous+1);
+assert.equal(node("filled-result").hidden,true);
 """)
 
     def test_v1080_history_view_preserves_draft_and_execution_owner(self):
