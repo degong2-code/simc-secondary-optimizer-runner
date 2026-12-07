@@ -6420,6 +6420,78 @@ tick();assert.equal(reads,1);
 assert.match(node("notice").textContent,/없습니다/);
 """)
 
+    def test_v1080_history_view_preserves_draft_and_execution_owner(self):
+        """Open B while A runs; polling, cancel, explicit draft and management stay separate."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupHistoryFixture(),A="a".repeat(20),B="b".repeat(20),C="c".repeat(20);
+const vec=Object.fromEntries(statOrder.map(([key])=>[key,750]));
+const pct=Object.fromEntries(statOrder.map(([key])=>[key,25]));
+const result=(id,dps)=>({session_id:id,scout_iterations_per_CHMV:500,
+ native_calls_cumulative:4,user_result:{confidence_level:.95,global_optimum_proven:false,
+ final_T:3000,observed_first_choice:{observed_dps_mean:dps,simc_sem:10,
+ absolute_rating_T:vec,percent_of_final_T:pct},observed_unique_candidates:4,
+ material_near_alternatives:[]}});
+let active=true,done=false;
+const snapshots=id=>({progress:{enabled:true,active:id===A&&active,
+ result_ready:id!==A||done,progress:{completed_jobs:id===A?8:4,planned_jobs:64,
+ worker:{status:id===A&&active?"RUNNING":"PAUSED_USER_CANCEL"}}},
+ result:id===A&&!done?null:result(id,id===A?111:222)});
+const calls=[];
+api=async(path,opt)=>{calls.push([path,opt?.method||"GET"]);
+ if(path.endsWith("/inputs"))return f.input;
+ if(path.endsWith("/cancel")){active=false;done=true;return {};}
+ if(path.endsWith("/resume"))return {};
+ throw Error("UNEXPECTED "+path);};
+readSession=async id=>{calls.push([id,"GET"]);return snapshots(id);};
+restoreInstalledSeasonGearChoices=async()=>{};
+restoreInstalledSeasonOptionCatalog=async()=>{};
+state.token="fixture";
+registerHandlers();window.confirm=()=>true;
+markSession(A);setFields({talents:"draft-not-A-or-B",ilevel:"333"});
+state.budgetPreviewDirty=true;node("budget-preview-total").textContent="draft budget";
+await pollOnce();assert.equal(state.running,true);
+node("recent-session-id").value=B;
+await emitControlEvent("recent-open-btn","click");
+assert.equal(state.session,A);assert.equal(state.viewedSession,B);
+assert.equal(storage.get("simc_secondary_session_id"),A);
+assert.equal(field("talents"),"draft-not-A-or-B");assert.equal(field("ilevel"),"333");
+assert.equal(node("budget-preview-total").textContent,"draft budget");
+assert.equal(node("dps").textContent,number(222,1));assert.equal(node("filled-result").hidden,false);
+assert.equal(node("history-draft-btn").disabled,true);assert.equal(node("history-manage-btn").disabled,true);
+assert.equal(node("cancel-btn").disabled,false);
+await pollOnce();assert.equal(node("dps").textContent,number(222,1));
+assert.equal(node("filled-result").hidden,false);assert.match(node("progress-label").textContent,/8/);
+await emitControlEvent("cancel-btn","click");
+assert(calls.some(x=>x[0]==="/api/v1/sessions/"+A+"/longrun/cancel"&&x[1]==="POST"));
+assert.equal(state.session,A);assert.equal(state.running,false);
+assert.equal(node("dps").textContent,number(222,1));
+assert.equal(node("history-draft-btn").disabled,false);
+await emitControlEvent("history-draft-btn","click");
+assert.equal(field("talents"),f.input.user.character.talents);
+assert.equal(state.session,A);assert.equal(state.viewedSession,B);
+assert.equal(storage.get("simc_secondary_session_id"),A);
+assert(calls.some(x=>x[0]==="/api/v1/sessions/"+B+"/inputs"&&x[1]==="GET"));
+await emitControlEvent("history-return-btn","click");
+assert.equal(state.viewedSession,"");assert.equal(node("dps").textContent,number(111,1));
+setFields({talents:"new draft"});node("restore-id").value=B;
+await emitControlEvent("restore-btn","click");
+await emitControlEvent("history-manage-btn","click");
+assert.equal(state.session,B);assert.equal(state.viewedSession,"");
+assert.equal(field("talents"),"new draft");assert.equal(state.budgetPreviewDirty,true);
+assert.equal(storage.get("simc_secondary_session_id"),B);
+await emitControlEvent("resume-btn","click");
+assert(calls.some(x=>x[0]==="/api/v1/sessions/"+B+"/longrun/resume"&&x[1]==="POST"));
+const pending=[];
+readSession=id=>new Promise(resolve=>pending.push({id,resolve}));
+const older=openHistoryResult(A),newer=openHistoryResult(C);
+pending[1].resolve(snapshots(C));await newer;
+pending[0].resolve(snapshots(A));await older;
+assert.equal(state.viewedSession,C);assert.equal(state.session,B);
+assert.equal(field("talents"),"new draft");
+assert.equal(calls.filter(x=>x[1]==="POST").length,2);
+""")
+
     def test_v943_history_keeps_current_connection_and_resumes_sealed_session(self):
         """Run actual history input restoration and resume click for all connection identities."""
         from tests.webui_behavior import run_web_behavior

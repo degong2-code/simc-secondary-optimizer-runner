@@ -372,7 +372,7 @@
             <div class="session-meta" hidden><span>세션 ID</span><code id="session-id">없음</code></div>
             <div class="progress-info"><strong id="progress-label">평가 0회</strong><span id="progress-pct">0%</span></div><div class="progress-track"><div id="progress-bar"></div></div>
             <p id="stage-text" class="subtle">기존 세션이나 새 조건을 선택해 주세요.</p>
-            <p class="hint">결과·재개는 저장된 계산 조건 기준입니다. 조건을 수정해 새 계산을 시작할 때는 현재 설정의 SimC를 사용합니다.</p>
+            <p class="hint">이 영역의 진행도·중단·재개는 실행 관리 대상 기준입니다. 과거 결과 열람과 독립적입니다.</p>
             <p id="environment-build-status" class="hint settings-live-status" role="status" aria-live="polite">환경 구축 전 · 설치된 시즌 데이터의 검증 상태를 확인합니다.</p>
             <div class="two-button"><button class="btn secondary" id="resume-btn" type="button" disabled>계산 재개</button><button class="btn secondary" id="cache-btn" hidden type="button" disabled>캐시 6/6 재검증</button></div><button class="btn danger" id="cancel-btn" type="button" disabled>계산 중단</button>
             <details class="fold" id="longrun-controls" hidden><summary>장기 탐색 작업 관리 · 0 Native 캐시 재생</summary>
@@ -390,6 +390,7 @@
           
 <section class="panel results" id="result-panel" aria-labelledby="result-title">
             <div class="section-head"><div><p class="eyebrow">3 · 최적화 결과</p><h2 id="result-title">관측 결과</h2></div><span class="pill">95% 판정</span></div>
+            <div id="history-result-controls" hidden><p class="hint" id="history-view-note" role="status"></p><div class="actions"><button id="history-return-btn" type="button" class="btn secondary">실행 결과로 돌아가기</button><button id="history-draft-btn" type="button" class="btn secondary">이전 조건 불러오기</button><button id="history-manage-btn" type="button" class="btn secondary">실행 관리 대상으로 선택</button></div></div>
             <div id="empty-result" class="empty">아직 표시할 결과가 없습니다.<br>완료된 기존 세션을 불러오거나 새 계산을 실행해 주세요.</div>
             <div id="filled-result" hidden>
               <p class="result-warning">관측 1순위 · 전역 최적해 입증 아님</p>

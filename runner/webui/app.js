@@ -148,6 +148,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 lastUserBlocker:null,
                 exactUserEnchantIds:new Set(), exactUserEnchantScope:null,
                 session:"", running:false, cancelPending:false,
+                viewedSession:"", viewedStatus:"", historyEpoch:0, runResultReady:false,
                 longrunEnabled:false, longrunResultReady:false,
                 longrunCompleted:false,
                 busy:false, options:null, defaultOptionalChoices:null,
@@ -176,11 +177,12 @@ const number = (value,decimals=0) =>
 let currentView="optimizer";
 let guideSettingsIntent="season";
 function resultsAvailable(){
-  return Boolean(state.session)||$("recent-session-id").options.length>1;
+  return Boolean(state.session||state.viewedSession)||$("recent-session-id").options.length>1;
 }
 function switchView(view) {
   if(!["home","optimizer","settings","results","history"].includes(view))return;
   if(view==="results"&&!resultsAvailable())return;
+  if(currentView!==view)state.historyEpoch++;
   currentView=view;
   for(const panel of document.querySelectorAll("[data-view-panel]"))
     panel.hidden=panel.dataset.viewPanel!==view;
@@ -4789,9 +4791,10 @@ async function api(path,{method="GET",payload=null,publicRoute=false,progressId=
 }
 function markSession(id) {
   if (!/^[a-f0-9]{20}$/.test(id)) throw Error("세션 ID는 20자리 해시여야 합니다.");
-  const changed=id!==state.session;
+  const changed=id!==state.session, wasViewing=Boolean(state.viewedSession);
+  clearHistoryView();
   state.session=id;
-  if(changed) {
+  if(changed||wasViewing) {
     clearResultContext();
     // A different session must not inherit the previous idle poll cooldown.
     state.nextPassivePollAt=0;
@@ -4806,7 +4809,9 @@ function markSession(id) {
     state.longrunEnabled=false;state.longrunResultReady=false;
     state.longrunCompleted=false;
     state.cancelPending=false;
+    state.runResultReady=false;
   }
+  refreshHistoryControls();
   // This plan/restore is now sealed against its exact visible inputs.
   state.budgetPreviewDirty=false;
   $("session-id").textContent=id;
@@ -5162,6 +5167,7 @@ function buttonState(active=false,ready=false) {
   $("resume-btn").disabled=busy||active||!state.session||state.longrunCompleted;
   $("cache-btn").disabled=busy||active||!state.session||!ready||state.longrunEnabled;
   $("restore-btn").disabled=busy;
+  refreshHistoryControls();
   if(typeof updateUserGuide==="function")updateUserGuide(needsEnvironment);
 }
 // A successful connection action is distinct from an entered path and
@@ -5221,7 +5227,7 @@ function updateUserGuide(needsEnvironment){
     row("계산 기록 선택",field("recent-session-id")?"선택됨":"선택 필요",field("recent-session-id")?"done":"todo",true);
     row("선택한 계산 열기","","todo",true);
     label="기록 선택 위치";next="history";
-  }else if(currentView==="results"&&state.session){
+  }else if(currentView==="results"&&(state.session||state.viewedSession)){
     if(!$("filled-result").hidden&&$("dps").textContent&&$("dps").textContent!=="–"){
       heading="관측 결과 확인";message="저장된 결과를 기준으로 확인하세요.";
       row("관측 DPS·표준오차 확인","","todo",true);
@@ -5382,6 +5388,7 @@ async function withBusy(fn,context=null) {
   // explicit user action. Same-session resume/cancel must not be overwritten
   // by an older snapshot just because its session ID is unchanged.
   state.pollEpoch=(state.pollEpoch||0)+1;
+  state.historyEpoch++;
   state.busy=true;buttonState(state.running,false);
   let optimizerPhase=null;
   try{
@@ -5457,7 +5464,7 @@ async function withBusy(fn,context=null) {
     }
   }
   finally{
-    state.busy=false;buttonState(state.running,$("filled-result").hidden===false);
+    state.busy=false;buttonState(state.running,state.viewedSession?state.runResultReady:$("filled-result").hidden===false);
   }
 }
 
@@ -7187,6 +7194,7 @@ function longrunSavedResultDisplayable(data) {
            "PARTIAL_OR_BLOCKED"].includes(worker);
 }
 function renderProgress(data) {
+  state.runResultReady=Boolean(data?.result_ready);
   state.longrunEnabled=Boolean(data?.enabled);
   state.longrunResultReady=Boolean(data?.enabled && data?.result_ready);
   // The existing server-side CANCEL flag is the authority after refresh.
@@ -7202,7 +7210,7 @@ function renderProgress(data) {
   // Do not present that older observation as the active run's final result.
   const previousResultOnly=data?.enabled===true &&
     !longrunSavedResultDisplayable(data);
-  if(data?.active || !data?.result_ready || previousResultOnly) {
+  if(!state.viewedSession && (data?.active || !data?.result_ready || previousResultOnly)) {
     if(state.resultContextKey||!$("result-context").hidden)clearResultContext();
     $("filled-result").hidden=true;
     $("empty-result").hidden=false;
@@ -7280,7 +7288,7 @@ function renderProgress(data) {
 function resultContextKey(payload) {
   const best=payload?.user_result?.observed_first_choice;
   if(!best||typeof payload.scout_iterations_per_CHMV!=="number"||
-     payload.session_id!==state.session)return null;
+     payload.session_id!==(state.viewedSession||state.session))return null;
   return JSON.stringify([payload.session_id,payload.native_calls_cumulative,
     best.absolute_rating_T,best.observed_dps_mean,best.simc_sem]);
 }
@@ -7356,15 +7364,16 @@ function renderResultContext(doc){
   ]);
 }
 async function loadResultContext(){
-  const key=state.resultContextKey,id=state.session;
+  const key=state.resultContextKey,id=state.viewedSession||state.session;
+  const historical=Boolean(state.viewedSession);
   if(!key||$("filled-result").hidden)return;
   const epoch=state.pollEpoch;
   const button=$("result-context-load"),status=$("result-context-status");
   if(button.disabled)return;
   const request=state.resultContextRequest=(state.resultContextRequest||0)+1;
   const sameRequest=()=>state.resultContextRequest===request&&
-    state.session===id&&state.resultContextKey===key;
-  const current=()=>sameRequest()&&state.pollEpoch===epoch&&!$("filled-result").hidden;
+    (state.viewedSession||state.session)===id&&state.resultContextKey===key;
+  const current=()=>sameRequest()&&(historical||state.pollEpoch===epoch)&&!$("filled-result").hidden;
   button.disabled=true;status.textContent="저장된 관측 기록 확인 중…";
   try{
     const doc=await api("/api/v1/sessions/"+id+"/longrun/result-context");
@@ -7419,12 +7428,13 @@ function renderResult(payload) {
   const warning=$("result-panel").querySelector(".result-warning");
   if(warning) warning.textContent="관측 1순위 · 전역 최적해 입증 아님"+
     comparison.detail+
-    (state.budgetPreviewDirty?" · 현재 입력이 변경됨: 이 결과는 이전 세션 기준":"");
+    (state.viewedSession?" · 저장된 과거 계산 기준":
+      state.budgetPreviewDirty?" · 현재 입력이 변경됨: 이 결과는 이전 세션 기준":"");
   const best=r.observed_first_choice;
   const total=r.final_T;
   $("dps").textContent=number(best.observed_dps_mean,1);
   $("sem").textContent=number(best.simc_sem,2);
-  if(!$("manual-t-mode").checked && !state.budgetPreviewDirty) {
+  if(!state.viewedSession && !$("manual-t-mode").checked && !state.budgetPreviewDirty) {
     $("budget-preview-total").textContent=number(total)+" rating · 검증된 세션";
     $("budget-preview-note").textContent="현재 표시된 값은 이 세션의 확정된 T입니다. 입력을 변경하면 재검증해야 합니다.";
   }
@@ -7509,7 +7519,7 @@ async function pollOnce() {
   const snapshot=await readSession(id);
   if(id!==state.session||epoch!==state.pollEpoch)return;
   renderProgress(snapshot.progress);
-  if(snapshot.result)renderResult(snapshot.result);
+  if(snapshot.result&&!state.viewedSession)renderResult(snapshot.result);
 }
 function handlePollFailure(err,id) {
   if(id!==state.session)return;
@@ -7517,13 +7527,14 @@ function handlePollFailure(err,id) {
     // A remembered ID from another PC is not evidence of a local session.
     state.session="";
     state.cancelPending=false;
+    state.runResultReady=false;
     $("session-id").textContent="없음";
     $("run-label").textContent="기록 없음";
     $("progress-label").textContent="평가 기록 없음";
     $("progress-pct").textContent="–";
     $("progress-bar").style.width="0%";
     $("stage-text").textContent="현재 PC에 세션 파일이 없습니다.";
-    $("filled-result").hidden=true;$("empty-result").hidden=false;
+    if(!state.viewedSession){$("filled-result").hidden=true;$("empty-result").hidden=false;}
     refreshResultNavigation();
     try{localStorage.removeItem("simc_secondary_session_id");}catch{}
     buttonState(false,false);
@@ -7539,7 +7550,7 @@ function beginPolling() {
   state.pollTimer=setInterval(()=>{
     // A verified full-budget result cannot gain new cases by passive reads.
     // Keep polling if result rendering failed; explicit restore remains readable.
-    if(state.longrunCompleted && !$("filled-result").hidden)return;
+    if(state.longrunCompleted && (state.viewedSession||!$("filled-result").hidden))return;
     if(state.busy||state.pollBusy||!state.session||
        Date.now()<state.nextPollAt||Date.now()<state.nextPassivePollAt)return;
     state.pollBusy=true;
@@ -7767,15 +7778,11 @@ async function restore(id) {
   const [snapshot,inputs]=await Promise.all([
     readSession(id),api("/api/v1/sessions/"+id+"/inputs")
   ]);
-  await restoreInstalledSeasonGearChoices(inputs);
-  await restoreInstalledSeasonOptionCatalog(inputs);
-  fillSessionInputs(inputs);
+  await applyStoredDraft(inputs);
   markSession(id);
   // The local dropdown scope follows the restored sealed build; avoid
   // showing loadouts from a previous page selection.
-  try{await refreshInstalledOilLoadouts();}
-  catch(error){$("optimizer-oil-loadout-status").textContent=
-    "검증 설치 기름 목록 조회 실패 · 복원한 세션은 그대로 유지";}
+  await refreshStoredDraftOil();
   // A restored result cannot certify the new calculation's current SimC
   // inputs. Keep its result visible, but never adopt its T as a fresh preview
   // when the configured binary, revision or static cache differs.
@@ -7787,6 +7794,94 @@ async function restore(id) {
   renderProgress(snapshot.progress);
   if(snapshot.result)renderResult(snapshot.result);
   setNotice("기존 세션·입력 복원 성공 · "+id+" · 새 Native 계산 0회");
+}
+// A historical result view is neither a draft nor a worker selection.
+function refreshHistoryControls(){
+  const panel=$("history-result-controls");
+  if(!panel)return;
+  panel.hidden=!state.viewedSession;
+  if(!state.viewedSession)return;
+  $("history-view-note").textContent="열람 기록 "+state.viewedSession.slice(-6)+
+    " · "+state.viewedStatus+
+    (state.session?" · 실행 관리 대상 "+state.session.slice(-6):" · 선택된 실행 관리 대상 없음");
+  $("history-return-btn").textContent=state.session?"실행 결과로 돌아가기":"계산 기록으로 돌아가기";
+  $("history-return-btn").disabled=state.busy;
+  $("history-draft-btn").disabled=state.busy||state.running;
+  $("history-manage-btn").disabled=state.busy||state.running||state.viewedSession===state.session;
+}
+function clearHistoryView(){
+  state.historyEpoch++;
+  state.viewedSession="";
+  state.viewedStatus="";
+  refreshHistoryControls();
+}
+async function openHistoryResult(id){
+  if(state.busy)return;
+  const epoch=++state.historyEpoch;
+  try{
+    if(!/^[a-f0-9]{20}$/.test(id))throw Error("세션 ID는 20자리 해시여야 합니다.");
+    const snapshot=await readSession(id);
+    if(epoch!==state.historyEpoch||state.busy)return;
+    state.viewedSession=id;
+    state.viewedStatus=snapshot.result?"저장 결과":
+      snapshot.progress?.active?"실행 중 · 저장 결과 미표시":"열람 가능한 결과 없음";
+    clearResultContext();
+    $("filled-result").hidden=true;$("empty-result").hidden=false;
+    if(snapshot.result)renderResult(snapshot.result);
+    refreshResultNavigation();refreshHistoryControls();
+    switchView("results");
+    setNotice("계산 기록 열람 · 현재 입력 및 실행 대상 유지 · 새 Native 0회");
+  }catch(error){
+    if(epoch===state.historyEpoch)
+      setNotice("계산 기록 조회 실패: "+error.message,true);
+  }
+}
+async function returnToExecution(){
+  clearHistoryView();clearResultContext();
+  $("filled-result").hidden=true;$("empty-result").hidden=false;
+  if(!state.session){refreshResultNavigation();switchView("history");return;}
+  switchView("results");await pollOnce();
+}
+async function applyStoredDraft(inputs){
+  await restoreInstalledSeasonGearChoices(inputs);
+  await restoreInstalledSeasonOptionCatalog(inputs);
+  fillSessionInputs(inputs);
+}
+async function refreshStoredDraftOil(){
+  try{await refreshInstalledOilLoadouts();}
+  catch(error){$("optimizer-oil-loadout-status").textContent=
+    "검증 설치 기름 목록 조회 실패 · 복원한 세션은 그대로 유지";}
+}
+async function loadViewedDraft(){
+  const id=state.viewedSession;
+  if(!id||state.running)return;
+  if(!window.confirm("이전 계산 조건으로 현재 편집값을 바꿀까요? 실행 대상과 기존 결과는 유지됩니다."))return;
+  const inputs=await api("/api/v1/sessions/"+id+"/inputs");
+  if(id!==state.viewedSession)return;
+  await applyStoredDraft(inputs);await refreshStoredDraftOil();
+  updateBudgetPreview();
+  switchView("optimizer");
+  setNotice("이전 조건을 편집 초안으로 불러왔습니다. 새 계산은 별도로 시작해야 합니다.");
+}
+async function selectViewedForExecution(){
+  const id=state.viewedSession,prior=state.session;
+  if(!id||id===prior||state.running)return;
+  // Selecting a management target is not starting or resuming a worker.
+  if(prior){
+    const existing=await readSession(prior);
+    if(existing.progress?.active){
+      renderProgress(existing.progress);
+      throw Error("기존 계산이 실행 중입니다. 완료 또는 중단 후 실행 대상을 변경하세요.");
+    }
+  }
+  const snapshot=await readSession(id);
+  if(id!==state.viewedSession||prior!==state.session)return;
+  markSession(id);
+  // The current draft was not restored from this session.
+  state.budgetPreviewDirty=true;
+  renderProgress(snapshot.progress);
+  if(snapshot.result)renderResult(snapshot.result);
+  setNotice("실행 관리 대상 변경 · 편집값 유지 · 새 Native 0회");
 }
 function exactUserEnchantInputsMatch() {
   // UI is advisory. Python rechecks full source SHA, actual SimC profile,
@@ -9571,11 +9666,12 @@ function registerHandlers() {
   $("recent-session-id").addEventListener("change",()=>{
     $("recent-open-btn").disabled=!field("recent-session-id");
   });
-  $("recent-open-btn").addEventListener("click",()=>withBusy(
-    ()=>restore(field("recent-session-id"))));
+  $("recent-open-btn").addEventListener("click",()=>openHistoryResult(field("recent-session-id")));
   $("recent-refresh-btn").addEventListener("click",()=>withBusy(loadRecentSessions));
-  $("restore-btn").addEventListener("click",()=>withBusy(
-    ()=>restore(field("restore-id"))));
+  $("restore-btn").addEventListener("click",()=>openHistoryResult(field("restore-id")));
+  $("history-return-btn").addEventListener("click",()=>withBusy(returnToExecution));
+  $("history-draft-btn").addEventListener("click",()=>withBusy(loadViewedDraft));
+  $("history-manage-btn").addEventListener("click",()=>withBusy(selectViewedForExecution));
 }
 async function initialize() {
   for(const [id,config] of Object.entries(gearGroups))gearInputs(id,config);
