@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import pathlib
 import re
@@ -3723,12 +3724,125 @@ class LocalJobs:
         receipt=environment_build.read_receipt(path,folder.name)
         return environment_build.public_summary(receipt)
 
-    def recent_sessions(self, limit=48):
+    @staticmethod
+    def history_selection_preview(user):
+        """Only sealed request intent; never assert that a token was applied."""
+        def missing():
+            return {"state":"UNKNOWN"}
+        def token(value):
+            if type(value) is not str or re.fullmatch(r"[A-Za-z0-9_]{1,90}",value) is None:
+                return missing()
+            return {"state":("REQUESTED_DISABLED" if value=="disabled" else
+                             "REQUESTED_DEFAULT" if value=="source_default" else
+                             "REQUESTED"),"token":value}
+        def item(value):
+            if type(value) is int and 0<value<=999999999:
+                return {"state":"REQUESTED","item_id":value}
+            return missing()
+        choices=user.get("consumable_choices")
+        choices=choices if type(choices) is dict else {}
+        result={key:token(choices.get(key)) for key in ("flask","potion")}
+        trinkets=user.get("trinkets")
+        for slot in ("trinket1","trinket2"):
+            rows=([r for r in trinkets if type(r) is dict and r.get("slot")==slot]
+                  if type(trinkets) is list and len(trinkets)<=2 else [])
+            result[slot]=item(rows[0].get("item_id")) if len(rows)==1 else missing()
+        crafted=user.get("embellishments")
+        # These slots describe explicit crafted rows only. Inherent effects
+        # on other selected equipment cannot be inferred from user intent.
+        for i in range(2):
+            key="embellishment"+str(i+1)
+            result[key]=missing()
+            if type(crafted) is list and len(crafted)<=2:
+                if i>=len(crafted):
+                    result[key]={"state":"NO_REQUESTED_CRAFTED_ROW"}
+                elif type(crafted[i]) is dict:
+                    opts=crafted[i].get("options")
+                    if type(opts) is dict:
+                        result[key]=token(opts.get("embellishment"))
+        return {"source":"SEALED_USER_INTENT",
+                "embellishment_scope":"EXPLICIT_CRAFTED_ROWS_ONLY",
+                "choices":result}
+
+    def history_result_preview(self, folder, status, longrun):
+        """Advisory, bounded read of a stored report, not a replay admission."""
+        if self.is_active(folder):
+            return {"state":"ACTIVE_NOT_READ"}
+        if longrun is None:
+            path=folder/"V106_USER_RESULT.json"
+        else:
+            path=(longrun_sessions.stage_path(folder,longrun["native_budget"])/
+                  "simc_results"/"V291_RESULT.json")
+        try:
+            if not path.is_file():
+                return {"state":"NOT_RECORDED"}
+            if path.is_symlink() or path.resolve()!=path or path.stat().st_size>524288:
+                return {"state":"DETAIL_REQUIRED"}
+            # Limit bytes even if an external process replaces/grows the file.
+            with path.open("rb") as stream:
+                raw=stream.read(524289)
+            if len(raw)>524288:
+                return {"state":"DETAIL_REQUIRED"}
+            report=json.loads(raw)
+            if type(report) is not dict:
+                raise ValueError("HISTORY_REPORT_INVALID")
+            recorded=report.get("status")
+            if type(recorded) is not str or re.fullmatch(r"[A-Z0-9_]{1,90}",recorded) is None:
+                raise ValueError("HISTORY_REPORT_STATUS")
+            if longrun is None:
+                if not recorded.startswith("PASS"):
+                    raise ValueError("HISTORY_LEGACY_REPORT_STATUS")
+                projected=report["user_result"]
+                matched=status.startswith("PASS")
+                count=None
+            else:
+                count=report.get("completed_cases")
+                if (report.get("schema")!=longrun_sessions.durable.SCHEMA or
+                        type(count) is not int or not 0<=count<=longrun["native_budget"]):
+                    raise ValueError("HISTORY_REPORT_COUNT")
+                if count==0 and report.get("summary") is None:
+                    return {"state":"NO_OBSERVATIONS"}
+                if count==0:
+                    raise ValueError("HISTORY_REPORT_COUNT")
+                projected=longrun_sessions.user_result(report)
+                matched=(status in ("BUDGET_EXHAUSTED","PAUSED_USER_CANCEL",
+                    "PAUSED_ELAPSED_BUDGET","PAUSED_INVOCATION_NATIVE_BUDGET",
+                    "PAUSED_CACHE_ONLY","PASS") and recorded==status and
+                    longrun["result_ready"] and count==longrun["progress"]["completed_jobs"])
+            first=projected["observed_first_choice"]
+            ratings=first["absolute_rating_T"]
+            total=projected["final_T"]
+            dps=first["observed_dps_mean"]
+            sem=first["simc_sem"]
+            keys=("crit_rating","haste_rating","mastery_rating","versatility_rating")
+            if (projected.get("confidence_level")!=0.95 or
+                    projected.get("global_optimum_proven") is not False or
+                    type(total) is not int or not 0<total<=100000 or
+                    type(ratings) is not dict or set(ratings)!=set(keys) or
+                    any(type(x) is not int or x<0 for x in ratings.values()) or
+                    sum(ratings.values())!=total or
+                    type(dps) not in (int,float) or not math.isfinite(dps) or dps<0 or
+                    type(sem) not in (int,float) or not math.isfinite(sem) or sem<0):
+                raise ValueError("HISTORY_REPORT_OBSERVATION")
+            if self.is_active(folder):
+                return {"state":"ACTIVE_NOT_READ"}
+            return {"state":("MATCHING_RECORDED_STATE" if matched else
+                             "PREVIOUS_SAVED_OBSERVATION"),
+                    "source":"V106_USER_RESULT" if longrun is None else "V291_RESULT",
+                    "report_status":recorded,"completed_cases":count,
+                    "final_T":total,"absolute_rating_T":ratings,
+                    "observed_dps_mean":dps,"simc_sem":sem}
+        except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError,
+                RecursionError):
+            return {"state":"DETAIL_REQUIRED"}
+
+    def recent_sessions(self, limit=48, *, include_summary=False):
         """Read-only local session index; no binary hashing, Native or writes.
 
         A session is listed only when its copied user bytes and sealed v106
-        identity agree with its directory hash. No talents, paths, options
-        or trinket IDs leave this endpoint; list is advisory, not authorization.
+        identity agree with its directory hash. Default response is unchanged;
+        opt-in summary exposes bounded request tokens/IDs and saved observations.
+        No talents, paths or full options; list is advisory, not authorization.
         Start/resume still performs complete current-binary/cache verification.
         """
         if not self.root.is_dir():
@@ -3782,6 +3896,7 @@ class LocalJobs:
                     status=recorded["status"]
                 source=(state_file if state_file.is_file() else seal)
                 result_saved=result_file.is_file()
+                latest=None
                 # Normal web Start uses v293/v291, not V106_USER_RESULT.
                 # Use the existing sealed, zero-Native status reader; only a
                 # fully exhausted run is a completed saved result. A paused
@@ -3815,6 +3930,9 @@ class LocalJobs:
                         value=combat.get(name)
                         if type(value) is int and 1<=value<=maximum:
                             summary["combat_"+name]=value
+                if include_summary:
+                    summary["selection_preview"]=self.history_selection_preview(user)
+                    summary["simc_revision"]=identity["simc_revision"]
                 candidates.append((source.stat().st_mtime,{
                     **summary,
                     "session_id":folder.name,
@@ -3824,12 +3942,18 @@ class LocalJobs:
                     "result_saved":result_saved,
                     "independent_target334_profile":
                         identity.get("independent_334",False),
-                    "updated_unix":int(source.stat().st_mtime)}))
+                    "updated_unix":int(source.stat().st_mtime)},latest if include_summary else None))
             except (OSError,ValueError,TypeError,KeyError,OverflowError):
                 # Corrupt single session is ignored; other sessions survive.
                 continue
         candidates.sort(key=lambda item:(-item[0],item[1]["session_id"]))
-        return {"sessions":[item for _,item in candidates[:limit]],
+        selected=candidates[:max(0,min(limit,48))]
+        if include_summary:
+            for _,item,latest in selected:
+                # Only returned records may read a report; no journal/JSON2.
+                item["result_preview"]=self.history_result_preview(
+                    self.root/item["session_id"],item["recorded_status"],latest)
+        return {"sessions":[item for _,item,_ in selected],
                 "read_only":True,"native_calls_now":0}
 
     def folder(self, key):
@@ -6372,8 +6496,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             raise HTTPException(422,detail={"code":str(exc).split(":",1)[0]}) from None
 
     @app.get("/api/v1/sessions")
-    def recent_sessions():
-        return jobs.recent_sessions()
+    def recent_sessions(include_summary: bool=False):
+        return jobs.recent_sessions(include_summary=include_summary)
 
     @app.get("/api/v1/health")
     def health():
