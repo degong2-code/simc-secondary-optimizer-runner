@@ -932,8 +932,23 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
             continue
         try:
             if path.stat().st_size>environment_build.MAX_RECEIPT_BYTES:continue
-            preview,_=environment_manifest.read_json(
-                path,environment_build.MAX_RECEIPT_BYTES)
+            try:
+                preview,_=environment_manifest.read_json(
+                    path,environment_build.MAX_RECEIPT_BYTES)
+            except (OSError,ValueError,TypeError,KeyError,
+                    environment_manifest.EnvironmentBlocked):
+                # An unreadable historical locator cannot identify the
+                # explicit requested F/J/O. It is not an exact pinned
+                # install, and cannot authorize any data. Continue looking
+                # for a fully authenticated match; ordinary ambiguous
+                # default resolution retains its conservative behavior.
+                if selected_variant:
+                    continue
+                raise
+            if type(preview) is not dict:
+                if selected_variant:
+                    continue
+                return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
             key=preview.get("manifest_sha256")
             if (type(key) is not str or not re.fullmatch(r"[a-f0-9]{64}",key)
                     or path.name!="v212_installed_"+key[:20]+".json"
@@ -951,6 +966,23 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
                         (preview_o.get("selected_oil_item_ids_by_hand",{})
                          if type(preview_o) is dict else {})!=oils):
                     continue
+                # Like F/O and build/level above, explicit J is only a
+                # negative locator filter. Never authenticate a different
+                # socket layout's catalog/stages just to discard it.
+                # Legacy/unknown J cannot establish a mismatch: it still
+                # takes the original verified manifest + snapshot path.
+                preview_j=preview.get("official_J_physical_socket_source")
+                if type(preview_j) is dict:
+                    count=preview_j.get("socket_total")
+                    gem=preview_j.get("special_gem_id")
+                    spec=preview_j.get("representative_spec")
+                    if (type(count) is int and 4<=count<=64 and
+                            (gem is None or (type(gem) is int and gem>0)) and
+                            (spec is None or type(spec) is str) and
+                            (count!=sockets or gem!=special_gem_id or
+                             (representative_spec is not None and spec is not None
+                              and spec!=representative_spec))):
+                        continue
             matched=environment_build.find_verified_installed_season_environment(
                 root,level,expected_game_build=build,
                 expected_installed_manifest_sha256=key,exact_catalog_documents=True)

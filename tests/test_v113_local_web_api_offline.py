@@ -3678,6 +3678,84 @@ class LocalWebAPIOffline(unittest.TestCase):
             restore.assert_not_called()
             builder.assert_not_called()
 
+    def test_v1074_explicit_layout_ignores_unrelated_history_before_authentication(self):
+        """Current F/J/O lookup excludes unrelated locators, not their proof."""
+        jobs=self.app.state.jobs
+        build="12.1.5.70961"
+        docs=jobs.root/"_fresh_season_sources"/("wago_"+build)/"fresh_source"
+        docs.mkdir(parents=True)
+        a,b,c,d,e,f,g=(letter*64 for letter in "abcdef0")
+        def write(sha,**fields):
+            doc={"manifest_sha256":sha,"game_build":build,"target_ilevel":334,
+                 "official_F_physical_source":{"physical_item_id":241326},
+                 "official_O_physical_source":None,
+                 "official_J_physical_socket_source":{
+                     "socket_total":4,"special_gem_id":None},**fields}
+            (docs/("v212_installed_"+sha[:20]+".json")).write_text(json.dumps(doc))
+            return doc
+        # Same F/O but different J; unrelated stages must never be read.
+        write(b,official_J_physical_socket_source={"socket_total":5,"special_gem_id":None})
+        write(c,official_J_physical_socket_source={"socket_total":5,"special_gem_id":240967})
+        write(d,official_F_physical_source={"physical_item_id":241327})
+        write(e,target_ilevel=333)
+        # Unidentifiable historical file is not a pinned current receipt.
+        (docs/("v212_installed_"+f[:20]+".json")).write_text("{broken")
+        (docs/("v212_installed_"+g[:20]+".json")).write_text("[]")
+        documents={a:write(a)}
+        runtime={"source_compilation":{"physical_gem_layout_unadmitted":{
+            "schema":"v271_user_socket_gem_layout_stage_v1",
+            "status":"PHYSICAL_GEMS_STAGED_SOURCE_AND_SOCKET_PROOFS_PENDING",
+            "special_gem_id":None,"socket_total":4,
+            "ordinary_gem_ids":[11,12,13,14]}}}
+        def exact(root,level,**kw):
+            sha=kw["expected_installed_manifest_sha256"]
+            self.assertIn(sha,documents,"UNRELATED_HISTORY_AUTHENTICATED")
+            if kw.get("exact_catalog_documents"):return documents[sha],{}
+            return {"installed_manifest_sha256":sha,"environment_ready":True,
+                    "environment_installed":True,"native_calls":0}
+        def resolve():
+            return web._resolve_unqualified_installed_layout(
+                jobs.root,build,334,"general",4,selected_flask_item_id=241326)
+        with (mock.patch.object(web.environment_build,
+                    "find_verified_installed_season_environment",side_effect=exact) as finder,
+              mock.patch.object(web,"_verified_saved_profile_snapshot",
+                    return_value={"environment_result":runtime}) as snapshot,
+              mock.patch.object(web,"_v672_verified_runtime_inputs_digest",
+                    side_effect=AssertionError("NO_UNRELATED_COMPARISON")) as compare,
+              mock.patch.object(web.subprocess,"Popen",
+                    side_effect=AssertionError("NO_NATIVE"))):
+            selected,reason=resolve()
+            self.assertEqual(selected["installed_manifest_sha256"],a)
+            self.assertEqual(reason["status"],"UNIQUE_REQUESTED_LAYOUT")
+            self.assertEqual([call.kwargs["expected_installed_manifest_sha256"]
+                              for call in finder.call_args_list],[a,a])
+            snapshot.assert_called_once()
+            compare.assert_not_called()
+            # Missing proof for the actual requested identity cannot be
+            # treated as a valid hit; current source preparation is needed.
+            snapshot.return_value=None
+            finder.reset_mock()
+            selected,reason=resolve()
+            self.assertIsNone(selected)
+            self.assertEqual(reason["status"],"INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
+            self.assertEqual(finder.call_count,1)
+            # Legacy J locator is not excluded by missing metadata.
+            snapshot.return_value={"environment_result":runtime}
+            documents[a]=write(a,official_J_physical_socket_source=None)
+            selected,reason=resolve()
+            self.assertEqual(selected["installed_manifest_sha256"],a)
+            # Distinct current-layout receipts still require actual comparison.
+            documents[b]=write(b)
+            with mock.patch.object(web,"_v672_verified_runtime_inputs_digest",
+                    side_effect=lambda docs,doc,path,**kw:{
+                        "installed":"same","source_stage":"same",
+                        "runtime_snapshot":doc["manifest_sha256"],
+                        "runtime_fields":{}}) as conflict_compare:
+                selected,reason=resolve()
+                self.assertIsNone(selected)
+                self.assertEqual(reason["status"],"DIFFERENT_VERIFIED_RUNTIME_INPUTS")
+                self.assertEqual(conflict_compare.call_count,2)
+
     def test_v696_live_build_identity_survives_multiple_fj_selection(self):
         code="V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA"
         with (mock.patch.object(web.retail_build_source,"discover",
