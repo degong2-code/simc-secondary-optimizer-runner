@@ -1275,6 +1275,9 @@ assert.equal(g.fieldOf(row,"redirected_base_stats").value,"200");
 const other=g.rows("special-rows")[1],otherSelect=g.fieldOf(other,"item_id");
 otherSelect.appendChild(option("101","Other"));otherSelect.value="101";
 renderSelectedSpecialControls([{row,select},{row:other,select:otherSelect}]);
+assert.match(host.children[1].children[0].textContent,/재확인 필요/);
+g.fieldOf(other,"slot").value="neck";
+renderSelectedSpecialControls([{row,select},{row:other,select:otherSelect}]);
 assert.equal(host.children[0].children[0].textContent,"Special · Fixture set (2/2세트)");
 assert.equal(host.children[1].children[0].textContent,"Other · Fixture set (2/2세트)");
 // Invoke the visible proxy's real listener; it must clear the original row.
@@ -2883,7 +2886,7 @@ assert.equal(g.fieldOf(s1,"slot").value,"neck");assert.equal(g.fieldOf(s1,"ileve
 assert.equal(s1.dataset.optionSourceBuild,f.build);
 assert.equal(g.fieldOf(s2,"item_id").value,"202");
 assert.equal(g.fieldOf(s2,"slot").value,"");
-assert.throws(()=>selectedGear("special-rows","special_items"),/부위/);
+assert.throws(()=>selectedGear("special-rows","special_items"),{localInputCode:"USER_SPECIAL_SOURCE_INVALID"});
 assert.equal(g.fieldOf(craft,"item_id").value,"222222");
 assert.equal(g.fieldOf(craft,"ilevel").value,"337");
 assert.equal(g.fieldOf(craft,"embellishment").value,"saved_unknown_recipe");

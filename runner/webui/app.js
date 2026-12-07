@@ -4203,10 +4203,14 @@ function selectedGear(nodeId, group) {
         raw.bonus_id=fields.bonus_id;
       result.push({slot:fields.slot,item_id:resolved.item_id,...levelField,options:raw});
     }else {
-      if(!fields.slot||!/^[0-9]+$/.test(fields.item_id))
+      if(!/^[0-9]+$/.test(fields.item_id))
         throw Object.assign(Error("시즌 특수장비를 선택해 주세요. 부위가 불가능하거나 중복됐을 수 있습니다."),{localInputCode:"USER_SPECIAL_EQUIPMENT_INVALID"});
+      // Preserve the specific source/compatibility error before the slot
+      // check: an incompatible retained ID intentionally has no valid slot.
       if(!seasonChoice("special_effect_gear_candidate",fields.item_id))
         throw Object.assign(Error("이번 시즌 특수효과 장비 목록에서 선택해야 합니다."),{localInputCode:"USER_SPECIAL_SOURCE_INVALID"});
+      if(!fields.slot)
+        throw Object.assign(Error("시즌 특수장비를 선택해 주세요. 부위가 불가능하거나 중복됐을 수 있습니다."),{localInputCode:"USER_SPECIAL_EQUIPMENT_INVALID"});
       const options={};
       for(const k of ["bonus_id","redirected_base_stats"])
         if(fields[k])options[k]=fields[k];
