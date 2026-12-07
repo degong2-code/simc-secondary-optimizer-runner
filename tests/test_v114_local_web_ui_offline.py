@@ -3005,8 +3005,17 @@ assert(!prompts.at(-1).includes("원본 구축도 필요"));
 assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
 node("ilevel").value="330";
 assert.equal(await buildSeasonEnvironment(true),null);
+assert.match(prompts.at(-1),/기존 시즌 환경 확인 완료/);
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,330),false);
+assert.equal(f.calls.length,0);
+// Different level is not a different season. Test actual missing same-build
+// observation separately; explicit settings still asks for consent.
+state.seasonGear={...f.gear,season_build:f.oldBuild};
+state.verifiedInstalledBuildFromThisPage=f.oldBuild;
+assert.equal(await buildSeasonEnvironment(true),null);
 assert.match(prompts.at(-1),/기존 환경이 없으면 시즌 원본 구축도 필요/);
 assert.equal(f.calls.length,0);
+state.seasonGear=f.gear;state.verifiedInstalledBuildFromThisPage=f.build;
 node("ilevel").value="334";
 assert.equal(await buildSeasonEnvironment(false),null);
 assert.match(prompts.at(-1),/기존 검증 시즌 환경을 우선 재사용하고, 없으면 원본 구축/);
@@ -3017,7 +3026,7 @@ const originalBuild=buildSeasonEnvironment;
 reuseVerifiedGemVariant=async()=>true;
 buildSeasonEnvironment=async()=>{throw Error("UNEXPECTED_BUILD");};
 assert.equal(await prepareUserSelectedEnvironment(),true);
-assert.equal(prompts.length,3);assert.equal(f.calls.length,0);
+assert.equal(prompts.length,4);assert.equal(f.calls.length,0);
 buildSeasonEnvironment=originalBuild;
 consent=true;f.report=f.pending;
 f.onPost=async()=>{
