@@ -3063,6 +3063,36 @@ assert.equal(receipt.native_call_breakdown.automatic_flask,0);
 assert.equal(receipt.native_call_breakdown.permanent_enchant_repair,null);
 """)
 
+    def test_v1071_selected_build_uses_changed_target_with_common_source(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+state.seasonGear={...f.gear,reference_G_track:"general"};
+state.seasonGearTargetIlevel=334;
+state.verifiedInstalledBuildFromThisPage=f.build;
+setFields({ilevel:"333",spec:"warrior/fury","season-target-socket-count":"7",
+ "season-existing-special-gem-id":"12345","season-selected-flask-id":"241324"});
+let prompts=0;
+window.confirm=()=>{prompts++;return false;};
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,333),false);
+f.report={...f.pending,web_environment_scope:{
+ ...f.pending.web_environment_scope,target_ilevel:333}};
+await buildSeasonEnvironment(true,true);
+assert.equal(prompts,0);
+assert.equal(f.calls.length,1);
+assert.equal(f.calls[0].payload.target_ilevel,333);
+assert.equal(f.calls[0].payload.reference_G_track,"fury_dual_2h");
+assert.equal(f.calls[0].payload.socket_profile_spec,"warrior/fury");
+assert.equal(f.calls[0].payload.source_target_socket_count,7);
+assert.equal(f.calls[0].payload.selected_flask_item_id,241324);
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,333),false);
+// Fresh setup / different-build observation does not skip consent.
+state.seasonGear={...f.gear,season_build:f.oldBuild};
+state.verifiedInstalledBuildFromThisPage=null;state.oilCatalog=null;
+assert.equal(await buildSeasonEnvironment(true,true),null);
+assert.equal(prompts,1);assert.equal(f.calls.length,1);
+""")
+
     def test_v1032_common_source_observation_does_not_grant_selected_run_authority(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
@@ -3076,8 +3106,7 @@ state.oilCatalog={schema:"v113_verified_installed_oil_loadouts_v1",
 setFields({"season-target-socket-count":"5","season-existing-special-gem-id":"12345",
  "season-selected-flask-id":"241324"});
 assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,334),false);
-assert.equal(observedCommonSeasonForPreparation(f.build,334,"general"),true);
-assert.equal(observedCommonSeasonForPreparation(f.build,334,"fury_dual_2h"),false);
+assert.equal(observedCommonSeasonForPreparation(f.build),true);
 assert.equal(optimizerNeedsSeasonPreparation(),true);
 let prompt="";
 window.confirm=message=>{prompt=message;return false;};
@@ -3086,7 +3115,17 @@ assert.match(prompt,/기존 시즌 환경 확인 완료/);
 assert.equal(f.calls.length,0);
 assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,334),false);
 node("ilevel").value="335";
-assert.equal(observedCommonSeasonForPreparation(f.build,335,"general"),false);
+node("spec").value="warrior/fury";
+assert.equal(observedCommonSeasonForPreparation(f.build),true);
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,335),false);
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+// A retained old-level receipt is useful for common-season observation
+// but cannot stand in for a new level/track/physical layout.
+state.seasonGear=null;
+assert.equal(observedCommonSeasonForPreparation(f.build),true);
+assert.equal(observedCommonSeasonForPreparation(f.oldBuild),false);
+state.oilCatalog.verified_gem_installs=[];
+assert.equal(observedCommonSeasonForPreparation(f.build),false);
 assert.equal(craftedLevelPlaceholder(331),"자동 331");
 assert.equal(craftedLevelPlaceholder(null),"직접 입력");
 const receipt=JSON.parse(compactSeasonBuildReceipt({web_environment_scope:{
@@ -3980,6 +4019,42 @@ prepareUserSelectedEnvironment=async entry=>{
 };
 assert.equal(await prepareSeasonBeforeOptimizerStart(false),true);
 assert.equal(calls,2);
+""")
+
+    def test_v1071_same_season_changed_target_and_track_stay_in_optimizer(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.seasonGear.reference_G_track="general";
+setFields({ilevel:"333",spec:"warrior/fury",
+ "season-target-socket-count":"7","season-existing-special-gem-id":"12345",
+ "season-selected-flask-id":"241324"});
+state.oilCatalog.target_ilevel=333; // the new target has no installed variants
+switchView("optimizer");
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,333),false);
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+let calls=[];
+prepareUserSelectedEnvironment=async entry=>{
+ calls.push(["selected",entry,field("ilevel"),field("spec"),
+   field("season-target-socket-count"),currentView]);
+ return null;
+};
+buildSeasonEnvironment=async (selected,entry)=>{
+ calls.push(["base",selected,entry,field("ilevel"),currentView]);
+ return null;
+};
+assert.equal(await prepareSeasonBeforeOptimizerStart(true),true);
+assert.deepEqual(calls,[["selected",true,"333","warrior/fury","7","optimizer"]]);
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,333),false);
+// Ordinary target change also stays on the user's calculation page.
+setFields({"season-target-socket-count":"4","season-existing-special-gem-id":"",
+ "season-selected-flask-id":""});
+assert.equal(await prepareSeasonBeforeOptimizerStart(true),true);
+assert.deepEqual(calls[1],["base",false,true,"333","optimizer"]);
+// No authenticated observation: retain the original settings flow.
+state.seasonGear={season_build:f.build};state.seasonGearTargetIlevel=null;
+assert.equal(await prepareSeasonBeforeOptimizerStart(true),true);
+assert.deepEqual(calls[2],["base",false,true,"333","settings"]);
 """)
 
     def test_v986_slot_first_craft_menu_preserves_exact_restoration(self):

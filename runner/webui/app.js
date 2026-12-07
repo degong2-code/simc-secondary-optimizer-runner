@@ -4043,18 +4043,24 @@ function selectedGear(nodeId, group) {
   if(result.length>(isCraft?2:8))throw Object.assign(Error("선택한 장비 수가 제한을 초과했습니다."),{localInputCode:"USER_GEAR_COUNT_EXCEEDED"});
   return result;
 }
-// Presentation-only common source availability. A pending new F/J/O
-// selection clears the run-level gear binding, not previously observed
-// same-season source availability. Never use this to authorize a run.
-function observedCommonSeasonForPreparation(build,ilevel,track){
-  if(verifiedInstalledGearScopeMatchesRun(build,ilevel))return true;
+// Presentation-only observation of authenticated same-build sources.
+// Level, G track and selected F/J/O are per-run preparation dimensions,
+// not the identity of the common season. Never reuse their numeric values
+// or authorize a run from this observation: the exact installed scope and
+// server preparation still decide readiness.
+function observedCommonSeasonForPreparation(build){
+  if(typeof build!=="string"||!/^\d+(?:\.\d+){3}$/.test(build)||
+     selectedSimcBuildMismatch(build))return false;
+  const gear=state.seasonGear;
+  if(gear?.status==="CURRENT_SEASON_CANDIDATE_SELECTION_ONLY"&&
+     gear.source_scope==="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"&&
+     gear.season_build===build&&
+     /^[a-f0-9]{64}$/.test(gear.installed_manifest_sha256||""))return true;
   const data=state.oilCatalog;
-  return !selectedSimcBuildMismatch(build)&&
-    installedConsumableScopeMatches(data)&&data.game_build===build&&
-    Number(data.target_ilevel)===ilevel&&
-    (data.verified_gem_installs||[]).some(row=>
-      /^[a-f0-9]{64}$/.test(row.installed_manifest_sha256||"")&&
-      (row.reference_G_track||"general")===track);
+  return data?.schema==="v113_verified_installed_oil_loadouts_v1"&&
+    data.game_build===build&&Array.isArray(data.verified_gem_installs)&&
+    data.verified_gem_installs.some(row=>
+      /^[a-f0-9]{64}$/.test(row.installed_manifest_sha256||""));
 }
 function verifiedInstalledGearScopeMatchesRun(build,ilevel) {
   if(state.simcBuildObservation&&selectedSimcBuildMismatch(build))return false;
@@ -4470,13 +4476,11 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
       seasonChoice("trinket",Number(id)))&&!optimizerNeedsSeasonPreparation();
   // Exact selected sources must not invoke Native Build from optimizer entry.
   const selectedVariant=explicitSelectedEnvironmentRequested();
-  // A changed F/J/O layout in an already observed common season is part
-  // of the requested calculation, not a second visit to season settings.
+  // Any changed target/track/layout within an observed common season is
+  // part of the requested calculation. Only actual Start may stay here;
+  // first-season and explicit equipment preparation keep their old flow.
   const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
-  const track=field("spec")==="warrior/fury"&&!field("final_T")?
-    "fury_dual_2h":"general";
-  const keepOptimizer=continueWhenReady&&selectedVariant&&
-    observedCommonSeasonForPreparation(build,Number(field("ilevel")),track);
+  const keepOptimizer=continueWhenReady&&observedCommonSeasonForPreparation(build);
   if(!keepOptimizer){
     guideSettingsIntent="season";
     switchView("settings");
@@ -6713,7 +6717,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   // evidence that the common season source must be rebuilt.
   const verifiedBuild=game_build||state.verifiedInstalledBuildFromThisPage;
   const selectedScopeReady=forUserVariant&&
-    observedCommonSeasonForPreparation(verifiedBuild,target_ilevel,reference_G_track);
+    observedCommonSeasonForPreparation(verifiedBuild);
   const preparationPrompt=forUserVariant?
     (selectedScopeReady?
       "기존 시즌 환경 확인 완료. 선택한 보석·영약·기름 구성을 준비할까요? ":
