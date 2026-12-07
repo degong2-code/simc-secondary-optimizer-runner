@@ -1,6 +1,6 @@
 # SIMC SECONDARY OPTIMIZER — GitHub 현재 상태 기반 동적 인계 프롬프트
 
-> **2026-11-16 최신 단일 인계:** [M0~M7 현재 우선순위·마지막 M3 작업·읽기 전용 새 채팅 시작](CHAT_CONTINUITY_HANDOFF_20261116_M0_M7_PRIORITY_READONLY_RESTORE.md)을 우선 읽는다. 이 문서의 동적 재조회·사용자 가치·STOP 규칙은 계속 유효하지만 2026-11-15 당시 코드와 다음 작업은 역사 상태다. 새 채팅은 최신 브랜치 HEAD, CURRENT, 78 JSON, Actions를 반드시 독립 확인한다. 이 포인터 추가는 코드·실 Native·Project UI·공식 수락 변경이 아니다.
+> 2026-12-07 자료 정리: [START_HERE](development/START_HERE.md) → [CURRENT](CURRENT_PRODUCT_DEVELOPMENT_STATE.md) → 작업 관련 원문/실제 HEAD·diff·Actions. 과거 M0~M7 인계는 역사 스냅샷, 더 이상 고정 최신 인계로 읽지 않는다. 78 원장은 관련 수락 범위에만 조회하고 개발 순서/Gate로 사용하지 않는다. [원문 보존](https://github.com/degong2-code/simc-secondary-optimizer-runner/blob/e33e0c4e9de029b6adf932ab1c36253a586a6f7d/docs/CHAT_HANDOFF_DYNAMIC_GITHUB_RECONSTRUCTION_20261115.md).
 
 > **상시 인계 문법 (2026-11-15 사용자 직접 결정)**. 이 문서는 과거 v479 또는 현재 채팅의 고정 상태를 옮기는 인계서가 아니다. 새로운 채팅이 **그 시점의 GitHub HEAD, 현재 승인 정책, 실제 코드, 봉인 증거와 테스트**를 독립적으로 읽고 우선순위를 재판정하는 절차다. [제품 소비·과잉검증 감사 정본](development/PRODUCT_PURPOSE_RUNTIME_CONSUMPTION_AUDIT_20261115.md)을 반드시 읽되, 그 문서의 역사 숫자는 절대 현재 진척으로 복사하지 않는다.
 
@@ -20,7 +20,7 @@ CURRENT_PRODUCT_DEVELOPMENT_STATE.md·Actions/Native 영수증을 확인하라.
 브랜치가 이동/폐기됐다면 실제 최신 개발 분기를 증거로 확인해 설명하고,
 임의로 main에 작업하거나 과거 HEAD를 정본으로 삼지 마라.
 
-1. 최신 사용자 직접 결정과 승인된 제품 목적을 최우선 적용하라:
+1. START_HERE와 간결한 CURRENT에서 작업 범위를 확인한 다음, 최신 사용자 직접 결정과 관련 승인 정책을 최우선 적용하라 (아래 문서는 해당 작업에 필요한 부분만):
    - docs/SIMC_SECONDARY_OPTIMIZER_Developer_Notes_v1.4.3_SEASON_GJFO_AUTO_BUILD_APPROVED_20261102.md
      및 최신 비충돌 보충 정책·Project Sources를 확인
    - docs/development/POLICY_PRODUCT_FIRST_MINIMUM_SUFFICIENT_VERIFICATION_20261114.md
@@ -65,7 +65,7 @@ CURRENT_PRODUCT_DEVELOPMENT_STATE.md·Actions/Native 영수증을 확인하라.
    기본 프로필 E2E가 과거 통과했는데 처음부터 증명하는 Native를
    반복하지 마라.
 
-6. 이번 감사에서 아직 미확정인 제거·단순화 후보는 현재 코드로 다시
+6. 아래 과거 감사의 후보는 현재 CURRENT 및 실제 소비 경로에서 여전히 문제가 확인될 때에만 다시
    판단하라: v216 내 선택 연구·기본 Build 분리, v477 UI 카탈로그
    guard와 v478 서버 SHA의 중복/과잉 차단, 런타임 미사용 source-only
    상태·구분자, 중복 원본 SHA 해싱, 역사 개발 원장 format 검사/198건,
