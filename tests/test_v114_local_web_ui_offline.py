@@ -6801,7 +6801,7 @@ assert.equal(node("filled-result").hidden,true);
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
 const f=setupOptimizerRequestFixture();
-state.token="fixture";state.viewedSession="b".repeat(20);markSession("a".repeat(20));
+state.token="fixture";markSession("a".repeat(20));state.viewedSession="b".repeat(20);
 state.seasonGear.choices.trinket.push({item_id:270177});
 for(const id of ["trinket1","trinket2"])for(const n of [270175,270173,270177])
  node(id).appendChild(option(n,String(n)));
