@@ -6658,8 +6658,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             return response
         except HTTPException as exc:
             code=exc.detail.get("code") if isinstance(exc.detail,dict) else None
-            outcome={"state":"REJECTED","code":code if isinstance(code,str) and
-                     re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",code) else "START_REJECTED"}
+            if 400<=exc.status_code<500:
+                outcome={"state":"REJECTED","code":code if isinstance(code,str) and
+                         re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",code) else "START_REJECTED"}
             raise
         finally:
             if tracked_id is not None:

@@ -9293,6 +9293,16 @@ async function submitTrackedStart(payload,progressId=null){
     return null;
   }
 }
+async function refreshAcknowledgedExecution(id){
+  try{await pollOnce();return true;}
+  catch(error){
+    if(state.session===id){
+      handlePollFailure(error,id);
+      setNotice("실행 요청 접수 확인 · 현재 상태 조회 실패 · 새 실행을 반복하지 마세요.",true);
+    }
+    return false;
+  }
+}
 async function resumeKnownSession(path,payload){
   if(state.pendingStartId||state.executionStatusUncertain)return;
   const id=state.session;
@@ -9305,7 +9315,7 @@ async function resumeKnownSession(path,payload){
     setNotice("재개 응답 미확인 · 서버에서 조회한 현재 실행 상태를 표시합니다.",true);
     return;
   }
-  setNotice("동일 세션 재개 요청됨.");await pollOnce();
+  setNotice("동일 세션 재개 요청됨.");await refreshAcknowledgedExecution(id);
 }
 async function requestSessionCancel() {
   if(state.cancelPending)return;
@@ -9333,7 +9343,7 @@ async function requestSessionCancel() {
   $("run-label").textContent="중단 요청됨";
   $("stage-text").textContent="중단 요청이 접수되었습니다. 현재 후보의 계산이 끝나면 중단합니다. 완료된 계산은 보존됩니다.";
   setNotice("중단 요청됨 · 현재 후보 완료 후 중단");
-  await pollOnce();
+  try{await pollOnce();}catch(error){handlePollFailure(error,id);throw error;}
 }
 function renderEnvironmentWorkspace(workspace){
   state.environmentWorkspace=workspace||null;
@@ -9722,7 +9732,7 @@ function registerHandlers() {
     if(!response)return;
     markSession(response.session_id);
     setNotice("장기 적응형 탐색 시작 · 이번 회차 Native 최대 "+batch+"회");
-    await pollOnce();
+    await refreshAcknowledgedExecution(response.session_id);
   }));
   $("longrun-resume-btn").addEventListener("click",()=>withBusy(async()=>{
     const batch=valueInt("longrun-batch");
@@ -9805,7 +9815,7 @@ function registerHandlers() {
     markSession(p.session_id);$("filled-result").hidden=true;
     $("empty-result").hidden=false;
     setNotice("로컬 SimC 작업 시작. 계산은 이 PC에서 수행됩니다.");
-    await pollOnce();
+    await refreshAcknowledgedExecution(p.session_id);
     }finally{activity();}
   },"optimizer"));
   $("resume-btn").addEventListener("click",()=>withBusy(async()=>{

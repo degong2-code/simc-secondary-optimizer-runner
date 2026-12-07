@@ -319,6 +319,8 @@ class LocalWebAPIOffline(unittest.TestCase):
             "check":"B8_STATIC_CACHE_SEASON_NOT_SOURCE_BOUND"})
         self.assertNotIn("private",response.text)
         self.assertEqual(read(),{"phase":None})
+        receipt=self.client.get("/api/v1/longrun/start-receipt",params={"request_id":request_id},headers=self.headers)
+        self.assertEqual(receipt.json(),{"state":"REJECTED","code":"B8_SELECTED_G_L_PREFLIGHT_BLOCKED"})
 
     def test_v1082_start_receipt_correlates_lost_response_without_reexecution(self):
         """Actual authenticated routes, no worker or Native: a duplicate ID cannot rerun Start."""

@@ -6462,6 +6462,14 @@ assert.equal(state.budgetPreviewDirty,true);
 handlePollFailure(Error("NETWORK"),B);
 assert.equal(state.executionStatusUncertain,true);assert.equal(node("resume-btn").disabled,true);
 await pollOnce();assert.equal(state.executionStatusUncertain,false);
+// Acknowledged POST followed by lost status is not an unaccepted Start.
+let statusReads=0,resumePosts=0;
+api=async(path,opt)=>{if(opt?.method==="POST"){resumePosts++;return {};}throw Error("UNEXPECTED");};
+pollOnce=async()=>{statusReads++;throw Error("STATUS_NETWORK");};
+await resumeKnownSession("/api/v1/sessions/"+B+"/longrun/resume",{continuous:true});
+assert.equal(resumePosts,1);assert.equal(statusReads,1);
+assert.equal(state.executionStatusUncertain,true);assert.equal(node("start-btn").disabled,true);
+assert.equal(state.session,B);assert.match(node("notice").textContent,/접수 확인/);
 """)
 
     def test_v1081_saved_result_is_not_current_invocation_success(self):

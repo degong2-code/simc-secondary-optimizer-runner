@@ -229,7 +229,7 @@ withBusy=fn=>fn();
 buildRequest=()=>{calls.push("validate");return {fixture:true};};
 window.confirm=()=>{calls.push("confirm");return result!=="decline";};
 api=async(path,init)=>{assert.equal(path,"/api/v1/longrun/start");
- assert.equal(init.payload.continuous,true);calls.push("dps");return {session_id:"fixture"};};
+ assert.equal(init.payload.continuous,true);calls.push("dps");return {session_id:"a".repeat(20)};};
 markSession=()=>{};pollOnce=async()=>{};
 const click=()=>emitControlEvent("start-btn","click");
 const reset=(mode,opts={})=>{
