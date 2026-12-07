@@ -6808,14 +6808,14 @@ state.seasonGear.choices.special_effect_gear_candidate=[
  {item_id:102,inventory_type:11,name:"Ring"},
  {item_id:103,inventory_type:11,name:"Inherent",inherent_crafted_input:{limit_category_id:7,equipment_quantity:2}}];
 state.seasonGear.choices.selectable_stat_craft=[
- {item_id:244579,class_id:4,subclass_id:2,slot_hint:"head"},
- {item_id:244580,class_id:4,subclass_id:0,slot_hint:"neck"}];
-state.options.embellishments={arcanoweave_lining:{slots:["head","neck"],name:"Lining"}};
+ {item_id:244579,class_id:4,subclass_id:3,slot_hint:"head"},
+ {item_id:244580,class_id:4,subclass_id:3,slot_hint:"chest"}];
+state.options.embellishments={arcanoweave_lining:{slots:["head","chest"],name:"Lining"}};
 for(const row of g.rows("special-rows"))
  for(const item of state.seasonGear.choices.special_effect_gear_candidate)
   g.fieldOf(row,"item_id").appendChild(option(item.item_id,item.name));
 const oldCraft={slot:"head",item_id:244579,ilevel:330,options:{crafted_stats:"32/36",embellishment:"arcanoweave_lining"}};
-const newCraft={slot:"neck",item_id:244580,ilevel:331,options:{crafted_stats:"36/49",embellishment:"arcanoweave_lining",bonus_id:"777"}};
+const newCraft={slot:"chest",item_id:244580,ilevel:331,options:{crafted_stats:"36/49",embellishment:"arcanoweave_lining",bonus_id:"777"}};
 const special={slot:"head",item_id:100,ilevel:333,options:{bonus_id:"13846",redirected_base_stats:"200"}};
 fillGearRows("crafted-rows",[oldCraft]);
 const saved={current_season_product:true,installed_season_game_build:f.build,
@@ -6830,7 +6830,7 @@ assert.throws(()=>plan(["special","craft"],{...saved,user:{...saved.user,
  special_items:[{...special,ilevel:null,option_source_level:"333"}]}}),/시즌·레벨 근거/);
 assert.throws(()=>plan(["special","craft"],{...saved,user:{...saved.user,
  special_items:[special,{...special,slot:"neck"}]}}),/선택할 수 없습니다/);
-const expected=plan(["special","craft"]);
+assert.equal(plan(["special","craft"]).craft[0].slot,"chest");
 state.token="fixture";markSession("a".repeat(20));state.viewedSession="b".repeat(20);
 const reads=[];api=async(path,opt)=>{reads.push([path,opt?.method||"GET"]);return saved;};
 for(const key of ["special","craft"])node("history-copy-"+key).checked=true;

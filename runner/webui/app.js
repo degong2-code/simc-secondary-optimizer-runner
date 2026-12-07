@@ -8279,6 +8279,7 @@ function planSelectiveDraft(inputs,groups,currentSpec){
     const allowedOptions=isCraft?["crafted_stats","embellishment","bonus_id"]:
       ["bonus_id","redirected_base_stats"];
     const metadata=isCraft?craftMetadata():null;
+    const matrix=isCraft?craftChoiceMatrix():null;
     const ids=new Set();
     plan[group]=entries.map((entry,i)=>{
       const id=integer(entry?.item_id,1,999999999,"장비 ID");
@@ -8299,7 +8300,7 @@ function planSelectiveDraft(inputs,groups,currentSpec){
         const meta=metadata[token];
         if(stats.length!==2||stats[0]===stats[1]||
            stats.some(v=>!Object.values(craftStats).map(String).includes(v))||
-           !meta||(!meta.item_ids&&!meta.slots?.includes(slot))||
+           !meta||!matrix.get(slot)?.some(([key])=>key===token)||
            !chosenCraft(slot,id,token,metadata))
           throw Error("저장된 제작장비·장식·스탯을 현재 전문화에서 선택할 수 없습니다.");
         if(level===null&&!currentCraftedDefaultIlevel())
