@@ -548,13 +548,31 @@ def preview_selected_fresh_session_identity(user,binary,revision,static_cache,*,
          "B8_SELECTED_USER_TARGET_NOT_BOUND_TO_V434")
     equipment=proof.get("selected_equipment")
     need(type(equipment) is dict,"B8_SELECTED_EQUIPMENT_REQUIRED")
-    rows=[r for group in ("tier","special","crafted","trinkets")
+    rows=[(group,r) for group in ("tier","special","crafted","trinkets")
           for r in equipment.get(group,[]) if type(r) is dict]
-    actual={r.get("slot"):r.get("item_id") for r in rows}
+    actual={r.get("slot"):(group,r) for group,r in rows}
+    # v432 already verified the actual class tier map and original special
+    # ID when constructing this v434 source. At the session boundary use
+    # the SAME original/redirect matching rule, restricted to the proven
+    # four-piece/catalyst slots. The v096 materializer independently replays
+    # the original gear/tier source before runtime admission. Do not require
+    # a user to select a different ID just because v101 overlays that item.
+    four_tier=budget.get("four_tier_slots",[])
+    catalyst_slots=equipment.get("catalyst_special_tier_slots",[])
+    tier_map={slot:r["item_id"] for slot,(group,r) in actual.items()
+              if group=="tier" and slot in four_tier and slot in catalyst_slots}
+    def special_matches(chosen):
+        if type(chosen) is not dict:return False
+        group,row=actual.get(chosen.get("slot"),(None,None))
+        return bootstrap.selected_budget._selected_special_matches(
+            chosen,row,group,tier_map)
+    def crafted_matches(chosen):
+        if type(chosen) is not dict:return False
+        group,row=actual.get(chosen.get("slot"),(None,None))
+        return group=="crafted" and row.get("item_id")==chosen.get("item_id")
     need(len(actual)==len(rows) and
-         all(type(x) is dict and actual.get(x.get("slot"))==
-             x.get("item_id") for group in ("special_items","embellishments")
-             for x in user.get(group,[])),
+         all(special_matches(x) for x in user.get("special_items",[])) and
+         all(crafted_matches(x) for x in user.get("embellishments",[])),
          "B8_SELECTED_USER_ITEM_ID_NOT_PHYSICALLY_BOUND")
     # A digest field copied from a prior result is not the runtime source.
     # Re-normalize the actual typed scenario and verify the full v061

@@ -140,6 +140,44 @@ class SelectedFutureSessionKey(unittest.TestCase):
                                     "USER_ITEM_ID_NOT_PHYSICALLY"):
             self.preview()
 
+    def test_v1075_catalyst_origin_is_bound_at_selected_session_boundary(self):
+        # The existing v432 tests establish physical redirect accounting;
+        # here exercise the actual subsequent v435 preview + store. This
+        # fixture mocks the prior typed/Native proof, not the session key.
+        equipment=self.selected["selected_equipment"]
+        row=equipment["tier"][0]
+        slot=row["slot"]
+        origin=row["item_id"]+1000000
+        self.assertIn(slot,self.selected["budget_preflight"]["four_tier_slots"])
+        row["options"]={**row["options"],"redirected_base_stats":str(origin)}
+        equipment["catalyst_special_tier_slots"]=[slot]
+        self.typed_scenario["equipment"]=copy.deepcopy(equipment)
+        self.user["special_items"]=[{"slot":slot,"item_id":origin,"options":{}}]
+        preview=self.preview()
+        self.assertFalse(preview["native_execution_authorized"])
+        folder=self._stored()
+        self.assertEqual(folder.name,preview["session_key_preview"])
+        self.assertEqual(self._stored(),folder)
+        # The exact origin, not just any chosen source ID, must match.
+        self.user["special_items"][0]["item_id"]=origin+1
+        with self.assertRaisesRegex(sessions.SessionBlocked,
+                                    "USER_ITEM_ID_NOT_PHYSICALLY"):
+            self.preview()
+        # Explicit tier+redirect source uses the same existing rule.
+        self.user["special_items"][0]={"slot":slot,"item_id":row["item_id"],
+            "options":{"redirected_base_stats":str(origin)}}
+        self.assertNotEqual(self.preview()["session_key_preview"],folder.name)
+        self.user["special_items"][0]["options"]["redirected_base_stats"]=str(origin+1)
+        with self.assertRaisesRegex(sessions.SessionBlocked,
+                                    "USER_ITEM_ID_NOT_PHYSICALLY"):
+            self.preview()
+        self.user["special_items"][0]={"slot":slot,"item_id":origin,"options":{}}
+        equipment["catalyst_special_tier_slots"]=[]
+        self.typed_scenario["equipment"]=copy.deepcopy(equipment)
+        with self.assertRaisesRegex(sessions.SessionBlocked,
+                                    "USER_ITEM_ID_NOT_PHYSICALLY"):
+            self.preview()
+
     def test_manual_final_t_must_match_reconciled_selected_T(self):
         self.user["target"]["final_T"]=3162
         with self.assertRaisesRegex(sessions.SessionBlocked,
