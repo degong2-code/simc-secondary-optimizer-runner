@@ -466,9 +466,9 @@ class ConsumableDropdownLayoutRegression(unittest.TestCase):
         self.assertEqual(structure.parent.get("aria-hidden"),"true")
         segment=html.split('<div class="env-input-grid"',1)[1].split(
             '<div class="env-bottom-row">',1)[0]
-        self.assertLess(segment.index('for="food"'),
-                        segment.index('for="season-verified-flask"'))
         self.assertLess(segment.index('for="season-verified-flask"'),
+                        segment.index('for="food"'))
+        self.assertLess(segment.index('for="food"'),
                         segment.index('for="potion"'))
         self.assertLess(segment.index('for="potion"'),
                         segment.index('id="season-verified-budget-group"'))

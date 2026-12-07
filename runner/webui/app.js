@@ -536,6 +536,7 @@ function designRenderTrinketSummary(){
       line.appendChild(designEquipmentIcon(Number(value)));
       const item=state.seasonGear?.choices?.trinket?.find(x=>x.item_id===Number(value));
       if(item){name.textContent=item.name_ko||item.name||name.textContent;attachEquipmentPreview(name,item,"trinket");}
+      if(!seasonChoice("trinket",value))name.textContent+=" · 재선택 필요";
     }
     line.appendChild(name);
     if(value){

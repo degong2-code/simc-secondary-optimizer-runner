@@ -211,7 +211,7 @@ def run(archive_path):
                      b'id="user-variant-prepare-btn"' in html,
                      "BROWSER_UI_NOT_SERVED")
                 season_section=html.split(
-                    b'<section class="panel environment-setup"',1)[1].split(
+                    b'class="panel environment-setup"',1)[1].split(
                     b'</section>',1)[0]
                 optimizer_form=html.split(b'<form id="optimizer-form"',1)[1].split(
                     b'</form>',1)[0]

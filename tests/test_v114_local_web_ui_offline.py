@@ -418,7 +418,7 @@ assert(raw.includes('diagnosed.firstMissing'));
         import shutil,subprocess
         page=self.client.get("/").text
         self.assertIn('id="season-diagnostic-copy-btn"',page)
-        self.assertIn('id="season-diagnostic-copy-btn" class="btn secondary" disabled',page)
+        self.assertRegex(page,r'<button(?=[^>]*id="season-diagnostic-copy-btn")(?=[^>]*\bdisabled(?:=""|\s|>))[^>]*>')
         binary=shutil.which("node")
         if binary is None:
             self.skipTest("node is not installed on this runner")
@@ -741,8 +741,8 @@ const apply=Function("state","$","field","valueInt",
                       "season-verified-flask","potion",
                       "optimizer-oil-loadout","oil_main","oil_off"):
             self.assertIn('id="'+ident+'"',env)
-        order=("season-verified-special-gem","oil-preparation-main",
-               "season-target-socket-count","food","season-verified-flask","potion",
+        order=("season-target-socket-count","season-verified-special-gem",
+               "season-verified-flask","oil-preparation-main","food","potion",
                "augmentation-toggle","omnium")
         positions=[env.index('id="'+ident+'"') for ident in order]
         self.assertEqual(positions,sorted(positions))
@@ -810,14 +810,14 @@ const apply=Function("state","$","field","valueInt",
         form=page.split('<form id="optimizer-form"',1)[1].split('</form>',1)[0]
         env=form.split('<section class="panel conditions-panel"',1)[1].split('</section>',1)[0]
         self.assertIn('id="optimizer-oil-enabled" type="checkbox" checked',env)
-        self.assertIn('<label for="season-target-socket-count">보석 소켓 수</label>',env)
+        self.assertIn('<label for="season-target-socket-count">전체 소켓 수</label>',env)
         self.assertIn('id="season-socket-breakdown"',env)
         self.assertNotIn('보석 소켓 수 <small>',env)
         self.assertIn('<label for="potion">딜 물약</label><select id="potion" aria-describedby="potion-application-status"></select>',env)
         self.assertIn('id="food-application-status"',env)
         self.assertIn('id="potion-application-status"',env)
-        order=("season-verified-special-gem","oil-preparation-main",
-               "season-target-socket-count","food","season-verified-flask","potion",
+        order=("season-target-socket-count","season-verified-special-gem",
+               "season-verified-flask","oil-preparation-main","food","potion",
                "augmentation-toggle","omnium")
         positions=[env.index('id="'+ident+'"') for ident in order]
         self.assertEqual(positions,sorted(positions))
@@ -959,7 +959,7 @@ mergeTrinketRoleMetadata(gear.choices[group],{"5":meta(["TANK","HEALER"],"EXPLIC
 assert.deepEqual(ids(),[1,4,6,7]);
 assert.equal(gear.choices[group].length,7);
 drawInlineEquipment();
-assert.deepEqual(Array.from(node("equipment-trinket-grid").children,x=>Number(x.dataset.itemId)).sort((a,b)=>a-b),[1,4,6,7]);
+assert.deepEqual(Array.from(node("equipment-trinket-grid").children).filter(x=>x.dataset.itemId).map(x=>Number(x.dataset.itemId)).sort((a,b)=>a-b),[1,4,6,7]);
 """)
 
     def test_v1004_acquisition_card_flow_and_labels(self):
@@ -978,11 +978,11 @@ gear.choices.trinket=[
 setFields({trinket1:"1",trinket2:""});
 drawInlineEquipment();
 const grid=node("equipment-trinket-grid");
-const flat=()=>Array.from(grid.children).flatMap(x=>x.className==="equipment-group-first"?Array.from(x.children):[x]);
+const flat=()=>Array.from(grid.children);
 const sequence=()=>flat().map(x=>x.dataset.itemId||x.textContent);
-assert.equal(grid.children.length,6);
-assert.equal(grid.children[0].className,"equipment-group-first");
-assert.deepEqual(Array.from(grid.children[0].children,x=>x.dataset.itemId||x.textContent),["레이드","1"]);
+assert.equal(grid.children.length,11);
+assert.equal(grid.children[0].className,"equipment-group-marker");
+assert.deepEqual(Array.from(grid.children.slice(0,2),x=>x.dataset.itemId||x.textContent),["레이드","1"]);
 assert.deepEqual(sequence(),["레이드","1","6","쐐기","2","구렁","3","제작","4","미확인","5"]);
 const card=flat().find(x=>x.dataset.itemId==="1");
 assert.equal(card.getAttribute("aria-pressed"),"true");
@@ -1018,9 +1018,8 @@ assert.deepEqual(groupSpecialEquipment(items.filter(x=>x.item_id!==104)).map(g=>
  ["head","chest","finger","weapon"]);
 drawInlineEquipment();
 const raw=Array.from(node("equipment-special-grid").children);
-assert.equal(raw.length,5);
-assert(raw.every(x=>x.className==="equipment-group-first"&&x.children.length===2));
-const children=raw.flatMap(x=>Array.from(x.children));
+assert.equal(raw.length,10);
+const children=raw;
 // The fake DOM children array is host-owned; Array.from creates a VM-local array.
 assert.deepEqual(Array.from(children.filter(x=>x.dataset.itemId),x=>Number(x.dataset.itemId)),[104,105,103,102,101]);
 assert.deepEqual(Array.from(children.filter(x=>x.className==="equipment-group-marker"),x=>x.textContent),
@@ -1030,9 +1029,10 @@ assert.deepEqual(Array.from(children,x=>x.dataset.itemId||x.textContent),
 node("equipment-special-search").value="C";
 drawInlineEquipment();
 const only=Array.from(node("equipment-special-grid").children);
-assert.equal(only.length,1);
-assert.equal(only[0].children[0].textContent,"가슴");
-assert.equal(Number(only[0].children[1].dataset.itemId),103);
+assert.equal(only.length,2);
+assert.equal(only[0].className,"equipment-group-marker");
+assert.equal(only[0].textContent,"가슴");
+assert.equal(Number(only[1].dataset.itemId),103);
 assert.equal(gear.choices.special_effect_gear_candidate.length,5);
 """)
 
@@ -1040,7 +1040,9 @@ assert.equal(gear.choices.special_effect_gear_candidate.length,5);
         css=(ROOT/"runner/webui/styles.css").read_text("utf8")
         marker=css.rsplit(".equipment-group-marker{",1)[1].split("}",1)[0]
         self.assertNotIn("border-inline-end",marker)
-        self.assertIn('content:"〃"',css)
+        # 52C-2 uses a full-width independent category row.
+        self.assertIn("grid-column:1/-1",marker)
+        self.assertNotIn('content:"〃"',css)
         names=css.split(".inline-item-role{",1)[1].split("}",1)[0]
         for declaration in ("white-space:nowrap","overflow:hidden","text-overflow:ellipsis"):
             self.assertIn(declaration,names)
@@ -1264,7 +1266,8 @@ syncGearOptionOwnership(row,true);
 const host=node("equipment-selected-specials");
 renderSelectedSpecialControls([{row,select}]);
 assert.equal(host.hidden,false);assert.equal(host.children.length,1);
-const [name,label,button]=host.children[0].children;
+const [identity,label,button]=host.children[0].children;
+const name=identity.children[1].children[0];
 const input=label.children[0];
 assert.equal(input.value,"334");
 assert.equal(name.textContent,"Special · Fixture set (1/2세트)");
@@ -1275,11 +1278,11 @@ assert.equal(g.fieldOf(row,"redirected_base_stats").value,"200");
 const other=g.rows("special-rows")[1],otherSelect=g.fieldOf(other,"item_id");
 otherSelect.appendChild(option("101","Other"));otherSelect.value="101";
 renderSelectedSpecialControls([{row,select},{row:other,select:otherSelect}]);
-assert.match(host.children[1].children[0].textContent,/재확인 필요/);
+assert.match(host.children[1].children[0].children[1].children[0].textContent,/재확인 필요/);
 g.fieldOf(other,"slot").value="neck";
 renderSelectedSpecialControls([{row,select},{row:other,select:otherSelect}]);
-assert.equal(host.children[0].children[0].textContent,"Special · Fixture set (2/2세트)");
-assert.equal(host.children[1].children[0].textContent,"Other · Fixture set (2/2세트)");
+assert.equal(host.children[0].children[0].children[1].children[0].textContent,"Special · Fixture set (2/2세트)");
+assert.equal(host.children[1].children[0].children[1].children[0].textContent,"Other · Fixture set (2/2세트)");
 // Invoke the visible proxy's real listener; it must clear the original row.
 host.children[0].children[2].listeners.click[0]();
 for(const field of row.querySelectorAll("[data-field]"))assert.equal(field.value,"");
@@ -1420,7 +1423,9 @@ assert.equal(panels[0].hidden,true);
         self.assertIn('id="spec-choice-tiles" hidden',page)
         self.assertIn('function drawClassSpecTiles()',js)
         self.assertIn('if($("class-choice-tiles")?.hidden && $("spec-choice-tiles")?.hidden)return;',js)
-        self.assertIn('id="season-gem-layout" open',page)
+        # Socket input is directly exposed; only its explanatory rules fold.
+        self.assertIn('id="season-gem-layout"',page)
+        self.assertLess(page.index('id="season-target-socket-count"'),page.index('id="season-gem-layout"'))
         self.assertIn('id="trinket1"',page)
         self.assertIn('id="trinket2"',page)
         self.assertIn('id="simc-import-btn"',page)
@@ -1637,7 +1642,9 @@ assert.match(node("notice").textContent,/검증되지 않은 O를 0으로 처리
         page=self.client.get("/").text
         for ident in ("season-verified-flask","season-verified-flask-status","season-selected-flask-id"):
             self.assertIn('id="'+ident+'"',page)
-        self.assertIn('id="season-gem-layout" open',page)
+        # Socket input is directly exposed; only its explanatory rules fold.
+        self.assertIn('id="season-gem-layout"',page)
+        self.assertLess(page.index('id="season-target-socket-count"'),page.index('id="season-gem-layout"'))
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 const f=setupOptimizerRequestFixture();
@@ -3415,7 +3422,7 @@ assert.deepEqual(receipt.requested_layout,{flask_item_id:241324,socket_total:5,
     def test_v350_approved_common_season_vs_individual_inputs_separation(self):
         """Keep actual common and individual build payloads distinct."""
         page=self.client.get("/").text
-        common=page.split('<section class="panel environment-setup"',1)[1].split('</section>',1)[0]
+        common=page.split('class="panel environment-setup"',1)[1].split('</section>',1)[0]
         optimization=page.split('<form id="optimizer-form"',1)[1].split('</form>',1)[0]
         for ident in ("season-target-socket-count","season-existing-special-gem-id",
                       "season-verified-flask","season-selected-flask-id",
@@ -6605,11 +6612,14 @@ const rows=node("alt-list").children;
 assert.equal(rows.length,2);
 assert.match(rows[0].children[0].children[1].textContent,/95%.*낮/);
 assert.match(rows[1].children[0].children[1].textContent,/95%.*미확정/);
-const values=rows[0].children[1].children.map(kv=>kv.children[1].textContent);
+const metrics=rows[0].children.find(x=>x.className==="alt-row-metrics");
+const values=metrics.children.map(kv=>kv.children[1].textContent);
 assert.equal(values.join("|"),[number(alt.observed_dps_mean,1),"±"+number(alt.simc_sem,2),
  number(alt.observed_dps_loss_pct,3)+"%",number(15,1)+"%"].join("|"));
-for(const [key,label] of statOrder)
- assert(rows[0].children[2].textContent.includes(label+" "+number(vec[key])+" ("+number(pct[key],2)+"%)"));
+const ratings=rows[0].children.find(x=>x.className.includes("alt-rating-grid"));
+for(const [i,[key,label]] of statOrder.entries())
+ assert.deepEqual(Array.from(ratings.children[i].children,x=>x.textContent),
+   [label,number(vec[key]),number(pct[key],2)+"%"]);
 assert.match(node("conf95").textContent,/두 후보.*지지/);
 const warning=()=>node("result-panel").querySelector(".result-warning").textContent;
 assert(warning().includes("900/800/700/600 ↔ 700/1,000/700/600"));

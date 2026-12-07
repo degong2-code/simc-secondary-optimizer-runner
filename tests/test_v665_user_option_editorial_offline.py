@@ -47,7 +47,8 @@ class OptionsEditorial(unittest.TestCase):
         self.assertIn("official_ko_env.build_for_verified_gear(",server)
         self.assertIn('"/api/v1/season-item-icons"',server)
         self.assertIn('installed_manifest_sha256: str',server)
-        self.assertIn("state.equipmentIconUrls.get(item.item_id)",js)
+        self.assertIn("state.equipmentIconUrls.get(itemId)",js)
+        self.assertIn("designEquipmentIcon(item.item_id)",js)
 
     def test_v844_names_independent_of_media_and_same_sha_new_gear(self):
         # Full production state and functions; mock only service/DOM boundary.

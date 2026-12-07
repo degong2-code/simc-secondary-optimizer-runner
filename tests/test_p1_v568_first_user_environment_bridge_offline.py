@@ -4,7 +4,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 class FirstUserBridge(unittest.TestCase):
     def test_static_start_source_and_user_consent_boundary(self):
         html=(ROOT/"runner/webui/index.html").read_text("utf8")
-        self.assertIn('id="season-auto-core" type="checkbox" checked',html)
+        self.assertRegex(html,r'<input(?=[^>]*id="season-auto-core")(?=[^>]*type="checkbox")(?=[^>]*\bchecked(?:=""|\s|/?>))[^>]*>')
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 const f=setupOptimizerRequestFixture();

@@ -10,7 +10,11 @@ function element(tag="div") {
     get value(){return this._value??"";},
     set value(value){this._value=String(value);},
     hidden:false,
-    disabled:false, checked:false, style:{}, dataset:{}, textContent:"",
+    disabled:false, checked:false, style:{}, dataset:{},
+    // Match DOM readback for the split numeric/source and icon/text displays.
+    get textContent(){return (this._text??"")+this.children.map(c=>typeof c==="string"?c:(c?.textContent??"")).join("");},
+    set textContent(value){this._text=String(value);this.children=[];this.options=[];},
+    get selectedOptions(){return this.options.filter(o=>o.value===this.value);},
     options:[], listeners:{},
     append(...items){
       this.children.push(...items);
@@ -27,7 +31,7 @@ function element(tag="div") {
         this.parentNode.options=this.parentNode.options.filter(x=>x!==this);
       }
     },
-    replaceChildren(...items){this.children=[];this.options=[];this.append(...items);},
+    replaceChildren(...items){this._text="";this.children=[];this.options=[];this.append(...items);},
     querySelector(key){if(!selectors.has(key))selectors.set(key,element());return selectors.get(key);},
     querySelectorAll(){return [];},
     addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);},

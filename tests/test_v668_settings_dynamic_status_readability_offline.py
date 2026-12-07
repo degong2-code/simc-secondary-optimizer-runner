@@ -16,10 +16,10 @@ class SettingsStatusReadability(unittest.TestCase):
         css=(ROOT/"runner/webui/styles.css").read_text("utf8")
         self.assertEqual(html.count('id="simc-connection-status-facts"'),1)
         self.assertEqual(html.count('id="season-environment-status-facts"'),1)
-        self.assertIn('role="group" aria-label="SimC 연결 검증 결과"',html)
-        self.assertIn('role="group" aria-label="시즌 계산 환경 확인 결과"',html)
+        self.assertRegex(html,r'<div(?=[^>]*role="group")(?=[^>]*aria-label="SimC 연결 검증 결과")[^>]*>')
+        self.assertRegex(html,r'<div(?=[^>]*role="group")(?=[^>]*aria-label="시즌 계산 환경 확인 결과")[^>]*>')
         self.assertEqual(html.count('id="season-presentation-status-facts"'),1)
-        self.assertIn('role="group" aria-label="사용자용 표시 자료 확인 결과"',html)
+        self.assertRegex(html,r'<div(?=[^>]*role="group")(?=[^>]*aria-label="사용자용 표시 자료 확인 결과")[^>]*>')
         self.assertLess(html.index('id="season-environment-status-facts"'),
                         html.index('id="season-build-stage"'))
         self.assertLess(html.index('id="simc-connection-status-facts"'),
@@ -72,8 +72,8 @@ const document={
  createElement: tag=>new Elem(tag),
  getElementById: id=>roots[id]||null
 };
-const funcs=Function('document',code+
- '\nreturn {displaySeasonEnvironmentFacts,displaySeasonEnvironmentAttempt,displaySimcConnectionFacts,renderSettingsStatusFacts};')(document);
+const funcs=Function('document','$','designEnvironmentSummary',code+
+ '\nreturn {displaySeasonEnvironmentFacts,displaySeasonEnvironmentAttempt,displaySimcConnectionFacts,renderSettingsStatusFacts};')(document,id=>document.getElementById(id),()=>{});
 const simc=roots['simc-connection-status-facts'];
 const season=roots['season-environment-status-facts'];
 const saved={
