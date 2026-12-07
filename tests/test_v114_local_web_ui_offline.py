@@ -6796,6 +6796,65 @@ assert.equal(node("run-label").textContent,"실행 상태 미확인");
 assert.equal(node("filled-result").hidden,true);
 """)
 
+    def test_v1090_selective_gear_copy_keeps_physical_owners_and_provenance(self):
+        """Real row restoration, shared limits and no historical authority import."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture(),g=setupGearRowsFixture();
+state.seasonGear.selected_slot_inventory={two_hand:{head:[1],neck:[2],finger1:[11],finger2:[11]}};
+state.seasonGear.choices.special_effect_gear_candidate=[
+ {item_id:100,inventory_type:1,name:"Head"},
+ {item_id:101,inventory_type:2,name:"Neck"},
+ {item_id:102,inventory_type:11,name:"Ring"},
+ {item_id:103,inventory_type:11,name:"Inherent",inherent_crafted_input:{limit_category_id:7,equipment_quantity:2}}];
+state.seasonGear.choices.selectable_stat_craft=[
+ {item_id:244579,class_id:4,subclass_id:2,slot_hint:"head"},
+ {item_id:244580,class_id:4,subclass_id:0,slot_hint:"neck"}];
+state.options.embellishments={arcanoweave_lining:{slots:["head","neck"],name:"Lining"}};
+for(const row of g.rows("special-rows"))
+ for(const item of state.seasonGear.choices.special_effect_gear_candidate)
+  g.fieldOf(row,"item_id").appendChild(option(item.item_id,item.name));
+const oldCraft={slot:"head",item_id:244579,ilevel:330,options:{crafted_stats:"32/36",embellishment:"arcanoweave_lining"}};
+const newCraft={slot:"neck",item_id:244580,ilevel:331,options:{crafted_stats:"36/49",embellishment:"arcanoweave_lining",bonus_id:"777"}};
+const special={slot:"head",item_id:100,ilevel:333,options:{bonus_id:"13846",redirected_base_stats:"200"}};
+fillGearRows("crafted-rows",[oldCraft]);
+const saved={current_season_product:true,installed_season_game_build:f.build,
+ installed_manifest_sha256:"c".repeat(64),user:{target:{ilevel:334},
+ special_items:[special],embellishments:[newCraft]}};
+const plan=(groups,input=saved)=>planSelectiveDraft(input,groups,f.spec);
+assert.throws(()=>plan(["special"]),/부위가 중복/);
+assert.equal(g.fieldOf(g.rows("crafted-rows")[0],"item_id").value,"244579");
+assert.equal(g.fieldOf(g.rows("special-rows")[0],"item_id").value,"");
+assert.throws(()=>plan(["special","craft"],{...saved,current_season_product:false}),/시즌·레벨 근거/);
+assert.throws(()=>plan(["special","craft"],{...saved,user:{...saved.user,
+ special_items:[{...special,ilevel:null,option_source_level:"333"}]}}),/시즌·레벨 근거/);
+assert.throws(()=>plan(["special","craft"],{...saved,user:{...saved.user,
+ special_items:[special,{...special,slot:"neck"}]}}),/선택할 수 없습니다/);
+const expected=plan(["special","craft"]);
+state.token="fixture";markSession("a".repeat(20));state.viewedSession="b".repeat(20);
+const reads=[];api=async(path,opt)=>{reads.push([path,opt?.method||"GET"]);return saved;};
+for(const key of ["special","craft"])node("history-copy-"+key).checked=true;
+await loadSelectedViewedDraft();
+assert.deepEqual(reads,[["/api/v1/sessions/"+"b".repeat(20)+"/inputs","GET"]]);
+assert.deepEqual(selectedGear("special-rows","special_items"),[special]);
+assert.deepEqual(selectedGear("crafted-rows","embellishments"),[newCraft]);
+assert.equal(g.rows("special-rows")[0].dataset.optionSourceBuild,f.build);
+assert.equal(g.rows("special-rows")[0].dataset.optionSourceLevel,"333");
+assert.equal(g.rows("crafted-rows")[0].dataset.optionSourceLevel,"331");
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+assert.equal(state.session,"a".repeat(20));assert.equal(state.viewedSession,"b".repeat(20));
+assert.equal(field("ilevel"),"334");assert.equal(field("trinket1"),"270175");
+const clear=plan(["special"],{user:{special_items:[]}});
+applySelectiveDraft(clear);
+assert.deepEqual(selectedGear("special-rows","special_items"),[]);
+assert.deepEqual(selectedGear("crafted-rows","embellishments"),[newCraft]);
+assert.deepEqual(plan(["special"],{user:{}}),{});
+const ring={slot:"finger1",item_id:103,ilevel:334,options:{}};
+const extra={...oldCraft,options:{crafted_stats:"32/36",embellishment:"arcanoweave_lining"}};
+assert.throws(()=>plan(["special","craft"],{...saved,user:{...saved.user,
+ special_items:[ring],embellishments:[newCraft,extra]}}),/장착 한도/);
+""")
+
     def test_v1089_selective_level_trinket_and_consumable_copy(self):
         """Copy one bounded same-build draft, never its sealed authority."""
         from tests.webui_behavior import run_web_behavior

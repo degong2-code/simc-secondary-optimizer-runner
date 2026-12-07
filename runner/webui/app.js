@@ -3972,7 +3972,7 @@ function gearInputs(nodeId, config) {
   }
   parent.appendChild(group);
 }
-function fillGearRows(nodeId, entries) {
+function fillGearRows(nodeId, entries,{refresh=true}={}) {
   const group=$(nodeId),rows=Array.from(group.querySelectorAll(".gear-row"));
   if(entries.length>rows.length)throw Error("SESSION_GEAR_ROWS_OUT_OF_RANGE");
   const byCode={32:"crit",36:"haste",49:"mastery",40:"vers"};
@@ -4021,7 +4021,7 @@ function fillGearRows(nodeId, entries) {
   if(add)add.disabled=!rows.some(row=>row.hidden);
   if(nodeId==="special-rows")refreshSpecialSlots();
   else for(const row of rows)syncCraftRow(row,!!entries.length);
-  refreshEquipmentSelectionUI();
+  if(refresh)refreshEquipmentSelectionUI();
 }
 function fillSessionInputs(payload) {
   const u=payload.user,c=u.character,t=u.target,b=u.combat;
@@ -8183,7 +8183,7 @@ async function refreshStoredDraftOil(){
 }
 // Partial draft copying has no authority over the stored session or installed
 // source. Only explicitly selected, present input fields can be copied.
-const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","consumables"];
+const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","special","craft","consumables"];
 function selectedDraftGroups(){
   return selectiveDraftGroups.filter(key=>$("history-copy-"+key)?.checked);
 }
@@ -8248,7 +8248,7 @@ function planSelectiveDraft(inputs,groups,currentSpec){
        state.seasonGear?.season_build!==build||
        state.seasonGear?.source_scope!=="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"||
        selectedSimcBuildMismatch(build))
-      throw Error("장신구·소모품은 현재 확인된 같은 시즌의 기록에서만 가져올 수 있습니다.");
+      throw Error("장비·소모품은 현재 확인된 같은 시즌의 기록에서만 가져올 수 있습니다.");
     return build;
   };
   const enabledChoice=(id,value)=>Array.from($(id).options).some(o=>
@@ -8263,6 +8263,84 @@ function planSelectiveDraft(inputs,groups,currentSpec){
       throw Error("저장된 장신구를 현재 전문화에서 선택할 수 없습니다. 현재 입력을 유지합니다.");
     // Current product input owns the pair, not historical trinket ilvl/options.
     plan.trinkets=ids;
+  }
+  // Prepare the complete replacement groups before touching either DOM
+  // owner. Empty recorded groups explicitly clear; missing groups do not.
+  for(const [group,key,host,limit] of [
+    ["special","special_items","special-rows",8],["craft","embellishments","crafted-rows",2]]){
+    if(!selected.has(group)||!has(u,key))continue;
+    const entries=u[key];
+    const controls=Array.from($(host).querySelectorAll(".gear-row"));
+    if(!Array.isArray(entries)||entries.length>Math.min(limit,controls.length))
+      throw Error("저장된 장비 수 또는 입력 구조가 유효하지 않습니다.");
+    const build=entries.length?requireSameBuild():null;
+    const target=plan.ilevel??Number(field("ilevel"));
+    const isCraft=group==="craft";
+    const allowedOptions=isCraft?["crafted_stats","embellishment","bonus_id"]:
+      ["bonus_id","redirected_base_stats"];
+    const metadata=isCraft?craftMetadata():null;
+    const ids=new Set();
+    plan[group]=entries.map((entry,i)=>{
+      const id=integer(entry?.item_id,1,999999999,"장비 ID");
+      const slot=entry.slot;
+      if(typeof slot!=="string"||!Object.hasOwn(slotNames,slot))
+        throw Error("저장된 장비 부위가 유효하지 않습니다.");
+      const level=has(entry,"ilevel")&&entry.ilevel!==null?
+        integer(entry.ilevel,1,1000,"장비 ilvl"):null;
+      const raw=entry.options??{};
+      if(typeof raw!=="object"||Array.isArray(raw)||
+         Object.entries(raw).some(([k,v])=>!allowedOptions.includes(k)||
+            typeof v!=="string"||v.length>1024))
+        throw Error("저장 장비의 옵션을 정확히 복원할 수 없습니다.");
+      const options={...raw};
+      if(isCraft){
+        const stats=options.crafted_stats?.split("/")||[];
+        const token=options.embellishment||"inherent_craft_"+id;
+        const meta=metadata[token];
+        if(stats.length!==2||stats[0]===stats[1]||
+           stats.some(v=>!Object.values(craftStats).map(String).includes(v))||
+           !meta||(!meta.item_ids&&!meta.slots?.includes(slot))||
+           !chosenCraft(slot,id,token,metadata))
+          throw Error("저장된 제작장비·장식·스탯을 현재 전문화에서 선택할 수 없습니다.");
+        if(level===null&&!currentCraftedDefaultIlevel())
+          throw Error("저장된 제작장비 레벨을 확인할 수 없습니다. 직접 지정하세요.");
+      }else{
+        const item=state.seasonGear.choices?.special_effect_gear_candidate?.find(x=>x.item_id===id);
+        const select=controls[i].querySelector('[data-field="item_id"]');
+        if(ids.has(id)||!item||!seasonChoice("special_effect_gear_candidate",id)||
+           !specialAllowedSlots(item,currentSpec).includes(slot)||
+           !Array.from(select.options).some(o=>o.value===String(id)&&o.dataset?.historic!=="true"))
+          throw Error("저장된 특수효과 장비·부위를 현재 전문화에서 선택할 수 없습니다.");
+        ids.add(id);
+      }
+      // A historical hidden option is owned by its sealed original item
+      // and level, not by today's active F/J/O installation.
+      const sourceLevel=entry.option_source_level??(level??u.target?.ilevel);
+      const sourceBuild=entry.option_source_build??build;
+      if(options.bonus_id||options.redirected_base_stats){
+        const effective=level??(isCraft?currentCraftedDefaultIlevel():target);
+        if(inputs.current_season_product!==true||
+           !/^[a-f0-9]{64}$/.test(inputs.installed_manifest_sha256||"")||
+           sourceBuild!==build||
+           (options.bonus_id&&(!Number.isSafeInteger(Number(sourceLevel))||
+             Number(sourceLevel)!==effective)))
+          throw Error("이전 장비 옵션의 시즌·레벨 근거가 현재 입력과 일치하지 않습니다.");
+      }
+      return {slot,item_id:id,...(level===null?{}:{ilevel:level}),options,
+        option_source_build:sourceBuild,option_source_level:String(sourceLevel??"")};
+    });
+  }
+  if(has(plan,"special")||has(plan,"craft")||has(plan,"trinkets")){
+    const slots=selectedPhysicalSlotRows().filter(row=>row.craft?!has(plan,"craft"):!has(plan,"special")).map(row=>row.slot);
+    slots.push(...(plan.special||[]).map(row=>row.slot),...(plan.craft||[]).map(row=>row.slot));
+    if(new Set(slots).size!==slots.length)
+      throw Error("현재 선택과 저장 장비의 장착 부위가 중복됩니다. 해당 장비 그룹을 함께 선택하거나 기존 장비를 해제하세요.");
+    const snapshot=equipmentLimitSelection();
+    const projected=projectedEquipmentLimits(snapshot,{
+      specialIds:has(plan,"special")?plan.special.map(row=>String(row.item_id)):snapshot.specialIds,
+      craftTokens:has(plan,"craft")?plan.craft.map(row=>row.options.embellishment||"inherent_craft_"+row.item_id):snapshot.craftTokens,
+      trinketIds:has(plan,"trinkets")?plan.trinkets.map(String):snapshot.trinketIds});
+    if(projected.blocked)throw Error(projected.reason);
   }
   if(selected.has("consumables")){
     const choices=u.consumable_choices;
@@ -8310,8 +8388,12 @@ function applySelectiveDraft(plan){
   if(has("trinkets")){
     for(const [i,id] of plan.trinkets.entries())$("trinket"+(i+1)).value=String(id);
     syncTrinketSelectionOrder(true);
-    refreshEquipmentSelectionUI();
   }
+  // Craft reservations must be present before assigning special slots.
+  // Both groups were validated together; do not paint intermediate choices.
+  if(has("craft"))fillGearRows("crafted-rows",plan.craft,{refresh:false});
+  if(has("special"))fillGearRows("special-rows",plan.special,{refresh:false});
+  if(has("trinkets")||has("craft")||has("special"))refreshEquipmentSelectionUI();
   if(has("consumables")){
     for(const [key,value] of Object.entries(plan.consumables)){
       $(key).value=value;
@@ -8347,9 +8429,8 @@ async function loadSelectedViewedDraft(){
   applySelectiveDraft(plan);
   resetSelectiveDraftControls();
   switchView("optimizer");
-  if(designUi.ready)designSetTask(plan.consumables&&!plan.trinkets&&!Object.hasOwn(plan,"ilevel")&&
-    !Object.hasOwn(plan,"targets")&&!Object.hasOwn(plan,"talents")&&!Object.hasOwn(plan,"final_T")&&
-    !Object.hasOwn(plan,"cap")&&!Object.hasOwn(plan,"duration")&&!Object.hasOwn(plan,"raid_buffs")?"enhance":"character");
+  if(designUi.ready)designSetTask(Object.keys(plan).every(key=>
+    key==="craft"||key==="consumables")?"enhance":"character");
   setNotice("선택한 이전 조건만 반영했습니다. 기록에 없는 값과 나머지 입력·실행 대상은 유지됩니다."+
     (Object.hasOwn(plan,"ilevel")?" · 목표 레벨의 환경은 실행 전 확인":""));
 }
