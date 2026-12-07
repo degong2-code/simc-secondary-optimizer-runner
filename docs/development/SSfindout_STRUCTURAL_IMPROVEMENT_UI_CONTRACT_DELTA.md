@@ -1,6 +1,9 @@
 # SSfindout — 구조 개선 UI 연결 계약 변경분
 
-V1077 (production 6e03e5c74902523067f934bb28138cf9e83c8ab6); previous V1076 (production 7409bbabba4881e4d726c120ff4d11e8a05b93f9); previous V1075 (production 66229dc493ba540a31e74d281ed20ee802b3c3ce, focused evidence 0e2e645490a15639694013980a966c8936a0eab2). Lab49/50 design handoff. [구현·35항목 원장](SSfindout_STRUCTURAL_IMPROVEMENT_IMPLEMENTATION_REPORT.md).
+V1078 (production b9458c0912fc819d73bfab573637431f7832046c); previous V1077 (production 6e03e5c74902523067f934bb28138cf9e83c8ab6); previous V1076 (production 7409bbabba4881e4d726c120ff4d11e8a05b93f9); previous V1075 (production 66229dc493ba540a31e74d281ed20ee802b3c3ce, focused evidence 0e2e645490a15639694013980a966c8936a0eab2). Lab49/50 design handoff. [구현·35항목 원장](SSfindout_STRUCTURAL_IMPROVEMENT_IMPLEMENTATION_REPORT.md).
+
+## V1078 resume contract delta
+- Existing selected session can pass v096 source replay after code-only v218 fingerprint drift only when full historical canonical identity and all other current recomputed source/effective proof fields match. Original historical source identity, session ID and saved bytes remain unchanged. Not a migration and no claim that all code updates are resume-compatible. Changed data/binary/cache/effective profile/policy still subject to original guards. New session still uses current identity. Legacy v106 worker not changed. No public API, DOM, result or visual changes. Synthetic upstream replay test PASS, actual PC resume not yet observed. No new design package needed.
 
 ## V1077 execution/cache contract delta
 - New compatible same-workspace session may reuse a verified original committed prefix automatically. Existing session ID and seal remain distinct; this is not resuming or modifying a previous result. Source catalog, exact profile/scenario/binary/iterations, budget, candidate sequence, original receipt/JSON2 and observed seed are checked with existing v292/v291 validators. Optional cache miss/corruption must not block new valid request.
