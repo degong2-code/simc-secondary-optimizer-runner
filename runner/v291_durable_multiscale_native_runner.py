@@ -336,7 +336,8 @@ def run(context, flask_vector, binary, output, *,
         v311_three_source_manifest_path=None,
         model_guided_multiregion=False,
         adaptive_initial_global_calls=160, adaptive_confirmation_calls=8,
-        case_timing_trace=False, sem_precision_priority_optin=False):
+        case_timing_trace=False, sem_precision_priority_optin=False,
+        local_reuse_root=None):
     """Resume an exact source-bound session, or execute one Native per plan.
 
     A previously committed journal is always re-validated against ORIGINAL
@@ -705,6 +706,16 @@ def run(context, flask_vector, binary, output, *,
                         pathlib.Path(nested_regions.__file__).read_bytes()
                     ).hexdigest(),
                 }
+    # Normal local product runs can reuse the original v292 exact-case
+    # validator before sealing a new output. Never alter an existing
+    # session or enable reuse for research policies / explicit cache-only.
+    if (local_reuse_root is not None and not output.exists() and
+            not cache_only and not special_enabled and not percent_enabled and
+            not sem_precision_priority_optin):
+        import v292_portable_native_case_cache as portable
+        portable.reuse_local_verified_prefix(context,flask_vector,output,
+            local_reuse_root,seal=seal,bounds=(B,lower,upper),
+            cancel_file=cancel_file,max_elapsed_seconds=max_elapsed_seconds)
     if output.exists():
         need(not output.is_symlink(), "OUTPUT_SYMLINK_NOT_ALLOWED")
     output.mkdir(parents=True, exist_ok=True)

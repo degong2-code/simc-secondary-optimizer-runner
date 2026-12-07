@@ -8,6 +8,7 @@ new request. No SimC execution or change to existing v064/v065 validators.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import pathlib
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 
 import v063_numeric_injection as numeric
@@ -204,6 +206,156 @@ def _verify_case(archive, old, context, flask, destination, index, bounds, histo
         "native_reexecuted": False,
     }
     return (plan, new_request, new_receipt, native_bytes, row, provenance)
+
+
+# Opportunistic same-workspace lookup. This is not a new cache database
+# or an admission requirement. Existing sessions keep their exact seals.
+MAX_LOCAL_LOOKUPS = 48
+
+
+def _local_read(root, path, limit=MAX_FILE_BYTES):
+    """Read one bounded regular file below the workspace; no symlink hops."""
+    path = pathlib.Path(path)
+    relative = path.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        need(not current.is_symlink() and current.resolve() == current,
+             "LOCAL_SOURCE_LINK")
+    need(path.is_file() and 0 < path.stat().st_size <= limit,
+         "LOCAL_SOURCE_FILE_BOUND")
+    raw = path.read_bytes()
+    need(0 < len(raw) <= limit, "LOCAL_SOURCE_FILE_BOUND")
+    return raw
+
+
+class _LocalCaseReader:
+    """Use the existing v292 verifier against the real local case layout."""
+    def __init__(self, root, output):
+        self.root = root
+        self.output = output
+
+    def read(self, name):
+        parts = pathlib.PurePosixPath(name).parts
+        need(len(parts) == 3 and parts[0] == "cases" and
+             re.fullmatch(r"case_[0-9]{5}", parts[1]) and
+             parts[2] in ("input.simc", "result.json", "native_receipt.json"),
+             "LOCAL_CASE_MEMBER_INVALID")
+        return _local_read(self.root, self.output / parts[0] /
+                           parts[1] / "native" / parts[2])
+
+
+def reuse_local_verified_prefix(context, flask, destination, sessions_root,
+                                *, seal, bounds, cancel_file=None,
+                                max_elapsed_seconds=None):
+    """Best-effort import of one equivalent committed prefix into a NEW run.
+
+    The caller has already independently authenticated the active context,
+    binary and bounds. Original session provenance may differ only as in
+    v292's existing explicit archive contract. Reconstruct every proposal
+    and original input, validate original receipt/JSON2 and seed, then
+    rebind to the new path. Never copy pending/failed attempts, modify the
+    origin, or reuse data after a current session exists.
+    """
+    root = pathlib.Path(sessions_root).resolve()
+    destination = pathlib.Path(destination)
+    try:
+        rel = destination.relative_to(root)
+        need(len(rel.parts) == 4 and
+             re.fullmatch(r"[a-f0-9]{20}", rel.parts[0]) and
+             rel.parts[1] == "generated" and
+             rel.parts[2] == "v291_longrun_%d" % seal["max_native_calls"] and
+             rel.parts[3] == "simc_results", "LOCAL_DESTINATION_SCOPE")
+        need(not destination.exists() and not destination.is_symlink() and
+             destination.parent.resolve() == destination.parent,
+             "LOCAL_DESTINATION_NOT_NEW")
+        started = time.monotonic()
+        def stopped():
+            return ((cancel_file is not None and pathlib.Path(cancel_file).exists()) or
+                    (max_elapsed_seconds is not None and
+                     time.monotonic() - started >= max_elapsed_seconds))
+        if stopped():
+            return False
+        def candidates():
+            for folder in root.iterdir():
+                if (folder.name == rel.parts[0] or
+                        not re.fullmatch(r"[a-f0-9]{20}", folder.name) or
+                        folder.is_symlink() or not folder.is_dir()):
+                    continue
+                source = folder.joinpath(*rel.parts[1:])
+                journal = source / "V291_JOURNAL.jsonl"
+                try:
+                    if (source.resolve() == source and journal.is_file() and
+                            not journal.is_symlink()):
+                        yield (journal.stat().st_mtime_ns, str(source), source)
+                except OSError:
+                    continue
+        # Only the newest bounded set of metadata locators; do not open
+        # all historical JSON2 or build a permanent index. A miss is safe.
+        for _, _, source in heapq.nlargest(MAX_LOCAL_LOOKUPS, candidates()):
+            if stopped():
+                return False
+            try:
+                former = json.loads(_local_read(root,source/"V291_SESSION.json",1_000_000))
+                current = dict(seal)
+                need(type(former) is dict, "LOCAL_SESSION_SEAL_INVALID")
+                _same_context(former.pop("context", None), current.pop("context", None))
+                need(former == current, "LOCAL_SESSION_POLICY_OR_BUDGET_CHANGED")
+                journal_raw = _local_read(root, source/"V291_JOURNAL.jsonl",20_000_000)
+                need(journal_raw.endswith(b"\n"), "LOCAL_JOURNAL_TORN")
+                lines = journal_raw.splitlines()
+                need(1 <= len(lines) <= seal["max_native_calls"] and
+                     all(len(line) < 12_000 for line in lines), "LOCAL_JOURNAL_BOUND")
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+            # Try only one compatible origin, and stream one case at a time.
+            # Failed optional reuse never turns past corruption into a new
+            # execution prerequisite. The destination remains absent.
+            stage = pathlib.Path(tempfile.mkdtemp(prefix=".v292-local-",
+                                                   dir=destination.parent))
+            try:
+                reader = _LocalCaseReader(root, source)
+                runner.atomic(stage / "V291_SESSION.json", seal)
+                history = []
+                for index, line in enumerate(lines):
+                    if stopped():
+                        return False
+                    old = json.loads(line)
+                    need(type(old) is dict and old.get("source") in
+                         ("NEW_NATIVE","CACHED_VERIFIED_NATIVE","PORTABLE_REVALIDATED_NATIVE"),
+                         "LOCAL_ORIGIN_MUST_BE_VERIFIED_NATIVE")
+                    plan, req, receipt, native, row, provenance = _verify_case(
+                        reader, old, context, flask, destination, index,
+                        bounds, history, seal["max_native_calls"])
+                    folder = runner.case_folder(stage,index)
+                    folder.mkdir(parents=True)
+                    (folder/"input.simc").write_bytes(req["input"].encode("utf8"))
+                    (folder/"result.json").write_bytes(native)
+                    runner.atomic(folder/"native_receipt.json",receipt)
+                    runner.atomic(folder.parent/"V065_PROGRESS.json",{
+                        "native_attempts":1,"status":"PORTABLE_VERIFIED_NATIVE_NO_NEW_SIMC"})
+                    runner.atomic(folder.parent/"V292_ORIGIN.json",provenance)
+                    runner._append_journal(stage/"V291_JOURNAL.jsonl",row)
+                    history.append(row)
+                runner.atomic(stage/"V292_IMPORT.json",{
+                    "schema":"v292_local_verified_case_import_v1",
+                    "original_session_id":source.relative_to(root).parts[0],
+                    "original_journal_sha256":hashlib.sha256(journal_raw).hexdigest(),
+                    "imported_native_cases":len(history),"new_native_executions":0,
+                    "validated_case_keys":[row["case_key"] for row in history],
+                    "source_catalog_and_full_simc_profile_verified":True})
+                if stopped() or destination.exists() or destination.is_symlink():
+                    return False
+                os.replace(stage,destination)
+                return True
+            finally:
+                if stage.exists():
+                    shutil.rmtree(stage)
+        return False
+    except (OSError, ValueError, TypeError, KeyError):
+        # A miss or invalid optional origin is not an error in current inputs.
+        # Existing destination integrity is still checked by v291 below.
+        return False
 
 
 def import_verified_archive(context, flask, binary, destination, archive_path,

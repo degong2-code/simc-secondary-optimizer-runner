@@ -262,6 +262,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     max_elapsed_seconds=max_elapsed_seconds,
                     recover_verified_partial=False,
                     recover_verified_journal_tail=True,
+                    local_reuse_root=folder.parent if not cache_only else None,
                     open_folder=False)
             state(folder, result["status"],
                   native_calls=result["new_native_this_invocation"])

@@ -111,6 +111,93 @@ class PortableReuse(unittest.TestCase):
                     reuse.import_verified_archive(
                         context,F,binary,dest,archive,sha,max_native_calls=12)
 
+    def test_v1077_local_product_reuses_exact_prefix_and_continues(self):
+        with tempfile.TemporaryDirectory() as folder:
+            context,binary,original,archive,sha=self.fixture(folder)
+            root=pathlib.Path(folder)
+            def output(letter):
+                return root/(letter*20)/"generated"/"v291_longrun_12"/"simc_results"
+            origin=output("a")
+            origin.parent.mkdir(parents=True)
+            original.rename(origin)
+            # Source input contains its original absolute JSON2 destination;
+            # portability verifies original bytes independently of relocation.
+            dest=output("b")
+            dest.parent.mkdir(parents=True)
+            original_files={str(p.relative_to(origin)):p.read_bytes()
+                            for p in origin.rglob("*") if p.is_file()}
+            patches=self.patched()
+            with patches[0] as execute,patches[1],patches[2],patches[3],patches[4]:
+                report=reuse.runner.run(context,F,binary,dest,max_native_calls=12,
+                    max_new_native_this_invocation=0,local_reuse_root=root)
+                self.assertEqual(report["completed_cases"],4)
+                self.assertEqual(report["new_native_this_invocation"],0)
+                self.assertEqual(report["verified_cache_cases_this_invocation"],4)
+                marker=reuse.runner.read_json(dest/"V292_IMPORT.json")
+                self.assertEqual(marker["original_session_id"],"a"*20)
+                self.assertEqual(marker["imported_native_cases"],4)
+                old=reuse.runner._load_journal(origin/"V291_JOURNAL.jsonl")
+                new=reuse.runner._load_journal(dest/"V291_JOURNAL.jsonl")
+                self.assertEqual([x["case_key"] for x in old],[x["case_key"] for x in new])
+                self.assertEqual([x["simc_seed"] for x in old],[x["simc_seed"] for x in new])
+                self.assertNotEqual(old[0]["input_sha256"],new[0]["input_sha256"])
+                for i in range(4):
+                    self.assertEqual((reuse.runner.case_folder(origin,i)/"result.json").read_bytes(),
+                        (reuse.runner.case_folder(dest,i)/"result.json").read_bytes())
+                result=reuse.runner.run(context,F,binary,dest,max_native_calls=12,
+                    max_new_native_this_invocation=1,local_reuse_root=root)
+                self.assertEqual(result["completed_cases"],5)
+                self.assertEqual(result["new_native_this_invocation"],1)
+                self.assertEqual(result["verified_cache_cases_this_invocation"],4)
+                self.assertEqual(sum(not c.kwargs.get("cache_only",False)
+                                     for c in execute.call_args_list),1)
+            self.assertEqual(original_files,{str(p.relative_to(origin)):p.read_bytes()
+                            for p in origin.rglob("*") if p.is_file()})
+
+    def test_v1077_optional_origin_corruption_and_changed_context_do_not_block_new_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            context,binary,original,archive,sha=self.fixture(folder)
+            root=pathlib.Path(folder)
+            origin=root/("a"*20)/"generated"/"v291_longrun_12"/"simc_results"
+            origin.parent.mkdir(parents=True)
+            original.rename(origin)
+            case=reuse.runner.case_folder(origin,3)/"result.json"
+            raw=case.read_bytes()
+            case.write_bytes(raw+b" ")
+            dest=root/("b"*20)/"generated"/"v291_longrun_12"/"simc_results"
+            dest.parent.mkdir(parents=True)
+            # Production validators raise ValueError on identity/byte drift.
+            def verify(req,calibration,receipt,raw):
+                if hashlib.sha256(raw).hexdigest()!=receipt["native_json_sha256"]:
+                    raise ValueError("CACHE_NATIVE_BYTES_DIGEST_MISMATCH")
+                return self.old_verify(req,calibration,receipt,raw)
+            patches=self.patched()
+            with patches[0],patches[1],patches[3],patches[4],mock.patch.object(
+                    reuse.runner.engine.evaluator,"verify_disk_cache",side_effect=verify):
+                report=reuse.runner.run(context,F,binary,dest,max_native_calls=12,
+                    max_new_native_this_invocation=1,local_reuse_root=root)
+                self.assertEqual(report["completed_cases"],1)
+                self.assertEqual(report["new_native_this_invocation"],1)
+                self.assertFalse((dest/"V292_IMPORT.json").exists())
+                self.assertFalse(any(dest.parent.glob(".v292-local-*")))
+            self.assertEqual(case.read_bytes(),raw+b" ")
+            # Different admitted context must not open the old case bytes.
+            case.write_bytes(raw)
+            seal,bounds=reuse._current_seal(context,F,binary,12)
+            changed=dict(seal,context=dict(seal["context"],source_profile_sha256="1"*64))
+            third=root/("c"*20)/"generated"/"v291_longrun_12"/"simc_results"
+            third.parent.mkdir(parents=True)
+            with mock.patch.object(reuse,"_verify_case",
+                    side_effect=AssertionError("NO_UNRELATED_CASE_READ")):
+                self.assertFalse(reuse.reuse_local_verified_prefix(context,F,third,root,
+                    seal=changed,bounds=bounds))
+                self.assertFalse(third.exists())
+                stop=third.parent/"CANCEL"
+                stop.write_text("x")
+                self.assertFalse(reuse.reuse_local_verified_prefix(context,F,third,root,
+                    seal=seal,bounds=bounds,cancel_file=stop))
+                self.assertFalse(third.exists())
+
     def test_tampered_digest_and_different_profile_fail_before_writing(self):
         with tempfile.TemporaryDirectory() as folder:
             context,binary,original,archive,sha=self.fixture(folder)
