@@ -3723,7 +3723,7 @@ const start=raw.indexOf("async function recoverVerifiedFjSelection(");
 const end=raw.indexOf("async function buildSeasonEnvironment(",start);
 assert(start>=0 && end>start);
 let values={"season-game-build":"","ilevel":"334"},scope="scope",
-    reads=0,focused=false,view="",notice="";
+    reads=0,focused=false,view="",task="",notice="";
 const state={verifiedInstalledBuildFromThisPage:null,
   verifiedExistingBudget:{},seasonGearTargetIlevel:334,
   verifiedBaseFlaskInstalls:[]};
@@ -3736,7 +3736,8 @@ const refreshInstalledOilLoadouts=async()=>{
 };
 const updateBudgetPreview=()=>{};
 const switchView=x=>{view=x;};
-const $=id=>({focus:()=>{focused=id==="season-verified-flask";}});
+const designSetTask=x=>{assert.equal(view,"optimizer");task=x;};
+const $=id=>({focus:()=>{focused=id==="season-verified-flask"&&task==="enhance";}});
 const setNotice=x=>{notice=x;};
 const recover=eval("("+raw.slice(start,end).trim()+")");
 (async()=>{
@@ -3754,6 +3755,7 @@ const recover=eval("("+raw.slice(start,end).trim()+")");
   assert.strictEqual(state.verifiedExistingBudget,null);
   assert.strictEqual(state.seasonGearTargetIlevel,null);
   assert.strictEqual(view,"optimizer");
+  assert.strictEqual(task,"enhance");
   assert(focused&&notice.includes("새 측정은 시작하지 않았습니다"));
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
