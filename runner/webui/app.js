@@ -160,7 +160,7 @@ const state = { token:"", defaults:[], allowedRacesBySpec:{}, seasonGear:null, s
                 simcConnectionObservation:null,
                 budgetPreviewDirty:false, seasonOptionRequestEpoch:0,
                 seasonBuildTargetManualOverride:false,
-                userTargetIlevelManualOverride:false,
+                userTargetIlevelManualOverride:false, draftCharacterSpec:"",
                 equipmentIconUrls:new Map(),choicePlayableIcons:{class:{},spec:{}},
                 choiceItemDetails:new Map(),choiceItemNames:new Map(),choiceEffectStatus:new Map(),choiceLinkedDetails:new Map(),equipmentDisplayBuild:"",equipmentIconScope:"",
                 equipmentIconEpoch:0,
@@ -876,6 +876,34 @@ function selectedPhysicalSlotConflict(){
     }
     seen.set(entry.slot,entry);
   }
+  return null;
+}
+// Positive incompatibility evidence only. Missing candidates or an old
+// season/unknown inventory are not grounds to block legitimate preparation.
+function knownSelectedEquipmentIssue(){
+  const gear=state.seasonGear,spec=field("spec");
+  const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+  if(!spec||!build||gear?.season_build!==build||selectedSimcBuildMismatch(build)||
+     gear.source_scope!=="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES")return null;
+  const incompatible=(group,id)=>{
+    if(!id)return false;
+    const item=gear.choices?.[group]?.find(row=>row.item_id===Number(id));
+    if(!item)return false;
+    if(Array.isArray(item.compatible_dps_specs)&&!item.compatible_dps_specs.includes(spec))return true;
+    if(group==="special_effect_gear_candidate"){
+      const form=gear.weapon_forms?.[spec],rules=gear.selected_slot_inventory?.[form];
+      if(rules&&Object.values(rules).some(types=>Array.isArray(types)&&types.length)&&
+         Number.isInteger(item.inventory_type)&&!specialAllowedSlots(item,spec).length)return true;
+    }
+    return false;
+  };
+  for(const id of ["trinket1","trinket2"])if(incompatible("trinket",field(id)))
+    return {message:"현재 전문화와 호환되지 않는 장신구를 다시 선택하세요.",
+      code:"USER_TRINKET_SOURCE_INVALID"};
+  for(const row of $("special-rows").querySelectorAll(".gear-row"))
+    if(incompatible("special_effect_gear_candidate",row.querySelector('[data-field="item_id"]')?.value))
+      return {message:"현재 전문화와 호환되지 않는 특수효과 장비를 해제하거나 다시 선택하세요.",
+        code:"USER_SPECIAL_SOURCE_INVALID"};
   return null;
 }
 function requireDistinctSelectedGearSlots(){
@@ -2305,9 +2333,23 @@ function fillDefault(item,{preserveScenario=false}={}) {
   const previousRace=simcRace(field("race"));
   const allowed=state.allowedRacesBySpec[item.class+"/"+item.spec];
   const keepRace=preserveScenario&&Array.isArray(allowed)&&allowed.includes(previousRace);
-  const hadWeaponChoices=preserveScenario&&["optimizer-oil-main-id","optimizer-oil-off-id",
-    "season-oil-main-id","season-oil-off-id","dk_rune_main","dk_rune_off",
-    "env-enchant-weapon","env-enchant-offhand"].some(id=>field(id));
+  const priorSpec=state.draftCharacterSpec,nextSpec=item.class+"/"+item.spec;
+  const forms=state.seasonGear?.weapon_forms;
+  const sameForm=Boolean(preserveScenario&&priorSpec&&forms?.[priorSpec]&&
+    forms[priorSpec]===forms[nextSpec]);
+  const sameClass=Boolean(priorSpec&&priorSpec.split("/")[0]===item.class);
+  const keepOils=sameForm&&oilUseIntent;
+  const keepRunes=sameForm&&sameClass&&item.class==="deathknight";
+  // Same class/form is a conservative draft-carry boundary, not a proof
+  // that a new exact weapon profile admits the enchant.
+  const keepWeaponEnchants=sameForm&&sameClass;
+  const oilIds=["optimizer-oil-main-id","optimizer-oil-off-id",
+    "season-oil-main-id","season-oil-off-id"];
+  const hadOilChoices=preserveScenario&&oilIds.some(id=>field(id));
+  const hadRunes=preserveScenario&&["dk_rune_main","dk_rune_off"].some(id=>field(id));
+  const hadWeaponEnchants=preserveScenario&&["env-enchant-weapon","env-enchant-offhand"].some(id=>field(id));
+  const weaponReset=(hadOilChoices&&!keepOils)||(hadRunes&&!keepRunes)||
+    (hadWeaponEnchants&&!keepWeaponEnchants);
   // An old asynchronous option response must not publish after a new spec.
   if(preserveScenario)state.seasonOptionRequestEpoch++;
   setRaceSuggestions(item);
@@ -2344,36 +2386,41 @@ function fillDefault(item,{preserveScenario=false}={}) {
   updateManualTMode();
   // Re-evaluate physical hand bindings without reverting an explicit
   // no-oil preference. Never assume or invent O for the new weapon form.
-  state.oilSelectionTouched=!oilUseIntent;
-  // A new specialization cannot inherit a previous hand's preparation ID.
-  for(const hand of ["main","off"]){
-    $("season-oil-"+hand+"-id").value="";
-    $("oil-preparation-"+hand).value="";
+  if(!keepOils){
+    // A changed/unknown form may require different physical choices.
+    // Do not replace an existing selection with another oil automatically.
+    state.oilSelectionTouched=!oilUseIntent||Boolean(hadOilChoices)||
+      (preserveScenario&&state.oilSelectionTouched);
+    for(const hand of ["main","off"]){
+      $("season-oil-"+hand+"-id").value="";
+      $("oil-preparation-"+hand).value="";
+      $("optimizer-oil-"+hand+"-id").value="";
+      $("oil_"+hand).checked=false;
+    }
+    $("optimizer-oil-loadout").value="";
   }
-  $("oil_main").checked=false;
-  $("oil_off").checked=false;
-  $("optimizer-oil-main-id").value="";
-  $("optimizer-oil-off-id").value="";
-  $("optimizer-oil-loadout").value="";
   oilCompatibility();
   const defaultOilChosen=renderInstalledOilLoadouts(state.oilCatalog);
-  $("dk_rune_main").value="";
-  $("dk_rune_off").value="";
+  if(!keepRunes){
+    $("dk_rune_main").value="";
+    $("dk_rune_off").value="";
+  }
   runeCompatibility();
   // Keep explicit off/selected choices. Automatic intent follows the spec.
   if(!preserveScenario)
     for (const id of ["augmentation","diamond","omnium"]) $(id).selectedIndex=0;
   refreshDefaultConsumableSummaries();
   // Body enchants keep their selected physical IDs as draft intent.
-  // Weapon enchant/rune/oil hand binding requires a separate compatibility
-  // decision; retain the previous conservative reset for those fields.
+  // Weapon enchants retain exact draft choices only across known same
+  // class/form; the existing source and per-hand checks remain authoritative.
   const bodyEnchantIds=["season_enchant_finger1","season_enchant_finger2",
     "env-enchant-helm","env-enchant-neck","env-enchant-shoulders",
     "env-enchant-back","env-enchant-chest","env-enchant-wrists",
     "env-enchant-hands","env-enchant-waist","env-enchant-legs","env-enchant-boots"];
   if(!preserveScenario)for(const id of bodyEnchantIds)$(id).value="";
-  for(const id of ["env-enchant-weapon","env-enchant-offhand"])$(id).value="";
-  if(!preserveScenario||/^(?:main_hand|off_hand):/.test(field("season_enchant_other")))
+  if(!keepWeaponEnchants)
+    for(const id of ["env-enchant-weapon","env-enchant-offhand"])$(id).value="";
+  if(!preserveScenario||(!keepWeaponEnchants&&/^(?:main_hand|off_hand):/.test(field("season_enchant_other"))))
     $("season_enchant_other").value="";
   syncOffhandEnchantAvailability();
   if(!preserveScenario){
@@ -2391,6 +2438,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
   syncSearchChoices();
   drawClassSpecTiles();
   refreshEquipmentSelectionUI();
+  state.draftCharacterSpec=nextSpec;
   if(preserveScenario){
     const pendingTrinkets=["trinket1","trinket2"].filter(id=>
       field(id)&&!seasonChoice("trinket",field(id))).length;
@@ -2401,7 +2449,8 @@ function fillDefault(item,{preserveScenario=false}={}) {
       (!keepRace&&previousRace?" · 종족은 새 전문화 기본값 적용":"")+
       (pendingTrinkets?" · 장신구 "+pendingTrinkets+"개 재선택 필요":"")+
       (pendingSpecial?" · 특수효과 장비 "+pendingSpecial+"개 재확인 필요":"")+
-      (hadWeaponChoices?" · 무기 강화·기름은 새 무기 조건에서 확인":"")+
+      (weaponReset?" · 변경된 무기 강화·기름은 재선택 필요":
+        (hadOilChoices||hadRunes||hadWeaponEnchants)?" · 기존 무기 강화 선택 유지·적용 조건 재확인":"")+
       " · 장식 및 선택 조건은 새 전문화에서 검증됩니다.");
   }
   return defaultOilChosen;
@@ -4146,6 +4195,7 @@ function fillSessionInputs(payload) {
   // Historical execution identity belongs to the sealed server session.
   // Restore game inputs only; the current connection settings belong to
   // new calculations, never to read-only history or the resume endpoint.
+  state.draftCharacterSpec=spec;
   showRepresentativeScope();
   syncSearchChoices();
 }
@@ -5294,6 +5344,7 @@ function buttonState(active=false,ready=false) {
   const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
     refreshCombinedEmbellishmentStatus():null;
   const gearConflict=selectedPhysicalSlotConflict();
+  const knownGearIssue=knownSelectedEquipmentIssue();
   const reason=unresolved?"이전 실행 요청·상태를 먼저 확인하세요.":
     busy?"다른 요청 처리 중입니다.":
     active?"최적화가 실행 중입니다. 중단하거나 완료한 뒤 다시 시작하세요.":
@@ -5301,6 +5352,7 @@ function buttonState(active=false,ready=false) {
     !validTargetIlevel()?"목표 아이템레벨을 1~1000의 정수로 입력하세요.":
     oilIssue?oilIssue:
     gearConflict?gearConflict.message:
+    knownGearIssue?knownGearIssue.message:
     changingSeason?"선택한 SimC와 이전 시즌 환경이 다릅니다. 최적 스탯 찾기에서 현재 시즌으로 전환하세요.":
     needsEnvironment?
       "계산에 필요한 시즌 환경을 자동으로 준비합니다. 장신구를 아직 선택하지 않았다면 목록을 먼저 불러옵니다.":
@@ -5314,7 +5366,7 @@ function buttonState(active=false,ready=false) {
       "무기 기름 사용을 선택했지만 이 전문화의 검증된 손별 기름 조합이 없습니다. 환경 구성을 검증하거나 ‘미사용’으로 변경하세요.":
     combined?.blocked?combined.reason:"";
   $("start-btn").disabled=unresolved||busy||active||!state.token||
-    !validTargetIlevel()||Boolean(oilIssue)||(!needsEnvironment&&
+    !validTargetIlevel()||Boolean(oilIssue)||Boolean(knownGearIssue)||(!needsEnvironment&&
       (!hasRequiredSelections()||oilPending||combined?.blocked===true||Boolean(gearConflict)));
   // Store the reason beside the button where a disabled button can be read
   // by keyboard, touch and screen-reader users alike; tooltip alone is not.
@@ -10057,7 +10109,11 @@ function registerHandlers() {
     // Validate the SimC link before any costly season-source/API or Native work.
     // Explicit season-only setup in settings remains independently available.
     manualFinalTOrNull();
-    if(!equipmentOnly)requireDistinctSelectedGearSlots();
+    if(!equipmentOnly){
+      requireDistinctSelectedGearSlots();
+      const issue=knownSelectedEquipmentIssue();
+      if(issue)throw Object.assign(Error(issue.message),{localInputCode:issue.code});
+    }
     if(!$("binary").checkValidity()||!$("revision").checkValidity()) {
       switchView("settings");
       $("simc-auto-prepare-btn").focus();

@@ -2842,6 +2842,62 @@ node("manual-t-mode").checked=true;updateManualTMode();
 assert.equal(manualFinalTOrNull(),3160);assert.equal(node("final_T").required,true);
 """)
 
+    def test_v1088_weapon_intent_and_positive_compatibility_preflight(self):
+        """Known same-form carry is draft-only; fresh source preparation stays available."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture(),g=setupGearRowsFixture();
+const frost={class:"deathknight",spec:"frost",race:"human",trinket_ids:[270175,270173],
+ ilevel:334,targets:1,duration_seconds:300,raid_buffs:true};
+const unholy={...frost,spec:"unholy"};
+state.defaults.push(frost,unholy);
+state.seasonGear.weapon_forms["deathknight/frost"]="dual_one_hand";
+state.seasonGear.weapon_forms["deathknight/unholy"]="dual_one_hand";
+state.draftCharacterSpec="deathknight/frost";
+state.oilCatalog=null;renderInstalledOilLoadouts=()=>false;
+refreshEquipmentSelectionUI=()=>{};buttonState=()=>{};
+setFields({spec:"deathknight/unholy",race:"human",
+ "optimizer-oil-main-id":"241123","optimizer-oil-off-id":"241124",
+ "season-oil-main-id":"241123","season-oil-off-id":"241124",
+ "dk_rune_main":"3370","dk_rune_off":"3368","env-enchant-weapon":"main_hand:1234",
+ "env-enchant-offhand":"off_hand:1235"});
+oilUseIntent=true;state.oilSelectionTouched=true;
+node("oil_main").checked=true;node("oil_off").checked=true;
+fillDefault(unholy,{preserveScenario:true});
+assert.equal(field("optimizer-oil-main-id"),"241123");
+assert.equal(field("optimizer-oil-off-id"),"241124");
+assert.equal(field("season-oil-main-id"),"241123");
+assert.equal(field("season-oil-off-id"),"241124");
+assert.equal(node("oil_main").checked,true);assert.equal(node("oil_off").checked,true);
+assert.equal(state.oilSelectionTouched,true);
+assert.equal(field("dk_rune_main"),"3370");assert.equal(field("dk_rune_off"),"3368");
+assert.equal(field("env-enchant-weapon"),"main_hand:1234");
+assert.equal(field("env-enchant-offhand"),"off_hand:1235");
+assert.equal(selectedFullVerifiedOil(),null,"retained IDs do not authenticate a loadout");
+assert.equal(state.draftCharacterSpec,"deathknight/unholy");
+state.seasonGear.weapon_forms["deathknight/frost"]="two_hand";
+node("spec").value="deathknight/frost";
+fillDefault(frost,{preserveScenario:true});
+assert.equal(field("optimizer-oil-main-id"),"");
+assert.equal(field("optimizer-oil-off-id"),"");
+assert.equal(field("dk_rune_main"),"");assert.equal(field("dk_rune_off"),"");
+assert.equal(field("env-enchant-weapon"),"");assert.equal(field("env-enchant-offhand"),"");
+assert.equal(oilUseIntent,true);assert.equal(state.oilSelectionTouched,true);
+assert.match(node("notice").textContent,/재선택 필요/);
+state.seasonGear.choices.trinket[0].compatible_dps_specs=["hunter/survival"];
+assert.equal(knownSelectedEquipmentIssue().code,"USER_TRINKET_SOURCE_INVALID");
+node("trinket1").value="999999"; // absent is not proof of incompatibility
+assert.equal(knownSelectedEquipmentIssue(),null);
+state.seasonGear.choices.special_effect_gear_candidate=[{item_id:201,inventory_type:2,compatible_dps_specs:["hunter/survival"]}];
+g.assign(g.rows("special-rows")[0],{item_id:"201"});
+assert.equal(knownSelectedEquipmentIssue().code,"USER_SPECIAL_SOURCE_INVALID");
+node("season-game-build").value="12.9.1.99999";
+assert.equal(knownSelectedEquipmentIssue(),null);
+node("season-game-build").value=f.build;
+state.seasonGear.source_scope="REFERENCE_ONLY";
+assert.equal(knownSelectedEquipmentIssue(),null);
+""")
+
     def test_v1087_character_change_retains_explicit_draft_and_rechecks_gear(self):
         """Keep independent intent; incompatible old IDs must not become approved."""
         from tests.webui_behavior import run_web_behavior
