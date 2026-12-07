@@ -1,7 +1,10 @@
 # SSfindout — 구조 개선 구현 보고서 (UX-01~35)
 
-2026-12-07 KST · V1078 (latest production b9458c0912fc819d73bfab573637431f7832046c) · V1077 6e03e5c74902523067f934bb28138cf9e83c8ab6 · V1076 7409bbabba4881e4d726c120ff4d11e8a05b93f9 · V1075 생산 커밋 66229dc493ba540a31e74d281ed20ee802b3c3ce · 회귀 연결 0e2e645490a15639694013980a966c8936a0eab2.
+2026-12-07 KST · V1079 (latest production 8719dac419293e32916df714aac6e6b1e8c5b6ed) · V1078 (production b9458c0912fc819d73bfab573637431f7832046c) · V1077 6e03e5c74902523067f934bb28138cf9e83c8ab6 · V1076 7409bbabba4881e4d726c120ff4d11e8a05b93f9 · V1075 생산 커밋 66229dc493ba540a31e74d281ed20ee802b3c3ce · 회귀 연결 0e2e645490a15639694013980a966c8936a0eab2.
 사용자 승인 Current-Request-Driven Architecture 지시의 진행 원장이다. [CURRENT](../CURRENT_PRODUCT_DEVELOPMENT_STATE.md)는 전체 작업 순서 정본. 아래는 범위별 상태와 근거이며, 35개 신규 개발 Gate나 완료율이 아니다. 이전 Lab49/V1071/V1072 조사 자료는 재사용하며 UI 외관은 미적용. 최신 사용자 직접 결정과 기존 승인 정책 우선.
+
+## V1079 / UX-05 — existing pair evidence projection
+V1079 [8719dac4](https://github.com/degong2-code/simc-secondary-optimizer-runner/commit/8719dac419293e32916df714aac6e6b1e8c5b6ed): UX-05 production WebUI now uses existing v293 read_result top-level confirmed_selected_pair_95 (v291 producer) instead of conflating missing/inconclusive via user_result Boolean. Valid pair schema/scope, distinct B vectors, B/T/O correspondence and observed distinct seeds are required to show direction supported or inconclusive. Missing/invalid pair or seed proof -> insufficient evidence; legacy Boolean true remains explicitly labeled historical verdict without full pair/seed proof. Existing observed leader, alternative labels/metrics, B-relative moved fraction and dirty-input notice preserved. Pair displayed in final T rating (add O once); global optimum unproven and no multiplicity correction remain explicit. No new API/DOM IDs, backend stats, persisted schema or cache changes. Existing full-app behavior test test_near_alternative_presentation_reuses_native_result_statistics extended to cover three states, missing/same seeds, bad vectors, missing direction, historical bool, and O. No new test workflow. Focused 47748775315 job146396551665: 772 tests, 769 PASS/0 FAIL/3 SKIP; this is broader continuity, not the UX-specific test. Actions snapshot 7/10 SUCCESS: 47748775388:success, 47748775410:success, 47748775375:success, 47748775401:success, 47748775438:success, 47748775370:in_progress, 47748775386:in_progress, 47748775403:in_progress, 47748775315:success, 47748775393:success. focused-ui (ubuntu-24.04) job 146396551851: [36;1mif ($LASTEXITCODE -ne 0) { throw "V213_SOURCE_CATALOG_VALIDATION_FAILED" }[0m; Ran 158 tests in 20.098s; Ran 353 tests in 36.460s; Ran 8 tests in 1.382s. Native opt-in jobs v180/v177 skipped; no new actual Native requested or observed. No actual PC, visual integration, elapsed-time benefit or user distribution.
 
 ## V1078 / UX-34 — historical selected replay compatibility
 
@@ -47,7 +50,7 @@ UX-33/34 actual boundary findings: v106 session_key hashes entire static cache a
 | UX-02 환경 관리 책임 분리 | PART | V1070/1071 common/selected prep와 optimizer 유지. A SimC/B 공통/C 선택 준비 상태 분리 지속. 환경 cancel/resume 미지원. |
 | UX-03 예산 귀속 | PART | B/T/L/E/O 계약 존재, edit/installed/prepared/session/history 표기 분리 필요. |
 | UX-04 진행률 의미 | DESIGN | completed/planned는 평가 수/상한. 실제 invocation/누적/정적/캐시/iterations 계약 유지; ETA 미추정. |
-| UX-05 95% 판정 | PART | confirmed_selected_pair_95 사용 가능. 3상태 projection과 독립 seed, B/T 및 pair/전체/대안 분리 시험 필요. |
+| UX-05 95% 판정 | PART | V1079: three states and B+O pair presentation implemented in actual WebUI; existing CI behavior test not yet confirmed. Legacy insufficient proof is distinguished; no stats/API/stored result change. |
 | UX-06 선택·검증·적용 구별 | FIX/PART | V1075 선택 원본 ID와 최종 tier ID의 정확 관계 보호; 선택/READY/실제 profile 전체 상태 분리는 후속. |
 | UX-07 공유 장착 제약 | FIX/KEEP | V1075 final tier/catalyst + crafted group/slot 보존. 기존 combinedEmbellishmentStatus/selectedPhysicalSlotConflict와 서버 검증 계승. |
 | UX-08 장신구 교체 | CHECK/DESIGN | 현재 선택/교체 target/search 상태 계약 확인; visual 후속. |
