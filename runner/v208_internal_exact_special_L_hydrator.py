@@ -503,8 +503,13 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
              len({row["slot"] for row in before})==len(before) and
              {row["slot"] for row in before}=={row["slot"] for row in after},
              "SELECTED_G_CHANGED_SLOT_MISMATCH")
+    # v432 manual T consumes exact L, not the automatic G delta.
+    # The installed source and physical profile remain required; only
+    # measurements for the changed ordinary/ crafted G are optional.
+    manual=(environment_result is not None and delta is not None and
+            type(user.get("target",{}).get("final_T")) is int)
     final_by_slot={row["slot"]:row for row in specials}
-    for row in after:
+    for row in (() if manual else after):
         prior=final_by_slot.get(row["slot"])
         need(prior is None or prior==row,"SELECTED_G_FINAL_SPECIAL_DRIFT")
         final_by_slot[row["slot"]]=row
@@ -526,7 +531,7 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
         item_cache.merge_native(merged,records)
     # Final first: a shared bare variant can satisfy a previous slot without
     # another call. Query the original representative only on actual misses.
-    before_missing=_missing_rows(merged,before)
+    before_missing=_missing_rows(merged,[] if manual else before)
     if before_missing:
         baseline=_baseline_profile(staged["profile"],before)
         records,before_calls,before_hash=_native_batch(

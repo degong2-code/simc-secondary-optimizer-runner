@@ -267,17 +267,17 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
     missing = []
     observed = {}
     season = native_cache["season"]
+    manual = user["target"]["final_T"] is not None
 
-    def lookup(row):
+    def lookup(row, *, required=True):
         ident = _bare(row, season)
         key = static_cache.digest(ident)
         if key not in observed:
-            found = _native(native_cache, ident)
-            observed[key] = found
-            if found is None:
-                missing.append({
-                    "slot": row["slot"], "item_id": row["item_id"],
-                    "identity": ident})
+            observed[key] = _native(native_cache, ident)
+        if observed[key] is None and required:
+            missing.append({
+                "slot": row["slot"], "item_id": row["item_id"],
+                "identity": ident})
         return observed[key]
 
     for slot in sorted(base_ids):
@@ -316,8 +316,11 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
                 else:
                     changed_oil[slot]=_verified_direct_oil_for_changed_weapon(
                         final_direct_oil_binding,slot,final_rows[slot],doc)
-            old_rating = lookup(baseline_rows[slot])
-            new_rating = lookup(final_rows[slot])
+            # These before/after ratings derive the automatic G delta.
+            # In manual T mode they are optional diagnostic observations;
+            # the selected-special loop below still requires exact L.
+            old_rating = lookup(baseline_rows[slot], required=not manual)
+            new_rating = lookup(final_rows[slot], required=not manual)
             changed.append({
                 "slot": slot,
                 "previous_id": baseline_rows[slot]["item_id"],
@@ -392,18 +395,24 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
     }
     if missing:
         return base
-    delta = sum(
+    # Never turn an unobserved physical rating into zero. Preserve the
+    # original complete-cache proof/identity for prior manual sessions.
+    # A successful old proof could not contain an unobserved G delta.
+    delta = (sum(
         sum(entry["selected_static"]["rating"].values()) -
         sum(entry["previous_static"]["rating"].values())
         for entry in changed)
-    G = doc["official_G"] + delta
-    effective_G = doc["official_effective_G"] + delta + selected_E_increment
-    B = (effective_G + doc["official_J"] + doc["official_F"]
-         if user["target"]["final_T"] is None else
-         user["target"]["final_T"] - sum(fixed_O.values()))
+        if all(entry["selected_static"] is not None and
+               entry["previous_static"] is not None for entry in changed)
+        else None)
+    G = doc["official_G"] + delta if delta is not None else None
+    effective_G = (doc["official_effective_G"] + delta + selected_E_increment
+                   if delta is not None else None)
+    B = (user["target"]["final_T"] - sum(fixed_O.values()) if manual else
+         effective_G + doc["official_J"] + doc["official_F"])
     T = B + sum(fixed_O.values())
-    need(G > 0 and effective_G >= sum(L.values()) +
-         sum(fixed_E.values()) and
+    need((manual or (G > 0 and effective_G >= sum(L.values()) +
+                     sum(fixed_E.values()))) and
          B >= doc["official_J"] + doc["official_F"] +
               sum(L.values()) + sum(fixed_E.values()),
          "B8_G_L_E_OR_MANUAL_T_FIXED_MINIMA_INFEASIBLE")

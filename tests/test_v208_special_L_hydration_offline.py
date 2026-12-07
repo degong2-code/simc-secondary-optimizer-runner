@@ -250,6 +250,51 @@ class OneExactSpecialHydration(unittest.TestCase):
                                     "EXPLICIT_SELECTED_SPECIAL_REQUIRED"):
             hydrate.hydrate(crafted,self.root/"runs",self.binary,"710c2408bf")
 
+    def test_v1076_manual_T_hydrates_special_only_not_automatic_delta(self):
+        staged=hydrate.bootstrap.build(
+            self.user,self.root/"unwritten",self.binary,"710c2408bf",
+            static_special_probe_only=True,current_season_product=True)
+        final=staged["special_rows"][0]
+        before={**final,"item_id":271876,"options":{}}
+        staged["changed_G_rows"]={"before":[before],"after":[final]}
+        manual={**self.user,"target":{**self.user["target"],"final_T":3500}}
+        env={"normal_build_entry":True}
+        with (mock.patch.object(hydrate.bootstrap,"preview_from_environment_build",
+                                return_value=staged),
+              mock.patch.object(hydrate.subprocess,"run",side_effect=self.fake_native)):
+            first=hydrate.hydrate(manual,self.root/"runs",self.binary,
+                "710c2408bf",environment_result=env)
+            again=hydrate.hydrate(manual,self.root/"runs",self.binary,
+                "710c2408bf",existing=first["static_cache_path"],environment_result=env)
+        self.assertEqual(self.calls,1)
+        self.assertEqual(first["native_new_calls"],1)
+        self.assertEqual(first["selected_G_delta_native_calls"],0)
+        self.assertEqual(first["selected_static_native_calls"],1)
+        self.assertEqual(again["selected_static_native_calls"],0)
+        self.assertEqual(len(cache.load(pathlib.Path(first["static_cache_path"]))["variants"]),1)
+
+    def test_v1076_manual_T_crafted_only_no_G_measurement(self):
+        staged=hydrate.bootstrap.build(
+            self.user,self.root/"unwritten",self.binary,"710c2408bf",
+            static_special_probe_only=True,current_season_product=True)
+        final=staged["special_rows"][0]
+        before={**final,"item_id":271876,"options":{}}
+        staged["special_rows"]=[]
+        staged["changed_G_rows"]={"before":[before],"after":[final]}
+        manual={**self.user,"target":{**self.user["target"],"final_T":3500},
+                "special_items":[],"embellishments":[{"slot":"chest","item_id":271486}]}
+        with (mock.patch.object(hydrate.bootstrap,"preview_from_environment_build",
+                                return_value=staged),
+              mock.patch.object(hydrate.subprocess,"run",
+                                side_effect=AssertionError("NO_AUTO_G_NATIVE")) as native):
+            result=hydrate.hydrate(manual,self.root/"runs",self.binary,
+                "710c2408bf",environment_result={})
+        native.assert_not_called()
+        self.assertEqual(result["selected_static_native_calls"],0)
+        self.assertEqual(result["selected_G_delta_native_calls"],0)
+        self.assertEqual(result["start_receipt"]["selected_special_count"],0)
+        self.assertEqual(cache.load(pathlib.Path(result["static_cache_path"]))["variants"],{})
+
     def test_crafted_only_unchanged_delta_empty_cache_zero_native(self):
         crafted={**self.user,"special_items":[],
                  "embellishments":[{"slot":"chest","item_id":271486}]}

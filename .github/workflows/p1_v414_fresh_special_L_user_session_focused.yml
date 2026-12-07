@@ -4,6 +4,10 @@ on:
     branches: [probe/chat-cache-v035-20261024]
     paths:
       - runner/v113_local_web_api.py
+      - runner/v432_selected_4pc_budget_bridge.py
+      - runner/v208_internal_exact_special_L_hydrator.py
+      - tests/test_v432_selected_4pc_budget_bridge.py
+      - tests/test_v208_special_L_hydration_offline.py
       - tests/test_p3_ham_fresh_v212_web_profile_bridge_offline.py
       - .github/workflows/p1_v414_fresh_special_L_user_session_focused.yml
   workflow_dispatch:
@@ -27,4 +31,7 @@ jobs:
           python -m unittest -v \
             tests.test_p3_ham_fresh_v212_web_profile_bridge_offline.VerifiedFreshWebProfileBridge.test_fresh_resume_uses_exact_install_sha_even_with_other_same_oil \
             tests.test_p3_ham_fresh_v212_web_profile_bridge_offline.VerifiedFreshWebProfileBridge.test_fresh_special_L_uses_selected_catalog_and_keeps_v212_environment \
-            tests.test_p3_ham_fresh_v212_web_profile_bridge_offline.VerifiedFreshWebProfileBridge.test_missing_pinned_v212_installed_source_blocks_before_special_L_native
+            tests.test_p3_ham_fresh_v212_web_profile_bridge_offline.VerifiedFreshWebProfileBridge.test_missing_pinned_v212_installed_source_blocks_before_special_L_native \
+            tests.test_v432_selected_4pc_budget_bridge \
+            tests.test_v208_special_L_hydration_offline.OneExactSpecialHydration.test_v1076_manual_T_hydrates_special_only_not_automatic_delta \
+            tests.test_v208_special_L_hydration_offline.OneExactSpecialHydration.test_v1076_manual_T_crafted_only_no_G_measurement

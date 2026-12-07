@@ -189,6 +189,46 @@ class B8BudgetPreflight(unittest.TestCase):
         with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,"SUM_DRIFT"):
             self.run_bridge(selected_enchant_budget=signed)
 
+    def test_v1076_manual_T_needs_L_not_automatic_G_delta(self):
+        complete=self.run_bridge()
+        self.user["target"]["final_T"]=3500
+        full=self.run_bridge()
+        self.assertEqual(full["changed_slots_exact_static_delta"],55)
+        self.assertEqual(full["G_projected_reference_not_native_exact"],2905)
+        self.cache=cache_mod.empty_cache()
+        manual=self.run_bridge()
+        self.assertEqual(manual["status"],"B8_SELECTED_PHYSICAL_G_L_RECONCILED_NOT_ADMITTED")
+        self.assertEqual((manual["base_B"],manual["final_T"]),(3500,3500))
+        self.assertEqual(manual["missing_exact_native_variants"],[])
+        self.assertIsNone(manual["changed_slots_exact_static_delta"])
+        self.assertIsNone(manual["G_projected_reference_not_native_exact"])
+        self.assertIsNone(manual["effective_G_projected"])
+        self.assertEqual(manual["fixed_L_in_G_once"],vec())
+        self.assertEqual(len(manual["changed_physical_slots"]),2)
+        self.assertTrue(all(row["selected_static"] is None and row["previous_static"] is None
+                            for row in manual["changed_physical_slots"]))
+        # Auto still needs the same missing G variants.
+        self.user["target"]["final_T"]=None
+        self.assertEqual(len(self.run_bridge()["missing_exact_native_variants"]),4)
+        self.assertEqual(complete["final_T"],3162)
+        # A selected special's absent exact L still blocks manual mode,
+        # even if the same item was already checked in the optional delta.
+        self.groups["head"]="special"
+        self.after["head"]={"slot":"head","item_id":290111,"ilevel":334,"options":{}}
+        self.user["embellishments"]=[]
+        self.user["special_items"]=[{"slot":"head","item_id":290111,"options":{}}]
+        self.user["target"]["final_T"]=3500
+        pending=self.run_bridge()
+        self.assertEqual([r["item_id"] for r in pending["missing_exact_native_variants"]],[290111])
+        self.add(self.after["head"],vec(haste_rating=175))
+        ready=self.run_bridge()
+        self.assertEqual(ready["fixed_L_in_G_once"],vec(haste_rating=175))
+        self.assertEqual(ready["final_T"],3500)
+        self.assertIsNone(ready["changed_slots_exact_static_delta"])
+        self.user["target"]["final_T"]=431
+        with self.assertRaisesRegex(bridge.SelectedBudgetBlocked,"FIXED_MINIMA"):
+            self.run_bridge()
+
     def test_crafted_head_chest_restore_rebases_G_without_L(self):
         out = self.run_bridge()
         self.assertEqual(out["status"],
