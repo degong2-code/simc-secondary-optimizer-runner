@@ -1184,6 +1184,65 @@ node("trinket1").value="910003";node("trinket2").value="910002";
 syncTrinketSelectionOrder(true);click(ids[3]);assert.deepEqual(selected(),["910002","910004"]);
 """)
 
+    def test_v1083_special_fifo_keeps_other_slots_and_blocks_shared_limit(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+node("spec").value="mage/frost";state.seasonGear.weapon_forms["mage/frost"]="two_hand";
+state.seasonGear.selected_slot_inventory={two_hand:{head:[1],finger1:[11],finger2:[11],neck:[2],wrists:[9]}};
+const proof={basis:"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",limit_category_id:10,equipment_quantity:2};
+const items=[[100,1],[101,1],[102,11],[103,11],[104,11],[105,2],[106,2],[107,9]]
+ .map(([item_id,inventory_type])=>({item_id,inventory_type,name:String(item_id),
+   ...(item_id===107?{inherent_crafted_input:proof}:{})}));
+state.seasonGear.choices.special_effect_gear_candidate=items;
+state.seasonGear.embellishments={lining:{name:"안감",slots:["back","chest","wrists"]}};
+state.seasonGear.choices.selectable_stat_craft=[
+ {item_id:246001,class_id:4,subclass_id:1,slot_hint:"back"},
+ {item_id:246002,class_id:4,subclass_id:1,slot_hint:"chest"},
+ {item_id:246003,class_id:4,subclass_id:1,slot_hint:"wrists"}];
+const g=setupGearRowsFixture(),rows=g.rows("special-rows");
+for(const row of rows)for(const item of items)g.fieldOf(row,"item_id").appendChild(option(item.item_id,item.name));
+const all=el=>Array.from(el.children||[]).flatMap(x=>[x,...all(x)]);
+function card(id){drawInlineEquipment();return all(node("equipment-special-grid")).find(x=>x.dataset.itemId===String(id));}
+function click(id){const b=card(id);assert(b&&!b.disabled,"not selectable "+id);b.listeners.click[0]();}
+const selected=()=>rows.filter(r=>g.fieldOf(r,"item_id").value).map(r=>Number(g.fieldOf(r,"item_id").value)).sort((a,b)=>a-b);
+const rowOf=id=>rows.find(r=>g.fieldOf(r,"item_id").value===String(id));
+const slotOf=id=>g.fieldOf(rowOf(id),"slot").value;
+api=async()=>{throw Error("UNEXPECTED_NETWORK");};
+click(100);click(102);click(103);
+const firstRing=slotOf(102),secondRing=slotOf(103);
+g.assign(rowOf(100),{ilevel:"330",bonus_id:"777",redirected_base_stats:"888"});
+syncGearOptionOwnership(rowOf(100),true);
+g.assign(rowOf(103),{ilevel:"331",bonus_id:"123"});
+syncGearOptionOwnership(rowOf(103),true);
+click(101);assert.deepEqual(selected(),[101,102,103]);
+assert.equal(g.fieldOf(rowOf(101),"ilevel").value,"");
+assert.equal(g.fieldOf(rowOf(101),"bonus_id").value,"");
+assert.equal(slotOf(102),firstRing);assert.equal(slotOf(103),secondRing);
+click(105);click(104);click(106);
+assert.deepEqual(selected(),[101,103,104,106]);
+assert.equal(slotOf(103),secondRing);assert.equal(slotOf(104),firstRing);
+assert.equal(g.fieldOf(rowOf(103),"ilevel").value,"331");
+assert.equal(g.fieldOf(rowOf(103),"bonus_id").value,"123");
+click(104);assert.deepEqual(selected(),[101,103,106]);
+fillGearRows("special-rows",[]);click(100);click(102);click(101);click(103);
+click(105);click(104);click(106);
+assert.deepEqual(selected(),[101,103,104,106]);
+click(107);
+const [a,b]=g.rows("crafted-rows");g.edit(a,"slot","back");g.edit(a,"embellishment","lining");
+g.edit(b,"slot","chest");
+const choice=()=>g.fieldOf(b,"embellishment").options.find(o=>o.value==="lining");
+assert.equal(choice().disabled,true);
+g.edit(b,"embellishment","lining");assert.equal(g.fieldOf(b,"embellishment").value,"");
+assert.equal(g.fieldOf(a,"embellishment").value,"lining");
+click(107);assert.equal(choice().disabled,false);
+g.edit(b,"embellishment","lining");assert.equal(g.fieldOf(b,"embellishment").value,"lining");
+assert.equal(card(107).disabled,true);
+// A reserved craft slot is not eligible for FIFO replacement.
+g.edit(b,"slot","wrists");assert.equal(card(107).disabled,true);
+assert.equal(g.fieldOf(b,"slot").value,"wrists");
+""")
+
     def test_v842_selected_special_visible_controls_keep_single_owner(self):
         """Real generated gear row, visible level proxy and complete-row clear."""
         from tests.webui_behavior import run_web_behavior

@@ -421,6 +421,7 @@ function inlineEquipmentCard(item,{type,selected,disabled,reason="",onSelect}){
   b.type="button";b.className="inline-item";
   b.dataset.itemId=String(item.item_id);
   b.disabled=disabled;
+  if(disabled&&reason)b.title=reason;
   b.setAttribute("aria-pressed",String(selected));
   const icon=document.createElement("span");
   icon.className="inline-item-icon";icon.setAttribute("aria-hidden","true");
@@ -515,6 +516,57 @@ function appendGroupedEquipmentCard(parent,card,label=""){
   marker.className="equipment-group-marker";marker.textContent=label;
   pair.append(marker,card);parent.appendChild(pair);
 }
+// The DOM row owns the item and physical slot. Only chronology is extra.
+let specialSelectionSerial=0;
+function specialSelectionRows(){
+  return [...$("special-rows").querySelectorAll(".gear-row")].map(row=>{
+    const select=row.querySelector('select[data-field="item_id"]');
+    const slot=row.querySelector('select[data-field="slot"]');
+    if(row.dataset.selectionItem!==select?.value){
+      row.dataset.selectionItem=select?.value||"";
+      row.dataset.selectionOrder=select?.value?String(++specialSelectionSerial):"";
+    }
+    return {row,select,slot};
+  });
+}
+function specialSelectionPlan(item,rows,occupied){
+  const valid=specialAllowedSlots(item);
+  const free=valid.find(slot=>!occupied.some(x=>x.slot===slot));
+  const empty=rows.find(x=>!x.select?.value);
+  if(free&&empty)return {entry:empty,slot:free};
+  // Replace only an eligible occupied physical slot. A craft reservation
+  // or a different body slot is never an implicit eviction candidate.
+  const eligible=rows.filter(x=>x.select?.value&&valid.includes(x.slot?.value)&&
+    !occupied.some(p=>p.craft&&p.slot===x.slot.value));
+  eligible.sort((a,b)=>Number(a.row.dataset.selectionOrder)-Number(b.row.dataset.selectionOrder));
+  if(eligible.length)return {entry:eligible[0],slot:eligible[0].slot.value};
+  return null;
+}
+function applyInlineSpecialChoice(item){
+  const id=String(item.item_id),rows=specialSelectionRows();
+  const owned=rows.find(x=>x.select?.value===id);
+  const plan=owned?{entry:owned,slot:""}:
+    specialSelectionPlan(item,rows,selectedPhysicalSlotRows());
+  if(!plan)return;
+  const {row,select,slot}=plan.entry;
+  if(!owned&&item.inherent_crafted_input){
+    const snapshot=equipmentLimitSelection();
+    const selected=snapshot.specialIds.filter(x=>x!==select.value);
+    if(projectedEquipmentLimits(snapshot,{specialIds:[...selected,id]}).embellishmentBlocked){
+      setNotice("기존 장식 하나를 해제한 후 선택하세요.",true);return;
+    }
+  }
+  // Clear only the replaced item's level/options/provenance. Other rows
+  // and their assigned slots survive the single native select change.
+  for(const control of row.querySelectorAll("[data-field]"))control.value="";
+  delete row.dataset.optionSourceBuild;delete row.dataset.optionSourceLevel;
+  select.value=owned?"":id;slot.value=plan.slot;
+  if(!owned)row.hidden=false;
+  syncGearOptionOwnership(row,true);
+  row.dataset.selectionItem=select.value;
+  row.dataset.selectionOrder=select.value?String(++specialSelectionSerial):"";
+  select.dispatchEvent(new Event("change",{bubbles:true}));
+}
 function drawInlineEquipment(){
   if(equipmentPreviewActive)closeEquipmentPreview(equipmentPreviewActive.card);
   const trinketGrid=$("equipment-trinket-grid");
@@ -526,6 +578,7 @@ function drawInlineEquipment(){
     p.textContent=message;parent.appendChild(p);
   };
   syncTrinketSelectionOrder();
+  const limits=equipmentLimitSelection();
   const trinkets=eligibleEquipment("trinket");
   const tQuery=equipNorm($("equipment-trinket-search").value);
   const tFiltered=trinkets.filter(x=>!tQuery||
@@ -541,15 +594,28 @@ function drawInlineEquipment(){
     const id=String(item.item_id);
     const used1=field("trinket1")===id,used2=field("trinket2")===id;
     const selected=used1||used2;
+    const target=selected?null:trinketReplacementSlot();
+    const proposed=target&&item.equipment_limit?projectedEquipmentLimits(limits,{
+      trinketIds:limits.trinketIds.map((v,i)=>i===(target==="trinket1"?0:1)?id:v)}):null;
+    const blocked=Boolean(proposed&&(item.equipment_limit.kind==="embellishment"?
+      proposed.embellishmentBlocked:proposed.uniqueConflict));
     const b=inlineEquipmentCard(item,{type:"trinket",selected,
-      disabled:false,
-      reason:used1?"장신구 1 선택 · 다시 클릭하여 해제":
+      disabled:blocked,
+      reason:blocked?(proposed.embellishmentBlocked?"기존 장식 하나를 해제한 후 선택하세요.":proposed.reason):used1?"장신구 1 선택 · 다시 클릭하여 해제":
         used2?"장신구 2 선택 · 다시 클릭하여 해제":"",
       onSelect:()=>{
         // A second click on an already-selected item must clear the slot
         // that actually owns that item, regardless of the current focus.
         const owned=used1?"trinket1":used2?"trinket2":null;
         const target=owned||trinketReplacementSlot();
+        if(!owned&&item.equipment_limit){
+          const current=equipmentLimitSelection();
+          const proposed=projectedEquipmentLimits(current,{trinketIds:
+            current.trinketIds.map((v,i)=>i===(target==="trinket1"?0:1)?id:v)});
+          if(item.equipment_limit.kind==="embellishment"?proposed.embellishmentBlocked:proposed.uniqueConflict){
+            setNotice(proposed.reason,true);return;
+          }
+        }
         const node=$(target);
         node.value=owned?"":id;
         syncTrinketSelectionOrder();
@@ -568,13 +634,9 @@ function drawInlineEquipment(){
     (tQuery?" 중 검색 결과 "+tFiltered.length+"종":"") :
     "시즌 선택지 미확인";
 
-  const rows=[...$("special-rows").querySelectorAll(".gear-row")];
-  const selectedRows=rows.map(row=>({
-    row,select:row.querySelector('select[data-field="item_id"]'),
-    slot:row.querySelector('select[data-field="slot"]')
-  }));
+  const selectedRows=specialSelectionRows();
   const selectedIds=new Set(selectedRows.filter(x=>x.select?.value).map(x=>x.select.value));
-  const occupiedSlots=new Set(selectedPhysicalSlotRows().map(x=>x.slot));
+  const occupiedSlots=selectedPhysicalSlotRows();
   const specials=eligibleEquipment("special_effect_gear_candidate");
   const sQuery=equipNorm($("equipment-special-search").value);
   const sFiltered=specials.filter(x=>!sQuery||
@@ -586,29 +648,16 @@ function drawInlineEquipment(){
     let first=true;
     for(const item of group.items){
     const id=String(item.item_id),selected=selectedIds.has(id);
-    const valid=specialAllowedSlots(item);
-    const slotFree=valid.some(v=>!occupiedSlots.has(v));
-    const noRoom=selectedIds.size>=rows.length;
-    const disabled=!selected&&(!slotFree||noRoom);
-    const b=inlineEquipmentCard(item,{type:"special",selected,disabled,
-      reason:!selected&&(!slotFree?"장착할 수 있는 부위 없음":noRoom?"최대 8개 선택":"")||"",
-      onSelect:()=>{
-        if(selected){
-          const entry=selectedRows.find(x=>x.select?.value===id);
-          if(entry){
-            entry.select.value="";
-            entry.select.dispatchEvent(new Event("change",{bubbles:true}));
-          }
-        }else{
-          const entry=selectedRows.find(x=>!x.select?.value);
-          if(!entry)return;
-          entry.row.hidden=false;
-          entry.select.value=id;
-          entry.select.dispatchEvent(new Event("change",{bubbles:true}));
-        }
-        refreshSpecialSlots();refreshEquipmentSelectionUI();
-        buttonState(state.running,state.longrunResultReady);
-      }});
+    const plan=selected?null:specialSelectionPlan(item,selectedRows,occupiedSlots);
+    const projection=plan&&item.inherent_crafted_input?projectedEquipmentLimits(limits,{
+      specialIds:[...limits.specialIds.filter(x=>x!==plan.entry.select.value),id]}):null;
+    const limitBlocked=Boolean(projection?.embellishmentBlocked);
+    const disabled=!selected&&(!plan||limitBlocked);
+    const reason=selected?"다시 클릭하여 해제":limitBlocked?"기존 장식 하나를 해제한 후 선택하세요.":
+      !plan?"장착 가능 부위 또는 선택 한도 확인 필요":
+      plan.entry.select.value?"같은 부위의 가장 오래된 선택 교체":"";
+    const b=inlineEquipmentCard(item,{type:"special",selected,disabled,reason,
+      onSelect:()=>applyInlineSpecialChoice(item)});
     appendGroupedEquipmentCard(specialGrid,b,first?group.label:"");first=false;
     }
   }
@@ -738,26 +787,57 @@ function combinedEmbellishmentStatus(specialRows,added,trinkets=[]){
   const uniqueConflict=[...other.values()].some(x=>x.n>x.cap);
   const total=inherent+added,conflict=categories.size>1;
   return {inherent,added,total,cap,remaining:Math.max(0,cap-total),
+    embellishmentBlocked:conflict||total>cap,uniqueConflict,
     blocked:conflict||total>cap||uniqueConflict,
     reason:uniqueConflict?"장신구의 동일 고유 장착 제한을 초과했습니다. 장신구를 변경하세요.":conflict?"서로 다른 고유 장식 장착 제한을 함께 적용할 수 없습니다.":
       total>cap?"고유 장식과 추가 장식의 합계가 장착 한도를 초과했습니다. 장비 또는 장식을 선택 해제하세요.":""};
 }
-function refreshCombinedEmbellishmentStatus(){
+function equipmentLimitSelection(){
   const rows=id=>[...($(id)?.querySelectorAll?.(".gear-row")||[])];
-  const selected=rows("special-rows").map(row=>
-    row.querySelector('[data-field="item_id"]')?.value).filter(Boolean);
-  const byId=new Map((state.seasonGear?.choices?.special_effect_gear_candidate||[])
-    .map(row=>[String(row.item_id),row]));
-  const craftRows=state.seasonGear?.choices?.selectable_stat_craft||[];
-  const tokens=rows("crafted-rows").map(row=>
-    row.querySelector('[data-field="embellishment"]')?.value).filter(Boolean);
-  const variable=tokens.filter(x=>/^inherent_craft_[1-9][0-9]*$/.test(x))
-    .map(token=>craftRows.find(r=>"inherent_craft_"+r.item_id===token));
-  const added=tokens.filter(x=>!/^inherent_craft_[1-9][0-9]*$/.test(x)).length;
-  const trinkets=["trinket1","trinket2"].map(id=>
-    (state.seasonGear?.choices?.trinket||[]).find(r=>String(r.item_id)===field(id)))
-    .filter(Boolean);
-  const status=combinedEmbellishmentStatus([...selected.map(id=>byId.get(id)),...variable],added,trinkets);
+  const choices=state.seasonGear?.choices||{};
+  return {
+    specialIds:rows("special-rows").map(row=>row.querySelector('[data-field="item_id"]')?.value).filter(Boolean),
+    craftTokens:rows("crafted-rows").map(row=>row.querySelector('[data-field="embellishment"]')?.value||""),
+    trinketIds:["trinket1","trinket2"].map(field),
+    bySpecial:new Map((choices.special_effect_gear_candidate||[]).map(x=>[String(x.item_id),x])),
+    byCraft:new Map((choices.selectable_stat_craft||[]).map(x=>["inherent_craft_"+x.item_id,x])),
+    byTrinket:new Map((choices.trinket||[]).map(x=>[String(x.item_id),x]))
+  };
+}
+function projectedEquipmentLimits(snapshot,{specialIds=snapshot.specialIds,
+  craftTokens=snapshot.craftTokens,trinketIds=snapshot.trinketIds}={}){
+  const tokens=craftTokens.filter(Boolean);
+  const isInherent=x=>/^inherent_craft_[1-9][0-9]*$/.test(x);
+  const inherent=tokens.filter(isInherent).map(x=>snapshot.byCraft.get(x));
+  const trinkets=trinketIds.map(x=>snapshot.byTrinket.get(x)).filter(Boolean);
+  return combinedEmbellishmentStatus(
+    [...specialIds.map(x=>snapshot.bySpecial.get(x)),...inherent],
+    tokens.filter(x=>!isInherent(x)).length,trinkets);
+}
+function refreshCraftLimitOptions(){
+  const snapshot=equipmentLimitSelection();
+  const rows=[...($("crafted-rows")?.querySelectorAll?.(".gear-row")||[])];
+  for(const [index,row] of rows.entries()){
+    const select=row.querySelector('[data-field="embellishment"]');
+    let changed=false;
+    for(const opt of Array.from(select?.options||[])){
+      const blocked=Boolean(opt.value&&opt.value!==select.value&&
+        projectedEquipmentLimits(snapshot,{craftTokens:snapshot.craftTokens.map((v,i)=>i===index?opt.value:v)}).embellishmentBlocked);
+      if(blocked&&!opt.disabled){
+        opt.dataset.sharedLimit="true";opt.disabled=true;
+        opt.title="기존 장식 하나를 해제한 후 선택하세요.";changed=true;
+      }else if(!blocked&&opt.dataset.sharedLimit==="true"){
+        delete opt.dataset.sharedLimit;opt.disabled=opt.dataset.historic==="true";
+        opt.title="";changed=true;
+      }
+    }
+    if(changed)searchChoices.get(select)?.sync();
+  }
+}
+function refreshCombinedEmbellishmentStatus(){
+  const snapshot=equipmentLimitSelection();
+  const trinkets=snapshot.trinketIds.map(x=>snapshot.byTrinket.get(x)).filter(Boolean);
+  const status=projectedEquipmentLimits(snapshot);
   const note=$("combined-embellishment-note");
   const pending=trinkets.some(r=>r.source_crafted_equipment&&!r.equipment_limit);
   if(note)note.textContent="고유 장식 "+status.inherent+"개 · 추가 장식 "+status.added+
@@ -835,6 +915,7 @@ function refreshEquipmentSelectionUI(){
     btn.disabled=!state.seasonGear;
   }
   drawInlineEquipment();
+  refreshCraftLimitOptions();
   if(typeof refreshCombinedEmbellishmentStatus==="function")refreshCombinedEmbellishmentStatus();
 }
 function equipmentKind(select){
@@ -2054,29 +2135,37 @@ function specialAllowedSlots(item,spec=field("spec")) {
     .map(([slot])=>slot);
 }
 function refreshSpecialSlots() {
-  const used=new Set(),ids=new Set();
+  const used=new Set(),ids=new Set(),entries=[];
   const reserved=new Set(selectedPhysicalSlotRows().filter(x=>x.craft).map(x=>x.slot));
   for(const row of $("special-rows").querySelectorAll(".gear-row")) {
     const id=row.querySelector('[data-field="item_id"]');
     const slot=row.querySelector('[data-field="slot"]');
-    const note=row.querySelector(".auto-slot-note");
+    const note=row.querySelector(".auto-slot-note"),prior=slot.value;
     slot.value="";
     if(!id?.value){note.textContent="장비를 선택하면 부위가 자동 지정됩니다.";continue;}
     const item=state.seasonGear?.choices?.special_effect_gear_candidate
       ?.find(x=>x.item_id===Number(id.value));
-    if(!item) {note.textContent="이전 세션 장비 또는 시즌 목록에 없는 ID · 재선택 필요";continue;}
+    if(!item){note.textContent="이전 세션 장비 또는 시즌 목록에 없는 ID · 재선택 필요";continue;}
     const valid=specialAllowedSlots(item);
-    // Assign a free equivalent slot if possible. If a restored selection
-    // conflicts with a craft, retain the conflict for explicit correction.
-    const chosen=valid.find(x=>!used.has(x)&&!reserved.has(x))||
-      valid.find(x=>!used.has(x));
-    if(!chosen||ids.has(item.item_id)) {
-      note.textContent="이 전문화에서 장착할 수 없거나 중복된 장비입니다.";
-      continue;
+    if(!valid.length||ids.has(item.item_id)){
+      note.textContent="이 전문화에서 장착할 수 없거나 중복된 장비입니다.";continue;
     }
-    slot.value=chosen;used.add(chosen);ids.add(item.item_id);
-    note.textContent="자동 부위: "+slotNames[chosen]+
-      (valid.length>1?" (동일 유형의 다른 장비는 남는 칸으로 배정)":"");
+    ids.add(item.item_id);entries.push({slot,note,prior,valid});
+  }
+  // Keep valid existing owners first; adding another ring must not
+  // reorder unrelated rows or silently displace a crafted selection.
+  for(const entry of entries)if(entry.valid.includes(entry.prior)&&
+      !used.has(entry.prior)&&!reserved.has(entry.prior)){
+    entry.slot.value=entry.prior;used.add(entry.prior);
+  }
+  for(const {slot,note,valid} of entries){
+    if(!slot.value){
+      const chosen=valid.find(x=>!used.has(x)&&!reserved.has(x))||valid.find(x=>!used.has(x));
+      if(chosen){slot.value=chosen;used.add(chosen);}
+    }
+    note.textContent=slot.value?"자동 부위: "+slotNames[slot.value]+
+      (valid.length>1?" (동일 유형의 다른 장비는 남는 칸으로 배정)":""):
+      "이 전문화에서 장착할 수 없거나 중복된 장비입니다.";
   }
 }
 // Slot-first UI uses the existing physical recipe/spec compatibility owner.
@@ -3600,6 +3689,7 @@ function refreshCraftChoices(){
     }
   }
   refreshCraftSlotAvailability();
+  refreshCraftLimitOptions();
   syncSearchChoices();
 }
 function chosenCraft(slot,exactItemId=null,token=null,metadata=null) {
@@ -3717,7 +3807,19 @@ function gearInputs(nodeId, config) {
       }else if(name==="embellishment") {
         input.appendChild(option("","부위를 먼저 선택하세요"));
         input.disabled=true;
-        input.addEventListener("change",()=>syncCraftRow(row,false));
+        input.addEventListener("change",()=>{
+          // Native disabled choices are advisory UI protection; guard the
+          // same change handler for the searchable select and synthetic events.
+          const prior=JSON.parse(row.dataset.optionCraftScope||'["",""]')[1];
+          const blocked=input.value&&input.value!==prior&&
+            projectedEquipmentLimits(equipmentLimitSelection()).embellishmentBlocked;
+          if(blocked){
+            input.value=prior;syncCraftRow(row,true);
+            setNotice("기존 장식 하나를 해제한 후 선택하세요.",true);
+          }else syncCraftRow(row,false);
+          syncGearOptionOwnership(row);
+          refreshEquipmentSelectionUI();
+        });
       }else if(name==="stat_a"||name==="stat_b") {
         input.appendChild(option("","스탯 선택"));
         for(const [value,labelName] of Object.entries(statNames))
@@ -3818,6 +3920,9 @@ function fillGearRows(nodeId, entries) {
     }
     // Do not relabel options from an earlier build as newly source-bound.
     // The fields are browser-only provenance; never submit them as SimC options.
+    if(nodeId==="special-rows"){
+      delete row.dataset.selectionItem;delete row.dataset.selectionOrder;
+    }
     row.dataset.optionSourceBuild=entry?.option_source_build??state.seasonGear?.season_build??"";
     row.dataset.optionSourceLevel=entry?.option_source_level??String(entry?.ilevel??field("ilevel"));
     syncGearOptionOwnership(row,true);

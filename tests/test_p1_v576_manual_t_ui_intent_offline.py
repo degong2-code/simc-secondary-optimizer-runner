@@ -47,10 +47,10 @@ node("manual-t-mode").checked=false;
 updateManualTMode();
 assert.equal(input.required,false);
 assert.equal(input.disabled,true);
-assert.equal(input.value,"");
+// Approved dormant draft: never transmitted in automatic mode.
+assert.equal(input.value,"3414");
 assert.equal(manualFinalTOrNull(),null);
 assert.equal(buildRequest().controls.final_T,null);
-input.value="3414";
 assert.equal(manualFinalTOrNull(),null);
 assert.equal(buildRequest().controls.final_T,null);
 node("manual-t-mode").checked=true;updateManualTMode();
@@ -80,8 +80,8 @@ for(const value of ["","0","100001","1.5"]){
 input.value="3414";await emitControlEvent("start-btn","click");
 assert.equal(prepares,1);assert.equal(confirms,1);assert.equal(posts[0][1].payload.controls.final_T,3414);
 node("manual-t-mode").checked=false;await emitControlEvent("manual-t-mode","change");
-assert.equal(input.required,false);assert.equal(input.disabled,true);assert.equal(input.value,"");
-input.value="3414";await emitControlEvent("start-btn","click");
+assert.equal(input.required,false);assert.equal(input.disabled,true);assert.equal(input.value,"3414");
+await emitControlEvent("start-btn","click");
 assert.equal(posts[1][1].payload.controls.final_T,null);
 """)
 
