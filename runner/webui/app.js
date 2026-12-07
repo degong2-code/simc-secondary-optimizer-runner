@@ -7263,6 +7263,8 @@ function renderProgress(data) {
   const interrupted=!data.active && state.longrunEnabled &&
     (worker==="RUNNING"||worker==="QUEUED");
   const blocked=["BLOCKED_OR_PARTIAL","PARTIAL_OR_BLOCKED"].includes(worker);
+  const unknown=!data.active&&!blocked&&!cancelled&&!paused&&!interrupted&&
+    worker!=="NOT_STARTED"&&worker!=="BUDGET_EXHAUSTED"&&!worker.startsWith("PASS");
   const status=data.active?worker:
     cancelled?"사용자 요청으로 중단 · 완료한 후보 보존 · 같은 세션 재개 가능":
     blocked?
@@ -7295,6 +7297,7 @@ function renderProgress(data) {
     $("stage-text").textContent+=" · "+(stages[diagnostic.stage]?"실패 단계: "+stages[diagnostic.stage]+" · ":"")+
       detail+(diagnostic.code?" · 코드: "+diagnostic.code:"")+" · 로컬 로그: V293_WORKER.log";
   }
+  if(unknown) $("stage-text").textContent+=" · 확인되지 않은 실행 상태입니다.";
   if(state.savedResultOnly)
     $("stage-text").textContent+=
       " · 이전 관측 파일은 보존되지만 이번 중단·차단 회차의 완료 결과는 아닙니다.";
@@ -7305,6 +7308,7 @@ function renderProgress(data) {
     paused?"회차 중단 · 재개 가능":
     interrupted?"실행 중단 · 재개 가능":
     blocked?"실행 차단":
+    unknown?"실행 상태 미확인":
     worker==="BUDGET_EXHAUSTED"?"탐색 상한 도달 · 결과 확인 필요":
     state.longrunEnabled&&data.result_ready?"관측 결과 저장 · 재개 가능":
     data.result_ready&&worker.startsWith("PASS")?"완료":"대기";
@@ -7550,7 +7554,6 @@ function renderExecutionSnapshot(snapshot){
   renderProgress(snapshot.progress);
   if(snapshot.resultScope==="saved"||snapshot.resultError){
     state.savedResultOnly=Boolean(snapshot.progress?.result_ready&&!snapshot.progress?.active);
-    state.longrunCompleted=false; // allow re-reading a missing/unmatched result
     if(!state.viewedSession){
       clearResultContext();
       $("filled-result").hidden=true;$("empty-result").hidden=false;

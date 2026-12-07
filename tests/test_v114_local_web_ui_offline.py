@@ -6165,7 +6165,8 @@ assert.equal(node("result-context").hidden,true);
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 state.session="a".repeat(20);
-state.longrunCompleted=true;
+// This fixture represents an already observed terminal status.
+state.runStatusKnown=true;state.longrunCompleted=true;
 node("filled-result").hidden=false;
 let tick,period,reads=0;
 globalThis.setInterval=(fn,ms)=>{tick=fn;period=ms;return 1;};
@@ -6482,6 +6483,7 @@ assert.equal(node("run-label").textContent,"실행 상태 미확인");
 fail=false;response.progress.worker.status="UNRECOGNIZED";
 const previous=calls.length;await pollOnce();
 assert.equal(calls.length,previous+1);
+assert.equal(node("run-label").textContent,"실행 상태 미확인");
 assert.equal(node("filled-result").hidden,true);
 """)
 

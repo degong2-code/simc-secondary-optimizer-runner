@@ -6219,6 +6219,22 @@ class LocalWebAPIOffline(unittest.TestCase):
                 "absolute_rating_T"],stats)
             self.assertEqual({p:p.read_bytes() for p in folder.rglob("*")
                               if p.is_file()},before)
+            # A later failed invocation may advance progress but not rewrite
+            # the previous report. Both read paths retain their own evidence.
+            lr.durable.atomic(progress,{"schema":lr.durable.SCHEMA,
+                "status":"PARTIAL_OR_BLOCKED","completed_cases":2,
+                "native_attempts_cumulative":3})
+            lr.state(folder,"BLOCKED_OR_PARTIAL",reason="RESUME_FAILED")
+            before={p:p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+            got=self.client.get(url+"status",headers=self.headers).json()
+            direct=self.client.get(url+"result",headers=self.headers)
+            self.assertEqual(got["progress"]["worker"]["status"],"BLOCKED_OR_PARTIAL")
+            self.assertEqual(got["progress"]["completed_jobs"],2)
+            self.assertEqual(direct.status_code,200,direct.text)
+            self.assertEqual(direct.json()["status"],"PAUSED_USER_CANCEL")
+            self.assertEqual(direct.json()["completed_cases"],1)
+            self.assertEqual({p:p.read_bytes() for p in folder.rglob("*")
+                              if p.is_file()},before)
 
     def test_result_reads_previous_six_case_user_result_without_native(self):
         sid=self.plan()["session_id"]
