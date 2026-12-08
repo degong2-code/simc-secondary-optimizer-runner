@@ -542,7 +542,7 @@ const fs=require("fs"),assert=require("assert");
 const src=fs.readFileSync(process.argv[1],"utf8");
 const block=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return src.slice(i,j);};
 const sections=[
- block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),
+ block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data,"),
  block("function matchingInstalledGemVariants(","function runeCompatibility()"),
  block("function explicitOilPreparationRequested()","function explicitGemPreparationRequested()")
 ].join("\n");
@@ -725,8 +725,8 @@ const sections=[
  block("function selectedSocketInputIssue(){","function updateSeasonSocketBreakdown() {"),
  block("function validTargetIlevel()","function hasRequiredSelections()"),
  block("function oilNeedsOffhand()","function syncOilUseToggle()"),
- block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),
- block("function oilIntentSourceRow(data,hand,value) {","function renderInstalledOilLoadouts(data)"),
+ block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data,"),
+ block("function oilIntentSourceRow(data,hand,value) {","function renderInstalledOilLoadouts(data,"),
  block("function matchingInstalledGemVariants(","function renderVerifiedGemChoices()"),
  block("async function reuseVerifiedGemVariant(","async function chooseVerifiedGem()"),
  block("function verifiedInstalledGearScopeMatchesRun(","function verifiedExistingBudgetScopeMatchesRun()"),
