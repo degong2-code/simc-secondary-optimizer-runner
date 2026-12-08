@@ -6807,6 +6807,71 @@ assert.equal(node("run-label").textContent,"실행 상태 미확인");
 assert.equal(node("filled-result").hidden,true);
 """)
 
+    def test_v1094_selective_enchant_rune_restore_physical_slots(self):
+        """Exact current choices, projected hand conflicts and independent groups."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+const spec="deathknight/frost";
+node("spec").value=spec;state.seasonGear.weapon_forms[spec]="dual_one_hand";
+state.seasonOptionCatalogScope={build:f.build,level:334,sha:f.sha};
+state.installedE0Ids=new Set([89999]);
+state.installedOtherE0Choices=new Set(["feet:91234","main_hand:91236","off_hand:91236"]);
+state.dkRuneIds=new Set([3370,3368]);
+for(const [id,values] of Object.entries({
+ season_enchant_finger1:["89999"],season_enchant_finger2:["89999"],
+ "env-enchant-boots":["feet:91234"],"env-enchant-weapon":["main_hand:91236"],
+ "env-enchant-offhand":["off_hand:91236"],season_enchant_other:["feet:91234","main_hand:91236","off_hand:91236"],
+ dk_rune_main:["3370","3368"],dk_rune_off:["3370","3368"]}))
+ for(const v of values)node(id).appendChild(option(v,v));
+node("dk_rune_main").value="3370";
+node("env-enchant-boots").value="feet:91234";synchronizeInstalledEnchantChoice("env-enchant-boots");
+state.token="fixture";markSession("a".repeat(20));state.viewedSession="b".repeat(20);
+const old={installed_season_game_build:f.build,installed_manifest_sha256:"c".repeat(64),
+ user:{selected_season_enchants:{finger1:89999,finger2:89999,main_hand:91236},
+ runeforge_by_hand:{off_hand:3368}}};
+const plan=(input=old,groups=["enchants","runes"])=>planSelectiveDraft(input,groups,spec);
+assert.deepEqual(plan({user:{}}),{});
+assert.throws(()=>plan(old,["enchants"]),/동시에 적용/);
+assert.throws(()=>plan({...old,user:{...old.user,runeforge_by_hand:{main_hand:3370}}}),/동시에 적용/);
+assert.throws(()=>plan({...old,user:{selected_season_enchants:{feet:99999}}},["enchants"]),/현재 시즌/);
+assert.throws(()=>plan({...old,user:{selected_season_enchants:{unknown:91234}}},["enchants"]),/부위/);
+assert.throws(()=>plan({...old,installed_season_game_build:"12.9.9.99999"}),/현재 시즌/);
+assert.equal(field("env-enchant-boots"),"feet:91234");assert.equal(field("dk_rune_main"),"3370");
+const calls=[];api=async(path,opt)=>{calls.push([path,opt?.method||"GET"]);return old;};
+for(const key of ["enchants","runes"])node("history-copy-"+key).checked=true;
+await loadSelectedViewedDraft();
+assert.deepEqual(calls,[["/api/v1/sessions/"+"b".repeat(20)+"/inputs","GET"]]);
+assert.equal(field("season_enchant_finger1"),"89999");assert.equal(field("season_enchant_finger2"),"89999");
+assert.equal(field("env-enchant-boots"),"");assert.equal(field("env-enchant-weapon"),"main_hand:91236");
+assert.equal(field("season_enchant_other"),"main_hand:91236");
+assert.equal(field("dk_rune_main"),"");assert.equal(field("dk_rune_off"),"3368");
+assert.equal(state.session,"a".repeat(20));assert.equal(state.viewedSession,"b".repeat(20));
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+assert.equal(state.seasonGearTargetIlevel,334);
+assert.equal(field("trinket1"),"270175");assert.equal(field("food"),"verified_food");
+applySelectiveDraft(plan({user:{selected_season_enchants:{}}},["enchants"]));
+assert.equal(field("season_enchant_other"),"");assert.equal(field("env-enchant-weapon"),"");
+assert.equal(field("dk_rune_off"),"3368");
+state.seasonGear.weapon_forms[spec]="two_hand";
+assert.throws(()=>plan(old,["runes"]),/현재 죽음의 기사/);
+state.seasonGear.weapon_forms[spec]="dual_one_hand";
+state.seasonOptionCatalogScope=null;
+assert.throws(()=>plan(old,["runes"]),/현재 죽음의 기사/);
+applySelectiveDraft(plan({user:{runeforge_by_hand:{}}},["runes"]));
+assert.equal(field("dk_rune_off"),"");
+const row={enchant_id:91234,slot:"feet",simc_token:"enchant_boots__fixture",
+ physical_scroll_item_id:12345,highest_verified_quality_rank:3,
+ status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false};
+state.oilCatalog.enchant_preparation_source={game_build:f.build,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+ runtime_selectable:false,items:[row]};
+renderSeasonOptionCatalog(null);
+const draft=plan({...old,user:{selected_season_enchants:{feet:91234}}},["enchants"]);
+applySelectiveDraft(draft);
+assert.equal(field("env-enchant-boots"),"feet:91234");assert.equal(field("season_enchant_other"),"");
+assert.equal(state.installedOtherE0Choices.size,0);assert.equal(state.installedE0Ids.size,0);
+""")
+
     def test_v1093_selective_flask_oil_restore_uses_current_choices(self):
         """Saved physical F/O only; no old SHA or inferred automatic mode."""
         from tests.webui_behavior import run_web_behavior

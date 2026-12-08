@@ -8311,7 +8311,22 @@ async function refreshStoredDraftOil(){
 }
 // Partial draft copying has no authority over the stored session or installed
 // source. Only explicitly selected, present input fields can be copied.
-const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","special","craft","gems","flask","oil","consumables"];
+const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","special","craft","gems","flask","oil","enchants","runes","consumables"];
+function permanentEnchantSlotControls(){
+  return [["head","env-enchant-helm"],["neck","env-enchant-neck"],
+    ["shoulders","env-enchant-shoulders"],["back","env-enchant-back"],
+    ["chest","env-enchant-chest"],["wrists","env-enchant-wrists"],
+    ["hands","env-enchant-hands"],["waist","env-enchant-waist"],
+    ["legs","env-enchant-legs"],["feet","env-enchant-boots"],
+    ["main_hand","env-enchant-weapon"],["off_hand","env-enchant-offhand"]];
+}
+function selectiveEnchantSlotControls(){
+  return [["finger1","season_enchant_finger1"],["finger2","season_enchant_finger2"],
+    ...permanentEnchantSlotControls()];
+}
+function selectiveRuneSlotControls(){
+  return [["main_hand","dk_rune_main"],["off_hand","dk_rune_off"]];
+}
 function selectedDraftGroups(){
   return selectiveDraftGroups.filter(key=>$("history-copy-"+key)?.checked);
 }
@@ -8541,6 +8556,70 @@ function planSelectiveDraft(inputs,groups,currentSpec){
       plan.oil=copy;
     }
   }
+  // The saved physical map is replacement intent for that group only.
+  // A missing map is not a recorded "none". Current catalogue proof is
+  // checked independently; a historical exact-scope receipt grants nothing.
+  const enchantSlots=selectiveEnchantSlotControls(),runeSlots=selectiveRuneSlotControls();
+  const currentBuild=field("season-game-build")||state.verifiedInstalledBuildFromThisPage||
+    state.flaskPreparationBuildFromThisPage;
+  const scope=state.seasonOptionCatalogScope;
+  const exactOptions=Boolean(sameEnhancementBuild()&&scope?.build===currentBuild&&
+    scope?.level===Number(field("ilevel"))&&
+    /^[a-f0-9]{64}$/.test(scope?.sha||"")&&
+    scope.sha===state.seasonGear?.installed_manifest_sha256&&
+    verifiedInstalledGearScopeMatchesRun(currentBuild,Number(field("ilevel"))));
+  const form=state.seasonGear?.season_build===currentBuild?
+    state.seasonGear?.weapon_forms?.[currentSpec]:null;
+  const source=state.oilCatalog?.enchant_preparation_source;
+  const sourceOptions=Boolean(sameEnhancementBuild()&&state.commonEnchantPreparationShown&&
+    state.oilCatalog?.schema==="v113_verified_installed_oil_loadouts_v1"&&
+    state.oilCatalog.game_build===currentBuild&&source?.game_build===currentBuild&&
+    source.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&source.runtime_selectable===false);
+  const readMap=(raw,slots,label)=>{
+    if(!raw||typeof raw!=="object"||Array.isArray(raw)||
+       Object.keys(raw).some(k=>!slots.some(([slot])=>slot===k)))
+      throw Error("저장된 "+label+" 부위가 유효하지 않습니다.");
+    return Object.fromEntries(Object.entries(raw).map(([slot,id])=>
+      [slot,integer(id,1,999999999,label+" ID")]));
+  };
+  if(selected.has("enchants")&&has(u,"selected_season_enchants")){
+    const copy=readMap(u.selected_season_enchants,enchantSlots,"영구 마부");
+    for(const [slot,id] of Object.entries(copy)){
+      const node=$(enchantSlots.find(([key])=>key===slot)[1]);
+      const ring=slot.startsWith("finger"),value=ring?String(id):slot+":"+id;
+      const opt=Array.from(node.options).find(o=>o.value===value&&!o.disabled&&o.dataset?.historic!=="true");
+      const installed=exactOptions&&(ring?state.installedE0Ids?.has(id):state.installedOtherE0Choices?.has(value));
+      const preparation=sourceOptions&&opt?.dataset?.preparation==="true";
+      if(!opt||(!installed&&!preparation)||
+         (slot==="off_hand"&&!["dual_one_hand","dual_two_hand"].includes(form))||
+         (slot==="main_hand"&&!form))
+        throw Error("저장된 영구 마부를 현재 시즌·장비 부위에서 선택할 수 없습니다. 현재 입력을 유지합니다.");
+    }
+    plan.enchants=copy;
+  }
+  if(selected.has("runes")&&has(u,"runeforge_by_hand")){
+    const copy=readMap(u.runeforge_by_hand,runeSlots,"룬벼리기");
+    for(const [hand,id] of Object.entries(copy)){
+      const node=runeSlots.find(([key])=>key===hand)[1];
+      if(!exactOptions||!currentSpec.startsWith("deathknight/")||!form||
+         (hand==="off_hand"&&form!=="dual_one_hand")||
+         !state.dkRuneIds.has(id)||!enabledChoice(node,id))
+        throw Error("저장된 룬벼리기를 현재 죽음의 기사·무기에 적용할 수 없습니다. 현재 입력을 유지합니다.");
+    }
+    plan.runes=copy;
+  }
+  if(has(plan,"enchants")||has(plan,"runes")){
+    // Compare projected owners, including the legacy single-slot mirror,
+    // before modifying either group. Never auto-remove an unselected group.
+    for(const [hand,runeNode] of runeSlots){
+      const enchantNode=enchantSlots.find(([slot])=>slot===hand)[1];
+      const enchant=has(plan,"enchants")?plan.enchants[hand]:
+        (field(enchantNode)||field("season_enchant_other").startsWith(hand+":"));
+      const rune=has(plan,"runes")?plan.runes[hand]:field(runeNode);
+      if(enchant&&rune)
+        throw Error("같은 무기에 룬벼리기와 영구 마부를 동시에 적용할 수 없습니다. 두 그룹을 함께 선택하거나 기존 선택을 해제하세요.");
+    }
+  }
   if(selected.has("consumables")){
     const choices=u.consumable_choices;
     const keys=["food","potion","augmentation"].filter(key=>has(choices,key));
@@ -8633,6 +8712,19 @@ function applySelectiveDraft(plan){
     oilCompatibility();
     renderOilPreparationChoices(state.oilCatalog);
   }
+  if(has("enchants")){
+    for(const [slot,id] of selectiveEnchantSlotControls()){
+      const eid=plan.enchants[slot];
+      $(id).value=eid?(slot.startsWith("finger")?String(eid):slot+":"+eid):"";
+    }
+    // Reuse the normal physical-slot mirror owner, without a separate paint.
+    synchronizeInstalledEnchantChoice("env-enchant-helm",{refresh:false});
+  }
+  if(has("runes")){
+    for(const [hand,id] of selectiveRuneSlotControls())
+      $(id).value=String(plan.runes[hand]??"");
+    runeCompatibility();
+  }
   if(has("raid_buffs"))$("raid_buffs").checked=plan.raid_buffs;
   if(has("cap"))$("max-single-stat-percent").value=String(plan.cap);
   if(has("final_T")){
@@ -8660,6 +8752,8 @@ function applySelectiveDraft(plan){
   if(has("consumables")||has("flask")||has("oil")){
     refreshDefaultConsumableSummaries({applyAuto:false});syncSearchChoices();
   }else if(levelChanged||has("gems"))renderVerifiedGemChoices();
+  if((has("enchants")||has("runes"))&&!has("consumables")&&!has("flask")&&!has("oil"))
+    syncSearchChoices();
   if(state.lastUserBlocker)clearUserBlocker();
 }
 async function loadSelectedViewedDraft(){
@@ -8675,7 +8769,7 @@ async function loadSelectedViewedDraft(){
   resetSelectiveDraftControls();
   switchView("optimizer");
   if(designUi.ready)designSetTask(Object.keys(plan).every(key=>
-    ["craft","gems","flask","oil","consumables"].includes(key))?"enhance":"character");
+    ["craft","gems","flask","oil","enchants","runes","consumables"].includes(key))?"enhance":"character");
   setNotice("선택한 이전 조건만 반영했습니다. 기록에 없는 값과 나머지 입력·실행 대상은 유지됩니다."+
     (Object.hasOwn(plan,"ilevel")?" · 목표 레벨의 환경은 실행 전 확인":""));
 }
@@ -9950,13 +10044,8 @@ async function rollbackSimcUpdater() {
 // v620: independent visible armor-slot controls feed the SAME existing
 // season_enchant_other field and server-side v106/v098/v096 E0 contract.
 // One physical enchant at a time until multi-slot B/T proof is implemented.
-function synchronizeInstalledEnchantChoice(sourceId) {
-  const slotControls=[["head","env-enchant-helm"],["neck","env-enchant-neck"],
-    ["shoulders","env-enchant-shoulders"],["back","env-enchant-back"],
-    ["chest","env-enchant-chest"],["wrists","env-enchant-wrists"],
-    ["hands","env-enchant-hands"],["waist","env-enchant-waist"],
-    ["legs","env-enchant-legs"],["feet","env-enchant-boots"],
-    ["main_hand","env-enchant-weapon"],["off_hand","env-enchant-offhand"]];
+function synchronizeInstalledEnchantChoice(sourceId,{refresh=true}={}) {
+  const slotControls=permanentEnchantSlotControls();
   const directIds=slotControls.map(([,id])=>id);
   const value=field(sourceId);
   if(directIds.includes(sourceId)) {
@@ -9979,7 +10068,7 @@ function synchronizeInstalledEnchantChoice(sourceId) {
     }
   }
   // Rings and all other physical slots are independent selections.
-  updateBudgetPreview();
+  if(refresh)updateBudgetPreview();
 }
 // Both existing stop controls use the same acknowledged server action.
 // No retry, new worker, cache mutation or cancellation on navigation.
