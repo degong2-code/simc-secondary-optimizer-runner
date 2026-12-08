@@ -374,6 +374,61 @@ class LocalLongRunHTTP(unittest.TestCase):
         self.assertEqual((result_dir/"V291_RESULT.json").read_bytes(),
                          before[str(result_dir/"V291_RESULT.json")])
 
+    def test_v1097_combined_start_prechecks_once_and_preserves_config(self):
+        jobs=self.app.state.jobs
+        data={"controls":self.valid_controls,"binary":"c:/simc.exe",
+              "revision":"abc1234","current_season_product":True,
+              "max_native_calls":12}
+        endpoint="/api/v1/longrun/start"
+        r=self.post(endpoint,data)
+        self.assertEqual(r.status_code,200,r.text)
+        jobs.args_for_existing.assert_called_once()
+        service.prepare.assert_called_once()
+        web.subprocess.Popen.assert_called_once()
+        seal=service.config_path(self.folder)
+        original=seal.read_bytes()
+        self.assertEqual(service.selected_scout_iterations(service.config(self.folder)),56)
+        self.child.exit_code=0
+        jobs.args_for_existing.reset_mock()
+        service.prepare.reset_mock()
+        web.subprocess.Popen.reset_mock()
+        r=self.post(endpoint,data)
+        self.assertEqual(r.status_code,200,r.text)
+        jobs.args_for_existing.assert_called_once()
+        service.prepare.assert_called_once()
+        web.subprocess.Popen.assert_called_once()
+        self.assertEqual(seal.read_bytes(),original)
+        # Explicit prepare is still a full independent precheck with no spawn.
+        self.child.exit_code=0
+        jobs.args_for_existing.reset_mock()
+        service.prepare.reset_mock()
+        web.subprocess.Popen.reset_mock()
+        r=self.post("/api/v1/longrun/prepare",data)
+        self.assertEqual(r.status_code,200,r.text)
+        jobs.args_for_existing.assert_called_once()
+        service.prepare.assert_called_once()
+        web.subprocess.Popen.assert_not_called()
+        self.assertEqual(seal.read_bytes(),original)
+
+    def test_v1097_combined_start_still_checks_persisted_scope_before_spawn(self):
+        jobs=self.app.state.jobs
+        data={"controls":self.valid_controls,"binary":"c:/simc.exe",
+              "revision":"abc1234","current_season_product":True,
+              "max_native_calls":12}
+        expected={"fresh_v212_installed_manifest_sha256":"a"*64,
+                  "game_build":"12.1.7.71319","target_ilevel":334}
+        with mock.patch.object(jobs,"prepare_with_internal_special_L",
+                return_value=(self.folder,None,expected,None)), \
+             mock.patch.object(jobs,"_read_environment_summary",
+                return_value=dict(expected,target_ilevel=333)):
+            r=self.post("/api/v1/longrun/start",data)
+        self.assertEqual(r.status_code,422,r.text)
+        self.assertIn("WEB_FRESH_SESSION_INSTALL_SHA_DRIFT",r.text)
+        jobs.args_for_existing.assert_not_called()
+        service.prepare.assert_not_called()
+        web.subprocess.Popen.assert_not_called()
+        self.assertIsNone(service.config(self.folder))
+
     def test_prepare_before_cache_import_does_not_start_native_worker(self):
         data={"controls":self.valid_controls,"binary":"c:/simc.exe",
               "revision":"abc1234","current_season_product":True,

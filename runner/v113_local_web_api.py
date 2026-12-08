@@ -4759,14 +4759,29 @@ class LocalJobs:
                 "environment_manifest":environment,
                 "environment_build":self._read_environment_build_summary(folder)}
 
+    @staticmethod
+    def _check_prepared_environment(expected, persisted):
+        # Internal preparation summary is only a scope comparison, never
+        # authority to skip the persisted environment/identity precheck.
+        if (type(expected) is dict and
+                expected.get("fresh_v212_installed_manifest_sha256") is not None):
+            if (type(persisted) is not dict or any(
+                    persisted.get(key)!=expected.get(key) for key in (
+                        "fresh_v212_installed_manifest_sha256",
+                        "game_build","target_ilevel"))):
+                raise sessions.SessionBlocked(
+                    "WEB_FRESH_SESSION_INSTALL_SHA_DRIFT")
+
     def longrun_launch(self, folder, *, budget=None, batch=4, elapsed=900,
-                       cache_only=False, archive=None, sha=None, continuous=False):
+                       cache_only=False, archive=None, sha=None, continuous=False,
+                       expected_environment=None, progress=None):
         with self.lock:
             if self.is_active(folder):
                 raise HTTPException(409,detail={"code":"SESSION_ALREADY_RUNNING"})
             queued_for_spawn=False
             try:
                 environment=self._read_environment_summary(folder)
+                self._check_prepared_environment(expected_environment,environment)
                 previous=longrun_sessions.config(folder)
                 requested_budget=(previous["native_budget"]
                                   if previous is not None else budget)
@@ -4803,6 +4818,7 @@ class LocalJobs:
                     if not (staged/"simc_results"/"V291_JOURNAL.jsonl").is_file():
                         raise longrun_sessions.LocalLongRunBlocked(
                             "V293_CACHE_ONLY_REQUIRES_EXISTING_CASES")
+                if progress is not None:progress("OPTIMIZER_LAUNCH")
                 cancel=longrun_sessions.stage_path(folder,budget)/"CANCEL"
                 if cancel.exists():cancel.unlink()
                 longrun_sessions.state(folder,"QUEUED")
@@ -4853,8 +4869,8 @@ class LocalJobs:
                 "max_new_native_this_invocation":(0 if cache_only else batch),
                 "new_native_execution_permitted":not cache_only}
 
-    def longrun_prepare(self, request, *, progress=None):
-        """Explicit source-bound session setup; no optimization DPS Native."""
+    def _longrun_stage(self, request, *, progress=None):
+        """Common source/profile preparation; no long-run replay or spawn."""
         if request.current_season_product is not True:
             raise HTTPException(422,detail={"code":"V293_VERIFIED_SEASON_REQUIRED"})
         # Older Windows source ZIPs can still create historical v213 plans.
@@ -4879,29 +4895,6 @@ class LocalJobs:
             self.prepare_with_internal_special_L(params,**(
                 {"progress":progress} if progress is not None else {})))
         if progress is not None:progress("OPTIMIZER_SESSION")
-        with self.lock:
-            if self.is_active(folder):
-                raise HTTPException(409,detail={"code":"SESSION_ALREADY_RUNNING"})
-            try:
-                # A just-prepared summary is not a persisted session seal.
-                # Read the actual fresh manifest (including v435 selected
-                # identity checks) and bind its scope before the one precheck.
-                if (type(environment) is dict and
-                        environment.get("fresh_v212_installed_manifest_sha256") is not None):
-                    persisted=self._read_environment_summary(folder)
-                    if (type(persisted) is not dict or any(
-                            persisted.get(key)!=environment.get(key) for key in (
-                                "fresh_v212_installed_manifest_sha256",
-                                "game_build","target_ilevel"))):
-                        raise sessions.SessionBlocked(
-                            "WEB_FRESH_SESSION_INSTALL_SHA_DRIFT")
-                    environment=persisted
-                self.args_for_existing(folder,environment_summary=environment)
-                longrun_sessions.establish(folder,request.max_native_calls)
-            except HTTPException:
-                raise
-            except Exception as exc:
-                raise blocked(exc) from None
         response={"session_id":folder.name,
                   "status":"LONGRUN_SOURCE_PREPARED_NO_DPS_NATIVE",
                   "native_attempt_ceiling_cumulative":request.max_native_calls,
@@ -4920,17 +4913,41 @@ class LocalJobs:
                     hydrated["selected_G_delta_native_calls"])
             if "selected_oil_native_calls" in hydrated:
                 response["selected_oil_native_calls_this_start"]=hydrated["selected_oil_native_calls"]
+        return folder,response
+
+    def longrun_prepare(self, request, *, progress=None):
+        """Explicit source-bound session setup; no optimization DPS Native."""
+        folder,response=self._longrun_stage(request,progress=progress)
+        with self.lock:
+            if self.is_active(folder):
+                raise HTTPException(409,detail={"code":"SESSION_ALREADY_RUNNING"})
+            try:
+                environment=response["environment_manifest"]
+                if (type(environment) is dict and
+                        environment.get("fresh_v212_installed_manifest_sha256") is not None):
+                    persisted=self._read_environment_summary(folder)
+                    self._check_prepared_environment(environment,persisted)
+                    environment=persisted
+                self.args_for_existing(folder,environment_summary=environment)
+                longrun_sessions.establish(folder,request.max_native_calls)
+                response["environment_manifest"]=environment
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise blocked(exc) from None
         return response
 
     def longrun_start(self, request, *, progress=None):
-        prepared=self.longrun_prepare(request,**(
-            {"progress":progress} if progress is not None else {}))
-        if progress is not None:progress("OPTIMIZER_LAUNCH")
+        # Combined Start stages the source once and performs the persisted
+        # launch precheck/long-run preparation once under the launch lock.
+        # Explicit /prepare and later /resume remain independent prechecks.
+        # The child still independently verifies its complete inputs.
+        folder,prepared=self._longrun_stage(request,progress=progress)
         launched=self.longrun_launch(
-            self.folder(prepared["session_id"]),
-            budget=request.max_native_calls,
+            folder,budget=request.max_native_calls,
             batch=request.max_new_native_this_invocation,
-            elapsed=request.max_elapsed_seconds,continuous=request.continuous)
+            elapsed=request.max_elapsed_seconds,continuous=request.continuous,
+            expected_environment=prepared["environment_manifest"],progress=progress)
         launched.update({k:v for k,v in prepared.items()
                          if k not in ("status","new_dps_native_calls")})
         return launched
