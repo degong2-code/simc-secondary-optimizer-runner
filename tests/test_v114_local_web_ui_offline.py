@@ -5548,6 +5548,43 @@ const report=(active,cancel_requested,worker,ready=false,enabled=true)=>({
 
 """)
 
+    def test_v1102_invalid_socket_selection_stops_before_environment_and_is_visible(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();
+registerHandlers();state.token="fixture";state.busy=false;state.running=false;
+node("class-choice").value="hunter";
+node("season-build-remedy").hidden=true;
+switchView("optimizer");
+setFields({"season-target-socket-count":4,"season-existing-special-gem-id":240967});
+let calls=0,preps=0;
+api=async()=>{calls++;throw Error("UNEXPECTED_HTTP");};
+prepareSeasonBeforeOptimizerStart=async()=>{preps++;return true;};
+buttonState();
+assert.equal(node("start-btn").disabled,true);
+assert.equal(node("season-build-btn").disabled,false);
+assert.equal(node("season-socket-breakdown").hidden,false);
+assert.match(node("season-socket-breakdown").textContent,/5개 이상.*미사용/);
+assert.equal(node("user-guide-action").dataset.next,"sockets");
+await assert.rejects(prepareUserSelectedEnvironment(),e=>e.localInputCode==="USER_SOCKET_TOTAL_INVALID");
+await assert.rejects(buildSeasonEnvironment(true),e=>e.localInputCode==="USER_SOCKET_TOTAL_INVALID");
+await emitControlEvent("start-btn","click");
+assert.equal(state.lastUserBlocker.receipt.phase,"INITIAL_INPUT");
+assert.equal(state.lastUserBlocker.receipt.error_code,"USER_SOCKET_TOTAL_INVALID");
+assert.equal(state.lastUserBlocker.receipt.input_field,"season-target-socket-count");
+assert.equal(preps,0);assert.equal(calls,0);
+assert.equal(field("season-target-socket-count"),"4");
+assert.equal(field("season-existing-special-gem-id"),"240967");
+clearUserBlocker();setNotice("");
+node("season-target-socket-count").value="5";buttonState();
+assert.equal(node("season-socket-breakdown").hidden,true);
+assert.equal(node("start-btn").disabled,false);
+node("season-target-socket-count").value="4";node("season-existing-special-gem-id").value="";
+buttonState();assert.equal(node("start-btn").disabled,false);
+assert.equal(selectedSocketInputIssue(),null);
+assert.equal(calls,0);
+""")
+
     def test_v1040_optimizer_failure_receipt_separates_ready_environment_from_local_input(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""

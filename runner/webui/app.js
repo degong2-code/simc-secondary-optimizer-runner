@@ -4722,6 +4722,7 @@ function resolveAutomaticFlaskForSelectedOil(){
   refreshDefaultConsumableSummaries();
 }
 async function prepareUserSelectedEnvironment(optimizerEntry=false) {
+  requireSelectedSocketInput();
   const oilIssue=selectedOilInputIssue();
   if(oilIssue)throw Error(oilIssue);
   resolveAutomaticFlaskForSelectedOil();
@@ -5072,16 +5073,10 @@ function buildRequest() {
   if(Object.keys(exactOils).length&&
      Object.keys(exactOils).length!==controls.oil_hands.length)
     throw Object.assign(Error("기름 ItemID를 지정하려면 선택한 모든 손의 ID가 필요합니다."),{localInputCode:"USER_OIL_HAND_IDS_INCOMPLETE"});
+  requireSelectedSocketInput();
   const gemSocketTotal=valueInt("season-target-socket-count");
   const specialText=field("season-existing-special-gem-id");
-  if(specialText&&!/^[1-9][0-9]*$/.test(specialText))
-    throw Object.assign(Error("특수보석 ItemID는 양의 정수여야 합니다."),{localInputCode:"USER_SPECIAL_GEM_ID_INVALID"});
   const userSpecialGem=specialText?Number(specialText):null;
-  if(!Number.isSafeInteger(gemSocketTotal)||gemSocketTotal<4||
-     gemSocketTotal>64||
-     (userSpecialGem!==null&&(!Number.isSafeInteger(userSpecialGem)||
-      userSpecialGem>999999999||gemSocketTotal<5)))
-    throw Object.assign(Error("전체 소켓은 4~64개이며 특수보석 사용 시 최소 5개입니다."),{localInputCode:"USER_SOCKET_TOTAL_INVALID"});
   const flaskText=field("season-selected-flask-id");
   if(flaskText&&!/^[1-9][0-9]*$/.test(flaskText))
     throw Object.assign(Error("영약 ID는 검증된 양의 정수여야 합니다."),{localInputCode:"USER_FLASK_ID_INVALID"});
@@ -5301,6 +5296,8 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     [step,problem]=localChecks[code];
     if(Object.hasOwn(slotNames,err?.localInputSlot))step+=" · "+slotNames[err.localInputSlot];
     next="해당 항목의 환경을 재확인하거나 승인된 선택(미사용 포함)으로 변경하세요. 새 계산은 시작하지 않았습니다.";
+    if(code==="USER_SOCKET_TOTAL_INVALID"||code==="USER_SPECIAL_GEM_ID_INVALID")
+      next="강화 및 소모품 → 전체 소켓 수·특수보석을 확인하세요. 일반보석 4개를 유지하려면 특수보석 포함 5개 이상이 필요합니다. 시즌 재구축은 필요하지 않습니다.";
     if(["USER_CRAFT_ITEM_NOT_IN_SOURCE","USER_CRAFT_ITEM_ID_INVALID"].includes(code))
       next="강화 및 소모품 → 해당 장식의 제작장비 ItemID만 비우면 현재 후보에서 자동 선택합니다. 정확한 ID를 직접 입력할 수도 있습니다. 부위·장식·스탯은 유지하세요. 시즌 재구축은 필요하지 않습니다.";
     if(["USER_DUPLICATE_SELECTED_GEAR_SLOT","V106_DUPLICATE_SELECTED_GEAR_SLOT",
@@ -5411,11 +5408,12 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
   if(phase && !code)step=phases[phase];
   const inputFields={spec:"전문화",race:"종족",ilevel:"목표 아이템레벨",final_T:"최종 T",
     "max-single-stat-percent":"개별 스탯 최대 비율",targets:"대상 수",duration:"전투 시간",
-    "season-target-socket-count":"보석 소켓 수",trinket1:"장신구 1",trinket2:"장신구 2",
+    "season-target-socket-count":"보석 소켓 수","season-existing-special-gem-id":"특수보석",trinket1:"장신구 1",trinket2:"장신구 2",
     slot:"장비 부위",item_id:"장비 ID",embellishment:"장식",stat_a:"제작 스탯 1",
     stat_b:"제작 스탯 2",bonus_id:"장비 보너스 ID",redirected_base_stats:"전환 스탯"};
   const inputField=["USER_FORM_CONSTRAINT_INVALID","USER_DUPLICATE_SELECTED_GEAR_SLOT",
-    "USER_CRAFT_ITEM_NOT_IN_SOURCE","USER_CRAFT_ITEM_ID_INVALID"].includes(code)&&
+    "USER_CRAFT_ITEM_NOT_IN_SOURCE","USER_CRAFT_ITEM_ID_INVALID","USER_SOCKET_TOTAL_INVALID",
+    "USER_SPECIAL_GEM_ID_INVALID"].includes(code)&&
     Object.hasOwn(inputFields,err?.localInputField)?err.localInputField:null;
   if(inputField)step+=" · "+inputFields[inputField];
   const safeCode=value=>typeof value==="string"&&/^[A-Z][A-Z0-9_]{2,120}$/.test(value)?value:null;
@@ -5466,13 +5464,14 @@ function buttonState(active=false,ready=false) {
     !field("optimizer-oil-loadout");
   $("plan-btn").disabled=unresolved||busy||active||!state.token;
   $("season-build-btn").disabled=busy||active||!state.token;
-  $("user-variant-prepare-btn").disabled=busy||active||!state.token;
+  $("user-variant-prepare-btn").disabled=busy||active||!state.token||Boolean(selectedSocketInputIssue());
   const equipmentRefresh=$("equipment-refresh-btn");
   if(equipmentRefresh)equipmentRefresh.disabled=busy||active||!state.token;
   if(busy){
     $("source-credentials-save-btn").disabled=true;
     $("source-credentials-clear-btn").disabled=true;
   }
+  const socketIssue=updateSeasonSocketBreakdown();
   const needsEnvironment=Boolean(state.token)&&optimizerNeedsSeasonPreparation();
   const equipmentPrepare=$("equipment-prepare-btn");
   if(equipmentPrepare){
@@ -5506,6 +5505,7 @@ function buttonState(active=false,ready=false) {
     active?"최적화가 실행 중입니다. 중단하거나 완료한 뒤 다시 시작하세요.":
     !state.token?"로컬 서버 연결을 확인하고 다시 시작하세요.":
     !validTargetIlevel()?"목표 아이템레벨을 1~1000의 정수로 입력하세요.":
+    socketIssue?socketIssue.message:
     oilIssue?oilIssue:
     gearConflict?gearConflict.message:
     knownGearIssue?knownGearIssue.message:
@@ -5523,7 +5523,7 @@ function buttonState(active=false,ready=false) {
         "강화 및 소모품 → 무기 기름에서 선택한 품목의 검증 상태를 확인하세요."):
     combined?.blocked?combined.reason:"";
   $("start-btn").disabled=unresolved||busy||active||!state.token||
-    !validTargetIlevel()||Boolean(oilIssue)||Boolean(knownGearIssue)||(!needsEnvironment&&
+    !validTargetIlevel()||Boolean(socketIssue)||Boolean(oilIssue)||Boolean(knownGearIssue)||(!needsEnvironment&&
       (!hasRequiredSelections()||oilPending||combined?.blocked===true||Boolean(gearConflict)));
   // Store the reason beside the button where a disabled button can be read
   // by keyboard, touch and screen-reader users alike; tooltip alone is not.
@@ -5661,6 +5661,7 @@ function updateUserGuide(needsEnvironment){
     const link=Boolean(field("binary")&&field("revision"));
     const spec=Boolean(field("spec")),race=Boolean(field("race")),level=validTargetIlevel();
     const gearIssue=knownSelectedEquipmentIssue(),oilTarget=missingOilChoiceTarget();
+    const socketIssue=selectedSocketInputIssue();
     const charRows=()=>{
       row("직업 확인",inputLabel("class-choice")||"선택 필요",field("class-choice")?"check":"todo",!field("class-choice"));
       row("전문화 확인",inputLabel("spec")||"선택 필요",spec?"check":"todo",!spec);
@@ -5676,8 +5677,9 @@ function updateUserGuide(needsEnvironment){
       const rowIndex=craft&&["USER_CRAFT_ITEM_NOT_IN_SOURCE","USER_CRAFT_ITEM_ID_INVALID"].includes(craft.error_code)?
         Array.from($("crafted-rows")?.querySelectorAll(".gear-row")||[]).findIndex(r=>
           r.querySelector('[data-field="slot"]')?.value===craft.slot):-1;
-      label=rowIndex>=0?"문제 제작장비 입력 위치":"오류 보기";
-      next=rowIndex>=0?"craft-"+rowIndex:"notice";tone="error";
+      const socketBlocked=socketIssue&&["USER_SOCKET_TOTAL_INVALID","USER_SPECIAL_GEM_ID_INVALID"].includes(craft?.error_code);
+      label=rowIndex>=0?"문제 제작장비 입력 위치":socketBlocked?"보석 선택 확인":"오류 보기";
+      next=rowIndex>=0?"craft-"+rowIndex:socketBlocked?"sockets":"notice";tone="error";
     }else if(!link){
       heading="1. SimulationCraft 준비";
       row("설정에서 SimC 자동 확보·설치","","todo",true);
@@ -5687,6 +5689,10 @@ function updateUserGuide(needsEnvironment){
       heading="1. 캐릭터 및 목표 설정";
       message="필수 입력을 확인하세요.";
       charRows();label="캐릭터 선택 위치";next="character";
+    }else if(socketIssue){
+      heading="보석 선택 확인";message=socketIssue.message;
+      row("전체 소켓 수·특수보석","선택 확인 필요","todo",true);
+      label="보석 선택 확인";next="sockets";
     }else if(gearIssue?.row){
       heading="제작장비 선택 확인";message=gearIssue.message;
       row("제작장비 ItemID","현재 후보와 불일치","todo",true);
@@ -5805,6 +5811,11 @@ function followUserGuide(){
     switchView("optimizer");if(designUi.ready)designSetTask("enhance");
     const input=row?.querySelector('[data-field="item_id"]');
     input?.scrollIntoView?.({block:"center"});input?.focus?.({preventScroll:true});return;
+  }
+  if(next==="sockets"){
+    switchView("optimizer");if(designUi.ready)designSetTask("enhance");
+    const input=$("season-target-socket-count");
+    input.scrollIntoView?.({block:"center"});input.focus?.({preventScroll:true});return;
   }
   if(next==="oil-main"||next==="oil-off"){
     switchView("optimizer");if(designUi.ready)designSetTask("enhance");
@@ -6629,17 +6640,43 @@ async function clearSourceCredentials() {
   setNotice("API 인증정보 삭제 완료 · 저장된 시즌 결과는 변경하지 않았습니다.");
   await refreshSourceCredentialStatus();
 }
+// One local input rule for the guide, selected preparation and request.
+function selectedSocketInputIssue(){
+  const raw=field("season-target-socket-count"),total=Number(raw);
+  const gem=field("season-existing-special-gem-id");
+  if(gem&&(!/^[1-9][0-9]*$/.test(gem)||!Number.isSafeInteger(Number(gem))||Number(gem)>999999999))
+    return {code:"USER_SPECIAL_GEM_ID_INVALID",field:"season-existing-special-gem-id",
+      message:"특수보석 ItemID는 올바른 양의 정수여야 합니다."};
+  if(!/^[0-9]+$/.test(raw)||!Number.isSafeInteger(total)||total<4||total>64)
+    return {code:"USER_SOCKET_TOTAL_INVALID",field:"season-target-socket-count",
+      message:"전체 소켓 수는 4~64개여야 합니다."};
+  if(gem&&total<5)
+    return {code:"USER_SOCKET_TOTAL_INVALID",field:"season-target-socket-count",
+      message:"특수보석 사용 시 전체 소켓 수를 5개 이상으로 입력하거나 특수보석을 미사용으로 변경하세요."};
+  return null;
+}
+function requireSelectedSocketInput(){
+  const issue=selectedSocketInputIssue();
+  if(issue)throw Object.assign(Error(issue.message),{
+    localInputCode:issue.code,localInputField:issue.field});
+}
 function updateSeasonSocketBreakdown() {
   const total=Number(field("season-target-socket-count"));
   const special=field("season-existing-special-gem-id")!==""?1:0;
-  const ordinary=total-special;
-  $("season-socket-breakdown").textContent=(
-    !Number.isSafeInteger(total)||total<4||total>64?
-      "전체 소켓 수는 4~64개여야 합니다.":
-    ordinary<4?
-      "일반보석 4종을 유지하려면 특수보석 포함 총 5개 이상을 선택해야 합니다.":
-      "일반보석 "+ordinary+"개 + 특수보석 "+special+
-      "개 = 전체 소켓 "+total+"개 · 변경 시 새 구성 재검증 필요");
+  const issue=selectedSocketInputIssue(),note=$("season-socket-breakdown");
+  note.textContent=issue?issue.message:
+      "일반보석 "+(total-special)+"개 + 특수보석 "+special+
+      "개 = 전체 소켓 "+total+"개 · 변경 시 새 구성 재검증 필요";
+  // R5 keeps ordinary explanatory text hidden; actual invalid input is visible.
+  note.hidden=!issue;
+  for(const [id,owner] of [["season-target-socket-count","season-target-socket-count"],
+    ["season-verified-special-gem","season-existing-special-gem-id"]]){
+    const e=$(id);
+    e.setAttribute("aria-invalid",String(issue?.field===owner));
+    if(issue?.field===owner)e.setAttribute("aria-describedby","season-socket-breakdown");
+    else e.removeAttribute("aria-describedby");
+  }
+  return issue;
 }
 const optimizerStartLabels={
   OPTIMIZER_INPUT:"선택 입력 및 설치 환경 확인",
@@ -7062,6 +7099,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   // A normal optimizer click owns the target and automatic preparation.
   // Advanced settings apply only to their explicitly requested Build.
   if(forUserVariant){
+    requireSelectedSocketInput();
     const oilIssue=selectedOilInputIssue();
     if(oilIssue)throw Error(oilIssue);
   }
@@ -7142,18 +7180,8 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
   if(oilHands.length&&auto_select_observed_F_no_oil)
     throw Error("기름 선택과 기름 미사용 영약 자동 선택은 함께 실행할 수 없습니다.");
   const existingSpecial=forUserVariant?field("season-existing-special-gem-id"):"";
-  if(existingSpecial&&!/^[1-9][0-9]*$/.test(existingSpecial))
-    throw Error("기존 특수보석 ItemID는 양의 정수여야 합니다.");
   const existing_special_gem_id=existingSpecial?Number(existingSpecial):null;
-  if(existing_special_gem_id!==null&&
-      (!Number.isSafeInteger(existing_special_gem_id)||
-       existing_special_gem_id>999999999))
-    throw Error("특수보석 ItemID 범위가 올바르지 않습니다.");
   const requested_sockets=forUserVariant?valueInt("season-target-socket-count"):4;
-  if(!Number.isSafeInteger(requested_sockets)||
-     requested_sockets<(existing_special_gem_id===null?4:5)||
-     requested_sockets>64)
-    throw Error("일반보석은 4개 이상, 선택 특수보석까지 넣는 경우 5개 이상이 필요합니다.");
   const source_target_socket_count=requested_sockets;
   const socket_profile_spec=forUserVariant&&requested_sockets>4?field("spec"):null;
   if(socket_profile_spec==="warrior/fury")reference_G_track="fury_dual_2h";
@@ -11010,6 +11038,7 @@ function registerHandlers() {
     // Explicit season-only setup in settings remains independently available.
     manualFinalTOrNull();
     if(!equipmentOnly){
+      requireSelectedSocketInput();
       requireDistinctSelectedGearSlots();
       const issue=knownSelectedEquipmentIssue();
       if(issue)throw Object.assign(Error(issue.message),{localInputCode:issue.code,
@@ -11386,7 +11415,7 @@ function designSummary(needs){
     if(e.value&&(!available||!isSelectable(chosen)))enchantPending++;
   }
   const extras=[
-    ["전체 소켓",Number.isInteger(socketCount)&&socketCount>=4&&socketCount<=64?socketCount+"개":"확인 필요"],
+    ["전체 소켓",Number.isInteger(socketCount)&&socketCount>=4&&socketCount<=64?socketCount+"개":"확인 필요",null,selectedSocketInputIssue()?.message||""],
     ["영약",Number(flaskId)>0?1:0,1,Number(flaskId)>0&&!isSelectable(selectedOption("season-verified-flask"))?"선택 확인 필요":""],
     ["무기 기름",oilN,oilCap,oilCap===null?"적용 손 확인 필요":oilUseIntent?(selectedOilInputIssue()?"선택 확인 필요":""):"",!oilUseIntent?"미사용":""],
     ["음식",Number(foodChosen),1,foodChosen&&!isSelectable(selectedOption("food"))?"선택 확인 필요":""],
