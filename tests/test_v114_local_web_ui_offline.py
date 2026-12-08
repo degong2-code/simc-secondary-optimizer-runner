@@ -2274,7 +2274,8 @@ assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION
         self.assertNotIn('"/api/v1/native-batches"',js.text)
         self.assertIn('"/api/v1/sessions"',js.text)
         self.assertIn("async function loadRecentSessions(includeSummary=true)",js.text)
-        self.assertIn('withBusy(loadRecentSessions)',js.text)
+        self.assertIn('addEventListener("click",refreshHistoryList)',js.text)
+        self.assertNotIn('withBusy(loadRecentSessions)',js.text)
         self.assertNotIn('async function showNativeBatch()',js.text)
         self.assertNotIn("fetch(\"file://",js.text)
         self.assertIn('localStorage.setItem("simc_secondary_session_id"',js.text)
@@ -6640,6 +6641,61 @@ pending[4].reject(Error("REAL_CURRENT_FAILURE"));await flush();
 assert.equal(state.pollFailures,1);
 assert(state.nextPollAt>Date.now());
 assert.match(node("notice").textContent,/상태 조회 오류/);
+""")
+
+    def test_v1100_history_refresh_is_local_and_coalesces_reads(self):
+        """History hydration/refresh must not lock execution or overwrite a newer selection."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+state.token="local";state.session="c".repeat(20);
+state.running=true;state.busy=false;state.pollEpoch=9;state.historyEpoch=12;
+designUi.ready=true;designUi.indexReady=true;designUi.hydrated=false;
+let rendered=0;
+designReceiveHistory=(rows,summary)=>{assert.equal(summary,true);rendered++;designUi.hydrated=true;};
+const select=node("recent-session-id"),ids=["a".repeat(20),"b".repeat(20)];
+select.value=ids[0];
+const rows=ids.map(session_id=>({session_id,class:"mage",spec:"fire",target_ilevel:334,
+  result_saved:true,recorded_status:"PASS"}));
+let calls=0,resolve,reject;
+api=(path,opts)=>{
+ assert.equal(path,"/api/v1/sessions?include_summary=true");
+ assert.equal(opts?.method||"GET","GET");calls++;
+ return new Promise((r,j)=>{resolve=r;reject=j;});
+};
+node("notice").textContent="current execution";
+const initial=designHistoryEnter();
+assert.equal(refreshHistoryList(),initial);
+assert.equal(designHistoryEnter(),initial);
+assert.equal(calls,1);
+assert.equal(node("recent-refresh-btn").disabled,true);
+assert.equal(state.busy,false);assert.equal(state.running,true);
+assert.equal(state.pollEpoch,9);assert.equal(state.historyEpoch,12);
+assert.equal(state.session,"c".repeat(20));
+// A separate real execution action can acquire the normal mutation lock.
+buttonState=()=>{};
+let action=false;
+await withBusy(async()=>{action=true;node("notice").textContent="cancel requested";});
+assert.equal(action,true);
+assert.equal(state.pollEpoch,10);assert.equal(state.historyEpoch,13);
+select.value=ids[1];
+resolve({read_only:true,native_calls_now:0,sessions:rows});await initial;
+assert.equal(select.value,ids[1]);assert.equal(rendered,1);
+assert.equal(node("recent-refresh-btn").disabled,false);
+assert.equal(state.busy,false);assert.equal(state.running,true);
+assert.equal(state.pollEpoch,10);assert.equal(state.historyEpoch,13);
+assert.equal(node("notice").textContent,"cancel requested");
+const next=refreshHistoryList();assert.equal(calls,2);
+reject(Error("LOCAL_READ_FAILED"));await next;
+assert.equal(select.value,ids[1]);assert.equal(select.options.length,3);
+assert.equal(rendered,1);
+assert.match(node("design-history-message").textContent,/기존 기록 유지/);
+assert.equal(node("notice").textContent,"cancel requested");
+assert.equal(node("recent-refresh-btn").disabled,false);
+const retry=refreshHistoryList();
+resolve({read_only:true,native_calls_now:0,sessions:[rows[0]]});await retry;
+assert.equal(select.value,"");assert.equal(node("recent-open-btn").disabled,true);
+assert.equal(calls,3);assert.equal(rendered,2);
+assert.equal(designUi.pending,null);
 """)
 
     def test_v861_recent_session_list_shows_saved_conditions_without_defaulting(self):

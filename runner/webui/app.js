@@ -8168,7 +8168,6 @@ function beginPolling() {
 async function loadRecentSessions(includeSummary=true) {
   // Startup uses the original lightweight index. Explicit refresh additionally
   // requests bounded saved observations; neither path starts any calculation.
-  const selected=$("recent-session-id").value;
   const base="/api/v1/sessions";
   const request=designUi.ready?++designUi.historyRequest:0;
   const data=await api(includeSummary?base+"?include_summary=true":base);
@@ -8176,6 +8175,9 @@ async function loadRecentSessions(includeSummary=true) {
   if(data.read_only!==true||data.native_calls_now!==0||
      !Array.isArray(data.sessions))throw Error("SESSION_LIST_READ_ONLY_CONTRACT");
   const list=$("recent-session-id");
+  // Preserve the selection at response time, not at request time: the user
+  // may select a different saved record while this read-only GET is pending.
+  const selected=list.value;
   list.replaceChildren(option("","이 PC의 저장된 세션 선택"));
   for(const item of data.sessions) {
     if(typeof item.session_id!=="string"||
@@ -8221,7 +8223,7 @@ async function loadRecentSessions(includeSummary=true) {
       [label,...scope,status,stamp,"ID "+item.session_id.slice(-6)]
         .filter(Boolean).join(" · ")));
   }
-  if(Array.from(list.options).some(x=>x.value===selected))list.value=selected;
+  list.value=Array.from(list.options).some(x=>x.value===selected)?selected:"";
   $("recent-open-btn").disabled=!list.value;
   refreshResultNavigation();
   if(designUi.ready)designReceiveHistory(data.sessions,includeSummary);
@@ -10851,7 +10853,7 @@ function registerHandlers() {
     $("recent-open-btn").disabled=!field("recent-session-id");
   });
   $("recent-open-btn").addEventListener("click",()=>openHistoryResult(field("recent-session-id")));
-  $("recent-refresh-btn").addEventListener("click",()=>withBusy(loadRecentSessions));
+  $("recent-refresh-btn").addEventListener("click",refreshHistoryList);
   $("restore-btn").addEventListener("click",()=>openHistoryResult(field("restore-id")));
   $("start-recovery-btn").addEventListener("click",()=>withBusy(recoverPendingStart));
   $("start-recovery-dismiss").addEventListener("click",()=>withBusy(async()=>{
@@ -11194,10 +11196,29 @@ function designRenderHistory(){
 function designReceiveHistory(rows,summary){
   if(!designUi.ready)return;designUi.indexReady=true;designUi.history=rows.filter(x=>typeof x.session_id==="string"&&/^[a-f0-9]{20}$/.test(x.session_id)).slice(0,48);designUi.selected=designUi.selected.filter(id=>designUi.history.some(x=>x.session_id===id));if(!designUi.history.some(x=>x.session_id===designUi.detailId))designUi.detailId=null;designUi.hydrated=summary===true;designRenderHistory();
 }
+// History is a read-only projection, not an execution/editing transaction.
+// Both automatic hydration and explicit refresh share this local in-flight
+// request. Never invalidate worker polling or history-result reads for it.
+function refreshHistoryList(){
+  if(designUi.pending)return designUi.pending;
+  if(!state.token)return;
+  const button=$("recent-refresh-btn"),note=$("recent-session-note");
+  button.disabled=true;
+  const message="저장된 계산 기록 확인 중…";
+  note.textContent=message;
+  if(designUi.ready)designText("design-history-message",message);
+  designUi.pending=loadRecentSessions(true).catch(()=>{
+    const failure="저장 요약 조회 실패 · 기존 기록 유지 · 새로고침으로 다시 확인하세요.";
+    note.textContent=failure;
+    if(designUi.ready)designText("design-history-message",failure);
+  }).finally(()=>{
+    designUi.pending=null;button.disabled=false;
+  });
+  return designUi.pending;
+}
 function designHistoryEnter(){
-  if(!designUi.ready||!state.token||!designUi.indexReady||designUi.hydrated||designUi.pending)return;
-  $("recent-refresh-btn").disabled=true;
-  designUi.pending=loadRecentSessions(true).catch(()=>designText("design-history-message","저장 요약 조회 실패 · 새로고침으로 다시 확인하세요.")).finally(()=>{designUi.pending=null;$("recent-refresh-btn").disabled=state.busy;});
+  if(!designUi.ready||!state.token||!designUi.indexReady||designUi.hydrated)return;
+  return refreshHistoryList();
 }
 function designInitialize(){
   if(!document.body?.dataset||!document.documentElement?.style||!$("design-theme"))return;designUi.ready=true;
