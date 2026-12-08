@@ -6080,6 +6080,37 @@ class LocalWebAPIOffline(unittest.TestCase):
         report_path.unlink()
         self.assertEqual(get()["result_preview"],{"state":"NOT_RECORDED"})
 
+    def test_v1095_accepted_native_input_choices_never_infer_inherent_or_default(self):
+        import v293_local_longrun_session as lr
+        project=lr.accepted_input_choices
+        p=project({"flask":"actual_flask_3","potion":"disabled",
+                   "trinket1":"example,id=123456,ilevel=334",
+                   "trinket2":"other,id=234567,ilevel=334",
+                   "chest":"craft,id=345678,embellishment=lining,crafted_stats=32/36",
+                   "feet":"inherent,id=456789,bonus_id=777"})
+        self.assertEqual(p["source"],"RECEIPT_BOUND_NATIVE_INPUT")
+        self.assertFalse(p["independent_effect_verification"])
+        self.assertEqual(p["inherent_embellishment_status"],"NOT_CLASSIFIED")
+        self.assertEqual(p["explicit_embellishment_count"],1)
+        self.assertEqual(p["choices"],{
+            "flask":{"state":"INPUT_TOKEN","token":"actual_flask_3"},
+            "potion":{"state":"INPUT_DISABLED","token":"disabled"},
+            "trinket1":{"state":"INPUT_ITEM","item_id":123456},
+            "trinket2":{"state":"INPUT_ITEM","item_id":234567},
+            "embellishment1":{"state":"INPUT_EXPLICIT_EMBELLISHMENT",
+                "slot":"chest","item_id":345678,"token":"lining"},
+            "embellishment2":{"state":"UNKNOWN"}})
+        p=project({"flask":"source_default","potion":"invalid token",
+                   "trinket1":"x,id=1,id=2","trinket2":"x,id=0",
+                   "chest":"x,id=3,embellishment=a,embellishment=b",
+                   "feet":"x,id=4,bonus_id=123"})
+        self.assertTrue(all(x=={"state":"UNKNOWN"} for x in p["choices"].values()))
+        p=project({slot:"x,id=1,embellishment=lining"
+                   for slot in ("chest","feet","head")})
+        self.assertEqual(p["explicit_embellishment_count"],3)
+        self.assertEqual(p["choices"]["embellishment1"],{"state":"UNKNOWN"})
+        self.assertEqual(p["choices"]["embellishment2"],{"state":"UNKNOWN"})
+
     def test_v1084_history_projection_only_reads_returned_records(self):
         sid=self.plan()["session_id"]
         root=self.root/"runs"

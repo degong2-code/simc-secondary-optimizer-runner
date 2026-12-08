@@ -385,6 +385,63 @@ def read_result(folder):
             "global_optimum_proven":False}
 
 
+def accepted_input_choices(assignments):
+    """Project six display positions from the already receipt-bound input.
+
+    This is proof of input used for the saved observation, not effect/proc
+    verification. No request tokens, current catalogue or extra file reads.
+    Inherent/bonus-driven embellishments cannot be classified from syntax.
+    """
+    def unknown():
+        return {"state":"UNKNOWN"}
+    def token(value):
+        return (value if type(value) is str and
+                re.fullmatch(r"[a-zA-Z0-9_]{1,90}",value) and
+                value!="source_default" else None)
+    def item_fields(value):
+        if type(value) is not str:
+            return {}
+        fields={}
+        for part in value.split(","):
+            key,sep,val=part.partition("=")
+            if not sep or key not in ("id","embellishment"):
+                continue
+            if key in fields:
+                return {}
+            fields[key]=val
+        return fields
+    def physical_id(fields):
+        value=fields.get("id")
+        if type(value) is str and re.fullmatch(r"[1-9][0-9]{0,8}",value):
+            return int(value)
+        return None
+    choices={}
+    for key in ("flask","potion"):
+        value=token(assignments.get(key))
+        choices[key]=({"state":"INPUT_DISABLED" if value=="disabled" else
+                       "INPUT_TOKEN","token":value} if value else unknown())
+    for slot in ("trinket1","trinket2"):
+        iid=physical_id(item_fields(assignments.get(slot)))
+        choices[slot]=({"state":"INPUT_ITEM","item_id":iid} if iid else unknown())
+    # Order by physical slot, not a fabricated proc priority or user row order.
+    explicit=[]
+    for slot in sorted(sessions.bootstrap.item_mod.SLOTS):
+        fields=item_fields(assignments.get(slot))
+        value=token(fields.get("embellishment"))
+        iid=physical_id(fields)
+        if value and value!="disabled" and iid:
+            explicit.append({"state":"INPUT_EXPLICIT_EMBELLISHMENT",
+                             "slot":slot,"item_id":iid,"token":value})
+    for i in range(2):
+        choices["embellishment"+str(i+1)]=(explicit[i]
+            if len(explicit)<=2 and i<len(explicit) else unknown())
+    return {"source":"RECEIPT_BOUND_NATIVE_INPUT",
+            "embellishment_scope":"EXPLICIT_INPUT_OPTIONS_ONLY",
+            "inherent_embellishment_status":"NOT_CLASSIFIED",
+            "explicit_embellishment_count":len(explicit),
+            "choices":choices,"independent_effect_verification":False}
+
+
 # Display-only projection of ONE already accepted Native candidate.
 # No worker, environment build, profile regeneration or JSON2 revalidation.
 def result_context(folder):
@@ -475,6 +532,7 @@ def result_context(folder):
         "simc_reported_revision":native.get("native_revision"),
         "candidate":{"iterations":row["iterations"],"samples":row["samples"],
                      "phase":row["phase"]},
+        "accepted_input_choices":accepted_input_choices(assignments),
         "profile_settings":{k:assignments.get(k) for k in profile_fields},
         "equipment":{k:assignments[k] for k in sorted(slots) if k in assignments},
         "configured_tier_pieces":tiers,

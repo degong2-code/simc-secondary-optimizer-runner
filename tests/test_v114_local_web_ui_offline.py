@@ -6414,6 +6414,17 @@ const doc={schema:"v959_saved_result_context_v1",session_id:state.session,
  profile_settings:{race:"dwarf",talents:"SAVED_TALENTS",food:"disabled"},
  revision:"abc1234",candidate:{iterations:320,samples:320},
  equipment:{trinket1:"example,id=111"},configured_tier_pieces:null};
+doc.accepted_input_choices={source:"RECEIPT_BOUND_NATIVE_INPUT",independent_effect_verification:false,
+ choices:{flask:{state:"INPUT_TOKEN",token:"actual_flask_3"},potion:{state:"INPUT_DISABLED",token:"disabled"},
+ trinket1:{state:"INPUT_ITEM",item_id:111},embellishment1:{state:"INPUT_EXPLICIT_EMBELLISHMENT",
+ slot:"chest",item_id:222,token:"lining"}}};
+assert.deepEqual(acceptedInputChoiceRows(doc).map(x=>x[0]),["영약","딜 물약","장식 1","장식 2","장신구 1","장신구 2"]);
+assert.equal(acceptedInputChoiceRows(doc)[0][1],"actual_flask_3");
+assert.equal(acceptedInputChoiceRows(doc)[1][1],"미사용 (disabled)");
+assert.match(acceptedInputChoiceRows(doc)[2][1],/lining.*222/);
+assert.match(acceptedInputChoiceRows(doc)[3][1],/고유 장식 여부 미확인/);
+assert.equal(acceptedInputChoiceRows(doc)[4][1],"ItemID 111");
+assert.equal(acceptedInputChoiceRows({...doc,accepted_input_choices:null}),null);
 const pending=[];
 api=url=>new Promise(resolve=>pending.push({url,resolve}));
 renderResult(payload);

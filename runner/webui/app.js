@@ -7682,6 +7682,27 @@ function renderResultContextState(payload){
   $("result-context").hidden=!key;
   $("design-context-unavailable").hidden=Boolean(key);
 }
+function acceptedInputChoiceRows(doc){
+  const projection=doc?.accepted_input_choices;
+  if(projection?.source!=="RECEIPT_BOUND_NATIVE_INPUT"||
+     projection.independent_effect_verification!==false)return null;
+  return designSlotOrder.map(([key,label])=>{
+    const row=projection.choices?.[key];
+    const token=typeof row?.token==="string"&&/^[A-Za-z0-9_]{1,90}$/.test(row.token)?row.token:null;
+    const id=Number.isSafeInteger(row?.item_id)&&row.item_id>0&&row.item_id<=999999999?row.item_id:null;
+    let value="입력 근거 미확인";
+    if(key==="flask"||key==="potion"){
+      if(row?.state==="INPUT_DISABLED"&&token==="disabled")value="미사용 (disabled)";
+      else if(row?.state==="INPUT_TOKEN"&&token&&token!=="source_default"&&token!=="disabled")value=token;
+    }else if(key.startsWith("trinket")){
+      if(row?.state==="INPUT_ITEM"&&id)value="ItemID "+id;
+    }else if(row?.state==="INPUT_EXPLICIT_EMBELLISHMENT"&&id&&token&&
+             typeof row.slot==="string"&&Object.hasOwn(slotNames,row.slot)){
+      value=token+" · "+slotNames[row.slot]+" · ItemID "+id;
+    }else value="명시 장식 미확인 · 고유 장식 여부 미확인";
+    return [label,value];
+  });
+}
 function renderResultContext(doc){
   const root=$("result-context-rows");root.replaceChildren();
   const show=v=>v===null||v===undefined?"기록 없음":v===""?"빈 입력":
@@ -7717,7 +7738,11 @@ function renderResultContext(doc){
   ]);
   const itemSummary=rows=>Array.isArray(rows)?(rows.map(x=>(slotNames[x.slot]||x.slot)+
     " #"+x.item_id+(x.ilevel?" · ilvl "+x.ilevel:"")).join(" / ")||"미선택"):null;
-  section("사용자 장비 선택",[
+  const accepted=acceptedInputChoiceRows(doc);
+  if(accepted)section("관측 1순위의 실제 실행 입력 (발동 인증 아님)",[
+    ...accepted,["장식 범위","명시적 장식 옵션만 확인 · 고유 장식/보너스 효과 미분류"]
+  ]);
+  section("사용자 장비 선택 (저장 요청)",[
     ["특수효과 장비",itemSummary(u.special_items)],
     ["장식 제작장비",itemSummary(u.embellishments)],
     ["기름 적용 손",Array.isArray(u.oil_hands)?u.oil_hands.map(k=>slotNames[k]||k).join(" · ")||"미사용":null]
@@ -10994,7 +11019,7 @@ function designUpdateHistoryDetail(){
   add("총량 입력",Object.hasOwn(row,"requested_final_T")?(row.requested_final_T===null?"자동":String(row.requested_final_T)):"미제공");
   add("최종 T",p?number(p.final_T):"관측 없음");add(p?.state==="PREVIOUS_SAVED_OBSERVATION"?"이전 관측 DPS":"관측 DPS",p?number(p.observed_dps_mean,1):"관측 없음");add("SEM",p?number(p.simc_sem,2):"미제공");panel.append(facts);
   if(p)panel.append(designHistoryStats(row),designRatingBand(p.absolute_rating_T,p.final_T));
-  panel.append(designNode("p","hint","저장 요청 기준 · 실제 적용 미확인"));
+  panel.append(designNode("p","hint","저장 요청 기준 · 실제 적용 미확인. 결과 보기 → 실제 계산 조건에서 관측 1순위의 실행 입력을 확인할 수 있습니다."));
   const choices=designNode("dl","history-detail-facts");for(const [key,label] of designSlotOrder){choices.append(designNode("dt","",label),designNode("dd","",designChoice(row,key)?.value||"미제공"));}const detail=designNode("details","history-request-detail"),summary=designNode("summary","","요청한 장비·소모품 세부값");detail.append(summary,choices);
   const open=designNode("button","btn",p?"결과 보기 →":"기록 열기 →");open.type="button";open.addEventListener("click",()=>designOpenRecord(row.session_id));panel.append(open,detail,designNode("p","hint","열람은 현재 편집 및 실행 대상을 변경하지 않습니다."));
 }
