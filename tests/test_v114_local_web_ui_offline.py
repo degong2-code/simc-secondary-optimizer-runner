@@ -4386,6 +4386,55 @@ assert(kind.options.find(x=>x.value==="lining").disabled);
 assert.throws(()=>selectedGear("crafted-rows","embellishments"));
 """)
 
+    def test_v1098_craft_hidden_id_recovery_and_oil_guidance(self):
+        """Current source mismatch is visible and repairable without dropping craft intent."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture(),g=setupGearRowsFixture();
+state.options.embellishments={arcanoweave_lining:{slots:["wrists","back"]}};
+state.seasonGear.choices.selectable_stat_craft=[
+ {item_id:246001,class_id:4,subclass_id:1,slot_hint:"wrists"},
+ {item_id:246002,class_id:4,subclass_id:1,slot_hint:"back"}];
+state.seasonGear.weapon_forms["mage/fire"]="two_hand";
+node("spec").value="mage/fire";node("class-choice").value="mage";
+state.token="fixture";state.busy=false;state.running=false;
+node("season-build-remedy").hidden=true;
+const [row,other]=g.rows("crafted-rows"),id=g.fieldOf(row,"item_id");
+fillGearRows("crafted-rows",[
+ {slot:"wrists",item_id:999999,ilevel:331,options:{embellishment:"arcanoweave_lining",crafted_stats:"36/40"}},
+ {slot:"back",item_id:246002,ilevel:331,options:{embellishment:"arcanoweave_lining",crafted_stats:"36/40"}}]);
+assert.equal(id.parentNode.hidden,false);
+assert.match(row.querySelector(".craft-slot-note").textContent,/손목.*999999/);
+assert.equal(knownSelectedEquipmentIssue().code,"USER_CRAFT_ITEM_NOT_IN_SOURCE");
+let err;
+try{selectedGear("crafted-rows","embellishments")}catch(e){err=e;}
+const diag=describeUserBlocker(err,"optimizer","REQUEST_INPUT");
+assert.equal(diag.receipt.craft_item_id,999999);
+assert.equal(diag.receipt.input_field,"item_id");
+assert.equal(diag.receipt.slot,"wrists");
+assert.match(diag.message,/ItemID만 비우면/);
+state.seasonGearTargetIlevel=333;
+assert.equal(knownSelectedEquipmentIssue(),null);
+state.seasonGearTargetIlevel=334;
+g.edit(row,"item_id","");
+assert.equal(knownSelectedEquipmentIssue(),null);
+assert.equal(selectedGear("crafted-rows","embellishments")[0].item_id,246001);
+assert.equal(g.fieldOf(row,"embellishment").value,"arcanoweave_lining");
+assert.equal(g.fieldOf(row,"ilevel").value,"331");
+assert.equal(g.fieldOf(other,"item_id").value,"246002");
+assert.equal(row.querySelector(".craft-slot-note").dataset.identityIssue,"false");
+oilUseIntent=true;
+assert.equal(missingOilChoiceTarget(),"oil-main");
+assert.match(missingOilChoiceMessage("oil-main"),/주무기 기름을 선택/);
+node("optimizer-oil-main-id").value="243734";
+assert.equal(missingOilChoiceTarget(),null);
+state.seasonGear.weapon_forms["mage/fire"]="dual_one_hand";
+assert.equal(missingOilChoiceTarget(),"oil-off");
+assert.match(selectedOilInputIssue(),/보조무기 기름을 선택/);
+oilUseIntent=false;
+assert.equal(missingOilChoiceTarget(),null);
+""")
+
     def test_v457_exact_crafted_item_id_source_bound_and_restored(self):
         """Actual generated numeric field, exact source-bound serialization and restore."""
         from tests.webui_behavior import run_web_behavior

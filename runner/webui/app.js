@@ -953,6 +953,10 @@ function knownSelectedEquipmentIssue(){
     if(incompatible("special_effect_gear_candidate",row.querySelector('[data-field="item_id"]')?.value))
       return {message:"현재 전문화와 호환되지 않는 특수효과 장비를 해제하거나 다시 선택하세요.",
         code:"USER_SPECIAL_SOURCE_INVALID"};
+  for(const row of $("crafted-rows")?.querySelectorAll(".gear-row")||[]){
+    const issue=craftIdentityIssue(row);
+    if(issue)return issue;
+  }
   return null;
 }
 function requireDistinctSelectedGearSlots(){
@@ -2260,6 +2264,31 @@ function craftChoiceMatrix(){
   }
   return matrix;
 }
+// Expose an invalid retained physical ID without silently changing the
+// user's exact selection. Only a currently verified candidate scope can
+// classify absence; initial/cross-level preparation remains possible.
+function craftIdentityIssue(row){
+  const read=k=>row.querySelector('[data-field="'+k+'"]')?.value||"";
+  const slot=read("slot"),token=read("embellishment"),id=read("item_id");
+  const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+  if(!id||!slot||!token||
+     !verifiedInstalledGearScopeMatchesRun(build,Number(field("ilevel")))||
+     !Array.isArray(state.seasonGear?.choices?.selectable_stat_craft))return null;
+  const valid=/^[1-9][0-9]{0,8}$/.test(id);
+  if(valid&&chosenCraft(slot,Number(id),token))return null;
+  const label="장식 "+(Number(row.dataset.index||0)+1)+" · "+(slotNames[slot]||slot);
+  return {code:valid?"USER_CRAFT_ITEM_NOT_IN_SOURCE":"USER_CRAFT_ITEM_ID_INVALID",
+    row,slot,message:label+"의 제작장비 ItemID"+(valid?" "+id:"")+
+      "를 현재 후보에서 사용할 수 없습니다. 해당 ID만 비우면 현재 부위의 제작장비를 자동 선택합니다."};
+}
+function refreshCraftIdentityFeedback(row){
+  const note=row.querySelector(".craft-slot-note"),input=row.querySelector('[data-field="item_id"]');
+  if(!note||!input)return;
+  const issue=craftIdentityIssue(row);
+  input.setAttribute("aria-invalid",String(Boolean(issue)));
+  note.textContent=issue?.message||note.dataset.baseNote||note.textContent;
+  note.dataset.identityIssue=String(Boolean(issue));
+}
 function designSyncCraftPresentation(row){
   if(row.dataset.group!=="crafted-rows")return;
   const read=key=>row.querySelector('[data-field="'+key+'"]')?.value||"";
@@ -2315,6 +2344,8 @@ function syncCraftRow(row,preserveSelection=true,matrix=null) {
     kind.value&&!options.some(([token])=>token===kind.value)?
     "이전 장식과 현재 부위가 일치하지 않습니다. 다시 선택하세요.":
     "선택 부위에 적용 가능한 장식 "+options.length+"종";
+  note.dataset.baseNote=note.textContent;
+  refreshCraftIdentityFeedback(row);
   designSyncCraftPresentation(row);
   syncSearchChoices();
 }
@@ -3918,6 +3949,7 @@ function syncGearOptionOwnership(row,reset=false) {
   row.dataset.optionItem=item;
   row.dataset.optionCraftScope=craftScope;
   row.dataset.optionBonusScope=bonusScope;
+  if(craft)refreshCraftIdentityFeedback(row);
   designSyncCraftPresentation(row);
 }
 function gearInputs(nodeId, config) {
@@ -3947,10 +3979,10 @@ function gearInputs(nodeId, config) {
     for(const name of config.fields) {
       const label=document.createElement("label");
       const isPrivate=["bonus_id","redirected_base_stats"].includes(name)||
-                  (isSpecial&&name==="slot")||(!isSpecial&&name==="item_id");
+                  (isSpecial&&name==="slot");
       label.hidden=isPrivate;
       label.textContent=name==="item_id"?(isSpecial?"이번 시즌 장비":
-        "제작장비 내부 ID"):
+        "제작장비 ItemID (선택 · 비우면 자동)"):
         name==="ilevel"?"아이템 레벨 (선택 사항)":
         name==="stat_a"?"제작 스탯 1":
         name==="stat_b"?"제작 스탯 2":
@@ -4320,7 +4352,9 @@ function selectedGear(nodeId, group) {
       if(!resolved)throw Object.assign(Error(fields.item_id?
         "지정한 제작장비 ItemID가 이번 시즌의 해당 직업·부위 후보 목록에 없습니다. 다른 장비로 대체하지 않습니다.":
         "이 직업·부위에 사용할 시즌 제작장비가 없습니다."),
-        {localInputCode:fields.item_id?"USER_CRAFT_ITEM_NOT_IN_SOURCE":"USER_CRAFT_SLOT_SOURCE_PENDING",localInputSlot:fields.slot});
+        {localInputCode:fields.item_id?"USER_CRAFT_ITEM_NOT_IN_SOURCE":"USER_CRAFT_SLOT_SOURCE_PENDING",
+          localInputSlot:fields.slot,localInputField:"item_id",
+          ...(fields.item_id?{localCraftItemId:Number(fields.item_id)}:{})});
       const raw={"crafted_stats":craftStats[fields.stat_a]+"/"+craftStats[fields.stat_b]};
       if(!meta.inherent)raw.embellishment=fields.embellishment;
       else if(resolved.inherent_crafted_input?.basis!=="SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")
@@ -4574,6 +4608,16 @@ function explicitOilPreparationRequested() {
                                       field("season-oil-"+hand+"-id")));
 }
 // Existing default-on contract requires a complete physical hand selection.
+function missingOilChoiceTarget(){
+  if(!oilUseIntent)return null;
+  const main=field("optimizer-oil-main-id")||field("season-oil-main-id");
+  const off=field("optimizer-oil-off-id")||field("season-oil-off-id");
+  return !main?"oil-main":oilNeedsOffhand()&&!off?"oil-off":null;
+}
+function missingOilChoiceMessage(target){
+  return "강화 및 소모품 → "+(target==="oil-off"?"보조무기":"주무기")+
+    " 기름을 선택하세요. 사용하지 않으려면 주무기 기름에서 ‘미사용’을 선택하세요.";
+}
 function selectedOilInputIssue() {
   if(typeof oilUseIntent!=="boolean"||!oilUseIntent)return "";
   const main=field("optimizer-oil-main-id")||field("season-oil-main-id");
@@ -4581,9 +4625,9 @@ function selectedOilInputIssue() {
   // No selection yet is allowed to prepare the initial equipment list.
   if(!main&&!off)return "";
   const form=state.seasonGear?.weapon_forms?.[field("spec")];
-  if(!main)return "주무기 기름을 선택하거나 기름을 미사용으로 변경하세요.";
+  if(!main)return missingOilChoiceMessage("oil-main");
   if(form==="dual_one_hand"||form==="dual_two_hand")
-    return off?"":"보조무기 기름도 선택하거나 기름을 미사용으로 변경하세요.";
+    return off?"":missingOilChoiceMessage("oil-off");
   if(form&&off)return "이 전문화에서는 보조무기 기름을 사용할 수 없습니다.";
   return "";
 }
@@ -5228,6 +5272,8 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     [step,problem]=localChecks[code];
     if(Object.hasOwn(slotNames,err?.localInputSlot))step+=" · "+slotNames[err.localInputSlot];
     next="해당 항목의 환경을 재확인하거나 승인된 선택(미사용 포함)으로 변경하세요. 새 계산은 시작하지 않았습니다.";
+    if(["USER_CRAFT_ITEM_NOT_IN_SOURCE","USER_CRAFT_ITEM_ID_INVALID"].includes(code))
+      next="강화 및 소모품 → 해당 장식의 제작장비 ItemID만 비우면 현재 후보에서 자동 선택합니다. 정확한 ID를 직접 입력할 수도 있습니다. 부위·장식·스탯은 유지하세요. 시즌 재구축은 필요하지 않습니다.";
     if(["USER_DUPLICATE_SELECTED_GEAR_SLOT","V106_DUPLICATE_SELECTED_GEAR_SLOT",
         "V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"].includes(code)){
       const conflict=selectedPhysicalSlotConflict();
@@ -5339,7 +5385,8 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     "season-target-socket-count":"보석 소켓 수",trinket1:"장신구 1",trinket2:"장신구 2",
     slot:"장비 부위",item_id:"장비 ID",embellishment:"장식",stat_a:"제작 스탯 1",
     stat_b:"제작 스탯 2",bonus_id:"장비 보너스 ID",redirected_base_stats:"전환 스탯"};
-  const inputField=["USER_FORM_CONSTRAINT_INVALID","USER_DUPLICATE_SELECTED_GEAR_SLOT"].includes(code)&&
+  const inputField=["USER_FORM_CONSTRAINT_INVALID","USER_DUPLICATE_SELECTED_GEAR_SLOT",
+    "USER_CRAFT_ITEM_NOT_IN_SOURCE","USER_CRAFT_ITEM_ID_INVALID"].includes(code)&&
     Object.hasOwn(inputFields,err?.localInputField)?err.localInputField:null;
   if(inputField)step+=" · "+inputFields[inputField];
   const safeCode=value=>typeof value==="string"&&/^[A-Z][A-Z0-9_]{2,120}$/.test(value)?value:null;
@@ -5352,6 +5399,8 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     .filter(Boolean).join(" · ")||"기술 코드 미관측";
   return {context,technical,
     receipt:{phase,error_code:code,check,error_kind:safeKind,slot,input_field:inputField,http_status:httpStatus,
+      ...(code==="USER_CRAFT_ITEM_NOT_IN_SOURCE"&&Number.isSafeInteger(err.localCraftItemId)&&
+          err.localCraftItemId>0&&err.localCraftItemId<=999999999?{craft_item_id:err.localCraftItemId}:{}),
       ...(code==="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"&&err.socketCapacity?
         {socket_capacity:err.socketCapacity}:{})},
     message:"차단 단계: "+step+" · 확인된 문제: "+problem+" · 다음 조치: "+next};
@@ -5441,7 +5490,8 @@ function buttonState(active=false,ready=false) {
     field("trinket1")===field("trinket2")?
       "같은 장신구를 두 칸에 중복 선택할 수 없습니다.":
     oilPending?
-      "무기 기름 사용을 선택했지만 이 전문화의 검증된 손별 기름 조합이 없습니다. 환경 구성을 검증하거나 ‘미사용’으로 변경하세요.":
+      (missingOilChoiceTarget()?missingOilChoiceMessage(missingOilChoiceTarget()):
+        "강화 및 소모품 → 무기 기름에서 선택한 품목의 검증 상태를 확인하세요."):
     combined?.blocked?combined.reason:"";
   $("start-btn").disabled=unresolved||busy||active||!state.token||
     !validTargetIlevel()||Boolean(oilIssue)||Boolean(knownGearIssue)||(!needsEnvironment&&
@@ -5590,7 +5640,12 @@ function updateUserGuide(needsEnvironment){
       heading="현재 요청을 완료하지 못했습니다";
       message="오류와 다음 조치를 확인하세요.";
       row("오류 안내 확인","","todo",true);
-      label="오류 보기";next="notice";tone="error";
+      const craft=state.lastUserBlocker?.receipt;
+      const rowIndex=craft&&["USER_CRAFT_ITEM_NOT_IN_SOURCE","USER_CRAFT_ITEM_ID_INVALID"].includes(craft.error_code)?
+        Array.from($("crafted-rows")?.querySelectorAll(".gear-row")||[]).findIndex(r=>
+          r.querySelector('[data-field="slot"]')?.value===craft.slot):-1;
+      label=rowIndex>=0?"문제 제작장비 입력 위치":"오류 보기";
+      next=rowIndex>=0?"craft-"+rowIndex:"notice";tone="error";
     }else if(!link){
       heading="1. SimulationCraft 준비";
       row("설정에서 SimC 자동 확보·설치","","todo",true);
@@ -5630,6 +5685,15 @@ function updateUserGuide(needsEnvironment){
       else row("5. 최적 스탯 찾기","실행 가능","todo",true);
       label=$("start-btn").disabled?"계산 조건 보기":"계산 시작 위치";
       next=$("start-btn").disabled?"conditions":"start";
+      if($("start-btn").disabled){
+        const gearIssue=knownSelectedEquipmentIssue();
+        const oilTarget=missingOilChoiceTarget();
+        if(gearIssue?.row){
+          next="craft-"+gearIssue.row.dataset.index;label="문제 제작장비 입력 위치";
+        }else if(oilTarget&&(!needs||selectedOilInputIssue())){
+          next=oilTarget;label=oilTarget==="oil-off"?"보조무기 기름 선택":"주무기 기름 선택";
+        }
+      }
     }
   }
   if(title.textContent!==heading)title.textContent=heading;
@@ -5698,6 +5762,18 @@ function followUserGuide(){
     history:["history","history-title"]
   };
   if(next==="notice"){$("notice").scrollIntoView({block:"center"});return;}
+  if(/^craft-[01]$/.test(next)){
+    const row=Array.from($("crafted-rows")?.querySelectorAll(".gear-row")||[])[Number(next.slice(-1))];
+    switchView("optimizer");if(designUi.ready)designSetTask("enhance");
+    const input=row?.querySelector('[data-field="item_id"]');
+    input?.scrollIntoView?.({block:"center"});input?.focus?.({preventScroll:true});return;
+  }
+  if(next==="oil-main"||next==="oil-off"){
+    switchView("optimizer");if(designUi.ready)designSetTask("enhance");
+    const id="oil-preparation-"+next.slice(4),select=$(id);
+    const input=document.getElementById("choice-"+id)||select;
+    input.scrollIntoView?.({block:"center"});input.focus?.({preventScroll:true});return;
+  }
   if(!routes[next])return;
   const [view,id]=routes[next];
   if(next==="simc"||next==="simc-confirm")guideSettingsIntent="simc";
