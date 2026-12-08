@@ -17,13 +17,13 @@
       <button type="button" class="nav-item is-active" data-view="optimizer" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg><span>최적 스탯 찾기</span></button>
       <button type="button" class="nav-item" data-view="results" id="results-nav-btn" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V11h4v9m2 0V4h4v16m2 0V8h4v12M2 20h20"/></svg><span>계산 결과</span></button>
       <button type="button" class="nav-item" data-view="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 3 6.7M3 4v8h8M12 7v5l3 2"/></svg><span>계산 기록</span></button>
-      <button type="button" class="nav-item" data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3"/></svg><span>환경 관리</span></button>
+      <button type="button" class="nav-item" data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m10 3-.7 2.2-2 .9-2.2-.6-2 3.4 1.5 1.6v2.9L3.1 15l2 3.4 2.2-.6 2 .9.7 2.3h4l.7-2.3 2-.9 2.2.6 2-3.4-1.5-1.6v-2.9l1.5-1.6-2-3.4-2.2.6-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></svg><span>환경 관리</span></button>
     </nav>
-    <details class="design-settings" id="design-settings"><summary>디자인 설정</summary><div class="design-settings-body"><label for="design-theme">색상 테마</label><select id="design-theme"><option value="charcoal">Charcoal &amp; Gold</option><option value="indigo" selected>Indigo &amp; Pink</option><option value="obsidian">Obsidian &amp; Vermilion</option><option value="steel">Steel &amp; Citron</option><option value="teal">Midnight Teal</option><option value="slate">Slate &amp; Copper</option><option value="petrol">Petrol &amp; Sand</option><option value="graphite">Graphite &amp; Ice Blue</option></select><label for="design-tab-style">작업 탭 디자인</label><select id="design-tab-style"><option value="f4" selected>F4 · 투명 플로팅</option><option value="e8">E8 · 측면 링</option><option value="e10">E10 · 정제된 링</option><option value="e11">E11 · 오픈 링</option></select><label for="design-a-intensity">A 그라데이션 강도 <output id="design-a-value">92</output></label><input id="design-a-intensity" type="range" min="35" max="100" value="92"><label for="design-b-intensity">B 이미지 강도 <output id="design-b-value">110</output></label><input id="design-b-intensity" type="range" min="5" max="140" value="110"><label><input type="checkbox" id="design-heading-icons" checked> 소제목 아이콘</label></div></details>
+    <details class="design-settings" id="design-settings"><summary>디자인 설정</summary><div class="design-settings-body"><label for="design-theme">색상 테마</label><select id="design-theme"><option value="charcoal">Charcoal &amp; Gold</option><option value="indigo" selected>Indigo &amp; Pink</option><option value="obsidian">Obsidian &amp; Vermilion</option><option value="steel">Steel &amp; Citron</option><option value="teal">Midnight Teal</option><option value="slate">Slate &amp; Copper</option><option value="petrol">Petrol &amp; Sand</option><option value="graphite">Graphite &amp; Ice Blue</option></select><label for="design-tab-style">작업 탭 디자인</label><select id="design-tab-style"><option value="f4" selected>F4 · 투명 플로팅</option><option value="e8">E8 · 측면 링</option><option value="e10">E10 · 정제된 링</option><option value="e11">E11 · 오픈 링</option></select><label for="design-gear-layout">장비 목록 배치</label><select id="design-gear-layout"><option value="list">A · 기존 목록형</option><option value="selected">B · 선택 우선형</option></select><label for="design-a-intensity">A 그라데이션 강도 <output id="design-a-value">92</output></label><input id="design-a-intensity" type="range" min="35" max="100" value="92"><label for="design-b-intensity">B 이미지 강도 <output id="design-b-value">110</output></label><input id="design-b-intensity" type="range" min="5" max="140" value="110"><label for="design-surface-intensity">판 투명도 <output id="design-surface-value">50</output></label><input id="design-surface-intensity" type="range" min="0" max="100" value="50" title="높을수록 투명 · 50은 기존 디자인"><label for="design-background-file">B 배경 이미지</label><div class="design-background-controls"><label class="btn secondary design-background-upload" for="design-background-file">이미지 선택</label><input type="file" id="design-background-file" accept="image/png,image/jpeg,image/webp" class="design-background-file"><button type="button" class="btn secondary" id="design-background-reset">기본 이미지</button></div><span id="design-background-status" class="hint" role="status">기본 배경 사용</span><label><input type="checkbox" id="design-heading-icons" checked> 소제목 아이콘</label></div></details>
   </div>
 
 </header>
-  <aside class="guide-dock" aria-label="계산 시작 안내">
+  <aside id="design-global-guide" class="guide-dock" aria-label="계산 시작 안내">
   <div class="user-guide" id="user-guide">
     <div class="user-guide-copy" role="status" aria-live="polite">
       <strong id="user-guide-title">프로그램 연결 확인 중</strong>
@@ -34,19 +34,19 @@
   </div>
   </aside>
   <div class="shell">
-    <div class="scene-toolbar"><span><i class="scene-dot"></i> SSfindout · <span id="design-scene-name">Editorial Glass</span></span><div class="scene-choices" role="group" aria-label="배경"><button type="button" data-design-scene="a" aria-pressed="false">A · 그라데이션</button><button type="button" data-design-scene="b" aria-pressed="true">B · 이미지</button></div></div>
+    <div class="scene-toolbar"><span><i class="scene-dot"></i> SSfindout · <span id="design-scene-name">Editorial Glass</span></span><details id="design-restore-receipt" class="restore-receipt" hidden><summary>이전 세션 복원 완료</summary></details><div class="scene-choices" role="group" aria-label="배경"><button type="button" data-design-scene="a" aria-pressed="false">A · 그라데이션</button><button type="button" data-design-scene="b" aria-pressed="true">B · 이미지</button></div></div>
    <main>
-    <div id="notice" class="notice" role="status" aria-live="polite">로컬 서버에 연결 중…</div>
+    <div id="design-notice-home"><div id="notice" class="notice" role="status" aria-live="polite">로컬 서버에 연결 중…</div></div>
     <div class="actions"><button id="start-recovery-btn" type="button" class="btn secondary" hidden>이전 실행 요청 확인</button><button id="start-recovery-dismiss" type="button" class="btn secondary" hidden>미확인 요청 추적 해제</button></div>
     <button type="button" id="optimizer-diagnostic-copy-btn" class="btn secondary" hidden>최적화 오류 진단 복사</button>
     <section id="view-home" data-view-panel="home" hidden>
       <div class="view-intro"><div><h1>무엇을 할까요?</h1></div></div>
       <p class="hint home-environment-info" role="status"><span id="home-simc-info">SimC 버전 확인 중</span><span id="home-game-info">게임 빌드 확인 전</span></p>
       <div class="home-actions">
-        <button class="home-action" type="button" data-view="optimizer"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg><strong>최적 스탯 찾기</strong></button>
-        <button class="home-action" type="button" data-view="history"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 1 3 6.7M3 4v8h8M12 7v5l3 2"/></svg><strong>계산 기록</strong></button>
-        <button class="home-action" type="button" id="home-season"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></svg><strong>시즌 환경 준비</strong></button>
-        <button class="home-action" type="button" id="home-simc"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m10 3-.7 2.2-2 .9-2.2-.6-2 3.4 1.5 1.6v2.9L3.1 15l2 3.4 2.2-.6 2 .9.7 2.3h4l.7-2.3 2-.9 2.2.6 2-3.4-1.5-1.6v-2.9l1.5-1.6-2-3.4-2.2.6-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></svg><strong>SimC 관리</strong></button>
+        <button class="home-action" type="button" data-view="optimizer"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg><strong>최적 스탯 찾기</strong></button>
+        <button class="home-action" type="button" data-view="results" id="home-results" disabled><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V11h4v9m2 0V4h4v16m2 0V8h4v12M2 20h20"/></svg><strong>계산 결과</strong></button>
+        <button class="home-action" type="button" data-view="history"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 3 6.7M3 4v8h8M12 7v5l3 2"/></svg><strong>계산 기록</strong></button>
+        <button class="home-action" type="button" data-view="settings"><svg class="home-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m10 3-.7 2.2-2 .9-2.2-.6-2 3.4 1.5 1.6v2.9L3.1 15l2 3.4 2.2-.6 2 .9.7 2.3h4l.7-2.3 2-.9 2.2.6 2-3.4-1.5-1.6v-2.9l1.5-1.6-2-3.4-2.2.6-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></svg><strong>환경 관리</strong></button>
       </div>
     </section>
     <section id="view-optimizer" data-view-panel="optimizer">
@@ -81,7 +81,7 @@
             
   
 
-<div class="character-scope"><p id="gear-scope-note" class="hint" role="note" hidden></p><p class="hint" id="race-default-note">전문화 선택 후 종족을 지정할 수 있습니다.</p></div><div class="atelier-pair"><div class="atelier-col"><h2 class="subheading" data-design-icon="⚔">전투 조건</h2><div class="combat-grid"><div class="env-grid-cell"><div class="field"><label for="targets">대상 수</label><input id="targets" type="number" min="1" max="40" value="1" required></div></div><div class="env-grid-cell"><div class="field"><label for="duration">전투 시간 (초)</label><input id="duration" type="number" min="1" max="3600" value="300" required></div></div><div class="check-row"><label><input id="raid_buffs" type="checkbox" checked> 공대 버프</label></div></div><h2 class="subheading" data-design-icon="☷">계산 제약</h2>    <div class="stat-cap-line">
+<div class="character-scope"><p id="gear-scope-note" class="hint" role="note" hidden></p><p class="hint" id="race-default-note">전문화 선택 후 종족을 지정할 수 있습니다.</p></div><div class="atelier-pair"><div class="atelier-col"><h2 class="subheading" data-design-icon="⚔">전투 조건</h2><div class="combat-grid"><div class="env-grid-cell"><div class="field"><label for="targets">대상 수</label><input id="targets" type="number" min="1" max="40" value="1" required></div></div><div class="env-grid-cell"><div class="field"><label for="duration">전투 시간 (초)</label><input id="duration" type="number" min="1" max="3600" value="300" required></div></div></div><h2 class="subheading" data-design-icon="☷">계산 제약</h2>    <div class="stat-cap-line">
       <label for="max-single-stat-percent">개별 스탯 최대 비율</label>
       <div class="stat-cap-control"><input id="max-single-stat-percent" type="number" min="25" max="100" step="1" value="60" required><span>%</span></div>
     </div>
@@ -96,7 +96,7 @@
 
     
 <div class="gear-section gear-trinkets">
-  <div class="gear-section-heading"><h3>장신구</h3><span>2개 필수</span></div>
+  <div class="gear-section-heading"><h3 data-section-icon="trinket">장신구</h3><span>2개 필수</span></div>
   <div class="equipment-source-controls"><div class="two">
               <div class="field equipment-source"><label for="trinket1">장신구 1 · 필수</label><select id="trinket1" required><option value="">시즌 목록 확인 중…</option></select><button type="button" class="btn equipment-open" data-equip-select="trinket1">장신구 선택 · 카드 목록 열기</button><p class="equipment-selected" data-equip-label="trinket1">선택된 장신구 없음</p></div>
               <div class="field equipment-source"><label for="trinket2">장신구 2 · 필수</label><select id="trinket2" required><option value="">시즌 목록 확인 중…</option></select><button type="button" class="btn equipment-open" data-equip-select="trinket2">장신구 선택 · 카드 목록 열기</button><p class="equipment-selected" data-equip-label="trinket2">선택된 장신구 없음</p></div>
@@ -111,7 +111,7 @@
 </div><p class="hint" id="season-gear-note">이번 시즌 장신구·특수효과 선택 목록 확인 중 · 일반장비·티어·무기는 내부 자동 구성</p>
 </div>
 <div class="gear-section gear-special">
-  <div class="gear-section-heading"><h3>특수효과 장비</h3><span>선택</span></div>
+  <div class="gear-section-heading"><h3 data-section-icon="special">특수효과 장비</h3><span>선택</span></div>
   <div class="inline-equipment inline-equipment-special">
   <label class="equipment-filter"><span class="visually-hidden">특수효과 장비 검색</span><input id="equipment-special-search" type="search" autocomplete="off" placeholder="특수효과 장비 이름·ItemID 검색" aria-controls="equipment-special-grid"></label>
   <div id="equipment-selected-specials" aria-label="선택한 특수효과 장비 설정" hidden></div>
@@ -127,7 +127,7 @@
 
 </section>
 </div><div id="design-task-enhance" class="task-pane" hidden><section class="panel craft-panel" aria-label="제작 장식">  <div class="gear-section gear-embellishments profile-embellishments">
-  <div class="gear-section-heading"><h3>제작 장식</h3><span>공유 한도 최대 2개</span></div>
+  <div class="gear-section-heading"><h3 data-section-icon="craft">제작 장식</h3><span>공유 한도 최대 2개</span></div>
   <p id="craft-compatibility-note" class="hint" role="note">선택 가능한 부위만 표시됩니다.</p><div id="crafted-rows"></div>
 </div>
 </section>  <section class="panel conditions-panel" aria-labelledby="conditions-title">
@@ -136,7 +136,7 @@
 <div class="env-input-grid" aria-label="보석 및 소모품 입력">
    
    
-<div class="env-grid-cell"><div class="field"><label for="season-target-socket-count">전체 소켓 수</label><input id="season-target-socket-count" type="number" min="4" max="64" step="1" value="4" inputmode="numeric"></div><p id="season-socket-breakdown" class="hint" role="status" aria-live="polite" hidden></p><details class="fold" id="season-gem-layout"><summary>소켓 및 보석 예산 규칙</summary><p class="hint">이 수치는 <strong>특수보석을 포함한 전체 소켓 수</strong>입니다. 기본 4개는 치명·가속·특화·유연 일반보석 각 1개이며, 선택 특수보석 1개를 포함하려면 총 5개 이상이어야 합니다. 변경할 때마다 새 J 예산·보석 배치가 검증되어야 하며, 이미 저장된 과거 최적화 세션에는 소급 적용하지 않습니다.</p><p class="hint">일반보석은 4종을 기본으로 배치하고 소켓이 더 많으면 4종을 순환합니다. 확정 J는 해당 시즌의 실제 보석·품질·소켓 근거로만 등록합니다. 모든 효과 계산은 SimC가 담당합니다.</p></details></div>
+<div class="env-grid-cell"><div class="field"><label for="season-target-socket-count">전체 소켓 수</label><input id="season-target-socket-count" type="number" min="4" max="64" step="1" value="4" inputmode="numeric"></div><p id="season-socket-breakdown" class="hint" role="status" aria-live="polite" hidden></p></div>
 <div class="env-grid-cell"><div class="field"><label for="season-verified-special-gem">특수보석</label><select id="season-verified-special-gem" disabled><option value="">검증된 특수보석 조회 중</option></select></div></div>
 <div class="env-grid-cell">
   <div class="field"><label for="season-verified-flask">영약</label><select id="season-verified-flask"><option value="">영약 목록 확인 중…</option></select><span id="env-flask-summary" hidden>시즌 기본값</span><p class="hint" id="season-verified-flask-status" hidden role="status">영약을 선택하세요. 필요한 준비는 계산을 시작할 때 진행합니다.</p></div>
@@ -156,14 +156,15 @@
 <div class="env-grid-cell"><div class="field"><label for="potion">딜 물약</label><select id="potion" aria-describedby="potion-application-status"></select><span id="env-potion-summary" hidden></span><span id="potion-application-status" class="env-compact-status" role="status" aria-live="polite">현재 시즌 적용 상태 확인 중</span></div></div>
  
 <div hidden aria-hidden="true"><div id="season-verified-budget-group" class="season-budget-choice" hidden><label for="season-verified-budget">기존 계산 환경 선택</label><select id="season-verified-budget"><option value="">기존 계산 환경 선택</option></select><p class="hint" id="season-verified-budget-status" role="status">동일 시즌·목표 레벨의 기존 검증 예산만 표시합니다.</p><details id="season-verified-budget-diagnostic-detail" class="season-budget-diagnostic" hidden><summary>원본 차이 자세히</summary><p id="season-verified-budget-diagnostic-detail-text" class="hint">동일 시즌의 설치 원본을 검증한 후 표시합니다.</p></details><button type="button" id="season-verified-fj-diagnostic-copy" class="btn secondary" hidden disabled>중복 원본 진단 복사</button></div></div>
-</div>
 <div class="env-bottom-row">
-  <div class="check-row"><label><input id="augmentation-toggle" type="checkbox" disabled> 증강 룬</label></div>
+  <div class="design-buff-options"><label><input id="augmentation-toggle" type="checkbox" disabled> 증강 룬</label><label title="현재 계산 입력 미지원"><input id="design-pi-preview" type="checkbox" disabled> 마력 주입 <small>미지원</small></label><label><input id="raid_buffs" type="checkbox" checked> 공대 버프</label></div>
   <div class="field" id="augmentation-choice-field" hidden><label for="augmentation">증강 룬 종류</label><select id="augmentation"></select></div><span id="augmentation-toggle-status" class="hint" role="status"></span>
 </div>
+</div>
+<div class="enhance-help"><details class="fold" id="season-gem-layout"><summary>소켓 및 보석 예산 규칙</summary><p class="hint">이 수치는 <strong>특수보석을 포함한 전체 소켓 수</strong>입니다. 기본 4개는 치명·가속·특화·유연 일반보석 각 1개이며, 선택 특수보석 1개를 포함하려면 총 5개 이상이어야 합니다. 변경할 때마다 새 J 예산·보석 배치가 검증되어야 하며, 이미 저장된 과거 최적화 세션에는 소급 적용하지 않습니다.</p><p class="hint">일반보석은 4종을 기본으로 배치하고 소켓이 더 많으면 4종을 순환합니다. 확정 J는 해당 시즌의 실제 보석·품질·소켓 근거로만 등록합니다. 모든 효과 계산은 SimC가 담당합니다.</p></details></div>
 </div><div class="enhance-enchants">
 <details class="fold env-enchant-panel" id="env-enchant-panel" open>
-  <summary>영구 마법부여</summary>
+  <summary data-section-icon="enchant">영구 마법부여</summary>
   <div class="env-enchant-grid">
     <div class="field env-enchant-cell"><label for="env-enchant-weapon">무기(주무기)</label><select id="env-enchant-weapon" disabled aria-label="주무기 마법부여 · 미검증"><option>선택 준비 중</option></select></div>
     <div class="field env-enchant-cell"><label for="env-enchant-offhand">보조무기</label><select id="env-enchant-offhand" disabled aria-label="보조무기 마법부여 · 적용 손 검증 필요"><option>선택 준비 중</option></select></div>
@@ -184,7 +185,7 @@
 </details>
 <details class="fold" id="dk-runeforge-panel" hidden><summary>죽음의 기사 룬벼리기 · 영구 무기 강화</summary><p class="hint"><span id="dk-runeforge-status">룬벼리기 목록 확인 중</span></p><div class="two"><div class="field"><label for="dk_rune_main">주무기 룬</label><select id="dk_rune_main"><option value="">설치된 SimC 룬 목록 확인 중</option></select></div><div class="field"><label for="dk_rune_off">보조무기 룬 (냉기)</label><select id="dk_rune_off"><option value="">설치된 SimC 룬 목록 확인 중</option></select></div></div></details>
 </div></div>
-<div class="season-module-section"><h3>시즌 특수 콘텐츠</h3><div class="env-grid-cell env-omnium"><div class="field"><label for="omnium" title="Omnium Folio · 4열 스탯">Omnium Folio <small>4열 변경 미승인</small></label><select id="omnium"></select></div></div></div>
+<details class="season-module-section" open><summary data-section-icon="module">시즌 특수 콘텐츠</summary><div class="env-grid-cell env-omnium"><div class="field"><label for="omnium" title="Omnium Folio · 4열 스탯">Omnium Folio <small>4열 변경 미승인</small></label><select id="omnium"></select></div></div></details>
  <div hidden aria-hidden="true"><div class="env-variant-action" aria-label="선택 환경 검증"><div class="actions"><button type="button" id="user-variant-prepare-btn" class="btn secondary" disabled>선택 환경 검증·준비</button></div><p id="user-variant-status" class="hint" role="status" aria-live="polite">환경 선택을 변경하면 다시 검증해 주세요.</p><details id="user-variant-diagnostic" class="fold" hidden><summary>첫 차단 기술 코드 보기</summary><p id="user-variant-diagnostic-text" class="hint">검증 실패 시 단계·오류 코드를 표시합니다. 개인 파일 경로와 비밀키는 표시하지 않습니다.</p></details></div></div>
  <details hidden class="fold env-advanced-controls"><summary>기타 직접 입력 · 고급 옵션</summary>
 
@@ -229,14 +230,14 @@
  </details>
 
 </section>
-</div></div><aside class="atelier-rail" aria-label="현재 계산 조건"><div class="rail-title"><h2 data-design-icon="▤">현재 계산 조건</h2><small>실시간 반영</small></div><div class="rail-identity"><span class="hint">계산 대상</span><strong id="design-summary-character">확인 중</strong><span id="design-summary-combat" class="hint">–</span><span id="design-summary-gear" class="hint">–</span></div>    <div class="budget-mode">
+</div></div><aside class="atelier-rail" aria-label="현재 계산 조건"><div id="design-local-guide" class="guide-local" aria-label="계산 도우미"></div><div class="rail-title"><h2 data-design-icon="▤">현재 계산 조건</h2><small>실시간 반영</small></div><div class="rail-identity"><strong id="design-summary-character">확인 중</strong><span id="design-summary-combat" class="hint">–</span><span id="design-summary-gear" hidden>–</span></div>    <div class="budget-mode">
   <div class="budget-mode-heading"><strong>최종 2차 스탯 총합</strong></div>
   <div id="budget-preview" class="budget-figure" role="status" aria-live="polite"><span id="design-budget-empty" class="budget-empty" aria-hidden="true">미확정</span><strong id="budget-preview-total" data-numeric="false">시즌 검증 후 표시</strong></div>
   <label class="manual-toggle"><input id="manual-t-mode" type="checkbox"> 2차 스탯 합계 직접 입력</label>
   <div class="field" id="manual-t-field" hidden><label for="final_T">직접 입력할 최종 스탯 총합 <small>기름의 스탯 포함</small></label><input id="final_T" type="number" min="1" max="100000" placeholder="최종 2차스탯 합계"></div>
-  <p id="budget-preview-note" class="hint">목표 레벨과 선택한 조건에 맞춰 자동 계산합니다.</p>
+  <div class="design-budget-explain" hidden><p id="budget-preview-note" class="hint">목표 레벨과 선택한 조건에 맞춰 자동 계산합니다.</p></div>
 </div>
-<div class="rail-prepare" id="design-preparation" role="status" aria-live="polite"><p><span>○</span> 입력 조건 <strong id="design-input-state">확인 중</strong></p><p><span>○</span> 계산 환경 <strong id="design-env-state">확인 중</strong></p><p><span>○</span> 최종 실행 검증 <strong id="design-run-state">미수행</strong></p><div id="design-preparation-activity" hidden><div class="season-activity-track" aria-hidden="true"><span></span></div><p id="design-preparation-text" class="hint"></p></div></div><section class="panel submit-panel" aria-label="최적화 실행">
+<div class="rail-prepare" id="design-preparation" role="status" aria-live="polite"><div id="design-ready-slots" class="ready-slots"></div><div hidden><span id="design-input-state"></span><span id="design-env-state"></span><span id="design-run-state"></span></div><div id="design-preparation-activity" hidden><div class="season-activity-track" aria-hidden="true"><span></span></div><p id="design-preparation-text" class="hint"></p></div></div><section class="panel submit-panel" aria-label="최적화 실행">
     <p class="hint" id="optimizer-submit-note" role="status" aria-live="polite">실행 준비 상태를 확인 중입니다. 필요한 선택 사항을 여기에 안내합니다.</p>
     <div class="actions"><button type="button" id="plan-btn" hidden class="btn secondary" disabled>최적화 예산 미리 확인 · Native 0회</button><button type="button" id="start-btn" class="btn primary" disabled>최적 스탯 찾기</button></div>
             <details class="fold" id="longrun-panel" hidden><summary><span>장기 적응형 SimC 탐색 · 중단/재개</span><small>일반 최적화와 별개인 고급 실행</small></summary>
@@ -254,13 +255,13 @@
 </form>
     </section>
     <section data-view-panel="settings" hidden="" id="view-settings">
-<div class="view-intro"><div><h1>환경 관리</h1></div><button class="btn secondary" data-view="optimizer" type="button">최적화 화면으로</button></div>
+<div class="view-intro"><div><h1 data-section-icon="settings">환경 관리</h1></div></div>
 
 
 
 
 <div class="environment-workspace"><div class="environment-main"><section aria-labelledby="season-build-title" class="panel environment-setup">
-<div class="section-head"><div><p class="eyebrow">B · 시즌 공통 자료</p><h2 id="season-build-title">시즌 공통 환경</h2></div><span class="micro">시즌 최초 1회 구축 · 이후 재사용</span><button class="btn secondary" disabled="" id="season-build-btn" type="button">시즌 환경 확인·설치</button></div>
+<div class="section-head"><div><p class="eyebrow">B · 시즌 공통 자료</p><h2 id="season-build-title" data-section-icon="season">시즌 공통 환경</h2></div><span class="micro">시즌 최초 1회 구축 · 이후 재사용</span><button class="btn secondary" disabled="" id="season-build-btn" type="button">시즌 환경 확인·설치</button></div>
 
 
 
@@ -279,10 +280,10 @@
 <strong id="season-build-remedy-title">우선 해결할 문제</strong>
 <p class="hint" id="season-build-remedy-detail"></p>
 <button class="btn secondary" id="season-build-remedy-action" type="button">진단 영수증 복사</button>
-</div><div class="environment-receipt"><p class="environment-receipt-label" id="design-environment-receipt-label">최근 환경 확인 기록 · 현재 선택 조건과 별개</p><div aria-label="시즌 계산 환경 확인 결과" class="settings-status-facts" hidden="" id="season-environment-status-facts" role="group"></div><p aria-live="polite" class="hint" id="season-build-summary" role="status">시즌 환경 확인·설치를 누르면 검증된 결과와 미완료 이유를 여기서 요약합니다.</p><p aria-live="polite" class="hint" id="season-build-stage" role="status">기존 시즌 자료를 우선 사용합니다.</p></div><div hidden="" id="season-build-checklist-panel">
+</div><div class="environment-receipt"><p class="environment-receipt-label" id="design-environment-receipt-label" hidden>최근 환경 확인 기록 · 현재 선택 조건과 별개</p><div aria-label="시즌 계산 환경 확인 결과" class="settings-status-facts" hidden="" id="season-environment-status-facts" role="group"></div><p aria-live="polite" class="hint" id="season-build-summary" role="status">환경 확인 기록 없음</p><p aria-live="polite" class="hint" id="season-build-stage" role="status"></p></div><details class="fold design-environment-checklist" hidden="" id="season-build-checklist-panel"><summary>환경 확인 단계</summary>
 <p class="hint" id="season-build-checklist-title"></p>
 <ul aria-label="시즌 환경 준비 단계" class="season-build-checklist" id="season-build-checklist"></ul>
-</div><div aria-label="사용자용 표시 자료 확인 결과" class="settings-status-facts" hidden="" id="season-presentation-status-facts" role="group"></div><div class="actions environment-diagnostic-actions"><button class="btn secondary" disabled="" id="season-diagnostic-copy-btn" title="마지막 시즌 환경 응답의 검증 상태·누락 원인을 복사합니다. 원본 경로와 비밀키는 포함하지 않습니다." type="button">진단 영수증 복사</button></div><div class="environment-advanced"><p class="environment-receipt-label">시즌 고급 관리 및 진단</p><details class="fold" id="season-credentials-panel">
+</details><details id="design-media-details" class="fold design-media-details" hidden><summary id="design-media-title">사용자용 표시 자료</summary><div aria-label="사용자용 표시 자료 확인 결과" class="settings-status-facts" hidden="" id="season-presentation-status-facts" role="group"></div></details><details class="fold design-season-advanced" id="design-season-advanced"><summary>시즌 고급 관리 및 진단</summary><div class="actions environment-diagnostic-actions"><button class="btn secondary" disabled="" id="season-diagnostic-copy-btn" title="마지막 시즌 환경 응답의 검증 상태·누락 원인을 복사합니다. 원본 경로와 비밀키는 포함하지 않습니다." type="button">진단 영수증 복사</button></div><div class="environment-advanced"><details class="fold" id="season-credentials-panel">
 <summary>Blizzard · Warcraft Logs 인증정보 (선택)</summary>
 <p class="hint">본인에게 발급된 Client ID와 Client Secret을 Windows 자격 증명 관리자에만 보관합니다. 한 번 저장하면 이후 시즌 업데이트에서 재사용합니다. 기존 시즌·캐시 이용에는 인증이 필요하지 않습니다. 현재 시즌·레이드가 검증되지 않으면 키를 저장해도 READY로 처리하지 않습니다.</p>
 <div class="two">
@@ -318,8 +319,8 @@
 <p aria-live="polite" class="hint settings-live-status" id="season-locale-status" role="status">공식 한국어 아이템명은 시즌 환경 구축에서 검증합니다.</p>
 <p aria-live="polite" class="hint settings-live-status" id="season-terms-status" role="status">직업·전문화·종족의 공식 한국어 명칭도 환경 구축에서 확인합니다.</p>
 
-</details><details class="fold" hidden="" id="season-build-pending"><summary>원본 단계 진단 보기 · 연쇄 미완료 항목 (고급)</summary><ul id="season-build-missing"></ul></details></div></section><section aria-labelledby="simc-settings-title" class="panel simc-settings-panel">
-<div class="section-head"><div><p class="eyebrow">A · 시뮬레이터</p><h2 id="simc-settings-title">SimulationCraft</h2></div><button class="btn primary" id="simc-auto-prepare-btn" type="button">SimC 자동 확보·설치</button></div>
+</details><details class="fold" hidden="" id="season-build-pending"><summary>원본 단계 진단 보기 · 연쇄 미완료 항목 (고급)</summary><ul id="season-build-missing"></ul></details></div></details></section><section aria-labelledby="simc-settings-title" class="panel simc-settings-panel">
+<div class="section-head"><div><p class="eyebrow">A · 시뮬레이터</p><h2 id="simc-settings-title" data-section-icon="toolbox">SimulationCraft</h2></div><button class="btn primary" id="simc-auto-prepare-btn" type="button">SimC 자동 확보·설치</button></div>
 
 <div aria-live="polite" class="season-running" hidden="" id="simc-prepare-running" role="status">
 <div class="season-running-head"><strong>SimC 확보·설치 중</strong><span id="simc-prepare-elapsed">0초 경과</span></div>
@@ -354,31 +355,31 @@
 </details>
 </details>
 </section><section aria-labelledby="environment-workspace-title" class="panel" hidden="" id="environment-workspace-panel">
-<div class="section-head"><h2 id="environment-workspace-title">저장 환경 관리</h2></div>
+<div class="section-head"><h2 id="environment-workspace-title" data-section-icon="archive">저장 환경 관리</h2></div>
 
 
 <p aria-live="polite" class="hint" id="environment-workspace-status" role="status"></p>
-<details class="fold"><summary>환경 초기화 및 이전 환경 복원</summary><p class="hint">시즌 자료·계산 기록을 새 환경으로 분리합니다. 기존 자료와 공통 SimC 설치·연결은 보존됩니다.</p><div class="actions"><button class="btn secondary" disabled="" id="environment-reset-btn" type="button">환경 초기화</button><button class="btn secondary" disabled="" hidden="" id="environment-restore-btn" type="button">이전 환경 복원</button></div></details></section></div><section class="environment-summary-rail"><h2>환경 상태 요약</h2><p class="environment-rail-note">현재 계산 조건과 마지막 확인 기록을 구분합니다.</p><dl class="environment-summary-list"><div><dt>SimC 연결</dt><dd id="design-environment-simc">확인 전</dd></div><div><dt>최근 환경 요청</dt><dd id="design-environment-receipt">기록 확인 전</dd></div><div><dt>현재 선택 조건</dt><dd id="design-environment-current">실행 전 별도 확인</dd></div><div><dt>저장 환경</dt><dd id="design-environment-workspace">확인 전</dd></div></dl><button class="btn primary environment-return" data-view="optimizer" type="button">최적 스탯 찾기</button><p class="hint">선택 장비·영약·보석·기름은 최적화 실행 전 확인합니다. 과거 계산이나 설치 이력은 새 계산의 필수 전제가 아닙니다.</p></section></div></section>
+<details class="fold"><summary>환경 초기화 및 이전 환경 복원</summary><p class="hint">시즌 자료·계산 기록을 새 환경으로 분리합니다. 기존 자료와 공통 SimC 설치·연결은 보존됩니다.</p><div class="actions"><button class="btn secondary" disabled="" id="environment-reset-btn" type="button">환경 초기화</button><button class="btn secondary" disabled="" hidden="" id="environment-restore-btn" type="button">이전 환경 복원</button></div></details></section></div><section class="environment-summary-rail"><h2 data-section-icon="record">환경 상태 요약</h2><p class="environment-rail-note">현재 계산 조건과 마지막 확인 기록을 구분합니다.</p><dl class="environment-summary-list"><div><dt>SimC 연결</dt><dd id="design-environment-simc">확인 전</dd></div><div><dt>최근 환경 요청</dt><dd id="design-environment-receipt">기록 확인 전</dd></div><div><dt>현재 선택 조건</dt><dd id="design-environment-current">실행 전 별도 확인</dd></div><div><dt>저장 환경</dt><dd id="design-environment-workspace">확인 전</dd></div></dl><details class="design-env-explain"><summary>환경 상태 기준</summary><p class="hint">선택 장비·영약·보석·기름은 최적화 실행 전 확인합니다. 과거 계산이나 설치 이력은 새 계산의 필수 전제가 아닙니다.</p></details></section></div></section>
     <section id="view-history" data-view-panel="history" hidden>
-      <div class="view-intro"><div><h1>계산 기록</h1></div><button type="button" class="btn secondary" data-view="optimizer">최적 스탯 찾기</button></div>
-      <section class="panel history-panel" aria-labelledby="history-title"><div class="history-header"><h2 id="history-title">저장된 계산</h2><button id="recent-refresh-btn" type="button" class="btn secondary">목록 새로고침</button><div class="history-filters"><label class="visually-hidden" for="design-history-search">계산 기록 검색</label><input type="search" id="design-history-search" placeholder="전문화 · 계산 ID 검색"><label class="visually-hidden" for="design-history-sort">정렬</label><select id="design-history-sort"><option value="recent">최근 기록순</option><option value="dps">관측 DPS순</option></select></div></div><section id="design-history-compare" class="history-compare" hidden aria-label="선택 기록 비교"><div class="history-compare-head"><h2 id="design-compare-title" tabindex="-1">선택 기록 비교</h2><label><input id="design-compare-diff" type="checkbox"> 차이 · 미확인만</label><button type="button" id="design-compare-clear" class="btn secondary">비교 해제</button></div><div id="design-compare-pair" class="history-compare-pair"></div><p class="hint">저장 관측의 조건·수치 비교입니다. 서로 다른 실행의 통계적 우위를 판정하지 않습니다.</p></section><div class="history-workspace"><div class="history-main"><div class="history-list-toolbar"><div id="design-history-filters" class="history-status-filters" role="group" aria-label="기록 상태 필터"><button type="button" data-history-filter="all" aria-pressed="true">전체</button><button type="button" data-history-filter="observed" aria-pressed="false">결과 기록</button><button type="button" data-history-filter="unobserved" aria-pressed="false">관측 없음</button><button type="button" data-history-filter="paused" aria-pressed="false">중단 기록</button></div><div class="history-list-meta"><p class="hint" id="design-history-message">저장 기록을 확인 중입니다.</p><button type="button" id="design-compare-jump" class="btn secondary" hidden>선택 비교 보기</button></div></div><div id="design-history-list" class="history-list" aria-label="계산 기록 카드"></div><details class="fold history-native-list"><summary>계산 ID 목록 · 기존 열람 방식</summary>
+      <div class="view-intro"><div><h1 id="design-history-page-title" data-section-icon="history" tabindex="-1">계산 기록</h1></div></div>
+      <section class="panel history-panel" aria-labelledby="history-title"><div class="history-header"><h2 id="history-title" class="visually-hidden">저장된 계산</h2><button id="recent-refresh-btn" type="button" class="btn secondary">목록 새로고침</button><div class="history-filters"><label class="visually-hidden" for="design-history-search">계산 기록 검색</label><input type="search" id="design-history-search" placeholder="전문화 · 계산 ID 검색"><label class="visually-hidden" for="design-history-sort">정렬</label><select id="design-history-sort"><option value="recent">최근 기록순</option><option value="dps">관측 DPS순</option></select></div></div><section id="design-history-compare" class="history-compare" hidden aria-label="선택 기록 비교"><div class="history-compare-head"><h2 id="design-compare-title" tabindex="-1">선택 기록 비교</h2><label><input id="design-compare-diff" type="checkbox"> 차이 · 미확인만</label><button type="button" id="design-compare-clear" class="btn secondary">비교 해제</button></div><div id="design-compare-pair" class="history-compare-pair"></div><p class="hint">저장 관측의 조건·수치 비교입니다. 서로 다른 실행의 통계적 우위를 판정하지 않습니다.</p></section><div class="history-workspace"><div class="history-main"><div class="history-list-toolbar"><div id="design-history-filters" class="history-status-filters" role="group" aria-label="기록 상태 필터"><button type="button" data-history-filter="all" aria-pressed="true">전체</button><button type="button" data-history-filter="observed" aria-pressed="false">결과 기록</button><button type="button" data-history-filter="unobserved" aria-pressed="false">관측 없음</button><button type="button" data-history-filter="paused" aria-pressed="false">중단 기록</button></div><div class="history-list-meta"><p class="hint" id="design-history-message">저장 기록을 확인 중입니다.</p><button type="button" id="design-compare-jump" class="btn secondary" hidden>선택 비교 보기</button></div></div><div id="design-history-list" class="history-list" aria-label="계산 기록 카드"></div><details class="fold history-native-list"><summary>계산 ID 목록 · 기존 열람 방식</summary>
               <div class="field recent-session-controls"><label for="recent-session-id">계산 기록 선택</label><select id="recent-session-id" size="6"><option value="">저장된 세션 조회 중…</option></select></div>
               <div class="restore-controls"><button id="recent-open-btn" type="button" class="btn secondary" disabled>선택한 계산 열기</button></div>
               <p class="hint" id="recent-session-note">이 PC에 저장된 계산입니다. 결과를 열어도 새 계산은 시작되지 않습니다. 재개는 기존 계산의 원래 조건을 사용하며, 새 계산은 현재 SimC 연결 설정을 사용합니다.</p>
               </details><details class="fold history-advanced"><summary>고급: 계산 ID로 열기</summary><div class="restore-controls"><input id="restore-id" aria-label="기존 세션 ID" maxlength="20" placeholder="기존 20자리 세션 ID 직접 입력" spellcheck="false"><button id="restore-btn" type="button" class="btn tiny">ID로 열기</button></div>
               <p class="hint">과거 세션의 특성·SimC 경로는 목록 응답에 포함하지 않고, 선택 시에만 기존 서버 인증 경로로 가져옵니다. 다른 PC의 세션은 여기에 자동 표시되지 않습니다.</p>
-              </details></div><aside class="history-detail-rail" aria-labelledby="design-history-detail-title"><h2 id="design-history-detail-title" tabindex="-1">선택한 기록</h2><div id="design-history-detail"><p class="hint">기록 상세를 선택하면 저장된 요약을 확인할 수 있습니다.</p></div></aside></div>
+              </details></div><aside class="history-detail-rail" aria-labelledby="design-history-detail-title"><h2 id="design-history-detail-title" data-section-icon="detail" tabindex="-1">선택한 기록</h2><div id="design-history-detail"><p class="hint">기록 상세를 선택하면 저장된 요약을 확인할 수 있습니다.</p></div></aside></div>
       </section>
     </section>
     <section id="view-results" data-view-panel="results" hidden>
- <div class="view-intro"><div><h1>계산 결과</h1></div><button type="button" class="btn secondary" data-view="optimizer">조건 수정</button></div>
+ <div class="view-intro"><div><h1 data-section-icon="results">계산 결과</h1></div></div>
  <div class="result-workspace"><section class="panel run-card" aria-labelledby="run-title">
-            <div class="section-head"><div><h2 id="run-title">실행 관리 현황</h2><p class="hint run-owner-note">현재 실행 관리 대상 기준 · 과거 결과 열람과 별개</p></div><span id="run-label" class="pill">대기</span></div>
+            <div class="section-head"><div><h2 id="run-title" data-section-icon="activity">실행 관리 현황</h2><p class="hint run-owner-note">현재 실행 관리 대상 기준 · 과거 결과 열람과 별개</p></div><span id="run-label" class="pill">대기</span></div>
             <div class="session-meta" hidden><span>세션 ID</span><code id="session-id">없음</code></div>
             <div class="progress-info"><strong id="progress-label">평가 0회</strong><span id="progress-pct">0%</span></div><div class="progress-track"><div id="progress-bar"></div></div>
             <details id="design-run-details" class="fold run-details" open><summary>실행 상세 · 환경 준비 기록</summary><div id="design-run-metrics" class="run-facts" hidden></div><p id="stage-text" class="subtle">기존 세션이나 새 조건을 선택해 주세요.</p>
             <p id="environment-build-status" class="hint settings-live-status" role="status" aria-live="polite">실행 세션의 환경 준비 상세 기록 확인 전 · 현재 설치 상태와 별개</p></details>
-            <div class="run-actions"><div class="two-button"><button class="btn secondary" id="resume-btn" type="button" disabled>계산 재개</button><button class="btn secondary" id="cache-btn" hidden type="button" disabled>캐시 6/6 재검증</button></div><button class="btn danger" id="cancel-btn" type="button" disabled>계산 중단</button><button type="button" class="btn secondary" data-view="history">계산 기록</button></div>
+            <div class="run-actions"><div class="two-button"><button class="btn secondary" id="resume-btn" type="button" disabled>계산 재개</button><button class="btn secondary" id="cache-btn" hidden type="button" disabled>캐시 6/6 재검증</button></div><button class="btn danger" id="cancel-btn" type="button" disabled>계산 중단</button></div>
             <details class="fold" id="longrun-controls" hidden><summary>장기 탐색 작업 관리 · 0 Native 캐시 재생</summary>
               <p class="hint">장기 탐색을 시작한 세션에서는 아래 버튼으로만 재개·중단합니다. 각 회차의 신규 SimC 호출 상한은 왼쪽 ‘이번 실행’ 수치를 따릅니다.</p>
               <div class="actions"><button id="longrun-resume-btn" type="button" class="btn secondary" disabled>장기 탐색 재개</button><button id="longrun-cache-btn" type="button" class="btn secondary" disabled>장기 캐시만 재검증</button><button id="longrun-cancel-btn" type="button" class="btn danger" disabled>장기 탐색 취소</button></div>
@@ -392,35 +393,49 @@
           </section>
           
 <section class="panel results" id="result-panel" aria-labelledby="result-title">
-            <div class="section-head"><div><h2 id="result-title">관측 결과</h2></div><span class="pill">95% 판정</span></div>
-            <div id="history-result-controls" hidden><p class="hint" id="history-view-note" role="status"></p><div class="actions"><button id="history-return-btn" type="button" class="btn secondary">실행 결과로 돌아가기</button><button id="history-draft-btn" type="button" class="btn secondary">전체 조건 불러오기</button><button id="history-manage-btn" type="button" class="btn secondary">실행 관리 대상으로 선택</button></div><details id="history-selective-draft" class="fold"><summary>일부 조건 불러오기</summary><p class="hint">선택한 조건만 현재 입력에 반영합니다. 장비·소모품은 같은 시즌의 현재 선택 가능 품목만 가져옵니다. 선택한 장비 그룹 전체를 교체합니다. 시즌 환경과 실행 관리 대상은 바꾸지 않습니다.</p><div class="check-row"><label><input id="history-copy-combat" type="checkbox"> 전투 조건</label><label><input id="history-copy-talents" type="checkbox"> 특성 코드 (같은 전문화)</label><label><input id="history-copy-level" type="checkbox"> 목표 ilvl</label><label><input id="history-copy-total" type="checkbox"> 최종 T 설정</label><label><input id="history-copy-cap" type="checkbox"> 개별 스탯 상한</label><label><input id="history-copy-trinkets" type="checkbox"> 장신구 2개</label><label><input id="history-copy-special" type="checkbox"> 특수효과 장비</label><label><input id="history-copy-craft" type="checkbox"> 제작 장식</label><label><input id="history-copy-gems" type="checkbox"> 소켓·특수보석</label><label><input id="history-copy-flask" type="checkbox"> 영약</label><label><input id="history-copy-oil" type="checkbox"> 무기 기름</label><label><input id="history-copy-enchants" type="checkbox"> 영구 마법부여</label><label><input id="history-copy-runes" type="checkbox"> 룬벼리기</label><label><input id="history-copy-consumables" type="checkbox"> 음식·물약·증강 룬</label></div><button id="history-selective-apply" class="btn secondary" type="button" disabled>선택 조건 불러오기</button></details></div>
+            <div class="section-head"><div><h2 id="result-title" data-section-icon="observation">관측 결과</h2></div><span class="pill">95% 판정</span></div>
+            <div id="history-result-controls" hidden>
+              <p class="hint" id="history-view-note" role="status"></p>
+              <div class="history-restore-actions"><div class="actions"><button id="history-return-btn" type="button" class="btn secondary">실행 결과로 돌아가기</button><button id="history-draft-btn" type="button" class="btn secondary">전체 조건 불러오기</button></div><button id="history-manage-btn" type="button" class="btn secondary">실행 관리 대상으로 선택</button></div>
+              <details id="history-selective-draft" class="fold selective-draft"><summary>일부 조건 불러오기 <small id="history-copy-count">선택 0/14</small></summary>
+                <div class="selective-intro"><p class="hint">선택한 조건만 현재 입력에 반영합니다. 실행 관리 대상과 설치된 시즌 환경은 유지됩니다.</p><button id="history-copy-preview" type="button" class="btn secondary tiny">저장 조건 미리보기</button></div>
+                <p id="history-copy-preview-status" class="hint" role="status">저장 조건을 조회하면 현재 입력과 나란히 볼 수 있습니다.</p>
+                <div class="selective-table-heading" ><span>가져올 조건</span><span>현재 입력</span><span>저장 조건</span></div>
+                <section class="selective-group" aria-label="전투 및 캐릭터"><h4>전투 및 캐릭터</h4><label class="selective-row" for="history-copy-combat"><span class="selective-name"><input id="history-copy-combat" type="checkbox"><span><strong>전투 조건</strong></span></span><span class="selective-value" data-current="combat"></span><span class="selective-value selective-saved" data-saved="combat">조회 전</span></label><label class="selective-row" for="history-copy-talents"><span class="selective-name"><input id="history-copy-talents" type="checkbox"><span><strong>특성 코드</strong><small>같은 전문화에서만</small></span></span><span class="selective-value" data-current="talents"></span><span class="selective-value selective-saved" data-saved="talents">조회 전</span></label></section><section class="selective-group" aria-label="목표 및 제한"><h4>목표 및 제한</h4><label class="selective-row" for="history-copy-level"><span class="selective-name"><input id="history-copy-level" type="checkbox"><span><strong>목표 아이템레벨</strong></span></span><span class="selective-value" data-current="level"></span><span class="selective-value selective-saved" data-saved="level">조회 전</span></label><label class="selective-row" for="history-copy-total"><span class="selective-name"><input id="history-copy-total" type="checkbox"><span><strong>최종 CHMV 총량</strong></span></span><span class="selective-value" data-current="total"></span><span class="selective-value selective-saved" data-saved="total">조회 전</span></label><label class="selective-row" for="history-copy-cap"><span class="selective-name"><input id="history-copy-cap" type="checkbox"><span><strong>개별 스탯 상한</strong></span></span><span class="selective-value" data-current="cap"></span><span class="selective-value selective-saved" data-saved="cap">조회 전</span></label></section><section class="selective-group" aria-label="장비 및 소모품"><h4>장비 및 소모품</h4><label class="selective-row" for="history-copy-trinkets"><span class="selective-name"><input id="history-copy-trinkets" type="checkbox"><span><strong>장신구</strong><small>두 개를 함께 교체</small></span></span><span class="selective-value" data-current="trinkets"></span><span class="selective-value selective-saved" data-saved="trinkets">조회 전</span></label><label class="selective-row" for="history-copy-special"><span class="selective-name"><input id="history-copy-special" type="checkbox"><span><strong>특수효과 장비</strong><small>그룹 전체 교체</small></span></span><span class="selective-value" data-current="special"></span><span class="selective-value selective-saved" data-saved="special">조회 전</span></label><label class="selective-row" for="history-copy-craft"><span class="selective-name"><input id="history-copy-craft" type="checkbox"><span><strong>제작 장식</strong><small>그룹 전체 교체</small></span></span><span class="selective-value" data-current="craft"></span><span class="selective-value selective-saved" data-saved="craft">조회 전</span></label><label class="selective-row" for="history-copy-gems"><span class="selective-name"><input id="history-copy-gems" type="checkbox"><span><strong>소켓 · 특수보석</strong></span></span><span class="selective-value" data-current="gems"></span><span class="selective-value selective-saved" data-saved="gems">조회 전</span></label><label class="selective-row" for="history-copy-flask"><span class="selective-name"><input id="history-copy-flask" type="checkbox"><span><strong>영약</strong></span></span><span class="selective-value" data-current="flask"></span><span class="selective-value selective-saved" data-saved="flask">조회 전</span></label><label class="selective-row" for="history-copy-oil"><span class="selective-name"><input id="history-copy-oil" type="checkbox"><span><strong>무기 기름</strong></span></span><span class="selective-value" data-current="oil"></span><span class="selective-value selective-saved" data-saved="oil">조회 전</span></label><label class="selective-row" for="history-copy-enchants"><span class="selective-name"><input id="history-copy-enchants" type="checkbox"><span><strong>영구 마법부여</strong><small>저장된 부위 전체 교체</small></span></span><span class="selective-value" data-current="enchants"></span><span class="selective-value selective-saved" data-saved="enchants">조회 전</span></label><label class="selective-row" for="history-copy-runes"><span class="selective-name"><input id="history-copy-runes" type="checkbox"><span><strong>룬벼리기</strong><small>저장된 무기 손 전체 교체</small></span></span><span class="selective-value" data-current="runes"></span><span class="selective-value selective-saved" data-saved="runes">조회 전</span></label><label class="selective-row" for="history-copy-consumables"><span class="selective-name"><input id="history-copy-consumables" type="checkbox"><span><strong>음식 · 물약 · 증강 룬</strong><small>저장된 항목만</small></span></span><span class="selective-value" data-current="consumables"></span><span class="selective-value selective-saved" data-saved="consumables">조회 전</span></label></section>
+                <div class="selective-bottom"><span id="history-copy-selection-note" class="hint" role="status">아직 선택한 조건이 없습니다.</span><button id="history-selective-apply" class="btn primary" type="button" disabled>선택 조건 불러오기</button></div>
+                <details class="compact-guidance"><summary>복원 범위 및 주의사항</summary><p class="hint">미리보기는 저장된 사용자 입력 요약이며 실제 적용 효과나 복원 가능성을 보증하지 않습니다. 반영 직전에 기록과 현재 선택 조건을 다시 확인합니다. 장비·소모품은 같은 시즌의 현재 선택 가능 품목만 가져옵니다. 저장된 장비 그룹 전체를 교체하며, 기록에 없는 값은 유지합니다. 영약·기름·영구 마부·룬벼리기도 저장된 선택만 복원하며 기존 설치 예산은 가져오지 않습니다.</p></details>
+              </details></div>
             <button id="previous-result-btn" type="button" class="btn secondary" hidden disabled>이전 저장 결과 열람</button>
             <div id="empty-result" class="empty">아직 표시할 결과가 없습니다.<br>완료된 기존 세션을 불러오거나 새 계산을 실행해 주세요.</div>
             <div id="filled-result" hidden>
               <div class="result-layout">
-                <div class="result-primary">
-                  <div class="result-target-head"><h3>관측 1순위 · 목표 스탯</h3><p class="budget" id="budget">–</p></div>
-                  <div id="stat-bars" class="stat-bars"></div>
+                <div class="result-primary"><div class="result-target-chart">
+                  <div class="result-target-head"><h3 data-section-icon="target">관측 1순위 · 목표 스탯</h3><p class="budget" id="budget">–</p></div>
+                  <p id="design-stat-axis" class="stat-axis-note"></p><div id="stat-bars" class="stat-bars"></div>
                   <div id="design-result-band" class="rating-band" aria-label="절대 보조능력치 분배" hidden></div>
-                  <div class="result-copy-line"><button id="design-copy-ratings" class="btn secondary" type="button">목표 스탯 복사</button><span id="design-copy-status" class="hint" role="status" aria-live="polite"></span></div>
-                  <div class="result-evidence"><h3>DPS 및 신뢰도</h3>
+                  
+                  </div><div class="result-evidence"><h3 data-section-icon="confidence">DPS 및 신뢰도</h3>
                     <div class="metrics"><div><span>관측 DPS</span><strong id="dps">–</strong></div><div><span>표준오차 (SEM)</span><strong id="sem">–</strong></div></div>
                     <div class="result-footer"><div><span>선택 후보 95% 비교</span><strong id="conf95">–</strong></div><div><span>관측된 근접 대안</span><strong id="alt-count">–</strong></div></div>
-                    <p class="result-warning">관측 1순위 · 전역 최적해 입증 아님</p>
+                    <p id="design-result-scope" class="result-scope">전역 최적성 미입증</p><details class="result-proof"><summary>95% 비교 근거 및 결과 범위</summary><p class="result-warning">관측 1순위 · 전역 최적해 입증 아님</p></details>
                   </div>
-                  <div class="result-alternatives"><h3>실질적으로 다른 근접 대안</h3><div id="alt-list" class="alt-list"></div><p class="hint">미관측은 대안이 없다는 뜻이 아닙니다. DPS·효과는 SimC가 계산합니다.</p></div>
                 </div>
                 <aside class="result-condition-rail" aria-label="실행 당시 계산 조건">
-                  <h3>실행 당시 계산 조건</h3><p class="hint">현재 편집 조건과 별개입니다.</p>
+                  <h3 data-section-icon="receipt">실행 당시 계산 조건</h3><p class="hint">현재 편집 조건과 별개입니다.</p>
                   <p id="design-context-unavailable" class="hint">이 결과의 상세 입력 기록을 제공하지 않습니다.</p>
                   <div id="result-context" hidden>
-                    <button type="button" class="btn secondary" id="result-context-load">저장된 계산 조건 확인</button>
+                    <button type="button" class="btn secondary" id="result-context-load" hidden>다시 확인</button>
                     <p id="result-context-status" class="hint" role="status"></p>
-                    <div id="design-context-summary" hidden></div>
+                    <div id="design-context-summary" hidden></div><div id="design-context-icons" class="context-icons" hidden></div>
                     <details class="fold" id="design-context-details" hidden><summary>실제 입력 전체 기록</summary><div id="result-context-rows"></div></details>
                   </div>
                 </aside>
               </div>
+              <section class="result-alternatives" aria-labelledby="design-comparison-title">
+                <div class="comparison-title"><h3 id="design-comparison-title" data-section-icon="compare">근접 대안</h3><span class="hint">절대 rating · 비율 · 1순위 대비 증감 <span class="extreme-legend" title="관측 1순위와 최고·최저 스탯 종류가 다른 경우"><i></i> 최고·최저 변경</span></span></div>
+                <div id="alt-list" class="alt-list"></div>
+                <p class="hint">DPS 차이는 관측 평균 기준입니다. 분배 이동은 B 기준이며, 95% 판정과 별개입니다. 미관측은 대안이 없다는 뜻이 아닙니다. DPS·효과는 SimC가 계산합니다.</p>
+              </section>
             </div>
           </section>
           </div>
