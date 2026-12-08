@@ -2830,7 +2830,7 @@ function installedConsumableScopeMatches(data) {
     Number(data.target_ilevel)===Number(field("ilevel")) &&
     data.game_build===build;
 }
-function renderInstalledFlaskChoices(data) {
+function renderInstalledFlaskChoices(data,{preserveRequestIntent=false}={}) {
   // v676 P1: an installed environment is admissible on its OWN original
   // verified build/ilevel/v212/v113 evidence, not because it matches a
   // second installation's source paths, preflight, or profile hash.
@@ -2910,8 +2910,13 @@ function renderInstalledFlaskChoices(data) {
       });
       budgetSelector.appendChild(groupNode);
     });
-    budgetSelector.value=Array.from(budgetSelector.options).some(opt=>
-      opt.value===previous&&!opt.disabled)?previous:"";
+    const offered=Array.from(budgetSelector.options).some(opt=>
+      opt.value===previous&&!opt.disabled);
+    if(preserveRequestIntent&&previous&&!offered){
+      const pending=option(previous,"요청한 설치본 · 목록 재확인 필요");
+      pending.disabled=true;budgetSelector.appendChild(pending);
+    }
+    budgetSelector.value=offered||preserveRequestIntent?previous:"";
     group.hidden=rows.length<2;
     const status=document.getElementById("season-verified-budget-status");
     const detail=document.getElementById("season-verified-budget-diagnostic-detail");
@@ -2929,9 +2934,11 @@ function renderInstalledFlaskChoices(data) {
   // survives catalogue refresh, including an unavailable old choice.
   const priorAuto=stored&&stored===state.autoActiveFlaskId?stored:"";
   const priorAutoScope=state.autoActiveFlaskScope;
-  const prior=priorAuto?"":stored;
-  state.autoActiveFlaskId=null;
-  state.autoActiveFlaskScope=null;
+  const prior=priorAuto&&!preserveRequestIntent?"":stored;
+  if(!preserveRequestIntent){
+    state.autoActiveFlaskId=null;
+    state.autoActiveFlaskScope=null;
+  }
   const baseInstalled=state.verifiedBaseFlaskInstalls.some(item=>
     item.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256 &&
     state.seasonGear?.source_scope===
@@ -2963,8 +2970,11 @@ function renderInstalledFlaskChoices(data) {
   const carryAuto=preparationScoped&&priorAuto&&
     priorAutoScope?.build===data?.game_build&&priorAutoScope?.spec===field("spec")&&
     choices.has(Number(priorAuto));
-  const selectedId=prior||(baseChoice?String(baseId):carryAuto?priorAuto:"");
-  if(!prior){
+  // A selected Build has already sent its physical F (or automatic
+  // intent) to the server. This read must not silently change that request.
+  const selectedId=preserveRequestIntent?stored:
+    prior||(baseChoice?String(baseId):carryAuto?priorAuto:"");
+  if(!preserveRequestIntent&&!prior){
     $("season-selected-flask-id").value=selectedId;
     state.autoActiveFlaskId=selectedId||null;
     state.autoActiveFlaskScope=selectedId?{build:data.game_build,spec:field("spec")}:null;
@@ -3339,7 +3349,7 @@ function chooseOilPreparationCandidate(hand) {
   buttonState(state.running,state.longrunResultReady);
   setNotice("선택한 기름은 계산 시작 시 적용 조건을 확인합니다.");
 }
-function renderInstalledOilLoadouts(data) {
+function renderInstalledOilLoadouts(data,{preserveRequestIntent=false}={}) {
   state.oilCatalog=data;
   const selector=$("optimizer-oil-loadout");
   selector.replaceChildren(option("","기름 사용 안 함 (O=0)"));
@@ -3371,7 +3381,10 @@ function renderInstalledOilLoadouts(data) {
   });
   selector.value=exact?.installed_manifest_sha256||"";
   const count=state.oilLoadouts.length;
-  const defaultOilChosen=tryApplyDefaultOil();
+  // The selected environment already owns its O intent. Merely publishing
+  // the verified catalogue must not launch another exact-variant binding.
+  const defaultOilChosen=preserveRequestIntent?false:tryApplyDefaultOil();
+  if(preserveRequestIntent)syncOilUseToggle();
   renderOilPreparationChoices(data);
   // A missing installed choice must be discoverable without opening the
   // expert ItemID panel. Do not open anything on a deliberate O=0 choice.
@@ -3404,7 +3417,7 @@ async function refreshCharacterConsumables(defaultOilChosen=false) {
   renderInstalledFlaskChoices(data);
   if(defaultOilChosen)await bindUniqueInstalledOilVariant();
 }
-async function refreshInstalledOilLoadouts() {
+async function refreshInstalledOilLoadouts({stillMatches=null,preserveRequestIntent=false,onProjection=null}={}) {
   // withBusy skips overlapping change handlers, but the user may still edit
   // build/ilevel during the local GET. Retry that exact new scope ONCE;
   // never publish an older F/J/O list for the current controls.
@@ -3419,7 +3432,11 @@ async function refreshInstalledOilLoadouts() {
     }catch(error){readError=error;}
     const currentBuild=field("season-game-build") ||
       state.verifiedInstalledBuildFromThisPage||state.flaskPreparationBuildFromThisPage;
+    // An owning Build must not publish (or retry) against a new user
+    // request. Outside Build retain the existing one-retry read contract.
+    if(stillMatches&&!stillMatches())return;
     if(valueInt("ilevel")!==ilevel || currentBuild!==build) {
+      if(stillMatches)return;
       if(attempt===0)continue;
       // Repeated edits are not grounds for unbounded HTTP or stale approval.
       renderInstalledOilLoadouts(null);
@@ -3431,8 +3448,8 @@ async function refreshInstalledOilLoadouts() {
     // Both selectors consume the SAME exact local installed receipt list.
     // v579: a unique default-on oil must bind its exact verified F/J/O
     // install SHA, not just fill the visible physical ItemID boxes.
-    const defaultOilChosen=renderInstalledOilLoadouts(data);
-    renderInstalledFlaskChoices(data);
+    const defaultOilChosen=renderInstalledOilLoadouts(data,{preserveRequestIntent});
+    renderInstalledFlaskChoices(data,{preserveRequestIntent});
     // One existing GET also carries the independent source-only food/potion
     // menu. Never overwrite a current exact installed menu with a draft.
     const approved=state.options?.current_season_product_choices;
@@ -3449,6 +3466,10 @@ async function refreshInstalledOilLoadouts() {
       renderSeasonOptionCatalog(null,exactOptional);
     else if(!exactOptional&&(data?.optional_preparation_source||state.optionalPreparationMenu))
       syncInstalledOptionalConsumables(null);
+    // The ordinary common-environment entry can discover automatic
+    // defaults. Its owner may adopt only this synchronous projection;
+    // edits during the GET or following binding are still guarded.
+    if(onProjection)onProjection();
     if(defaultOilChosen)await bindUniqueInstalledOilVariant();
     return;
   }
@@ -7367,7 +7388,14 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     stopSeasonActivity.localPhase("CONNECT_OPTIONS");
     lastSeasonDiagnosticReceipt=compactSeasonBuildReceipt(report,forUserVariant);
     $("season-diagnostic-copy-btn").disabled=false;
-    const rejectStaleBuildResponse=()=>{
+    const rejectStaleBuildResponse=stage=>{
+      const before=new Map(JSON.parse(requestedInputScope));
+      const changed_fields=JSON.parse(seasonBuildInputScope(forUserVariant,optimizerEntry))
+        .filter(([key,value])=>before.get(key)!==value).map(([key])=>key);
+      // Field names only, never raw values/paths/keys. Server READY remains
+      // historical receipt evidence, not authority for the changed request.
+      lastSeasonDiagnosticReceipt=JSON.stringify({...JSON.parse(lastSeasonDiagnosticReceipt),
+        client_connection:{outcome:"STALE_SCOPE_REJECTED",stage,changed_fields}},null,2);
       stopSeasonActivity.stale();
       // The original v216 Build may have succeeded for the old selection.
       // Keep its diagnostic receipt, but never bind its GJFO/T or v212 SHA
@@ -7388,9 +7416,10 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
         "변경 전 조건의 환경 구축 응답 수신 · 현재 선택 구성은 다시 검증해야 합니다.";
       if(forUserVariant)$("user-variant-status").textContent=
         "요청 도중 선택 구성이 변경되어 기존 T·설치 SHA를 적용하지 않았습니다.";
+      setNotice("환경 연결 보류 · 요청 중 변경된 조건을 확인해야 합니다. 진단 영수증에 변경 항목을 기록했습니다.",true);
     };
     if(seasonBuildInputScope(forUserVariant,optimizerEntry)!==requestedInputScope) {
-      rejectStaleBuildResponse();
+      rejectStaleBuildResponse("SEASON_POST");
       return null;
     }
     stopSeasonActivity.acceptReport(report);
@@ -7425,7 +7454,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
           encodeURIComponent(build)+"&target_ilevel="+level+
           "&installed_manifest_sha256="+sha);
         if(seasonBuildInputScope(forUserVariant,optimizerEntry)!==requestedInputScope) {
-          rejectStaleBuildResponse();
+          rejectStaleBuildResponse("GEAR_GET");
           return null;
         }
         if(gear.status!=="CURRENT_SEASON_CANDIDATE_SELECTION_ONLY" ||
@@ -7497,7 +7526,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     // Do not continue reading the old environment after a late input edit.
     const buildStillCurrent=()=>seasonBuildInputScope(forUserVariant,optimizerEntry)===requestedInputScope;
     if(!buildStillCurrent()){
-      rejectStaleBuildResponse();
+      rejectStaleBuildResponse("GEAR_TERMS");
       return null;
     }
     // The SAME sealed v212 SHA used for gear owns the DK rune roster.
@@ -7519,21 +7548,35 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
         "설치된 SimC 룬 원본 확인 실패 · 선택 잠금";
     }
     if(!buildStillCurrent()){
-      rejectStaleBuildResponse();
+      rejectStaleBuildResponse("OPTION_CATALOG");
       return null;
     }
-    try{await refreshInstalledOilLoadouts();}
+    try{await refreshInstalledOilLoadouts({
+      stillMatches:buildStillCurrent,preserveRequestIntent:forUserVariant,
+      onProjection:forUserVariant?null:()=>{
+        // Common preparation did not request a selected F/J/O variant.
+        // Existing default selection may update only its derived controls
+        // in this synchronous render, not the target or SimC identity.
+        const after=seasonBuildInputScope(forUserVariant,optimizerEntry);
+        const prior=new Map(JSON.parse(requestedInputScope));
+        const derived=new Set(["season-selected-flask-id","season-verified-budget",
+          "season-oil-main-id","season-oil-off-id","optimizer-oil-main-id","optimizer-oil-off-id",
+          "oil_main","oil_off","optimizer-oil-enabled","oilUseIntent"]);
+        if(JSON.parse(after).every(([key,value])=>prior.get(key)===value||derived.has(key)))
+          requestedInputScope=after;
+      }
+    });}
     catch(error){$("optimizer-oil-loadout-status").textContent=
       "검증 설치 기름 목록 조회 실패 · 고급 입력 유지";}
     if(!buildStillCurrent()){
-      rejectStaleBuildResponse();
+      rejectStaleBuildResponse("CONSUMABLE_CATALOG");
       return null;
     }
     if(!optimizerEntry&&state.seasonGear&&
        installedScope.environment_ready===true&&installedScope.environment_installed===true){
       stopSeasonActivity.localPhase("DISPLAY_ASSETS");
       const coverage=await refreshOfficialEquipmentIcons(state.seasonGear,{completeWorklist:true});
-      if(!buildStillCurrent()){rejectStaleBuildResponse();return null;}
+      if(!buildStillCurrent()){rejectStaleBuildResponse("DISPLAY_ASSETS");return null;}
       if(coverage&&lastSeasonDiagnosticReceipt){
         lastSeasonDiagnosticReceipt=JSON.stringify({...JSON.parse(lastSeasonDiagnosticReceipt),
           presentation_coverage:coverage},null,2);

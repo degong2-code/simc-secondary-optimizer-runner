@@ -1694,7 +1694,7 @@ assert(calls.every(x=>x.method==="GET"));
         harness=r"""
 const fs=require("fs"),assert=require("assert");
 const raw=fs.readFileSync(process.argv[1],"utf8");
-const start=raw.indexOf("function renderInstalledFlaskChoices(data) {");
+const start=raw.indexOf("function renderInstalledFlaskChoices(data,");
 const end=raw.indexOf("async function copyVerifiedFjCollisionDiagnostic()",start);
 assert(start>=0&&end>start);
 const nodes={};
@@ -1819,8 +1819,8 @@ state.busy=false;buttonState();assert.equal(node("season-verified-flask").disabl
         harness=r"""
 const fs=require("fs"),assert=require("assert");
 const raw=fs.readFileSync(process.argv[1],"utf8");
-const start=raw.indexOf("function renderInstalledFlaskChoices(data) {");
-const end=raw.indexOf("function renderInstalledOilLoadouts(data) {",start);
+const start=raw.indexOf("function renderInstalledFlaskChoices(data,");
+const end=raw.indexOf("function renderInstalledOilLoadouts(data,",start);
 assert(start>=0&&end>start);
 const A="a".repeat(64),B="b".repeat(64),C="c".repeat(64);
 const el={
@@ -3189,6 +3189,80 @@ assert.equal(state.verifiedInstalledBuildFromThisPage,f.build);
 assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
 """)
 
+    def test_v1104_selected_build_keeps_request_intent_during_real_catalog_refresh(self):
+        """A real catalogue projection must not invalidate its own selected Build."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const realRefresh=refreshInstalledOilLoadouts;
+const f=setupSeasonBuildFixture();refreshInstalledOilLoadouts=realRefresh;
+const flask="241324",gem="240967";
+setFields({"season-selected-flask-id":flask,"season-existing-special-gem-id":gem,
+ "season-target-socket-count":"7"});
+state.autoActiveFlaskId=flask;
+state.autoActiveFlaskScope={build:f.build,spec:field("spec")};
+f.ready.web_environment_scope={...f.ready.web_environment_scope,
+ schema:"v113_web_season_environment_build_scope_v1",
+ selected_flask_item_id:Number(flask),source_target_socket_count:7,
+ existing_special_gem_id:Number(gem)};
+f.report=f.ready;
+f.gear.weapon_forms={"hunter/survival":"two_hand"};
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,
+ target_ilevel:334,items:[],verified_base_flask_installs:[],
+ verified_gem_installs:[{installed_manifest_sha256:f.sha,flask_item_id:Number(flask),
+ reference_G_track:"general",socket_total:7,special_gem_id:Number(gem),
+ selected_oil_item_ids_by_hand:{}}],verified_flasks:[]};
+const fixtureApi=api;
+let reads=0,edit=false;
+api=async(path,opts)=>{
+ if(path.startsWith("/api/v1/verified-oil-loadouts?")){
+   reads++;
+   if(edit)node("season-target-socket-count").value="8";
+   return data;
+ }
+ return fixtureApi(path,opts);
+};
+assert.equal(await buildSeasonEnvironment(true,true),f.ready);
+assert.equal(reads,1);
+assert.equal(field("season-selected-flask-id"),flask);
+assert.equal(state.autoActiveFlaskId,flask);
+assert.equal(field("season-existing-special-gem-id"),gem);
+assert.equal(field("season-target-socket-count"),"7");
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+assert.equal(state.seasonGearTargetIlevel,334);
+assert.equal(optimizerNeedsSeasonPreparation(),false);
+assert(!JSON.parse(lastSeasonDiagnosticReceipt).client_connection);
+assert.equal(f.calls.filter(c=>c.path==="/api/v1/environment/season-build").length,1);
+// Real input change during the GET still rejects before projection.
+edit=true;
+assert.equal(await buildSeasonEnvironment(true,true),null);
+assert.equal(reads,2);
+const receipt=JSON.parse(lastSeasonDiagnosticReceipt);
+assert.equal(receipt.environment_ready,true);
+assert.deepEqual(receipt.client_connection,{outcome:"STALE_SCOPE_REJECTED",
+ stage:"CONSUMABLE_CATALOG",changed_fields:["season-target-socket-count"]});
+assert.equal(field("season-target-socket-count"),"8");
+assert.equal(state.seasonGear,null);
+assert.equal(node("season-build-running").hidden,true);
+assert.equal(f.timers.size,0);
+""")
+
+    def test_v1104_selected_projection_does_not_choose_new_default_oil(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+let autoCalls=0;
+tryApplyDefaultOil=()=>{autoCalls++;return false;};
+oilUseIntent=true;
+const data={schema:"v113_verified_installed_oil_loadouts_v1",game_build:f.build,
+ target_ilevel:334,items:[],verified_flasks:[],verified_base_flask_installs:[]};
+renderInstalledOilLoadouts(data,{preserveRequestIntent:true});
+assert.equal(autoCalls,0);
+assert.equal(oilUseIntent,true);
+assert.equal(field("optimizer-oil-main-id"),"");
+renderInstalledOilLoadouts(data);
+assert.equal(autoCalls,1);
+""")
+
     def test_v1099_season_activity_covers_awaited_presentation_work(self):
         """Actual Build keeps the activity bar through post-response work without extra polling."""
         from tests.webui_behavior import run_web_behavior
@@ -3666,7 +3740,7 @@ console.log("V458_VERIFIED_RETAIL_BUILD_RUN_BINDING_PASS");
         code=r"""
 const fs=require("fs"),assert=require("assert");
 const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("async function refreshInstalledOilLoadouts() {");
+const a=raw.indexOf("async function refreshInstalledOilLoadouts(");
 const b=raw.indexOf("function chooseInstalledOilLoadout()",a);
 assert(a>=0&&b>a,"actual v461 installed choices JS required");
 let userBuild="",ilevel=334;
@@ -3725,7 +3799,7 @@ const refresh=Function("state","field","valueInt","api",
         code=r"""
 const fs=require("fs"),assert=require("assert");
 const raw=fs.readFileSync(process.argv[1],"utf8");
-const a=raw.indexOf("async function refreshInstalledOilLoadouts() {");
+const a=raw.indexOf("async function refreshInstalledOilLoadouts(");
 const b=raw.indexOf("function chooseInstalledOilLoadout()",a);
 assert(a>=0&&b>a,"actual F/O refresh JS required");
 let build="12.1.5.70783",ilevel=334;
