@@ -6807,6 +6807,54 @@ assert.equal(node("run-label").textContent,"실행 상태 미확인");
 assert.equal(node("filled-result").hidden,true);
 """)
 
+    def test_v1092_selective_gem_copy_preserves_intent_and_owners(self):
+        """Copy physical layout intent, never old installed authority or missing values."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.oilCatalog.gem_preparation_source={status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+ items:[{physical_item_id:12345,source_name:"Special gem",user_selectable:false,
+ status:"SOURCE_IDENTIFIED_PREPARATION_ONLY"}]};
+node("season-selected-flask-id").value="241324";
+node("season-verified-budget").value=f.sha;
+state.verifiedExistingBudget={T:3000};
+state.token="fixture";markSession("a".repeat(20));state.viewedSession="b".repeat(20);
+const old={installed_season_game_build:f.build,installed_manifest_sha256:"c".repeat(64),
+ verified_user_variant:{socket_total:6,special_gem_id:12345,flask_item_id:999},
+ user:{target:{ilevel:334},combat:{targets:30}}};
+const plan=(input=old)=>planSelectiveDraft(input,["gems"],f.spec);
+assert.deepEqual(plan(),{gems:{socket_total:6,special_gem_id:12345}});
+assert.deepEqual(plan({user:{}}),{});
+assert.deepEqual(plan({...old,verified_user_variant:null}),{});
+assert.throws(()=>plan({...old,verified_user_variant:{socket_total:4,special_gem_id:12345}}),/5개 이상/);
+assert.throws(()=>plan({...old,verified_user_variant:{socket_total:65,special_gem_id:null}}),/유효하지/);
+assert.throws(()=>plan({...old,installed_season_game_build:"12.9.9.99999"}),/현재 시즌/);
+assert.throws(()=>plan({...old,verified_user_variant:{socket_total:6,special_gem_id:99999}}),/현재 시즌/);
+assert.equal(field("season-target-socket-count"),"4");
+const calls=[];api=async(path,opt)=>{calls.push([path,opt?.method||"GET"]);return old;};
+node("history-copy-gems").checked=true;
+await loadSelectedViewedDraft();
+assert.deepEqual(calls,[["/api/v1/sessions/"+"b".repeat(20)+"/inputs","GET"]]);
+assert.equal(field("season-target-socket-count"),"6");
+assert.equal(field("season-existing-special-gem-id"),"12345");
+assert.equal(field("season-verified-special-gem"),"gem:12345");
+assert.equal(field("season-selected-flask-id"),"241324");
+assert.equal(field("targets"),"1");
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+assert.equal(state.verifiedExistingBudget,null);
+assert.equal(field("season-verified-budget"),"");
+assert.equal(state.seasonGearTargetIlevel,null);
+assert.equal(state.session,"a".repeat(20));assert.equal(state.viewedSession,"b".repeat(20));
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+assert.throws(()=>plan({...old,verified_user_variant:{socket_total:4}}),/5개 이상/);
+applySelectiveDraft(plan({...old,verified_user_variant:{special_gem_id:null}}));
+assert.equal(field("season-target-socket-count"),"6");
+assert.equal(field("season-existing-special-gem-id"),"");
+applySelectiveDraft(plan({...old,verified_user_variant:{socket_total:4}}));
+assert.equal(field("season-target-socket-count"),"4");
+assert.equal(field("season-existing-special-gem-id"),"");
+""")
+
     def test_v1090_selective_gear_copy_keeps_physical_owners_and_provenance(self):
         """Real row restoration, shared limits and no historical authority import."""
         from tests.webui_behavior import run_web_behavior

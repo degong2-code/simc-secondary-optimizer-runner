@@ -3681,20 +3681,24 @@ async function rebindSelectedGemLayout(){
   setNotice("선택한 영약·보석·기름 구성은 계산 시작 시 준비합니다.");
   return false;
 }
+// A source-identified physical gem is a selectable intent, not a runtime
+// admission. Share the same check with ordinary and historical draft input.
+function specialGemIntentAvailable(id){
+  const source=state.oilCatalog?.gem_preparation_source;
+  return matchingInstalledGemVariants({allowPendingOil:true}).some(v=>
+    v.special_gem_id===id) ||
+    (gemPreparationScopeMatches(state.oilCatalog)&&
+      source?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&
+      (source.items||[]).some(r=>r.physical_item_id===id&&
+        r.user_selectable===false&&r.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"));
+}
 async function chooseVerifiedGem(){
   const value=field("season-verified-special-gem");
   if(!value)return;
   if(value!=="none"){
     const match=/^gem:([1-9][0-9]*)$/.exec(value);
     if(!match)return;
-    const id=Number(match[1]),source=state.oilCatalog?.gem_preparation_source;
-    const verified=matchingInstalledGemVariants({allowPendingOil:true}).some(v=>
-      v.special_gem_id===id);
-    const preparation=gemPreparationScopeMatches(state.oilCatalog)&&
-      source?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&
-      (source.items||[]).some(r=>r.physical_item_id===id&&
-        r.user_selectable===false&&r.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY");
-    if(!verified&&!preparation){renderVerifiedGemChoices();return;}
+    if(!specialGemIntentAvailable(Number(match[1]))){renderVerifiedGemChoices();return;}
     $("season-existing-special-gem-id").value=match[1];
   }else $("season-existing-special-gem-id").value="";
   $("season-verified-budget").value="";
@@ -8295,7 +8299,7 @@ async function refreshStoredDraftOil(){
 }
 // Partial draft copying has no authority over the stored session or installed
 // source. Only explicitly selected, present input fields can be copied.
-const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","special","craft","consumables"];
+const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","special","craft","gems","consumables"];
 function selectedDraftGroups(){
   return selectiveDraftGroups.filter(key=>$("history-copy-"+key)?.checked);
 }
@@ -8455,6 +8459,35 @@ function planSelectiveDraft(inputs,groups,currentSpec){
       trinketIds:has(plan,"trinkets")?plan.trinkets.map(String):snapshot.trinketIds});
     if(projected.blocked)throw Error(projected.reason);
   }
+  if(selected.has("gems")){
+    // This optional read-only API projection is from the saved verified
+    // physical layout. Missing evidence must not become 4 sockets/no gem.
+    const variant=inputs.verified_user_variant;
+    const copy={};
+    if(has(variant,"socket_total"))
+      copy.socket_total=integer(variant.socket_total,4,64,"전체 소켓 수");
+    if(has(variant,"special_gem_id")){
+      const id=variant.special_gem_id;
+      copy.special_gem_id=id===null?null:integer(id,1,999999999,"특수보석 ID");
+      if(id!==null){
+        const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage||
+          state.flaskPreparationBuildFromThisPage;
+        if(!/^\d+(?:\.\d+){3}$/.test(build||"")||
+           inputs.installed_season_game_build!==build||selectedSimcBuildMismatch(build)||
+           !specialGemIntentAvailable(id))
+          throw Error("저장된 특수보석을 현재 시즌에서 선택할 수 없습니다. 현재 입력을 유지합니다.");
+      }
+    }
+    if(Object.keys(copy).length){
+      const sockets=has(copy,"socket_total")?copy.socket_total:
+        integer(Number(field("season-target-socket-count")),4,64,"현재 전체 소켓 수");
+      const special=has(copy,"special_gem_id")?copy.special_gem_id:
+        field("season-existing-special-gem-id");
+      if(special&&sockets<5)
+        throw Error("특수보석 사용 시 전체 소켓은 5개 이상이어야 합니다. 현재 입력을 유지합니다.");
+      plan.gems=copy;
+    }
+  }
   if(selected.has("consumables")){
     const choices=u.consumable_choices;
     const keys=["food","potion","augmentation"].filter(key=>has(choices,key));
@@ -8515,6 +8548,25 @@ function applySelectiveDraft(plan){
     refreshDefaultConsumableSummaries({applyAuto:false});
     syncSearchChoices();
   }
+  if(has("gems")){
+    const g=plan.gems;
+    const socketField=$("season-target-socket-count"),gemField=$("season-existing-special-gem-id");
+    const oldSockets=String(socketField.value),oldGem=String(gemField.value);
+    if(Object.hasOwn(g,"socket_total"))socketField.value=String(g.socket_total);
+    if(Object.hasOwn(g,"special_gem_id"))gemField.value=String(g.special_gem_id??"");
+    if(String(socketField.value)!==oldSockets||String(gemField.value)!==oldGem){
+      // Drop only numeric approval for the old physical layout. The existing
+      // Start resolver may reuse an exact current install or prepare the gap.
+      $("season-verified-budget").value="";
+      state.verifiedExistingBudget=null;
+      if(!matchingInstalledGemVariants({allowPendingOil:true}).some(v=>
+        v.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256&&
+        v.socket_total===Number(socketField.value)&&
+        v.special_gem_id===(gemField.value?Number(gemField.value):null)))
+        state.seasonGearTargetIlevel=null;
+    }
+    updateSeasonSocketBreakdown();
+  }
   if(has("raid_buffs"))$("raid_buffs").checked=plan.raid_buffs;
   if(has("cap"))$("max-single-stat-percent").value=String(plan.cap);
   if(has("final_T")){
@@ -8527,7 +8579,7 @@ function applySelectiveDraft(plan){
     if(changed&&!levelChanged&&field("spec")==="warrior/fury"&&state.oilCatalog)
       renderInstalledFlaskChoices(state.oilCatalog);
   }else updateBudgetPreview();
-  if(levelChanged)renderVerifiedGemChoices();
+  if(levelChanged||has("gems"))renderVerifiedGemChoices();
   if(state.lastUserBlocker)clearUserBlocker();
 }
 async function loadSelectedViewedDraft(){
@@ -8543,7 +8595,7 @@ async function loadSelectedViewedDraft(){
   resetSelectiveDraftControls();
   switchView("optimizer");
   if(designUi.ready)designSetTask(Object.keys(plan).every(key=>
-    key==="craft"||key==="consumables")?"enhance":"character");
+    key==="craft"||key==="gems"||key==="consumables")?"enhance":"character");
   setNotice("선택한 이전 조건만 반영했습니다. 기록에 없는 값과 나머지 입력·실행 대상은 유지됩니다."+
     (Object.hasOwn(plan,"ilevel")?" · 목표 레벨의 환경은 실행 전 확인":""));
 }
