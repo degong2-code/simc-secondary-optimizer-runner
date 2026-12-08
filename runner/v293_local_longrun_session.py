@@ -442,6 +442,52 @@ def accepted_input_choices(assignments):
             "choices":choices,"independent_effect_verification":False}
 
 
+def selected_saved_budget_context(scenario_document, identity, user, result):
+    """Read-only arithmetic from the v435-bound final scenario, not exact G.
+
+    v061's manual_total is internal B even for user auto-ilvl mode.
+    Never reclassify it as a manually entered final T. No original reference
+    or individual E/L values are inferred from the residual.
+    """
+    try:
+        binding=identity.get("v435_selected_source_identity")
+        if (type(binding) is not dict or
+                binding.get("schema")!="v435_selected_fresh_session_key_preview_v1"):
+            return None
+        normalized=durable.scenario.normalize(scenario_document)
+        cfg=normalized["scenario"]
+        budget=normalized["budget"]
+        target=user["target"]
+        B,J,F,T=(result["base_B"],budget["J"],budget["F"],result["final_T"])
+        O=budget["external_temporary_rating"]
+        requested=target["final_T"]
+        if (normalized["scenario_digest"]!=binding.get("v434_scenario_digest") or
+                cfg["source"]["profile_sha256"]!=binding.get("v434_source_profile_sha256") or
+                cfg["target"]["ilevel"]!=target["ilevel"] or
+                cfg["target"]["mode"]!="manual_total" or
+                any(type(x) is not int or x<0 for x in (B,J,F,T)) or
+                B<=0 or B<J+F or
+                B!=budget["T"] or O!=result["fixed_O"] or
+                B+sum(O.values())!=T or
+                (requested is not None and
+                 (type(requested) is not int or requested!=T))):
+            return None
+        return {
+            "source":"V435_BOUND_FINAL_SCENARIO_AND_ACCEPTED_RESULT",
+            "mode":"AUTO_ILEVEL" if requested is None else "MANUAL_FINAL_T",
+            "base_B":B,"final_T":T,"J":J,"F":F,"fixed_O":dict(O),
+            "residual_B_minus_J_F":B-J-F,
+            "residual_basis":("EFFECTIVE_G_BUDGET_INCLUDES_E"
+                              if requested is None else
+                              "MANUAL_REMAINING_BUDGET_NOT_MEASURED_G"),
+            "reference_G_exact":False,
+            "reference_delta_attributed":False,
+        }
+    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
+        # Optional display evidence must never invalidate a saved DPS result.
+        return None
+
+
 # Display-only projection of ONE already accepted Native candidate.
 # No worker, environment build, profile regeneration or JSON2 revalidation.
 def result_context(folder):
@@ -507,6 +553,7 @@ def result_context(folder):
     # Tier rows are configured physical pieces, not independent effect or
     # proc certification. Cross-check against the actual input's slot IDs.
     tiers=None
+    saved_budget=None
     manifest=durable.read_json(source_manifest(folder))
     scenario_value=manifest.get("scenario_json")
     if isinstance(scenario_value,str):
@@ -514,14 +561,23 @@ def result_context(folder):
         p=(p if p.is_absolute() else folder/"generated"/p).resolve()
         if p.is_relative_to(folder/"generated") and p.is_file():
             try:
-                candidate=durable.read_json(p)["equipment"]["tier"]
+                # Reuse the scenario read already used for the tier display.
+                # A corrupt/oversized optional document cannot expand I/O.
+                with p.open("rb") as stream:
+                    raw_scenario=stream.read(524289)
+                if len(raw_scenario)>524288:
+                    raise ValueError("OPTIONAL_SCENARIO_TOO_LARGE")
+                scenario_document=json.loads(raw_scenario)
+                saved_budget=selected_saved_budget_context(
+                    scenario_document,identity,user,result)
+                candidate=scenario_document["equipment"]["tier"]
                 if (isinstance(candidate,list) and len(candidate)==4 and
                     len({t["slot"] for t in candidate})==4 and
                     all(t["slot"] in slots and ("id="+str(t["item_id"])) in
                         assignments.get(t["slot"],"").split(",") for t in candidate)):
                     tiers=[{"slot":t["slot"],"item_id":t["item_id"]}
                            for t in candidate]
-            except (OSError,ValueError,KeyError,TypeError):
+            except (OSError,ValueError,KeyError,TypeError,AttributeError):
                 pass
     return {"schema":"v959_saved_result_context_v1",
         "session_id":folder.name,"native_calls_cumulative":report["native_attempts_cumulative"],
@@ -533,6 +589,7 @@ def result_context(folder):
         "candidate":{"iterations":row["iterations"],"samples":row["samples"],
                      "phase":row["phase"]},
         "accepted_input_choices":accepted_input_choices(assignments),
+        "saved_budget_context":saved_budget,
         "profile_settings":{k:assignments.get(k) for k in profile_fields},
         "equipment":{k:assignments[k] for k in sorted(slots) if k in assignments},
         "configured_tier_pieces":tiers,

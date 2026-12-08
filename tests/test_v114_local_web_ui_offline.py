@@ -6414,6 +6414,10 @@ const doc={schema:"v959_saved_result_context_v1",session_id:state.session,
  profile_settings:{race:"dwarf",talents:"SAVED_TALENTS",food:"disabled"},
  revision:"abc1234",candidate:{iterations:320,samples:320},
  equipment:{trinket1:"example,id=111"},configured_tier_pieces:null};
+result.fixed_O=Object.fromEntries(statOrder.map(([k])=>[k,0]));
+doc.saved_budget_context={source:"V435_BOUND_FINAL_SCENARIO_AND_ACCEPTED_RESULT",
+ mode:"AUTO_ILEVEL",base_B:3000,final_T:3000,J:115,F:165,fixed_O:result.fixed_O,
+ residual_B_minus_J_F:2720};
 doc.accepted_input_choices={source:"RECEIPT_BOUND_NATIVE_INPUT",independent_effect_verification:false,
  choices:{flask:{state:"INPUT_TOKEN",token:"actual_flask_3"},potion:{state:"INPUT_DISABLED",token:"disabled"},
  trinket1:{state:"INPUT_ITEM",item_id:111},embellishment1:{state:"INPUT_EXPLICIT_EMBELLISHMENT",
@@ -6434,6 +6438,9 @@ assert.equal(pending.length,1);
 pending[0].resolve(doc);await first;
 assert.match(node("result-context-status").textContent,/새 계산 0회/);
 assert(node("result-context-rows").children.length>0);
+assert(node("result-context-rows").children.some(x=>x.textContent==="확정된 세션 예산 구성"));
+renderResultContext({...doc,saved_budget_context:{...doc.saved_budget_context,final_T:3002}});
+assert(!node("result-context-rows").children.some(x=>x.textContent==="확정된 세션 예산 구성"));
 const second=loadResultContext();
 renderResult({...payload,native_calls_cumulative:3});
 pending[1].resolve(doc);await second;

@@ -6080,6 +6080,49 @@ class LocalWebAPIOffline(unittest.TestCase):
         report_path.unlink()
         self.assertEqual(get()["result_preview"],{"state":"NOT_RECORDED"})
 
+    def test_v1096_saved_selected_budget_context_keeps_internal_B_distinct(self):
+        import v293_local_longrun_session as lr
+        # Use a real generated v061 scenario, not a hand-written substitute.
+        sid=self.plan()["session_id"]
+        cfg=json.loads((self.root/"runs"/sid/"generated"/"scenario.json").read_text("utf8"))
+        s=lr.durable.scenario
+        cfg["target"].update(mode="manual_total",manual_total=3128,
+                             manual_total_scope=s.MANUAL_TOTAL_SCOPE)
+        cfg["consumables"].update(gem_budget_J=115,flask_budget_F=165,
+                                  weapon_temporary="test_oil")
+        O=dict.fromkeys(s.STATS,0)
+        O["crit_rating"]=16
+        O["haste_rating"]=16
+        cfg["consumables"]["weapon_temporary_fixed_rating"]=O
+        normalized=s.normalize(cfg)
+        binding={"schema":"v435_selected_fresh_session_key_preview_v1",
+                 "v434_scenario_digest":normalized["scenario_digest"],
+                 "v434_source_profile_sha256":cfg["source"]["profile_sha256"]}
+        identity={"v435_selected_source_identity":binding}
+        user={"target":{"ilevel":cfg["target"]["ilevel"],"final_T":None}}
+        result={"base_B":3128,"final_T":3160,"fixed_O":O}
+        project=lr.selected_saved_budget_context
+        p=project(cfg,identity,user,result)
+        self.assertEqual(p["mode"],"AUTO_ILEVEL")
+        self.assertEqual(p["residual_B_minus_J_F"],2848)
+        self.assertEqual(p["residual_basis"],"EFFECTIVE_G_BUDGET_INCLUDES_E")
+        self.assertFalse(p["reference_G_exact"])
+        self.assertFalse(p["reference_delta_attributed"])
+        manual={"target":dict(user["target"],final_T=3160)}
+        p=project(cfg,identity,manual,result)
+        self.assertEqual(p["mode"],"MANUAL_FINAL_T")
+        self.assertEqual(p["residual_basis"],"MANUAL_REMAINING_BUDGET_NOT_MEASURED_G")
+        self.assertIsNone(project(cfg,identity,
+            {"target":dict(user["target"],final_T=3162)},result))
+        self.assertIsNone(project(cfg,identity,user,dict(result,base_B=3130)))
+        self.assertIsNone(project(cfg,identity,user,dict(result,final_T=3162)))
+        self.assertIsNone(project(cfg,identity,user,dict(result,fixed_O=dict.fromkeys(s.STATS,0))))
+        changed=copy.deepcopy(cfg)
+        changed["consumables"]["gem_budget_J"]=116
+        self.assertIsNone(project(changed,identity,user,result))
+        self.assertIsNone(project(cfg,{},user,result))
+        self.assertIsNone(project({},identity,user,result))
+
     def test_v1095_accepted_native_input_choices_never_infer_inherent_or_default(self):
         import v293_local_longrun_session as lr
         project=lr.accepted_input_choices

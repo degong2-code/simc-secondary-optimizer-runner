@@ -7765,6 +7765,28 @@ function renderResultContext(doc){
      ...Object.entries(doc.equipment).map(([k,v])=>[
        k==="trinket1"?"장신구 1":k==="trinket2"?"장신구 2":slotNames[k]||k,v])]);
   const r=doc.user_result,best=r.observed_first_choice;
+  const budget=doc.saved_budget_context;
+  if(budget?.source==="V435_BOUND_FINAL_SCENARIO_AND_ACCEPTED_RESULT"&&
+     ["AUTO_ILEVEL","MANUAL_FINAL_T"].includes(budget.mode)&&
+     ["base_B","final_T","J","F","residual_B_minus_J_F"].every(k=>
+       Number.isSafeInteger(budget[k])&&budget[k]>=0)&&
+     budget.base_B===r.base_B&&budget.final_T===r.final_T&&
+     budget.residual_B_minus_J_F+budget.J+budget.F===budget.base_B&&
+     statOrder.every(([k])=>Number.isSafeInteger(budget.fixed_O?.[k])&&
+       budget.fixed_O[k]>=0&&budget.fixed_O[k]===r.fixed_O?.[k])&&
+     budget.base_B+statOrder.reduce((sum,[k])=>sum+budget.fixed_O[k],0)===budget.final_T){
+    const auto=budget.mode==="AUTO_ILEVEL";
+    section("확정된 세션 예산 구성",[
+      ["예산 기준",auto?"목표 ilvl · 대표장비 참조 예산":"사용자 지정 최종 T"],
+      [auto?"유효 G 예산 (마부 E 포함)":"J/F 제외 잔여 B (실측 G 아님)",number(budget.residual_B_minus_J_F)],
+      ["보석 J",number(budget.J)],["영약 F",number(budget.F)],
+      ["기본 B",number(budget.base_B)],
+      ["기름 O",number(statOrder.reduce((sum,[k])=>sum+budget.fixed_O[k],0))],
+      ["최종 T",number(budget.final_T)],
+      ["근거 범위",auto?"참조 G는 반올림된 값일 수 있음 · 교체 장비별 차이 및 E/L 개별 수치 미분리":
+        "수동 T에서 O를 한 번 제외한 B · G 실측 또는 추가 가산 아님"]
+    ]);
+  }
   section("관측 1순위 실행 기록",[
     ["최종 CHMV",number(r.final_T)],["기본 B",number(r.base_B)],
     ...statOrder.map(([k,label])=>[label,number(best.absolute_rating_T[k])+
