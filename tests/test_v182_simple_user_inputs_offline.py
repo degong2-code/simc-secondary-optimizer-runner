@@ -722,6 +722,7 @@ const block=(a,b)=>{
  assert(start>=0&&end>start,"missing JS block: "+a);return src.slice(start,end);
 };
 const sections=[
+ block("function selectedSocketInputIssue(){","function updateSeasonSocketBreakdown() {"),
  block("function validTargetIlevel()","function hasRequiredSelections()"),
  block("function oilNeedsOffhand()","function syncOilUseToggle()"),
  block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),

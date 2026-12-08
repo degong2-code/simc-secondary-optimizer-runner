@@ -3194,12 +3194,19 @@ assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
 const f=setupSeasonBuildFixture();
+Object.assign(f.ready.web_environment_scope,{schema:"v113_web_season_environment_build_scope_v1",
+ reused_verified_installed_season:true});
+f.ready.supplemental_enchant_refresh={status:"SUPPLEMENTAL_ENCHANTS_REUSED",registered:6,pending_ids:[8613,8615]};
 f.report=f.ready;
+const checklist=()=>Array.from(node("season-build-checklist").children,x=>[x.children[0].textContent,x.children[1].textContent]);
 let release,entered;
 const reached=new Promise(r=>{entered=r;});
 f.onGear=async()=>{
  assert.equal(node("season-build-running").hidden,false);
  assert.match(node("season-build-elapsed").textContent,/검증된 장비·강화 선택 목록 연결/);
+ assert.deepEqual(checklist()[0],["게임 빌드 확인","확인 완료"]);
+ assert.deepEqual(checklist()[9],["스탯 총량·환경 설치","재사용 확인"]);
+ assert.match(node("season-build-checklist-title").textContent,/현재 환경 요청.*후속 작업 중/);
 };
 refreshOfficialGameTerms=async()=>{
  assert.equal(node("season-build-running").hidden,false);
@@ -3217,6 +3224,11 @@ assert.equal(node("season-build-running").hidden,false);
 assert.equal(f.timers.size,1);
 assert.match(node("season-build-elapsed").textContent,/사용자용 표시 자료 확인·구축/);
 assert(!node("season-build-elapsed").textContent.includes("%"));
+assert.deepEqual(checklist()[5],["영구 마부","추가 등록 6종 · 보류 2종"]);
+assert.deepEqual(checklist()[6],["장식","미확인"]);
+assert.deepEqual(checklist()[8],["대표 장비 스탯 확인","재사용 확인"]);
+assert.deepEqual(checklist()[9],["스탯 총량·환경 설치","재사용 확인"]);
+assert.deepEqual(checklist()[10],["한국어 표시 정보","미확인"]);
 const coverage={schema:"v1042_observed_menu_presentation_v1",
   icons:{requested:2,available:1}};
 release(coverage);
@@ -3225,6 +3237,8 @@ assert.equal(node("season-build-running").hidden,true);
 assert.equal(f.timers.size,0);
 assert.equal(node("season-build-checklist-panel").hidden,false);
 assert.equal(JSON.parse(lastSeasonDiagnosticReceipt).presentation_coverage.icons.available,1);
+assert.match(node("season-build-checklist-title").textContent,/마지막 환경 요청.*검증 설치 확인/);
+assert.deepEqual(checklist()[9],["스탯 총량·환경 설치","재사용 확인"]);
 assert(!f.calls.some(c=>c.path.includes("season-build-progress")));
 let enteredAgain,releaseAgain;
 const reachedAgain=new Promise(r=>{enteredAgain=r;});
@@ -3254,7 +3268,10 @@ api=()=>{calls++;return new Promise(r=>{resolve=r;});};
 const stop=beginSeasonBuildActivity();
 now=4000;tick();assert.equal(calls,1);
 stop.localPhase("DISPLAY_ASSETS");
-resolve({phase:"FINALIZE_ENVIRONMENT"});
+stop.acceptReport({web_environment_scope:{schema:"v113_web_season_environment_build_scope_v1",
+ game_build:"12.1.5.70961",target_ilevel:334,environment_ready:true,environment_installed:true,
+ reused_verified_installed_season:true}});
+resolve({phase:"FINALIZE_ENVIRONMENT",evidence:{RECONCILE_BUDGET:"PENDING"}});
 await new Promise(r=>setTimeout(r,0));
 now=12000;tick();
 assert.equal(calls,1);
@@ -3263,6 +3280,8 @@ assert.match(node("season-build-elapsed").textContent,/11초 경과.*사용자�
 stop.fail();
 assert.equal(node("season-build-running").hidden,true);
 assert.equal(clears,1);
+assert.match(node("season-build-checklist-title").textContent,/검증 설치 확인.*후속 작업 실패/);
+assert.equal(node("season-build-checklist").children[9].children[1].textContent,"재사용 확인");
 """)
 
     def test_v349_season_build_activity_socket_total_and_advanced_ids(self):

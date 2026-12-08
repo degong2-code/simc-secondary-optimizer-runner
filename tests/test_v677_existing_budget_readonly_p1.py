@@ -386,6 +386,7 @@ const funcs=Function('state','field','$','oilUseIntent',
  'chooseInstalledFlask','verifiedExistingBudgetScopeMatchesRun',
  'updateBudgetPreview','number','setNotice','buildSeasonEnvironment',
  'valueInt','bindExactInstalledGearVariant',
+ part('function selectedSocketInputIssue(){','function updateSeasonSocketBreakdown() {')+
  part('function installedConsumableScopeMatches(data) {','function renderInstalledFlaskChoices')+
  part('function matchingInstalledGemVariants(','function renderVerifiedGemChoices')+
  part('async function reuseVerifiedGemVariant(','async function chooseVerifiedGem')+

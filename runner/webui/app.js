@@ -6787,7 +6787,7 @@ function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
     DISPLAY_ASSETS:"사용자용 표시 자료 확인·구축"
   };
   let phase=initialPhase,tracking=!initialPhase,stopped=false,inFlight=false,nextPoll=started+3000;
-  let evidence={},lastChecklistKey=null,enchantSummary=null;
+  let evidence={},lastChecklistKey=null,enchantSummary=null,acceptedReportLabel=null;
   const checklist=$("season-build-checklist"),checklistPanel=$("season-build-checklist-panel");
   const checklistTitle=$("season-build-checklist-title");
   const groups=[
@@ -6868,8 +6868,7 @@ function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
   };
   // This summary is evidence for the last request, not current inputs
   // or an additional optimizer admission authority.
-  stop.finish=report=>{
-    stop();phase=null;
+  const applyReportEvidence=report=>{
     mergeServerEvidence(report?.web_progress_evidence);
     const scope=report?.web_environment_scope||{};
     const ready=scope.environment_ready===true&&scope.environment_installed===true;
@@ -6982,14 +6981,31 @@ function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
     else if(Number(names?.verified_names)>0||["COMPLETE","PARTIAL_VERIFIED_NAMES"].includes(terms?.status))
       evidence.LOCALIZE_ENVIRONMENT="PARTIAL";
     else if(names||terms)evidence.LOCALIZE_ENVIRONMENT="PENDING";
-    checklistTitle.textContent=(selectedVariant?"마지막 선택 구성 요청 · ":"마지막 환경 요청 · ")+(ready?"검증 설치 확인":"설치 보류")+
+    return (ready?"검증 설치 확인":"설치 보류")+
       (/^\d+(?:\.\d+){3}$/.test(scope.game_build||"")?" · "+scope.game_build:"")+
       (Number.isInteger(scope.target_ilevel)?" · ilvl "+scope.target_ilevel:"");
+  };
+  // The accepted POST receipt belongs to this request, even while the client
+  // is still connecting its choices and checking optional display materials.
+  // Never derive completion from local stage labels or an older receipt.
+  stop.acceptReport=report=>{
+    if(stopped||acceptedReportLabel!==null)return;
+    tracking=false;
+    acceptedReportLabel=applyReportEvidence(report);
+    checklistTitle.textContent=(selectedVariant?"현재 선택 구성 요청 · ":"현재 환경 요청 · ")+
+      acceptedReportLabel+" · 후속 작업 중";
+    render();
+  };
+  stop.finish=report=>{
+    stop();phase=null;
+    const label=acceptedReportLabel??applyReportEvidence(report);
+    checklistTitle.textContent=(selectedVariant?"마지막 선택 구성 요청 · ":"마지막 환경 요청 · ")+label;
     checklistPanel.hidden=false;renderChecklist();
   };
   stop.fail=()=>{
     stop();phase=null;
-    checklistTitle.textContent="마지막 환경 요청 실패 · 관측된 단계만 표시";
+    checklistTitle.textContent=acceptedReportLabel===null?"마지막 환경 요청 실패 · 관측된 단계만 표시":
+      "마지막 환경 요청 · "+acceptedReportLabel+" · 후속 작업 실패";
     checklistPanel.hidden=false;renderChecklist();
   };
   stop.stale=()=>{stop();checklistPanel.hidden=true;};
@@ -7377,6 +7393,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       rejectStaleBuildResponse();
       return null;
     }
+    stopSeasonActivity.acceptReport(report);
     showSeasonEnvironmentBuild(report,forUserVariant);
     rememberVerifiedSeasonBuildForRun(report);
     // A live-build source response may expose names before installation.
@@ -11364,7 +11381,9 @@ function designEnvironmentSummary(){
     const mode=building||verdict!=="ok"?"attention":"record";
     if(checklist.dataset.designMode!==mode){checklist.dataset.designMode=mode;checklist.open=mode==="attention";}
   }
-  designText("design-environment-receipt-label", "최근 "+scope+" 확인 기록 · 현재 선택 조건과 별개");
+  designText("design-environment-receipt-label",building?
+    "환경 확인 기록 · 아래 진행 단계는 현재 요청 기준":
+    "최근 "+scope+" 확인 기록 · 현재 선택 조건과 별개");
   $("design-environment-receipt-label").hidden=!facts||facts.hidden;
   designText("design-environment-receipt",building?(state.seasonVariantActivity?"선택 구성 준비 중":"환경 준비 중"):
     !facts||facts.hidden?"기록 확인 전":scope+" · "+(verdict==="ok"?"확인 기록":verdict==="error"?"실패 기록":verdict==="pending"?"미완료 기록":"상태 확인"));
