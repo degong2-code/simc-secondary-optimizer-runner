@@ -28,6 +28,30 @@ class RealHTTPPageOffline(unittest.TestCase):
         cls.head={"x-simc-local-token":"ui-offline-token",
                   "origin":"http://127.0.0.1:8765"}
 
+    def test_v1105_power_infusion_checkbox_request_and_combat_restore(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+const pi=node("design-pi-preview");
+pi.checked=false;
+const off=buildRequest();
+assert(!Object.hasOwn(off.controls,"power_infusion"));
+pi.checked=true;
+const on=buildRequest();
+assert.equal(on.controls.power_infusion,true);
+assert.deepEqual({...on.controls,power_infusion:undefined},{...off.controls,power_infusion:undefined});
+assert.equal(off.installed_manifest_sha256,on.installed_manifest_sha256);
+const user={schema:"v098_target_ilevel_user_scenario_v1",combat:{
+ targets:1,duration_seconds:300,raid_buffs:true,power_infusion:true}};
+assert.equal(planSelectiveDraft({user},["combat"],f.spec).power_infusion,true);
+delete user.combat.power_infusion;
+assert.equal(planSelectiveDraft({user},["combat"],f.spec).power_infusion,false);
+assert(!Object.hasOwn(planSelectiveDraft({user:{combat:{targets:2}}},["combat"],f.spec),"power_infusion"));
+assert(!Object.hasOwn(planSelectiveDraft({user},[],f.spec),"power_infusion"));
+user.combat.power_infusion="true";
+assert.throws(()=>planSelectiveDraft({user},["combat"],f.spec),/마력 주입/);
+""")
+
     def test_v992_tier_conversion_evidence_and_impossible_layout_distinguished(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
@@ -778,7 +802,8 @@ const apply=Function("state","$","field","valueInt",
         for ident in ('targets','duration'):
             self.assertIn('id="'+ident+'"',profile)
         self.assertIn('id="raid_buffs"',env)
-        self.assertIn('id="design-pi-preview" type="checkbox" disabled',env)
+        self.assertIn('id="design-pi-preview" type="checkbox">',env)
+        self.assertNotIn('id="design-pi-preview" type="checkbox" disabled',env)
         self.assertIn('id="special-rows"',gear)
         self.assertIn('id="crafted-rows"',craft)
         self.assertNotIn('id="crafted-rows"',gear)

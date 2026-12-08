@@ -536,7 +536,7 @@ def result_context(folder):
     profile_fields=("race","spec","talents","level","role","fight_style",
         "desired_targets","max_time","vary_combat_length","fixed_time",
         "optimal_raid","default_actions","food","flask","potion","augmentation",
-        "temporary_enchant","iterations","omnium_talents")
+        "temporary_enchant","iterations","omnium_talents","external_buffs.pool")
     slots=sessions.bootstrap.item_mod.SLOTS
     allowed=set(profile_fields)|set(slots)|{"gear_"+s for s in durable.scenario.STATS}
     assignments={}

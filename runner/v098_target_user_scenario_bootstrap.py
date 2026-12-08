@@ -1714,12 +1714,18 @@ def build(user,folder,binary,revision,static_cache_path=None,
     need(final_T is None or
          (type(final_T) is int and 1<=final_T<=100000),"MANUAL_FINAL_T_INVALID")
     combat=user["combat"]
-    need(type(combat) is dict and set(combat)==
-         {"targets","duration_seconds","raid_buffs"},"USER_COMBAT_FIELDS")
+    required_combat={"targets","duration_seconds","raid_buffs"}
+    need(type(combat) is dict and required_combat<=set(combat)<=
+         required_combat|{"power_infusion"},"USER_COMBAT_FIELDS")
     need(type(combat["targets"]) is int and 1<=combat["targets"]<=40
          and type(combat["duration_seconds"]) is int
          and 1<=combat["duration_seconds"]<=3600
-         and type(combat["raid_buffs"]) is bool,"USER_COMBAT_INVALID")
+         and type(combat["raid_buffs"]) is bool
+         and type(combat.get("power_infusion",False)) is bool,"USER_COMBAT_INVALID")
+    power_infusion=combat.get("power_infusion",False)
+    # The representative composer and v061 retain their existing combat
+    # contracts. The runtime external supply is serialized separately.
+    combat={k:combat[k] for k in required_combat}
     need(type(user["oil_hands"]) is list,"USER_OIL_HANDS_LIST")
     need(type(user["trinkets"]) is list and len(user["trinkets"])==2,
          "TWO_USER_TRINKETS_REQUIRED")
@@ -2209,6 +2215,28 @@ def build(user,folder,binary,revision,static_cache_path=None,
                 "source_profile_sha256":hashlib.sha256(
                     probe_profile.encode("utf8")).hexdigest(),
                 "native_calls":0,"no_optimization_or_budget_produced":True}
+    if power_infusion:
+        # SimC owns the external effect and the default APL invocation.
+        # Only runtime profiles need the supply. The exact static probes
+        # and previously constructed selected oil request above stay intact.
+        token="power_infusion:120:1"
+        lines=profile.splitlines()
+        pools=[i for i,line in enumerate(lines)
+               if line.startswith("external_buffs.pool=")]
+        need(len(pools)<=1,"TEMPLATE_DUPLICATE_EXTERNAL_BUFF_POOL")
+        if pools:
+            i=pools[0]
+            entries=lines[i].partition("=")[2].split("/")
+            entries=[v for v in entries if v and v.split(":")[0]!="power_infusion"]
+            lines[i]="external_buffs.pool="+"/".join(entries+[token])
+        else:
+            lines.append("external_buffs.pool="+token)
+        profile="\n".join(lines)+"\n"
+        cfg["combat"]["external_buffs"]=[
+            v for v in cfg["combat"]["external_buffs"]
+            if v.split(":")[0]!="power_infusion"]+[token]
+        cfg["source"]["profile_sha256"]=hashlib.sha256(
+            profile.encode("utf8")).hexdigest()
     if season_selected_static_cache_path is not None:
         selected_result=_selected_season_profile_budget_preflight(
             user=user,profile=profile,cfg=cfg,rows=rows,

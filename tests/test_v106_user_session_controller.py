@@ -68,6 +68,23 @@ class UserSessionControls(unittest.TestCase):
         user=ux.user_scenario(ux.standard_controls())
         return root,binary,user
 
+    def test_v1105_external_power_infusion_user_identity_and_off_compatibility(self):
+        root,binary,_=self.fixture()
+        controls=ux.standard_controls(("hunter","survival"))
+        original=ux.user_scenario(controls)
+        off=ux.user_scenario(dict(controls,power_infusion=False))
+        on=ux.user_scenario(dict(controls,power_infusion=True))
+        self.assertEqual(off,original)
+        self.assertEqual(on["combat"]["power_infusion"],True)
+        self.assertEqual({k:v for k,v in on["combat"].items()
+                          if k!="power_infusion"},off["combat"])
+        key=lambda u:ux.session_key(u,binary,"7bc10711b5")[0]
+        self.assertEqual(key(original),key(off))
+        self.assertNotEqual(key(off),key(on))
+        for value in (1,"true",None,{"pool":"arbitrary"}):
+            with self.assertRaisesRegex(ux.SessionBlocked,"COMBAT_USER_SETTING_INVALID"):
+                ux.user_scenario(dict(controls,power_infusion=value))
+
     def test_v596_generic_user_E0_syntax_not_authorization(self):
         source=ux.standard_controls(("hunter","survival"))
         for slot in ("finger1","finger2","head","chest","legs","feet"):

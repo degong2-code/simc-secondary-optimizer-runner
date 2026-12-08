@@ -25,6 +25,32 @@ class PurePlanBridge(unittest.TestCase):
           "combat":{"targets":1,"duration_seconds":300,"raid_buffs":True}}
         return root,binary,user
 
+    def test_v1105_external_pi_is_runtime_profile_not_CHMV_budget(self):
+        import hashlib
+        root,binary,user=self.fixture()
+        off=boot.build(user,root/"off",binary,"7bc10711b5")
+        user["combat"]["power_infusion"]=True
+        on=boot.build(user,root/"on",binary,"7bc10711b5")
+        a=(root/"off"/"profile.simc").read_text(encoding="utf8")
+        b=(root/"on"/"profile.simc").read_text(encoding="utf8")
+        line="external_buffs.pool=power_infusion:120:1\n"
+        self.assertEqual(b.count(line),1)
+        self.assertEqual(b.replace(line,""),a)
+        self.assertIn("default_actions=1",b)
+        self.assertEqual(off["plan"]["base_B"],on["plan"]["base_B"])
+        self.assertEqual(on["native_calls"],0)
+        sa=json.loads((root/"off"/"scenario.json").read_text(encoding="utf8"))
+        sb=json.loads((root/"on"/"scenario.json").read_text(encoding="utf8"))
+        self.assertEqual(sb["combat"]["external_buffs"],["power_infusion:120:1"])
+        self.assertEqual(sa["combat"]["external_buffs"],[])
+        self.assertEqual(sb["source"]["profile_sha256"],
+                         hashlib.sha256(b.encode("utf8")).hexdigest())
+        self.assertNotEqual(boot.scenario.normalize(sa)["scenario_digest"],
+                            boot.scenario.normalize(sb)["scenario_digest"])
+        # The numeric candidate generator owns injection, not a new APL.
+        self.assertEqual(boot.profile_format.numeric.input_parts(a)["stable_sha256"]==
+                         boot.profile_format.numeric.input_parts(b)["stable_sha256"],False)
+
     def test_both_specs_flow_through_v098_existing_budget_without_native(self):
         for spec,cl,race in (
              ("balance","druid","night_elf"),

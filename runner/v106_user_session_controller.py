@@ -30,7 +30,7 @@ PURE_TRINKET_IDS=(250215,281215)
 # source-backed item/tier/native-L checks, not a second selector.
 OPTIONAL_CONTROLS=frozenset(("special_items","embellishments",
                              "consumable_choices","enchant_choices",
-                             "runeforge_by_hand","max_single_stat_percent"))
+                             "runeforge_by_hand","max_single_stat_percent","power_infusion"))
 DUAL_FORMS=frozenset(("dual_two_hand","dual_one_hand"))
 
 class SessionBlocked(ValueError):pass
@@ -267,7 +267,8 @@ def user_scenario(controls,*,allow_inherent_variable=False):
     targets=controls["targets"];duration=controls["duration_seconds"]
     need(type(targets) is int and 1<=targets<=40 and
          type(duration) is int and 1<=duration<=3600 and
-         type(controls["raid_buffs"]) is bool,
+         type(controls["raid_buffs"]) is bool and
+         type(controls.get("power_infusion",False)) is bool,
          "COMBAT_USER_SETTING_INVALID")
     specials=validated_selected_gear(
         controls.get("special_items",[]),"special",8)
@@ -297,6 +298,10 @@ def user_scenario(controls,*,allow_inherent_variable=False):
             "oil_hands":list(hands),
             "combat":{"targets":targets,"duration_seconds":duration,
                       "raid_buffs":controls["raid_buffs"]}}
+    # Historical product sessions have no external PI setting. Canonical
+    # OFF is absence, so a new unchecked control does not rekey them.
+    if controls.get("power_infusion",False):
+        output["combat"]["power_infusion"]=True
     if choice is not None:output["consumable_choices"]=dict(choice)
     if stat_cap is not None:output["max_single_stat_percent"]=stat_cap
     if "enchant_choices" in controls:

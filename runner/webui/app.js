@@ -2481,6 +2481,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
     $("targets").value=item.targets;
     $("duration").value=item.duration_seconds;
     $("raid_buffs").checked=item.raid_buffs;
+    $("design-pi-preview").checked=false;
     oilUseIntent=true;
   }
   updateManualTMode();
@@ -4224,6 +4225,7 @@ function fillSessionInputs(payload) {
   $("targets").value=b.targets;
   $("duration").value=b.duration_seconds;
   $("raid_buffs").checked=b.raid_buffs;
+  $("design-pi-preview").checked=b.power_infusion===true;
   oilUseIntent=u.oil_hands.length>0;
   state.oilSelectionTouched=true;
   $("oil_main").checked=u.oil_hands.includes("main_hand");
@@ -4967,6 +4969,7 @@ function buildRequest() {
       hand=>$(hand==="main_hand"?"oil_main":"oil_off").checked),
     targets:valueInt("targets"),duration_seconds:valueInt("duration"),
     raid_buffs:$("raid_buffs").checked,
+    ...($("design-pi-preview").checked?{power_infusion:true}:{}),
     special_items:selectedGear("special-rows","special_items"),
     embellishments:selectedGear("crafted-rows","embellishments"),
     consumable_choices:{
@@ -7985,7 +7988,9 @@ function renderResultContext(doc){
     ["전투 유형",p.fight_style],["대상 수",p.desired_targets],
     ["전투 시간(초)",p.max_time],["시간 변동",p.vary_combat_length],
     ["시간 고정",p.fixed_time],["공격대 버프",p.optimal_raid],
-    ["기본 APL",p.default_actions],["음식",p.food],["영약",p.flask],
+    ["기본 APL",p.default_actions],
+    ["외부 마력 주입 공급",p["external_buffs.pool"]],
+    ["음식",p.food],["영약",p.flask],
     ["전투 물약",p.potion],["증강 룬",p.augmentation],["무기 기름",p.temporary_enchant],
     ["옴니움 장서",p.omnium_talents]
   ]);
@@ -8752,7 +8757,7 @@ function selectiveSavedMap(raw,slots,kind){
 }
 function renderSelectiveCurrent(){
   const v=id=>field(id)||"미입력";
-  const values={combat:v('targets')+' 대상 · '+v('duration')+'초 · 공대 버프 '+($('raid_buffs').checked?'사용':'미사용'),
+  const values={combat:v('targets')+' 대상 · '+v('duration')+'초 · 공대 버프 '+($('raid_buffs').checked?'사용':'미사용')+' · 마력 주입 '+($('design-pi-preview').checked?'사용':'미사용'),
     talents:field('talents')?'코드 입력됨 · '+specLabel(field('spec')):'미입력',level:v('ilevel'),
     total:$('manual-t-mode').checked?'수동 '+v('final_T'):'자동',cap:v('max-single-stat-percent')+'%',
     trinkets:['trinket1','trinket2'].map(selectiveChoiceText).join('\n'),
@@ -8770,7 +8775,10 @@ function renderSelectiveSaved(inputs){
   const has=(o,k)=>o!=null&&Object.hasOwn(o,k);
   const present=(o,k,fmt=String)=>has(o,k)?fmt(o[k]):"기록 없음";
   const combat=u.combat,ch=u.character,t=u.target;
-  const values={combat:[present(combat,'targets',v=>v+' 대상'),present(combat,'duration_seconds',v=>v+'초'),present(combat,'raid_buffs',v=>typeof v==='boolean'?'공대 버프 '+(v?'사용':'미사용'):'버프 기록 확인 필요')].join(' · '),
+  const values={combat:[present(combat,'targets',v=>v+' 대상'),present(combat,'duration_seconds',v=>v+'초'),present(combat,'raid_buffs',v=>typeof v==='boolean'?'공대 버프 '+(v?'사용':'미사용'):'버프 기록 확인 필요'),
+    Object.hasOwn(combat||{},"power_infusion")?
+      (typeof combat.power_infusion==="boolean"?"마력 주입 "+(combat.power_infusion?"사용":"미사용"):"마력 주입 기록 확인 필요"):
+      u.schema==="v098_target_ilevel_user_scenario_v1"?"마력 주입 미사용":"마력 주입 기록 없음"].join(' · '),
     talents:present(ch,'talents',v=>(typeof v==='string'?(v?'코드 저장됨':'빈 코드'):'코드 확인 필요')+' · '+(ch.class&&ch.spec?specLabel(ch.class+'/'+ch.spec):'전문화 미기록')),
     level:present(t,'ilevel'),total:present(t,'final_T',v=>v===null?'자동':'수동 '+v),cap:present(u,'max_single_stat_percent',v=>v+'%'),
     trinkets:present(u,'trinkets',v=>Array.isArray(v)?v.map((r,i)=>selectiveStoredChoice('trinket'+(i+1),r?.item_id)).join('\n')||'빈 기록':'기록 형식 확인 필요'),
@@ -8860,6 +8868,15 @@ function planSelectiveDraft(inputs,groups,currentSpec){
     if(has(b,"raid_buffs")){
       if(typeof b.raid_buffs!=="boolean")throw Error("저장된 공대 버프 값이 유효하지 않습니다.");
       plan.raid_buffs=b.raid_buffs;
+    }
+    if(has(b,"power_infusion")){
+      if(typeof b.power_infusion!=="boolean")throw Error("저장된 마력 주입 값이 유효하지 않습니다.");
+      plan.power_infusion=b.power_infusion;
+    }else if(u.schema==="v098_target_ilevel_user_scenario_v1"&&b&&
+      has(b,"targets")&&has(b,"duration_seconds")&&has(b,"raid_buffs")){
+      // The old normalized product schema always had external PI off.
+      // Canonical absence is its known OFF default, not an unknown choice.
+      plan.power_infusion=false;
     }
   }
   if(selected.has("talents")&&has(u.character,"talents")){
@@ -9220,6 +9237,7 @@ function applySelectiveDraft(plan){
     runeCompatibility();
   }
   if(has("raid_buffs"))$("raid_buffs").checked=plan.raid_buffs;
+  if(has("power_infusion"))$("design-pi-preview").checked=plan.power_infusion;
   if(has("cap"))$("max-single-stat-percent").value=String(plan.cap);
   if(has("final_T")){
     const manual=plan.final_T!==null;
@@ -10757,7 +10775,7 @@ function registerHandlers() {
   const resultBoundInputIds=new Set([
     "class-choice","spec","race","talents","ilevel","manual-t-mode","final_T",
     "max-single-stat-percent","trinket1","trinket2","targets","duration",
-    "raid_buffs","food","potion","augmentation","diamond","omnium",
+    "raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
     "season-target-socket-count","season-existing-special-gem-id",
     "season-selected-flask-id","season-verified-flask",
     "optimizer-oil-enabled","optimizer-oil-use-mode","optimizer-oil-loadout",
@@ -11482,6 +11500,7 @@ function designSummary(needs){
     ["무기 기름",oilN,oilCap,oilCap===null?"적용 손 확인 필요":oilUseIntent?(selectedOilInputIssue()?"선택 확인 필요":""):"",!oilUseIntent?"미사용":""],
     ["음식",Number(foodChosen),1,foodChosen&&!isSelectable(selectedOption("food"))?"선택 확인 필요":""],
     ["딜 물약",potionChosen?(selectedOption("potion")?.textContent||"확인 필요").replace(/ · 기본값$/,""):"미사용",null,potionChosen&&!isSelectable(selectedOption("potion"))?"선택 확인 필요":""],
+    ...($("design-pi-preview").checked?[["마력 주입","외부 1개",null]]:[]),
     ["마법부여",enchantN,enchantCap,null,enchantPending?`미확인 선택 ${enchantPending}개`:"",true]
   ];
   const key=JSON.stringify([statuses,extras]);
