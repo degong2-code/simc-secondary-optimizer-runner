@@ -3185,6 +3185,82 @@ assert.equal(state.verifiedInstalledBuildFromThisPage,f.build);
 assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
 """)
 
+    def test_v1099_season_activity_covers_awaited_presentation_work(self):
+        """Actual Build keeps the activity bar through post-response work without extra polling."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+f.report=f.ready;
+let release,entered;
+const reached=new Promise(r=>{entered=r;});
+f.onGear=async()=>{
+ assert.equal(node("season-build-running").hidden,false);
+ assert.match(node("season-build-elapsed").textContent,/검증된 장비·강화 선택 목록 연결/);
+};
+refreshOfficialGameTerms=async()=>{
+ assert.equal(node("season-build-running").hidden,false);
+ assert.match(node("season-build-elapsed").textContent,/공식 한국어 게임 용어 확인/);
+};
+refreshOfficialEquipmentIcons=async(gear,options)=>{
+ assert.equal(gear.installed_manifest_sha256,f.sha);
+ assert.equal(options.completeWorklist,true);
+ entered();
+ return new Promise(r=>{release=r;});
+};
+const task=buildSeasonEnvironment(false);
+await reached;
+assert.equal(node("season-build-running").hidden,false);
+assert.equal(f.timers.size,1);
+assert.match(node("season-build-elapsed").textContent,/사용자용 표시 자료 확인·구축/);
+assert(!node("season-build-elapsed").textContent.includes("%"));
+const coverage={schema:"v1042_observed_menu_presentation_v1",
+  icons:{requested:2,available:1}};
+release(coverage);
+assert.equal(await task,f.ready);
+assert.equal(node("season-build-running").hidden,true);
+assert.equal(f.timers.size,0);
+assert.equal(node("season-build-checklist-panel").hidden,false);
+assert.equal(JSON.parse(lastSeasonDiagnosticReceipt).presentation_coverage.icons.available,1);
+assert(!f.calls.some(c=>c.path.includes("season-build-progress")));
+let enteredAgain,releaseAgain;
+const reachedAgain=new Promise(r=>{enteredAgain=r;});
+refreshOfficialEquipmentIcons=async()=>{
+ enteredAgain();return new Promise(r=>{releaseAgain=r;});
+};
+const staleTask=buildSeasonEnvironment(false);
+await reachedAgain;
+node("season-target-ilevel").value="340";
+releaseAgain(null);
+assert.equal(await staleTask,null);
+assert.equal(node("season-build-running").hidden,true);
+assert.equal(f.timers.size,0);
+assert.equal(node("season-build-checklist-panel").hidden,true);
+""")
+
+    def test_v1099_local_season_activity_ignores_late_server_poll(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupSeasonBuildFixture();
+let now=1000,tick,resolve,calls=0,clears=0;
+Date.now=()=>now;
+window.crypto={getRandomValues:a=>{a.fill(171);return a;}};
+window.setInterval=fn=>{tick=fn;return 7;};
+window.clearInterval=()=>{clears++;};
+api=()=>{calls++;return new Promise(r=>{resolve=r;});};
+const stop=beginSeasonBuildActivity();
+now=4000;tick();assert.equal(calls,1);
+stop.localPhase("DISPLAY_ASSETS");
+resolve({phase:"FINALIZE_ENVIRONMENT"});
+await new Promise(r=>setTimeout(r,0));
+now=12000;tick();
+assert.equal(calls,1);
+assert.equal(node("season-build-running").hidden,false);
+assert.match(node("season-build-elapsed").textContent,/11초 경과.*사용자용 표시 자료 확인·구축/);
+stop.fail();
+assert.equal(node("season-build-running").hidden,true);
+assert.equal(clears,1);
+""")
+
     def test_v349_season_build_activity_socket_total_and_advanced_ids(self):
         """Exercise socket validation and real indeterminate activity start/stop."""
         html=self.client.get("/").text

@@ -5587,7 +5587,7 @@ function updateUserGuide(needsEnvironment){
     message=preparing?$("simc-prepare-elapsed").textContent:start?
       optimizerStartActivityText(start):season?$("season-build-elapsed").textContent:"현재 요청을 처리하고 있습니다.";
     row(preparing?"SimC 호환 버전 확보·검증":start?"실제 후보 평가 시작 전 준비 단계":
-      variant?"기존 시즌 원본 우선 재사용 · 선택 구성 검증":season?"시즌 원본 수집·검증 요청 실행 중":"요청 완료를 기다리세요","","active",true);
+      variant?"기존 시즌 원본 우선 재사용 · 선택 구성 검증":season?"시즌 환경 및 사용자용 표시 자료 확인 중":"요청 완료를 기다리세요","","active",true);
     row("같은 요청을 반복 실행하지 마세요","","todo");
     if(preparing){label="진행 상황 보기";next="simc";}
     else if(season){label="진행 상황 보기";next="settings";}
@@ -6720,6 +6720,13 @@ function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
     LOCALIZE_ENVIRONMENT:"공식 한국어 명칭·상세정보 갱신",
     FINALIZE_ENVIRONMENT:"환경 결과 및 사용자 목록 정리"
   };
+  // These stages belong to awaited client-side work after the season POST.
+  // They are not server progress phases and carry no completion percentage.
+  const localLabels={
+    CONNECT_OPTIONS:"검증된 장비·강화 선택 목록 연결",
+    GAME_TERMS:"공식 한국어 게임 용어 확인",
+    DISPLAY_ASSETS:"사용자용 표시 자료 확인·구축"
+  };
   let phase=initialPhase,tracking=!initialPhase,stopped=false,inFlight=false,nextPoll=started+3000;
   let evidence={},lastChecklistKey=null,enchantSummary=null;
   const checklist=$("season-build-checklist"),checklistPanel=$("season-build-checklist-panel");
@@ -6771,23 +6778,25 @@ function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
   section.hidden=false;checklistPanel.hidden=false;
   checklistTitle.textContent=selectedVariant?"선택한 보석·영약·기름 구성 준비 단계":"시즌 환경 준비 단계";
   const render=()=>{
+    if(stopped)return;
     elapsed.textContent=Math.floor((Date.now()-started)/1000)+"초 경과 · "+
-      (phase?labels[phase]:"서버 작업 확인 중");
+      (labels[phase]||localLabels[phase]||"서버 작업 확인 중");
     renderChecklist();
     if(typeof updateUserGuide==="function")updateUserGuide();
   };
   const redraw=()=>{
+    if(stopped)return;
     render();
-    if(!tracking||!progressId||stopped||inFlight||Date.now()<nextPoll)return;
+    if(!tracking||!progressId||inFlight||Date.now()<nextPoll)return;
     nextPoll=Date.now()+5000;inFlight=true;
     api("/api/v1/environment/season-build-progress?request_id="+progressId)
       .then(data=>{
-        if(stopped)return;
+        if(stopped||!tracking)return;
         phase=Object.hasOwn(labels,data?.phase)?data.phase:null;
         mergeServerEvidence(data?.evidence);
         render();
       }).catch(()=>{
-        if(!stopped){phase=null;render();}
+        if(!stopped&&tracking){phase=null;render();}
       }).finally(()=>{inFlight=false;});
   };
   redraw();
@@ -6927,6 +6936,13 @@ function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
   stop.stale=()=>{stop();checklistPanel.hidden=true;};
   stop.progressId=progressId;
   stop.trackBuild=()=>{tracking=true;phase="CHECK_REQUEST";nextPoll=Date.now()+3000;render();};
+  stop.localPhase=next=>{
+    if(stopped||!Object.hasOwn(localLabels,next))return;
+    // End server polling immediately, including any late in-flight response,
+    // but retain the existing elapsed clock and activity bar until all awaited
+    // client-side work finishes, fails, or is rejected as stale.
+    tracking=false;phase=next;render();
+  };
   return stop;
 }
 // Bind only a freshly verified, installed current-Retail response to the
@@ -7282,7 +7298,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
                               }:{}),
                               ...(observed_simc_build?{observed_simc_build}:{}),
                               simc_revision_hint:revision||null}});
-    stopSeasonActivity();
+    stopSeasonActivity.localPhase("CONNECT_OPTIONS");
     lastSeasonDiagnosticReceipt=compactSeasonBuildReceipt(report,forUserVariant);
     $("season-diagnostic-copy-btn").disabled=false;
     const rejectStaleBuildResponse=()=>{
@@ -7406,6 +7422,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     // for this common season. Do not repeat a full display refresh on Start.
     if(report.web_environment_scope?.game_build &&
        !(forUserVariant&&optimizerEntry&&selectedScopeReady)) {
+      stopSeasonActivity.localPhase("GAME_TERMS");
       try {await refreshOfficialGameTerms(report.web_environment_scope.game_build);}
       catch(error){$("season-terms-status").textContent=
         "공식 한국어 게임 용어 조회 오류 · 기존 표기 유지";}
@@ -7418,6 +7435,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     }
     // The SAME sealed v212 SHA used for gear owns the DK rune roster.
     // A v213 source-only enchant candidate cannot be auto-approved.
+    stopSeasonActivity.localPhase("CONNECT_OPTIONS");
     try{
       if(installedScope.environment_ready===true &&
          installedScope.environment_installed===true)
@@ -7446,6 +7464,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
     }
     if(!optimizerEntry&&state.seasonGear&&
        installedScope.environment_ready===true&&installedScope.environment_installed===true){
+      stopSeasonActivity.localPhase("DISPLAY_ASSETS");
       const coverage=await refreshOfficialEquipmentIcons(state.seasonGear,{completeWorklist:true});
       if(!buildStillCurrent()){rejectStaleBuildResponse();return null;}
       if(coverage&&lastSeasonDiagnosticReceipt){
