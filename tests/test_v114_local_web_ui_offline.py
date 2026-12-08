@@ -6530,7 +6530,7 @@ for(const status of ["RUNNING","QUEUED"]){
 
 """)
 
-    def test_v959_saved_result_context_is_on_demand_and_stale_safe(self):
+    def test_v1101_saved_result_context_is_automatic_in_result_view_and_stale_safe(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
 setupOptimizerRequestFixture();state.session="a".repeat(20);
@@ -6567,14 +6567,19 @@ const pending=[];
 api=url=>new Promise(resolve=>pending.push({url,resolve}));
 renderResult(payload);
 assert.equal(pending.length,0);assert.equal(node("result-context").hidden,false);
-const first=loadResultContext();
+designSavedContextIcons=async()=>{};
+currentView="results";
+renderResult(payload);
 assert.equal(pending.length,1);
-pending[0].resolve(doc);await first;
-assert.match(node("result-context-status").textContent,/새 계산 0회/);
+pending[0].resolve(doc);await new Promise(r=>setTimeout(r,0));
+assert.equal(node("result-context-status").textContent,"");
+assert.equal(node("result-context-load").hidden,true);
+renderResult(payload);assert.equal(pending.length,1);
 assert(node("result-context-rows").children.length>0);
 assert(node("result-context-rows").children.some(x=>x.textContent==="확정된 세션 예산 구성"));
 renderResultContext({...doc,saved_budget_context:{...doc.saved_budget_context,final_T:3002}});
 assert(!node("result-context-rows").children.some(x=>x.textContent==="확정된 세션 예산 구성"));
+currentView="optimizer";
 const second=loadResultContext();
 renderResult({...payload,native_calls_cumulative:3});
 pending[1].resolve(doc);await second;
@@ -6816,18 +6821,22 @@ assert.equal(node("sem").textContent,number(best.simc_sem,2));
 assert.match(node("budget").textContent,/3,000/);
 assert.equal(node("stat-bars").children.length,4);
 assert.match(node("alt-count").textContent,/2.*9/);
-const rows=node("alt-list").children;
-assert.equal(rows.length,2);
-assert.match(rows[0].children[0].children[1].textContent,/95%.*낮/);
-assert.match(rows[1].children[0].children[1].textContent,/95%.*미확정/);
-const metrics=rows[0].children.find(x=>x.className==="alt-row-metrics");
-const values=metrics.children.map(kv=>kv.children[1].textContent);
-assert.equal(values.join("|"),[number(alt.observed_dps_mean,1),"±"+number(alt.simc_sem,2),
- number(alt.observed_dps_loss_pct,3)+"%",number(15,1)+"%"].join("|"));
-const ratings=rows[0].children.find(x=>x.className.includes("alt-rating-grid"));
-for(const [i,[key,label]] of statOrder.entries())
- assert.deepEqual(Array.from(ratings.children[i].children,x=>x.textContent),
-   [label,number(vec[key]),number(pct[key],2)+"%"]);
+const tables=node("alt-list").children;
+assert.equal(tables.length,1);
+const rows=tables[0].children;
+assert.equal(rows.length,4);
+assert.match(rows[1].children[0].textContent,/관측 1순위/);
+assert.match(rows[2].children[9].textContent,/95%.*낮/);
+assert.match(rows[3].children[9].textContent,/95%.*미확정/);
+const value=(row,i)=>row.children[i].children[1].textContent;
+assert.deepEqual([5,6,7,8].map(i=>value(rows[2],i)),
+ [number(alt.observed_dps_mean,1),number(alt.observed_dps_loss_pct,3)+"%","±"+number(alt.simc_sem,2),number(15,1)+"%"]);
+for(const [i,[key,label]] of statOrder.entries()){
+ const cell=rows[2].children[i+1];
+ assert.equal(cell.children[0].textContent,label);
+ assert.equal(cell.children[1].textContent,number(vec[key]));
+ assert.deepEqual(Array.from(cell.children[2].children,x=>x.textContent),[number(pct[key],2)+"%","0"]);
+}
 assert.match(node("conf95").textContent,/두 후보.*지지/);
 const warning=()=>node("result-panel").querySelector(".result-warning").textContent;
 assert(warning().includes("900/800/700/600 ↔ 700/1,000/700/600"));

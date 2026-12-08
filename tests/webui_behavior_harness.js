@@ -7,6 +7,8 @@ function element(tag="div") {
   const classes = new Set(), selectors = new Map();
   return {
     tagName:tag.toUpperCase(), children:[],
+    get firstChild(){return this.children[0]??null;},
+    get lastChild(){return this.children[this.children.length-1]??null;},
     get value(){return this._value??"";},
     set value(value){this._value=String(value);},
     hidden:false,
@@ -47,7 +49,7 @@ function element(tag="div") {
 }
 const node = id => {if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
 const document = {
-  getElementById:node, querySelectorAll:()=>[], createElement:element,
+  getElementById:node, querySelector:()=>null, querySelectorAll:()=>[], createElement:element,
   createTextNode:text=>({textContent:String(text)}),
   addEventListener(name,fn){assert.equal(name,"DOMContentLoaded");assert.equal(typeof fn,"function");}
 };
