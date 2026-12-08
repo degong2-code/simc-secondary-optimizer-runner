@@ -21,7 +21,7 @@ const end=raw.indexOf("\nfunction updateManualTMode()",first);
 assert(first>=0&&end>first);
 const nav=raw.slice(first,end);
 assert(nav.includes("function resultsAvailable()"));
-const items={"results-nav-btn":{hidden:true},
+const items={"results-nav-btn":{hidden:true},"home-results":{disabled:true},
              "recent-session-id":{options:[{value:""}]}};
 const fakePanel={dataset:{viewPanel:"results"},hidden:true};
 const fakeButton={
@@ -33,18 +33,20 @@ const document={querySelectorAll(x){
   if(x==="[data-view]")return [fakeButton];
   throw Error("UNEXPECTED_DOCUMENT_QUERY");
 }};
-let scrolls=0;
+let scrolls=0,contextChecks=0;
 const window={scrollTo(){scrolls++;}};
 const state={session:null};
-const api=Function("state","$","document","window",nav+
+const api=Function("state","$","document","window","designEnsureResultContext",nav+
   "\nreturn {resultsAvailable,switchView,refreshResultNavigation,getView:()=>currentView};")(
-  state,id=>items[id],document,window);
+  state,id=>items[id],document,window,()=>{contextChecks++;});
 assert.strictEqual(api.resultsAvailable(),false);
 api.refreshResultNavigation();
 assert.strictEqual(items["results-nav-btn"].hidden,true);
 api.switchView("results");
 assert.strictEqual(api.getView(),"optimizer");
 assert.strictEqual(scrolls,0);
+assert.strictEqual(contextChecks,0);
+assert.strictEqual(items["home-results"].disabled,true);
 items["recent-session-id"].options.push({value:"0123456789abcdef0123"});
 assert.strictEqual(api.resultsAvailable(),true);
 api.refreshResultNavigation();
@@ -52,14 +54,18 @@ assert.strictEqual(items["results-nav-btn"].hidden,false);
 api.switchView("results");
 assert.strictEqual(api.getView(),"results");
 assert.strictEqual(fakePanel.hidden,false);
+assert.strictEqual(items["home-results"].disabled,false);
+assert.strictEqual(contextChecks,1);
 assert.strictEqual(state.session,null,"navigation must not promote saved ID");
 assert.strictEqual(scrolls,1);
 items["recent-session-id"].options=[{value:""}];
 api.refreshResultNavigation();
 assert.strictEqual(items["results-nav-btn"].hidden,true);
+assert.strictEqual(items["home-results"].disabled,true);
 state.session="0123456789abcdef0123";
 api.refreshResultNavigation();
 assert.strictEqual(items["results-nav-btn"].hidden,false);
+assert.strictEqual(items["home-results"].disabled,false);
 assert.strictEqual(api.resultsAvailable(),true);
 """
         result=subprocess.run([node,"-e",source,str(ROOT/"runner/webui/app.js")],
