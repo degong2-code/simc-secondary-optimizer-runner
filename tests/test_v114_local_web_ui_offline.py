@@ -6807,6 +6807,60 @@ assert.equal(node("run-label").textContent,"실행 상태 미확인");
 assert.equal(node("filled-result").hidden,true);
 """)
 
+    def test_v1093_selective_flask_oil_restore_uses_current_choices(self):
+        """Saved physical F/O only; no old SHA or inferred automatic mode."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+state.token="fixture";markSession("a".repeat(20));state.viewedSession="b".repeat(20);
+const source=(id,extra={})=>({physical_item_id:id,status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false,...extra});
+state.oilCatalog.flask_preparation_source={status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",
+ items:[source(241324,{source_name:"Old F",simc_input_token:"old_f",crafting_quality:3}),
+ source(241325,{source_name:"New F",simc_input_token:"new_f",crafting_quality:3})]};
+state.oilCatalog.oil_preparation_source={status:"OIL_PREPARATION_SOURCE_IDENTIFIED",
+ items:[source(241123,{name_enUS:"Test Oil"})]};
+for(const id of [241324,241325])node("season-verified-flask").appendChild(option(id,String(id)));
+node("season-selected-flask-id").value="241324";node("season-verified-flask").value="241324";
+state.autoActiveFlaskId="241324";state.autoActiveFlaskScope={build:f.build,spec:f.spec};
+node("season-verified-budget").value=f.sha;state.verifiedExistingBudget={T:3000};
+const old={installed_season_game_build:f.build,installed_manifest_sha256:"c".repeat(64),
+ verified_user_variant:{socket_total:6,special_gem_id:null,flask_item_id:241325},
+ verified_oil_item_ids_by_hand:{main_hand:241123},user:{oil_hands:["main_hand"],combat:{targets:30}}};
+const plan=(input=old,groups=["flask","oil"])=>planSelectiveDraft(input,groups,f.spec);
+assert.deepEqual(plan(),{flask:"241325",oil:{main_hand:241123}});
+assert.deepEqual(plan({user:{}}),{});
+assert.deepEqual(plan({...old,verified_user_variant:{flask_item_id:null}},["flask"]),{});
+assert.throws(()=>plan({...old,installed_season_game_build:"12.9.9.99999"}),/현재 시즌/);
+assert.throws(()=>plan({...old,verified_oil_item_ids_by_hand:{}},["oil"]),/품목 ID/);
+assert.throws(()=>plan({...old,verified_oil_item_ids_by_hand:{main_hand:99999}},["oil"]),/현재 시즌/);
+assert.throws(()=>plan({...old,user:{oil_hands:["main_hand","off_hand"]}},["oil"]),/적용 무기/);
+assert.throws(()=>plan({...old,verified_user_variant:{flask_item_id:99999}},["flask"]),/현재 시즌/);
+assert.equal(field("season-selected-flask-id"),"241324");
+const calls=[];api=async(path,opt)=>{calls.push([path,opt?.method||"GET"]);return old;};
+for(const key of ["flask","oil"])node("history-copy-"+key).checked=true;
+await loadSelectedViewedDraft();
+assert.deepEqual(calls,[["/api/v1/sessions/"+"b".repeat(20)+"/inputs","GET"]]);
+assert.equal(field("season-selected-flask-id"),"241325");
+assert.equal(field("season-verified-flask"),"241325");
+assert.equal(state.autoActiveFlaskId,null);assert.equal(state.autoActiveFlaskScope,null);
+assert.equal(oilUseIntent,true);assert.equal(state.oilSelectionTouched,true);
+assert.equal(node("oil_main").checked,true);assert.equal(node("oil_off").checked,false);
+assert.equal(field("optimizer-oil-main-id"),"241123");assert.equal(field("oil-preparation-main"),"241123");
+assert.equal(field("optimizer-oil-loadout"),"");
+assert.equal(field("season-target-socket-count"),"4");assert.equal(field("targets"),"1");
+assert.equal(field("food"),"verified_food");assert.equal(field("potion"),"verified_potion");
+assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
+assert.equal(state.verifiedExistingBudget,null);assert.equal(field("season-verified-budget"),"");
+assert.equal(state.seasonGearTargetIlevel,null);assert.equal(optimizerNeedsSeasonPreparation(),true);
+assert.equal(state.session,"a".repeat(20));assert.equal(state.viewedSession,"b".repeat(20));
+node("season-oil-main-id").value="241123";
+applySelectiveDraft(plan({user:{oil_hands:[]}},["oil"]));
+assert.equal(oilUseIntent,false);assert.equal(node("oil_main").checked,false);
+assert.equal(field("optimizer-oil-main-id"),"");assert.equal(field("season-oil-main-id"),"");
+assert.equal(field("oil-preparation-main"),"off");
+assert.equal(field("season-selected-flask-id"),"241325");
+""")
+
     def test_v1092_selective_gem_copy_preserves_intent_and_owners(self):
         """Copy physical layout intent, never old installed authority or missing values."""
         from tests.webui_behavior import run_web_behavior

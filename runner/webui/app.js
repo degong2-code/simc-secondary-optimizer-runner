@@ -2908,31 +2908,7 @@ function renderInstalledFlaskChoices(data) {
   // promise a reset once the user has selected an explicit physical item.
   blank.disabled=Boolean(prior);
   selector.replaceChildren(blank);
-  const choices=new Map();
-  const preparationScoped=scoped||(
-    !field("season-game-build")&&
-    data?.schema==="v113_verified_installed_oil_loadouts_v1"&&
-    /^\d+(?:\.\d+){3}$/.test(data.game_build||"")&&
-    data.game_build===state.flaskPreparationBuildFromThisPage&&
-    Number(data.target_ilevel)===Number(field("ilevel")));
-  if(preparationScoped) {
-    const preparation=data?.flask_preparation_source;
-    const sourceRows=preparation?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"?
-      (preparation.items||[]).filter(r=>r.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&r.user_selectable===false):[];
-    const verifiedRows=(scoped?data.verified_flasks||[]:[]).filter(r=>
-      Number.isInteger(r.F_rating)&&r.F_rating>=0);
-    // Same physical choice, whether previously installed or requiring preparation.
-    for(const item of [...sourceRows,...verifiedRows]){
-      if(!Number.isSafeInteger(item.physical_item_id)||item.physical_item_id<=0||
-         !Number.isInteger(item.crafting_quality)||item.crafting_quality<0||
-         !/^[a-z0-9_]{1,90}$/.test(item.simc_input_token||"")||
-         (data.conflicting_flask_item_ids||[]).includes(item.physical_item_id))continue;
-      const name=typeof item.official_name_ko==="string"&&item.official_name_ko.trim()?
-        item.official_name_ko:(item.source_name||item.simc_input_token.replace(/_/g," "));
-      choices.set(item.physical_item_id,{name,quality:item.crafting_quality,
-        effect:item.official_effect_ko||""});
-    }
-  }
+  const {choices,preparationScoped}=flaskIntentChoices(data,scoped);
   const baseChoice=choices.get(baseId);
   // Preserve an automatic PHYSICAL choice for the same verified build/spec
   // only if the current source list still contains that exact item. The old
@@ -2965,6 +2941,35 @@ function renderInstalledFlaskChoices(data) {
   $("season-verified-flask-status").textContent=choices.size?
     "영약을 선택하세요. 필요한 준비는 계산을 시작할 때 진행합니다.":
     "이번 시즌 영약 목록을 아직 가져오지 못했습니다.";
+}
+// Share the exact named source/verified F choice projection; no install authority.
+function flaskIntentChoices(data,scoped=installedConsumableScopeMatches(data)) {
+  const choices=new Map();
+  const preparationScoped=scoped||(
+    !field("season-game-build")&&
+    data?.schema==="v113_verified_installed_oil_loadouts_v1"&&
+    /^\d+(?:\.\d+){3}$/.test(data.game_build||"")&&
+    data.game_build===state.flaskPreparationBuildFromThisPage&&
+    Number(data.target_ilevel)===Number(field("ilevel")));
+  if(preparationScoped) {
+    const preparation=data?.flask_preparation_source;
+    const sourceRows=preparation?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"?
+      (preparation.items||[]).filter(r=>r.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&r.user_selectable===false):[];
+    const verifiedRows=(scoped?data.verified_flasks||[]:[]).filter(r=>
+      Number.isInteger(r.F_rating)&&r.F_rating>=0);
+    // Same physical choice, whether previously installed or requiring preparation.
+    for(const item of [...sourceRows,...verifiedRows]){
+      if(!Number.isSafeInteger(item.physical_item_id)||item.physical_item_id<=0||
+         !Number.isInteger(item.crafting_quality)||item.crafting_quality<0||
+         !/^[a-z0-9_]{1,90}$/.test(item.simc_input_token||"")||
+         (data.conflicting_flask_item_ids||[]).includes(item.physical_item_id))continue;
+      const name=typeof item.official_name_ko==="string"&&item.official_name_ko.trim()?
+        item.official_name_ko:(item.source_name||item.simc_input_token.replace(/_/g," "));
+      choices.set(item.physical_item_id,{name,quality:item.crafting_quality,
+        effect:item.official_effect_ko||""});
+    }
+  }
+  return {choices,preparationScoped};
 }
 async function copyVerifiedFjCollisionDiagnostic() {
   // Diagnostic comparison is not an authenticated current-Retail run.
@@ -3231,12 +3236,11 @@ function renderOilPreparationChoices(data) {
     visibleCount?"필요한 확인은 계산 시작 시 진행합니다.":
     "시즌 환경 준비 후 선택";
 }
-function chooseOilPreparationCandidate(hand) {
-  const data=state.oilCatalog,source=data?.oil_preparation_source;
-  const value=field("oil-preparation-"+hand);
-  if(!installedConsumableScopeMatches(data) ||
-     !["main","off"].includes(hand) ||
-     (hand==="off"&&!oilNeedsOffhand()))return;
+// Ordinary named oil selection and history reuse consume the same row proof.
+function oilIntentSourceRow(data,hand,value) {
+  if(!installedConsumableScopeMatches(data)||!["main","off"].includes(hand)||
+     (hand==="off"&&!oilNeedsOffhand())||!value)return null;
+  const source=data.oil_preparation_source;
   const physicalHand=hand==="main"?"main_hand":"off_hand";
   const sourceRow=source?.status==="OIL_PREPARATION_SOURCE_IDENTIFIED"?
     (source.items||[]).find(x=>String(x.physical_item_id)===value &&
@@ -3244,7 +3248,15 @@ function chooseOilPreparationCandidate(hand) {
   const installedRow=data.status==="VERIFIED_INSTALLED_OIL_LOADOUTS"?
     (data.items||[]).find(x=>/^[a-f0-9]{64}$/.test(x.installed_manifest_sha256||"")&&
       String(x.selected_oil_item_ids_by_hand?.[physicalHand])===value):null;
-  const row=sourceRow||installedRow;
+  return sourceRow||installedRow||null;
+}
+function chooseOilPreparationCandidate(hand) {
+  const data=state.oilCatalog;
+  const value=field("oil-preparation-"+hand);
+  if(!installedConsumableScopeMatches(data) ||
+     !["main","off"].includes(hand) ||
+     (hand==="off"&&!oilNeedsOffhand()))return;
+  const row=oilIntentSourceRow(data,hand,value);
   if(value&&(!/^[1-9][0-9]*$/.test(value)||!row))return;
   // Clicking the same named selection is not a new environment request.
   if(value&&value===field("optimizer-oil-"+hand+"-id")&&
@@ -8299,7 +8311,7 @@ async function refreshStoredDraftOil(){
 }
 // Partial draft copying has no authority over the stored session or installed
 // source. Only explicitly selected, present input fields can be copied.
-const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","special","craft","gems","consumables"];
+const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","special","craft","gems","flask","oil","consumables"];
 function selectedDraftGroups(){
   return selectiveDraftGroups.filter(key=>$("history-copy-"+key)?.checked);
 }
@@ -8369,6 +8381,12 @@ function planSelectiveDraft(inputs,groups,currentSpec){
   };
   const enabledChoice=(id,value)=>Array.from($(id).options).some(o=>
     o.value===String(value)&&!o.disabled&&o.dataset?.historic!=="true");
+  const sameEnhancementBuild=()=>{
+    const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage||
+      state.flaskPreparationBuildFromThisPage;
+    return /^\d+(?:\.\d+){3}$/.test(build||"")&&
+      inputs.installed_season_game_build===build&&!selectedSimcBuildMismatch(build);
+  };
   if(selected.has("trinkets")&&has(u,"trinkets")){
     requireSameBuild();
     if(!Array.isArray(u.trinkets)||u.trinkets.length!==2)
@@ -8470,11 +8488,7 @@ function planSelectiveDraft(inputs,groups,currentSpec){
       const id=variant.special_gem_id;
       copy.special_gem_id=id===null?null:integer(id,1,999999999,"특수보석 ID");
       if(id!==null){
-        const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage||
-          state.flaskPreparationBuildFromThisPage;
-        if(!/^\d+(?:\.\d+){3}$/.test(build||"")||
-           inputs.installed_season_game_build!==build||selectedSimcBuildMismatch(build)||
-           !specialGemIntentAvailable(id))
+        if(!sameEnhancementBuild()||!specialGemIntentAvailable(id))
           throw Error("저장된 특수보석을 현재 시즌에서 선택할 수 없습니다. 현재 입력을 유지합니다.");
       }
     }
@@ -8486,6 +8500,45 @@ function planSelectiveDraft(inputs,groups,currentSpec){
       if(special&&sockets<5)
         throw Error("특수보석 사용 시 전체 소켓은 5개 이상이어야 합니다. 현재 입력을 유지합니다.");
       plan.gems=copy;
+    }
+  }
+  if(selected.has("flask")&&has(inputs.verified_user_variant,"flask_item_id")){
+    const id=inputs.verified_user_variant.flask_item_id;
+    // Missing/null historical F is not an instruction to disable flask.
+    // The sealed applied physical ID does not encode the old automatic mode.
+    if(id!==null){
+      integer(id,1,999999999,"영약 ID");
+      if(!sameEnhancementBuild()||!flaskIntentChoices(state.oilCatalog).choices.has(id)||
+         !enabledChoice("season-verified-flask",id))
+        throw Error("저장된 영약을 현재 시즌에서 선택할 수 없습니다. 현재 입력을 유지합니다.");
+      plan.flask=String(id);
+    }
+  }
+  if(selected.has("oil")&&has(u,"oil_hands")){
+    const hands=u.oil_hands;
+    if(!Array.isArray(hands)||hands.length>2||
+       new Set(hands).size!==hands.length||
+       hands.some(h=>!["main_hand","off_hand"].includes(h)))
+      throw Error("저장된 무기 기름 적용 손이 유효하지 않습니다.");
+    if(!hands.length)plan.oil={};
+    else {
+      const form=state.seasonGear?.weapon_forms?.[currentSpec];
+      const ids=inputs.verified_oil_item_ids_by_hand;
+      if(!sameEnhancementBuild()||!form||
+         state.seasonGear?.season_build!==inputs.installed_season_game_build||
+         !hands.includes("main_hand")||hands.includes("off_hand")!==oilNeedsOffhand())
+        throw Error("저장된 기름의 시즌 또는 적용 무기가 현재 선택과 일치하지 않습니다.");
+      if(!ids||typeof ids!=="object"||Array.isArray(ids)||
+         Object.keys(ids).length!==hands.length||hands.some(h=>!has(ids,h)))
+        throw Error("저장된 기름의 정확한 품목 ID를 확인할 수 없습니다. 현재 입력을 유지합니다.");
+      const copy={};
+      for(const h of hands){
+        const id=integer(ids[h],1,999999999,"기름 ID");
+        if(!oilIntentSourceRow(state.oilCatalog,h==="main_hand"?"main":"off",String(id)))
+          throw Error("저장된 기름을 현재 시즌에서 선택할 수 없습니다. 현재 입력을 유지합니다.");
+        copy[h]=id;
+      }
+      plan.oil=copy;
     }
   }
   if(selected.has("consumables")){
@@ -8517,6 +8570,7 @@ function applySelectiveDraft(plan){
   const has=key=>Object.prototype.hasOwnProperty.call(plan,key);
   for(const key of ["targets","duration","talents"])if(has(key))$(key).value=String(plan[key]);
   const levelChanged=has("ilevel")&&Number(field("ilevel"))!==plan.ilevel;
+  let layoutChanged=false;
   if(has("ilevel")){
     $("ilevel").value=String(plan.ilevel);
     state.userTargetIlevelManualOverride=true;
@@ -8545,8 +8599,6 @@ function applySelectiveDraft(plan){
       $(key).value=value;
       if(key==="food"||key==="potion")state.optionalAuto[key]=false;
     }
-    refreshDefaultConsumableSummaries({applyAuto:false});
-    syncSearchChoices();
   }
   if(has("gems")){
     const g=plan.gems;
@@ -8554,18 +8606,32 @@ function applySelectiveDraft(plan){
     const oldSockets=String(socketField.value),oldGem=String(gemField.value);
     if(Object.hasOwn(g,"socket_total"))socketField.value=String(g.socket_total);
     if(Object.hasOwn(g,"special_gem_id"))gemField.value=String(g.special_gem_id??"");
-    if(String(socketField.value)!==oldSockets||String(gemField.value)!==oldGem){
-      // Drop only numeric approval for the old physical layout. The existing
-      // Start resolver may reuse an exact current install or prepare the gap.
-      $("season-verified-budget").value="";
-      state.verifiedExistingBudget=null;
-      if(!matchingInstalledGemVariants({allowPendingOil:true}).some(v=>
-        v.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256&&
-        v.socket_total===Number(socketField.value)&&
-        v.special_gem_id===(gemField.value?Number(gemField.value):null)))
-        state.seasonGearTargetIlevel=null;
-    }
+    layoutChanged=String(socketField.value)!==oldSockets||String(gemField.value)!==oldGem;
     updateSeasonSocketBreakdown();
+  }
+  if(has("flask")){
+    layoutChanged=layoutChanged||field("season-selected-flask-id")!==plan.flask;
+    state.autoActiveFlaskId=null;state.autoActiveFlaskScope=null;
+    $("season-selected-flask-id").value=plan.flask;
+    $("season-verified-flask").value=plan.flask;
+  }
+  if(has("oil")){
+    const ids=plan.oil,enabled=Object.keys(ids).length>0;
+    layoutChanged=layoutChanged||oilUseIntent!==enabled;
+    oilUseIntent=enabled;state.oilSelectionTouched=true;
+    for(const [hand,key] of [["main","main_hand"],["off","off_hand"]]){
+      const value=String(ids[key]??"");
+      const runtime=$("optimizer-oil-"+hand+"-id"),advanced=$("season-oil-"+hand+"-id");
+      const check=$("oil_"+hand);
+      layoutChanged=layoutChanged||String(runtime.value)!==value||
+        (Boolean(advanced.value)&&String(advanced.value)!==value)||check.checked!==Boolean(value);
+      runtime.value=value;advanced.value="";check.checked=Boolean(value);
+    }
+    // The existing physical IDs own intent. Never copy a historical menu SHA.
+    const current=enabled?selectedFullVerifiedOil():null;
+    $("optimizer-oil-loadout").value=current?.installed_manifest_sha256||"";
+    oilCompatibility();
+    renderOilPreparationChoices(state.oilCatalog);
   }
   if(has("raid_buffs"))$("raid_buffs").checked=plan.raid_buffs;
   if(has("cap"))$("max-single-stat-percent").value=String(plan.cap);
@@ -8575,11 +8641,25 @@ function applySelectiveDraft(plan){
     // A saved automatic mode is explicit, but owns no dormant manual draft.
     if(manual)$("final_T").value=String(plan.final_T);
     $("manual-t-mode").checked=manual;
-    updateManualTMode();
     if(changed&&!levelChanged&&field("spec")==="warrior/fury"&&state.oilCatalog)
       renderInstalledFlaskChoices(state.oilCatalog);
-  }else updateBudgetPreview();
-  if(levelChanged||has("gems"))renderVerifiedGemChoices();
+  }
+  // Reconcile F/J/O once, after all selected inputs and T mode have changed.
+  // The existing Start resolver may reuse an exact install or prepare the gap.
+  if(layoutChanged){
+    $("season-verified-budget").value="";
+    state.verifiedExistingBudget=null;
+    const special=field("season-existing-special-gem-id");
+    if(!matchingInstalledGemVariants({allowPendingOil:true}).some(v=>
+      v.installed_manifest_sha256===state.seasonGear?.installed_manifest_sha256&&
+      v.socket_total===Number(field("season-target-socket-count"))&&
+      v.special_gem_id===(special?Number(special):null)))
+      state.seasonGearTargetIlevel=null;
+  }
+  if(has("final_T"))updateManualTMode();else updateBudgetPreview();
+  if(has("consumables")||has("flask")||has("oil")){
+    refreshDefaultConsumableSummaries({applyAuto:false});syncSearchChoices();
+  }else if(levelChanged||has("gems"))renderVerifiedGemChoices();
   if(state.lastUserBlocker)clearUserBlocker();
 }
 async function loadSelectedViewedDraft(){
@@ -8595,7 +8675,7 @@ async function loadSelectedViewedDraft(){
   resetSelectiveDraftControls();
   switchView("optimizer");
   if(designUi.ready)designSetTask(Object.keys(plan).every(key=>
-    key==="craft"||key==="gems"||key==="consumables")?"enhance":"character");
+    ["craft","gems","flask","oil","consumables"].includes(key))?"enhance":"character");
   setNotice("선택한 이전 조건만 반영했습니다. 기록에 없는 값과 나머지 입력·실행 대상은 유지됩니다."+
     (Object.hasOwn(plan,"ilevel")?" · 목표 레벨의 환경은 실행 전 확인":""));
 }
