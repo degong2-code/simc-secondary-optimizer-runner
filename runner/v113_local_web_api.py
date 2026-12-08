@@ -4867,7 +4867,12 @@ class LocalJobs:
                     else "LONGRUN_WORKER_STARTED",
                 "native_attempt_ceiling_cumulative":budget,
                 "max_new_native_this_invocation":(0 if cache_only else batch),
-                "new_native_execution_permitted":not cache_only}
+                "new_native_execution_permitted":not cache_only,
+                **({"environment_manifest":environment}
+                   if type(expected_environment) is dict and
+                   expected_environment.get(
+                       "fresh_v212_installed_manifest_sha256") is not None
+                   else {})}
 
     def _longrun_stage(self, request, *, progress=None):
         """Common source/profile preparation; no long-run replay or spawn."""
@@ -4948,6 +4953,10 @@ class LocalJobs:
             batch=request.max_new_native_this_invocation,
             elapsed=request.max_elapsed_seconds,continuous=request.continuous,
             expected_environment=prepared["environment_manifest"],progress=progress)
+        # Preserve the freshly read persisted summary when the combined
+        # launch verified a current-season environment, as /prepare did.
+        if "environment_manifest" in launched:
+            prepared["environment_manifest"]=launched["environment_manifest"]
         launched.update({k:v for k,v in prepared.items()
                          if k not in ("status","new_dps_native_calls")})
         return launched

@@ -428,6 +428,17 @@ class LocalLongRunHTTP(unittest.TestCase):
         service.prepare.assert_not_called()
         web.subprocess.Popen.assert_not_called()
         self.assertIsNone(service.config(self.folder))
+        persisted=dict(expected,status="VERIFIED_PERSISTED")
+        with mock.patch.object(jobs,"prepare_with_internal_special_L",
+                return_value=(self.folder,None,expected,None)), \
+             mock.patch.object(jobs,"_read_environment_summary",
+                return_value=persisted):
+            r=self.post("/api/v1/longrun/start",data)
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(r.json()["environment_manifest"],persisted)
+        jobs.args_for_existing.assert_called_once()
+        service.prepare.assert_called_once()
+        web.subprocess.Popen.assert_called_once()
 
     def test_prepare_before_cache_import_does_not_start_native_worker(self):
         data={"controls":self.valid_controls,"binary":"c:/simc.exe",
