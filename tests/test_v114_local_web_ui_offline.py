@@ -4406,6 +4406,10 @@ fillGearRows("crafted-rows",[
 assert.equal(id.parentNode.hidden,false);
 assert.match(row.querySelector(".craft-slot-note").textContent,/손목.*999999/);
 assert.equal(knownSelectedEquipmentIssue().code,"USER_CRAFT_ITEM_NOT_IN_SOURCE");
+switchView("optimizer");
+buttonState();
+assert.equal(node("start-btn").disabled,true);
+assert.equal(node("user-guide-action").dataset.next,"craft-0");
 let err;
 try{selectedGear("crafted-rows","embellishments")}catch(e){err=e;}
 const diag=describeUserBlocker(err,"optimizer","REQUEST_INPUT");
@@ -4423,7 +4427,11 @@ assert.equal(g.fieldOf(row,"embellishment").value,"arcanoweave_lining");
 assert.equal(g.fieldOf(row,"ilevel").value,"331");
 assert.equal(g.fieldOf(other,"item_id").value,"246002");
 assert.equal(row.querySelector(".craft-slot-note").dataset.identityIssue,"false");
+assert.equal(node("start-btn").disabled,false);
 oilUseIntent=true;
+buttonState();
+assert.equal(node("start-btn").disabled,true);
+assert.equal(node("user-guide-action").dataset.next,"oil-main");
 assert.equal(missingOilChoiceTarget(),"oil-main");
 assert.match(missingOilChoiceMessage("oil-main"),/주무기 기름을 선택/);
 node("optimizer-oil-main-id").value="243734";

@@ -2278,7 +2278,7 @@ function craftIdentityIssue(row){
   if(valid&&chosenCraft(slot,Number(id),token))return null;
   const label="장식 "+(Number(row.dataset.index||0)+1)+" · "+(slotNames[slot]||slot);
   return {code:valid?"USER_CRAFT_ITEM_NOT_IN_SOURCE":"USER_CRAFT_ITEM_ID_INVALID",
-    row,slot,message:label+"의 제작장비 ItemID"+(valid?" "+id:"")+
+    row,slot,itemId:valid?Number(id):null,message:label+"의 제작장비 ItemID"+(valid?" "+id:"")+
       "를 현재 후보에서 사용할 수 없습니다. 해당 ID만 비우면 현재 부위의 제작장비를 자동 선택합니다."};
 }
 function refreshCraftIdentityFeedback(row){
@@ -4058,7 +4058,19 @@ function gearInputs(nodeId, config) {
         ["slot","embellishment","stat_a","stat_b"])]){
       const input=row.querySelector('[data-field="'+name+'"]');
       if(input)input.addEventListener(input.tagName==="SELECT"?"change":"input",
-        ()=>syncGearOptionOwnership(row));
+        ()=>{
+          syncGearOptionOwnership(row);
+          if(!isSpecial&&name==="item_id"){
+            if(state.lastUserBlocker?.receipt?.slot===row.querySelector('[data-field="slot"]')?.value&&
+               ["USER_CRAFT_ITEM_NOT_IN_SOURCE","USER_CRAFT_ITEM_ID_INVALID"].includes(state.lastUserBlocker?.receipt?.error_code)&&
+               !craftIdentityIssue(row)){
+              clearUserBlocker();
+              setNotice("제작장비 ID 수정 · 현재 선택으로 다시 계산할 수 있습니다.");
+            }
+            updateBudgetPreview();
+            buttonState(state.running,state.longrunResultReady);
+          }
+        });
     }
   }
   if(isSpecial) {
@@ -5629,6 +5641,7 @@ function updateUserGuide(needsEnvironment){
     const needs=needsEnvironment??optimizerNeedsSeasonPreparation();
     const link=Boolean(field("binary")&&field("revision"));
     const spec=Boolean(field("spec")),race=Boolean(field("race")),level=validTargetIlevel();
+    const gearIssue=knownSelectedEquipmentIssue(),oilTarget=missingOilChoiceTarget();
     const charRows=()=>{
       row("직업 확인",inputLabel("class-choice")||"선택 필요",field("class-choice")?"check":"todo",!field("class-choice"));
       row("전문화 확인",inputLabel("spec")||"선택 필요",spec?"check":"todo",!spec);
@@ -5655,6 +5668,14 @@ function updateUserGuide(needsEnvironment){
       heading="1. 캐릭터 및 목표 설정";
       message="필수 입력을 확인하세요.";
       charRows();label="캐릭터 선택 위치";next="character";
+    }else if(gearIssue?.row){
+      heading="제작장비 선택 확인";message=gearIssue.message;
+      row("제작장비 ItemID","현재 후보와 불일치","todo",true);
+      label="문제 제작장비 입력 위치";next="craft-"+gearIssue.row.dataset.index;
+    }else if(oilTarget&&selectedOilInputIssue()){
+      heading="무기 기름 선택 필요";message=missingOilChoiceMessage(oilTarget);
+      row(oilTarget==="oil-off"?"보조무기 기름":"주무기 기름","선택 필요","todo",true);
+      label=oilTarget==="oil-off"?"보조무기 기름 선택":"주무기 기름 선택";next=oilTarget;
     }else if(needs){
       const confirmed=guideSimcConnectionConfirmed();
       heading=confirmed?"2. 시즌 환경 준비":"1. 캐릭터 및 목표 확인";
@@ -5686,11 +5707,7 @@ function updateUserGuide(needsEnvironment){
       label=$("start-btn").disabled?"계산 조건 보기":"계산 시작 위치";
       next=$("start-btn").disabled?"conditions":"start";
       if($("start-btn").disabled){
-        const gearIssue=knownSelectedEquipmentIssue();
-        const oilTarget=missingOilChoiceTarget();
-        if(gearIssue?.row){
-          next="craft-"+gearIssue.row.dataset.index;label="문제 제작장비 입력 위치";
-        }else if(oilTarget&&(!needs||selectedOilInputIssue())){
+        if(oilTarget){
           next=oilTarget;label=oilTarget==="oil-off"?"보조무기 기름 선택":"주무기 기름 선택";
         }
       }
@@ -10743,7 +10760,9 @@ function registerHandlers() {
     if(!equipmentOnly){
       requireDistinctSelectedGearSlots();
       const issue=knownSelectedEquipmentIssue();
-      if(issue)throw Object.assign(Error(issue.message),{localInputCode:issue.code});
+      if(issue)throw Object.assign(Error(issue.message),{localInputCode:issue.code,
+        ...(issue.row?{localInputSlot:issue.slot,localInputField:"item_id",
+          localCraftItemId:issue.itemId}:{} )});
     }
     if(!$("binary").checkValidity()||!$("revision").checkValidity()) {
       switchView("settings");
