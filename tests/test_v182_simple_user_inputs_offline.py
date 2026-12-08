@@ -190,7 +190,9 @@ const row=g.rows("crafted-rows")[0],id=g.fieldOf(row,"item_id");
 g.assign(row,{slot:"back",item_id:"239656",embellishment:"arcanoweave_lining",stat_a:"crit",stat_b:"haste"});
 assert.equal(id.tagName,"INPUT");assert.equal(id.type,"number");
 assert.equal(id.min,"1");assert.equal(id.max,"999999999");
-assert.equal(id.parentNode.hidden,true);
+// V1098: a retained/explicit physical ID must be user-editable;
+// the private bonus-ID evidence remains hidden.
+assert.equal(id.parentNode.hidden,false);
 assert.equal(g.fieldOf(row,"bonus_id").parentNode.hidden,true);
 const actual=selectedGear("crafted-rows","embellishments");
 assert.deepEqual(actual,[{slot:"back",item_id:239656,options:{embellishment:"arcanoweave_lining",crafted_stats:"32/36"}}]);
