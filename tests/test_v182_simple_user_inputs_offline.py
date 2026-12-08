@@ -723,7 +723,7 @@ const sections=[
  block("function validTargetIlevel()","function hasRequiredSelections()"),
  block("function oilNeedsOffhand()","function syncOilUseToggle()"),
  block("function installedConsumableScopeMatches(data)","function renderInstalledFlaskChoices(data)"),
- block("function chooseOilPreparationCandidate(hand) {","function renderInstalledOilLoadouts(data)"),
+ block("function oilIntentSourceRow(data,hand,value) {","function renderInstalledOilLoadouts(data)"),
  block("function matchingInstalledGemVariants(","function renderVerifiedGemChoices()"),
  block("async function reuseVerifiedGemVariant(","async function chooseVerifiedGem()"),
  block("function verifiedInstalledGearScopeMatchesRun(","function verifiedExistingBudgetScopeMatchesRun()"),
