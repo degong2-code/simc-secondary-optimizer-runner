@@ -40,21 +40,23 @@ class EnvironmentGridV652(unittest.TestCase):
         start=self.html.index('<div class="env-input-grid"')
         end=self.html.index('<div class="env-bottom-row"',start)
         env=self.html[start:end]
-        slots=["targets","duration","season-target-socket-count",
-               "optimizer-oil-use-mode","food","season-verified-flask",
-               "potion","augmentation","omnium"]
+        slots=["season-target-socket-count","season-verified-special-gem",
+               "season-verified-flask","oil-preparation-main","oil-preparation-off",
+               "optimizer-oil-use-mode","food","potion"]
         positions=[env.index('id="'+i+'"') for i in slots]
         self.assertEqual(positions,sorted(positions))
-        self.assertEqual(env.count('class="env-grid-cell"'),8)
-        self.assertIn('class="env-grid-cell env-omnium"',env)
-        for name in slots:
+        self.assertEqual(env.count('class="env-grid-cell"'),6)
+        self.assertNotIn('class="env-grid-cell env-omnium"',env)
+        self.assertIn('class="season-module-section"',self.html)
+        for name in slots+["targets","duration","augmentation","omnium"]:
             self.assertEqual(parser.ids.count(name),1)
         self.assertIn('<select id="optimizer-oil-use-mode"',env)
         self.assertIn('<option value="use">사용</option>',env)
         self.assertIn('<option value="off">미사용</option>',env)
         self.assertIn('id="optimizer-oil-enabled" type="checkbox" checked hidden',env)
         self.assertIn('<select id="season-verified-flask"',env)
-        self.assertIn('<select id="augmentation"',env)
+        self.assertIn('<select id="augmentation"',self.html[end:])
+        self.assertIn('id="raid_buffs"',self.html[end:])
         self.assertIn('id="env-flask-summary" hidden',env)
         self.assertIn('id="season-verified-flask-status" hidden',env)
         self.assertEqual(self.html.count('id="raid_buffs"'),1)
@@ -82,47 +84,15 @@ class EnvironmentGridV652(unittest.TestCase):
         self.assertIn('for="env-enchant-offhand">보조무기</label>',block)
         self.assertIn('for="env-enchant-boots">발</label>',block)
 
-    def test_uniform_control_styles_and_mobile_two_columns(self):
+    def test_r5_full_width_two_column_and_narrow_one_column(self):
         css=self.css
-        self.assertIn('v652 — Unified four-column input controls',css)
-        self.assertIn('grid-template-columns:repeat(4,minmax(0,1fr))',css)
-        self.assertIn('grid-template-rows:18px 36px',css)
-        self.assertIn('grid-column:span 2',css)
-        self.assertIn('@media(max-width:880px)',css)
-        self.assertIn('@media(max-width:480px)',css)
-        self.assertIn('grid-template-columns:repeat(2,minmax(0,1fr))',css)
-        # v653 inherits the original class/spec input visual language,
-        # not v652's introduced visible outlines or shaded wrapper card.
-        self.assertIn('v653 — the class/spec selects are the visual authority',css)
-        self.assertIn('border:1px solid transparent!important;border-radius:5px!important',css)
-        self.assertIn('background:#2C2B30!important;',css)
-        self.assertIn('height:33px!important;min-height:33px!important',css)
-        self.assertIn('grid-template-rows:18px 33px',css)
-        self.assertIn('#season-target-socket-count{',css)
-        self.assertIn('width:100%!important;min-width:0!important;max-width:100%!important',css)
-        self.assertIn('background:transparent;border:0;',css)
-        self.assertIn('background:#493c29!important',css)
-        self.assertIn('#user-variant-prepare-btn',css)
-        self.assertIn('#optimizer-oil-enabled[hidden]{display:none!important}',css)
-        self.assertNotIn('border:1px solid #444045!important',css)
-        self.assertNotIn('background:#2b2926;border:1px solid #484039',css)
-
-    def test_v653_equal_size_four_cells_and_original_control_look(self):
-        css=self.css
-        # Must match the same 33px, borderless controls as the class/spec
-        # fields. This test guards the regression shown in the user's image.
-        self.assertIn('border:1px solid transparent!important;border-radius:5px!important',css)
-        self.assertIn('background:#2C2B30!important;',css)
-        self.assertIn('height:33px!important;min-height:33px!important',css)
-        self.assertIn('grid-template-columns:repeat(4,minmax(0,1fr))',css)
-        self.assertIn('#optimizer-form .conditions-panel #season-gem-layout,',css)
-        self.assertIn('#optimizer-form .conditions-panel #season-gem-layout>.field{',css)
-        self.assertIn('grid-template-columns:minmax(0,1fr)!important',css)
-        self.assertIn('justify-content:stretch!important;justify-items:stretch!important',css)
-        self.assertIn('justify-self:stretch;align-self:end',css)
-        self.assertIn('background:transparent;border:0;',css)
-        self.assertNotIn('background:var(--input);border:1px solid #444045!important',css)
-        self.assertNotIn('border-left:3px solid #bb9450;border-radius:8px',css)
+        self.assertIn("53D: one continuous enhancement workspace",css)
+        self.assertIn("#design-task-enhance .enhance-pair .env-input-grid,#design-task-enhance .enhance-pair .env-enchant-grid{grid-template-columns:repeat(2,minmax(0,1fr))",css)
+        self.assertIn("@container (max-width:630px)",css)
+        self.assertIn("#design-task-enhance .enhance-pair .env-input-grid,#design-task-enhance .enhance-pair .env-enchant-grid,#design-task-enhance .enhance-pair #dk-runeforge-panel .two{grid-template-columns:minmax(0,1fr)",css)
+        self.assertIn("min-height:36px",css)
+        self.assertIn("#user-variant-prepare-btn",css)
+        self.assertNotIn("@import",css)
 
     def test_actual_oil_sync_uses_existing_boolean_not_new_budget(self):
         self.assertIn('function applyOilUseToggle()',self.js)

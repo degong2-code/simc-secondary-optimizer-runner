@@ -183,6 +183,7 @@ function setupGearRowsFixture(){
   // The top-level trinket buttons/labels are outside this gear-row fixture.
   document.querySelector=selector=>{
     if(/^\[data-equip-(select|label)="trinket[12]"\]$/.test(selector))return null;
+    if(/^\[data-(saved|current)="[a-z_]+"\]$/.test(selector))return null;
     throw Error("UNSUPPORTED_DOCUMENT_SELECTOR "+selector);
   };
   for(const id of ["trinket1","trinket2"]){

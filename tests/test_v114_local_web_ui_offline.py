@@ -227,7 +227,8 @@ assert.equal(requests.length,1);
         home=page.split('id="view-home"',1)[1].split("</section>",1)[0]
         parser=Home()
         parser.feed(home)
-        self.assertEqual(parser.actions,["optimizer","history","home-season","home-simc"])
+        self.assertEqual(parser.actions,["optimizer","results","history","settings"])
+        self.assertIn('id="home-results" disabled',home)
         self.assertEqual(parser.status,["home-simc-info","home-game-info"])
         self.assertEqual(home.count('<svg class="home-action-icon"'),4)
         self.assertNotIn("home-action-num",home)
@@ -774,8 +775,10 @@ const apply=Function("state","$","field","valueInt",
         profile=form.split('<section class="panel profile-panel"',1)[1].split('</section>',1)[0]
         craft=form.split('id="design-task-enhance"',1)[1].split('<section class="panel conditions-panel"',1)[0]
         self.assertIn('gear-section gear-embellishments profile-embellishments',craft)
-        for ident in ('targets','duration','raid_buffs'):
+        for ident in ('targets','duration'):
             self.assertIn('id="'+ident+'"',profile)
+        self.assertIn('id="raid_buffs"',env)
+        self.assertIn('id="design-pi-preview" type="checkbox" disabled',env)
         self.assertIn('id="special-rows"',gear)
         self.assertIn('id="crafted-rows"',craft)
         self.assertNotIn('id="crafted-rows"',gear)
