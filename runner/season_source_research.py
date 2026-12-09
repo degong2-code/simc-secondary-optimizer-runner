@@ -10,6 +10,7 @@ import hashlib
 
 import season_source_inventory as inventory
 import season_investigation_core as core
+import season_module_projection as projection
 
 MAX_PATHS = 6
 MAX_BLOB = 4 * 1024 * 1024
@@ -53,7 +54,8 @@ def _preview(records):
 
 
 def investigate(manager, *, revision, game_build, baseline_revision=None,
-                paths=None, profile_paths=(), offset=0, opener=None):
+                paths=None, profile_paths=(), offset=0, module_option_groups=None,
+                actor_keys=(), opener=None):
     """Inspect an explicit bounded batch or the next batch of changed paths.
 
     Both inventories must already exist locally. No remote inventory rebuild or
@@ -62,6 +64,8 @@ def investigate(manager, *, revision, game_build, baseline_revision=None,
     that unrecognized or unchanged source lacks new game mechanics.
     """
     inventory.need(type(offset) is int and offset >= 0, "SOURCE_RESEARCH_OFFSET_INVALID")
+    groups = projection.validate_groups(module_option_groups or [])
+    inventory.need(not groups or bool(profile_paths), "MODULE_PROJECTION_PROFILES_REQUIRED")
     chosen = [] if paths is None else list(paths)
     profiles = list(profile_paths)
     inventory.need(len(chosen) + len(profiles) <= MAX_PATHS and
@@ -92,6 +96,7 @@ def investigate(manager, *, revision, game_build, baseline_revision=None,
                    "SOURCE_RESEARCH_PATH_NOT_IN_INVENTORY")
     get = lambda relative: inventory._get_json(relative, opener=opener)
     cache, results, declarations, profile_reports = {}, [], [], []
+    projected_profiles = {}
     for path in chosen + profiles:
         now_id, old_id = current.get(path), old.get(path)
         # Unchanged explicitly selected profiles are useful correlation evidence.
@@ -104,6 +109,8 @@ def investigate(manager, *, revision, game_build, baseline_revision=None,
         before, before_status = _blob(old_id, get, cache) if prior else (None, "NOT_SELECTED")
         row = {"path": path, "current_identity": now_id, "baseline_identity": old_id,
                "current_status": now_status, "baseline_status": before_status}
+        if groups and path in profiles:
+            projected_profiles[path] = {"identity": now_id, "text": now, "status": now_status}
         if now is not None:
             if path in profiles:
                 # The product's actual ownership inventory is not supplied yet:
@@ -139,4 +146,7 @@ def investigate(manager, *, revision, game_build, baseline_revision=None,
             "baseline_revision": baseline_revision, "next_offset": next_offset,
             "files": results, "unique_blob_attempts": len(cache),
             "ownership_verified": False, "module_admitted": False,
+            **({"module_drafts": projection.project(revision=revision, game_build=game_build,
+                 groups=groups, profiles=projected_profiles, declarations=declarations,
+                 actor_keys=actor_keys)} if groups else {}),
             "native_dps_calls_now": 0}

@@ -69,6 +69,12 @@ class LocalWebAPIOffline(unittest.TestCase):
             research.assert_called_once_with(self.app.state.simc_updates,
                 revision="a"*40,game_build="12.1.7.71319",baseline_revision=None,
                 paths=None,profile_paths=[],offset=0)
+            research.reset_mock()
+            r=self.post(endpoint,{**payload,"profile_paths":["future.profile"],
+                                  "module_option_groups":[["future.flags","future_state"]]})
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(research.call_args.kwargs["module_option_groups"],[["future.flags","future_state"]])
+            self.assertIn("rogue",research.call_args.kwargs["actor_keys"])
 
     def test_source_reviewed_season_module_catalog_and_import(self):
         scope={"game_build":"12.1.7.71319",

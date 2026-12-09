@@ -62,6 +62,52 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(get.call_count, 4)  # shared profile once
         self.assertFalse(got["module_admitted"])
 
+    def test_projection_deduplicates_exact_multi_option_configurations(self):
+        import season_module_inputs as modules
+        engine = self.blob('add_option( opt_new("future.flags", a) );\nadd_option( opt_another("future_state", b) );')
+        first = self.blob('mage=x\nfuture.flags=one,two=3\nfuture_state=2/9:7\n')
+        second = self.blob('rogue=x\nfuture_state=2/9:7\nfuture.flags=one,two=3\n')
+        different = self.blob('mage=x\nfuture.flags=one,two=4\nfuture_state=2/9:7\n')
+        ambiguous = self.blob('mage=x\nfuture.flags=one\nfuture.flags+=two\nfuture_state=2/9:7\n')
+        self.store(B, {"new.engine":engine,"p1":first,"p2":second,"p3":different,"p4":ambiguous})
+        get=self.opener()
+        got=self.run_research(paths=["new.engine"],profile_paths=["p4","p2","p1","p3"],
+              module_option_groups=[["future_state","future.flags"]],actor_keys={"mage","rogue"},opener=get)
+        draft=got["module_drafts"][0]
+        self.assertEqual(len(draft["variants"]),2)
+        self.assertEqual(sorted(len(v["witnesses"]) for v in draft["variants"]),[1,2])
+        self.assertEqual(draft["observations"][-1]["status"],"PROFILE_REVIEW_REQUIRED")
+        self.assertEqual(draft["observations"][-1]["ambiguous_keys"],["future.flags"])
+        self.assertEqual(get.call_count,5)
+        self.assertFalse(draft["module_admitted"])
+        self.assertIsNone(draft["definition_draft"]["off_state"])
+        self.assertIsNone(draft["definition_draft"]["static_CHMV_policy"])
+        with self.assertRaises(modules.ModuleBlocked):
+            modules._validate(draft["definition_draft"],draft["definition_draft"]["definition_id"])
+        repeated=self.run_research(paths=["new.engine"],profile_paths=["p1","p2","p3","p4"],
+              module_option_groups=[["future.flags","future_state"]],actor_keys={"mage","rogue"},opener=self.opener())
+        self.assertEqual(repeated["module_drafts"],got["module_drafts"])
+
+    def test_projection_unknown_shape_missing_evidence_and_actor_scope(self):
+        engine=self.blob('unknown_registration("future", state);')
+        multi=self.blob('mage=x\nrogue=y\nfuture=1\n')
+        unknown=self.blob('mage=x\nfuture=1\nfuture[0]=red\n')
+        self.store(B,{"engine":engine,"multi":multi,"unknown":unknown})
+        got=self.run_research(paths=["engine"],profile_paths=["multi","unknown"],
+            module_option_groups=[["future"],["future[0]"]],actor_keys={"mage","rogue"},opener=self.opener())
+        plain,complex_shape=got["module_drafts"]
+        self.assertEqual(len(plain["variants"]),1)
+        self.assertIsNone(plain["definition_draft"])
+        self.assertIn("EXACT_REGISTRATION_UNCORRELATED",plain["unresolved_reasons"])
+        self.assertIn("INCOMPLETE_OR_UNPARSED_PROFILE_EVIDENCE",plain["unresolved_reasons"])
+        self.assertTrue(plain["observations"][0]["ambiguous_actor_scope"])
+        self.assertEqual(plain["observations"][1]["unparsed_line_count"],1)
+        self.assertIn("ASSIGNMENT_ADAPTER_UNSUPPORTED",complex_shape["unresolved_reasons"])
+        self.assertIsNone(complex_shape["definition_draft"])
+        with self.assertRaises(ValueError):
+            self.run_research(paths=["engine"],profile_paths=["unknown"],
+                module_option_groups=[["future"],["Future"]],opener=self.opener())
+
     def test_blob_tamper_and_non_text_stay_unresolved(self):
         bad = self.blob("x")
         self.blobs[bad.split()[-1]]["content"] = base64.b64encode(b"y").decode()

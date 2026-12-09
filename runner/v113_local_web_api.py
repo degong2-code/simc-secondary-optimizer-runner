@@ -1244,6 +1244,7 @@ class SeasonSourceContentRequest(BaseModel):
     paths: list[str] | None = Field(default=None, max_length=6)
     profile_paths: list[str] = Field(default_factory=list, max_length=6)
     offset: int = Field(default=0, ge=0)
+    module_option_groups: list[list[str]] | None = Field(default=None, max_length=4)
 
 class SeasonModuleImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -5331,7 +5332,11 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     def season_content_inspect_source(request: SeasonSourceContentRequest):
         with season_inventory_lock:
             try:
-                return season_research.investigate(updater, **request.model_dump())
+                args=request.model_dump(exclude={"module_option_groups"})
+                if request.module_option_groups is not None:
+                    args.update(module_option_groups=request.module_option_groups,
+                                actor_keys={cl for cl,_ in sessions.SUPPORTED})
+                return season_research.investigate(updater, **args)
             except (ValueError, OSError):
                 raise HTTPException(422, detail={"code":"SEASON_SOURCE_RESEARCH_SCOPE_INVALID"}) from None
 
