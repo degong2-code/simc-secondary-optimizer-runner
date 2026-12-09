@@ -1245,6 +1245,7 @@ class SeasonSourceContentRequest(BaseModel):
     profile_paths: list[str] = Field(default_factory=list, max_length=6)
     offset: int = Field(default=0, ge=0)
     module_option_groups: list[list[str]] | None = Field(default=None, max_length=4)
+    auto_discover: bool = False
 
 class SeasonModuleImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -5333,7 +5334,13 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     def season_content_inspect_source(request: SeasonSourceContentRequest):
         with season_inventory_lock:
             try:
-                args=request.model_dump(exclude={"module_option_groups"})
+                if request.auto_discover:
+                    if request.paths is not None or request.profile_paths or request.module_option_groups is not None:
+                        raise ValueError("AUTOMATIC_DISCOVERY_SCOPE_CONFLICT")
+                    return season_research.discover(updater, revision=request.revision,
+                        game_build=request.game_build,baseline_revision=request.baseline_revision,
+                        offset=request.offset,supported_specs=sessions.SUPPORTED)
+                args=request.model_dump(exclude={"module_option_groups","auto_discover"})
                 if request.module_option_groups is not None:
                     args.update(module_option_groups=request.module_option_groups,
                                 actor_keys={cl for cl,_ in sessions.SUPPORTED})
