@@ -1253,6 +1253,7 @@ class SeasonModuleImportRequest(BaseModel):
     definition_id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,95}$")
     definition_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     profile_text: str = Field(min_length=1,max_length=65536)
+    allow_manual: bool = False
 
 class SimCConnectionConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
