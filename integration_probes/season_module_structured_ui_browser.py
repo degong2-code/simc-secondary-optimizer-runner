@@ -1,0 +1,135 @@
+"""Offline actual Chrome presentation test using the exact prior source receipt.
+No new source investigation, DB2, Native or full optimizer.
+"""
+import json, os, pathlib, socket, subprocess, sys, tempfile, time
+from urllib.request import urlopen
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.support.ui import WebDriverWait
+
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"runner"))
+import season_module_registration as registration
+
+# Exact model objects from prior actual source-only receipts (test inputs only).
+MODELS=json.loads(r'''{"old":{"schema":"season_content_module_v3","label":"omnium_talents","game_build":"12.1.7.71319","simc_revision":"04e8e41dba7876cf9853224bf74fb7f7c60a8cab","adapter":"LOCAL_ACTOR_INPUT","off_state":"OMIT_ON_PRISTINE_PROFILE","static_CHMV_policy":"NO_STATIC_DELTA_USER_ASSUMPTION","source_evidence":[{"path":"engine/player/player.cpp","blob_sha":"dc9604b6d3849d011ebc2e18deed08b8cecb3691"},{"path":"profiles/MID2/MID2_Death_Knight_Frost.simc","blob_sha":"1d300486e23eeab2628915eb9bb99a79425529a6"},{"path":"profiles/MID2/MID2_Demon_Hunter_Devourer.simc","blob_sha":"957c23e14f7aca6951dc4e8998f65e8a96afb2d7"},{"path":"profiles/MID2/MID2_Druid_Feral.simc","blob_sha":"1ccbeb9ce7aa186a8bda97446407c846d067e19f"},{"path":"profiles/MID2/MID2_Hunter_Beast_Mastery.simc","blob_sha":"a1ebb90505f39e1d034339722e2d2d7a536db9db"}],"input_model":{"fields":[{"key":"omnium_talents","label":"omnium_talents","separator":"/","examples":["rune_of_unleashed_fire/rune_of_lynxlike_reflexes/rune_of_lingering/rune_of_burning_haste/rune_of_overload","136822:1/136819:1/136817:1/136818:1/141201:1","141201:1/136821:1/136817:1/136823:1/136822:1","136822:1/136819:1/136817:1/136821:1/141294:1/141201:1/141198:1"]}]},"module_key":"local_5a1ef5c54341a4cfdecb056371db44067a75419fd63ec97ee7fc4d1ce22523f2","definition_id":"local_input_1cea6df67815dce56d832f13a3c9a5984eb8d4ce975b1406b89ebecd945ce9d3","definition_sha256":"356bf361de2792f28d9dfe47f61943df6c61a8e0ad58ad62d9c4f3dc77e46b56"},"new":{"schema":"season_content_module_v3","label":"omnium_talents","game_build":"12.1.7.71319","simc_revision":"04e8e41dba7876cf9853224bf74fb7f7c60a8cab","adapter":"LOCAL_ACTOR_INPUT","off_state":"OMIT_ON_PRISTINE_PROFILE","static_CHMV_policy":"NO_STATIC_DELTA_USER_ASSUMPTION","source_evidence":[{"path":"engine/dbc/generated/trait_data.inc","blob_sha":"a5a0a1d1114cba09f0916aca350c480a3d658ff0"},{"path":"engine/dbc/trait_data.cpp","blob_sha":"c03a9e0c54b1464cb6b2af1b28de7eb498f3bb1c"},{"path":"engine/dbc/trait_data.hpp","blob_sha":"f91716167e3cc040c3819e29edd1003edcd8de32"},{"path":"engine/player/player.cpp","blob_sha":"dc9604b6d3849d011ebc2e18deed08b8cecb3691"},{"path":"engine/player/unique_gear.cpp","blob_sha":"cfb8d765d9f099320071013cb365c3106aeb507c"},{"path":"engine/sc_enums.hpp","blob_sha":"ea596925b10056111f9812dbd2c0a0d25cfb18bc"},{"path":"profiles/MID2/MID2_Death_Knight_Frost.simc","blob_sha":"1d300486e23eeab2628915eb9bb99a79425529a6"},{"path":"profiles/MID2/MID2_Demon_Hunter_Devourer.simc","blob_sha":"957c23e14f7aca6951dc4e8998f65e8a96afb2d7"},{"path":"profiles/MID2/MID2_Druid_Feral.simc","blob_sha":"1ccbeb9ce7aa186a8bda97446407c846d067e19f"},{"path":"profiles/MID2/MID2_Hunter_Beast_Mastery.simc","blob_sha":"a1ebb90505f39e1d034339722e2d2d7a536db9db"}],"input_model":{"fields":[{"key":"omnium_talents","label":"omnium_talents","separator":"/","examples":["rune_of_unleashed_fire/rune_of_lynxlike_reflexes/rune_of_lingering/rune_of_burning_haste/rune_of_overload","136822:1/136819:1/136817:1/136818:1/141201:1","141201:1/136821:1/136817:1/136823:1/136822:1","136822:1/136819:1/136817:1/136821:1/141294:1/141201:1/141198:1"],"structure":{"separator":"/","suffix_separator":":","groups":[{"mode":"OPTIONAL_SINGLE","choices":[{"label":"Rune of Void-Touched Orbs","token":"136825","aliases":[]},{"label":"Rune of Unleashed Fire","token":"136822","aliases":["rune_of_unleashed_fire"]}]},{"mode":"OPTIONAL_SINGLE","choices":[{"label":"Rune of Self-Mending","token":"136819","aliases":[]},{"label":"Rune of Void-Tainted Shell","token":"136816","aliases":[]},{"label":"Rune of Lynxlike Reflexes","token":"136823","aliases":["rune_of_lynxlike_reflexes"]}]},{"mode":"OPTIONAL_INDEPENDENT","choices":[{"label":"Rune of Lingering","token":"136817","aliases":["rune_of_lingering"]}]},{"mode":"OPTIONAL_SINGLE","choices":[{"label":"Rune of Critical Power","token":"136815","aliases":["rune_of_critical_power"]},{"label":"Rune of Burning Haste","token":"136821","aliases":["rune_of_burning_haste"]},{"label":"Rune of Masterful Cunning","token":"136818","aliases":["rune_of_masterful_cunning"]},{"label":"Rune of the Versatile Warrior","token":"136820","aliases":["rune_of_the_versatile_warrior"]}]},{"mode":"OPTIONAL_INDEPENDENT","choices":[{"label":"Rune of Empowerment","token":"141294","aliases":["rune_of_empowerment"]}]},{"mode":"OPTIONAL_SINGLE","choices":[{"label":"Rune of Overload","token":"141201","aliases":["rune_of_overload"]},{"label":"Rune of Residual Energy","token":"141200","aliases":["rune_of_residual_energy"]},{"label":"Rune of Echoes","token":"141199","aliases":["rune_of_echoes"]}]},{"mode":"OPTIONAL_INDEPENDENT","choices":[{"label":"Rune of Critical Mass","token":"141198","aliases":["rune_of_critical_mass"]}]}],"coverage":"TRAIT_GROUPS_OBSERVED"}}]},"module_key":"local_5a1ef5c54341a4cfdecb056371db44067a75419fd63ec97ee7fc4d1ce22523f2","definition_id":"local_input_8d6089ab9d02ad9536d957fc7c6ced083e30bd4c5c6105f8392745e715aea859","definition_sha256":"fdbfb5a01361591a20e8285aa8b7f2e8fe506b0d3a713e21a2d275196774c50e"}}''')
+
+def need(ok,code):
+    if not ok:raise RuntimeError(code)
+
+def main():
+    out=ROOT/"out"/"structured-module-ui";out.mkdir(parents=True,exist_ok=True)
+    report={"status":"STARTED","source_api_calls":0,"native_calls":0}
+    with tempfile.TemporaryDirectory() as home:
+        registry=pathlib.Path(home)/"SIMC_Secondary_Optimizer_control"/"season-module-definitions"
+        old,new=MODELS["old"],MODELS["new"]
+        for model in (old,new):
+            content={k:v for k,v in model.items() if k!="definition_sha256"}
+            got=registration.register(content,root=registry)
+            need(got["definition_sha256"]==model["definition_sha256"],"SOURCE_RECEIPT_BYTES_MISMATCH")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+        url=f"http://127.0.0.1:{port}/"
+        env={**os.environ,"HOME":home,"USERPROFILE":home,"PYTHONIOENCODING":"utf8"}
+        server=subprocess.Popen([sys.executable,"-u",str(ROOT/"runner/v113_local_web_api.py"),"--port",str(port)],
+            cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        driver=None
+        try:
+            for _ in range(120):
+                need(server.poll() is None,"SERVER_EXITED")
+                try:
+                    with urlopen(url+"api/v1/health",timeout=1):break
+                except OSError:time.sleep(.1)
+            else:need(False,"SERVER_NOT_READY")
+            options=Options()
+            for arg in ("--headless=new","--no-sandbox","--disable-dev-shm-usage","--window-size=1440,1000"):options.add_argument(arg)
+            driver=webdriver.Chrome(options=options);driver.set_script_timeout(45)
+            driver.get(url)
+            WebDriverWait(driver,30).until(lambda d:d.execute_script("return !!state.token && state.defaults.length===26"))
+            field=new["input_model"]["fields"][0]
+            key=field["key"];value=field["examples"][1]
+            ref={"definition_id":old["definition_id"],"definition_sha256":old["definition_sha256"],
+                 "variant_id":"manual","manual_assignments":{key:value}}
+            got=driver.execute_async_script("""
+                const model=arguments[0],old=arguments[1],done=arguments[2];
+                $("season-game-build").value=model.game_build;$("revision").value=model.simc_revision;
+                switchView("optimizer");designSetTask("enhance");
+                refreshSeasonModules().then(()=>{
+                  setSeasonModuleDraft([old]);document.querySelector(".season-module-section").open=true;
+                  const card=document.querySelector('[data-definition-id="'+model.definition_id+'"]');
+                  const root=$("season-module-list");
+                  done({visible:!!card,cards:root.querySelectorAll(".season-module-card").length,
+                    preserved:JSON.stringify(seasonModuleDraft())===JSON.stringify(seasonModuleReferences([old])),
+                    raw:card?.querySelector(".season-source-raw textarea")?.value,
+                    rawClosed:!card?.querySelector(".season-source-raw")?.open,
+                    selected:[...card.querySelectorAll(".season-source-choices select")].map(x=>x.value),
+                    independent:[...card.querySelectorAll(".season-source-check input")].map(x=>x.checked),
+                    oldVisible:!!root.querySelector('[data-definition-id="'+old.definition_id+'"]'),
+                    applyDisabled:[...card.querySelectorAll("button")].find(b=>b.textContent==="선택 적용")?.disabled});
+                }).catch(e=>done({error:String(e)}));
+            """,new,ref)
+            report["restored"]=got
+            need(not got.get("error") and got["visible"] and got["preserved"] and not got["oldVisible"] and got["raw"]==value and got["rawClosed"] and got["applyDisabled"],"OLD_RESTORE:"+str(got))
+            need(len(got["selected"])==4 and len(got["independent"])==3,"CONTROL_COUNT")
+            geometry=[]
+            for width in (1440,1024,390):
+                driver.set_window_size(width,1000)
+                driver.execute_script("document.querySelector('.season-module-section').scrollIntoView({block:'center'})")
+                time.sleep(.2)
+                g=driver.execute_script("""
+                    const card=document.querySelector('[data-definition-id="'+arguments[0]+'"]');
+                    const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,w:r.width,h:r.height};};
+                    const fields=[...card.querySelectorAll(".season-source-choices>.field")].map(e=>({row:rect(e),label:rect(e.querySelector("label")),control:rect(e.querySelector("select"))}));
+                    const checks=[...card.querySelectorAll(".season-source-check")].map(e=>({row:rect(e),input:rect(e.querySelector("input")),label:rect(e.querySelector("span"))}));
+                    return {card:rect(card),fields,checks,viewport:innerWidth};
+                """,new["definition_id"])
+                need(len(g["fields"])==4 and len(g["checks"])==3 and all(x["control"]["w"]>=110 and x["control"]["right"]<=g["card"]["right"]+1 and
+                    (x["label"]["right"]<=x["control"]["x"]+1 or x["label"]["bottom"]<=x["control"]["y"]+1) for x in g["fields"]), "FIELD_LAYOUT:"+str(g))
+                need(all(x["input"]["right"]<=x["label"]["x"]+1 and x["label"]["right"]<=g["card"]["right"]+1 for x in g["checks"]), "CHECK_LAYOUT:"+str(g))
+                need(all(a["row"]["bottom"]<=b["row"]["y"]+1 for a,b in zip(g["fields"],g["fields"][1:])), "ROW_OVERLAP")
+                geometry.append({"width":width,"select_min":min(x["control"]["w"] for x in g["fields"]),"checkboxes":len(g["checks"])})
+                driver.save_screenshot(str(out/f"structured-{width}.png"))
+            report["geometry"]=geometry
+            behavior=driver.execute_script("""
+                const model=arguments[0],old=arguments[1];
+                const card=()=>document.querySelector('[data-definition-id="'+model.definition_id+'"]');
+                const raw=()=>card().querySelector(".season-source-raw textarea");
+                const button=text=>[...card().querySelectorAll("button")].find(b=>b.textContent===text);
+                const first=card().querySelector(".season-source-choices select");
+                const before=raw().value;
+                const next=[...first.options].find(o=>o.value&&o.value!==first.value).value;
+                first.value=next;first.dispatchEvent(new Event("change"));
+                const edited=raw().value;
+                const pending=seasonModuleDraft()[0].definition_id===old.definition_id;
+                button("선택 적용").click();
+                const migrated=seasonModuleDraft();
+                const restored=raw().value===edited;
+                raw().value=edited+"/unknown_entry";raw().dispatchEvent(new Event("input"));
+                const unknown=card().querySelector(".season-source-raw").open&&
+                  [...card().querySelectorAll(".season-source-choices select")].every(x=>x.disabled);
+                setSeasonModuleDraft([old]);
+                button("미사용").click();
+                const off=seasonModuleDraft().length===0&&!card().querySelector("textarea");
+                button("사용").click();
+                const empty=raw().value==="";
+                setSeasonModuleDraft([old]);
+                const controls=[...card().querySelectorAll(".season-source-choices select,.season-source-check input")];
+                controls.forEach(x=>{if(x.type==="checkbox")x.checked=false;else x.value="";x.dispatchEvent(new Event("change"));});
+                const emptyDraft=raw().value===""&&!!button("선택 해제")&&!button("선택 해제").disabled;
+                button("선택 해제").click();
+                return {before,edited,next,pending,migrated,restored,unknown,off,empty,emptyDraft,clear:seasonModuleDraft().length===0};
+            """,new,ref)
+            report["behavior"]=behavior
+            need(behavior["pending"] and behavior["restored"] and behavior["unknown"] and behavior["off"] and behavior["empty"] and behavior["emptyDraft"] and behavior["clear"],"UI_BEHAVIOR:"+str(behavior))
+            need(behavior["migrated"][0]["definition_id"]==new["definition_id"] and behavior["migrated"][0]["manual_assignments"][key]==behavior["edited"],"EXPLICIT_EDIT_MIGRATION")
+            need(behavior["edited"].split("/")[1:]==value.split("/")[1:] and behavior["edited"].split("/")[0]==behavior["next"],"RAW_ORDER_CHANGED")
+            report["status"]="PASS"
+        finally:
+            if driver:driver.quit()
+            server.terminate()
+            try:server.wait(timeout=5)
+            except subprocess.TimeoutExpired:server.kill()
+            (out/"receipt.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
+            print("STRUCTURED_UI_RECEIPT",json.dumps(report,ensure_ascii=False),flush=True)
+
+if __name__=="__main__":main()

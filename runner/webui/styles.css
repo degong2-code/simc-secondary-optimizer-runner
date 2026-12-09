@@ -552,9 +552,17 @@ html{scroll-padding-top:var(--design-scroll-safe-top,96px)}
 
 /* Source-derived controls use the same compact grid as the existing module form. */
 #season-module-list .season-source-choices{display:flex;flex-direction:column;gap:6px;width:100%;min-width:0}
-#season-module-list .season-source-choices>.field{display:grid;grid-template-columns:minmax(0,140px) minmax(0,1fr);gap:6px 9px;align-items:center;width:100%;min-width:0}
+#season-module-list .season-source-choices>.field{display:grid;grid-template-columns:minmax(0,88px) minmax(0,1fr);gap:6px 9px;align-items:center;width:100%;min-width:0}
 #season-module-list .season-source-choices>.field>label{overflow-wrap:anywhere}
 #season-module-list .season-source-choices>.field>select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
-#season-module-list .season-source-choices>.field>input[type=checkbox]{justify-self:start;width:auto}
+#season-module-list .season-source-subtitle{font-size:12px;font-weight:650;margin-top:3px;color:var(--ink)}
+#season-module-list .season-source-independent{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:5px 10px;min-width:0}
+#season-module-list .season-source-check{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer;font-size:12px;font-weight:500}
+#season-module-list .season-source-check input[type=checkbox]{flex:none;width:auto;margin:0}
+#season-module-list .season-source-check span{min-width:0;overflow-wrap:anywhere}
+#season-module-list .season-source-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+#season-module-list .season-source-actions .hint{flex:1 1 120px;margin:0;overflow-wrap:anywhere}
+#season-module-list .season-source-raw textarea,#season-module-list .season-source-raw select{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+#season-module-list .season-source-raw>details{margin:5px 0 0;min-width:0}
 #season-module-list .season-source-choices>.hint{margin:0;overflow-wrap:anywhere}
 @media(max-width:480px){#season-module-list .season-source-choices>.field{grid-template-columns:minmax(0,1fr);gap:3px}}

@@ -5,6 +5,7 @@ on:
     paths:
       - integration_probes/p1_v333_user_browser_click_smoke.py
       - integration_probes/season_module_zero_base_browser.py
+      - integration_probes/season_module_structured_ui_browser.py
       - .github/workflows/p1_v333_user_browser_click_smoke.yml
 permissions:
   contents: read
@@ -61,5 +62,29 @@ jobs:
         with:
           name: zero-base-module-browser
           path: out/zero-base-modules/
+          retention-days: 7
+          if-no-files-found: warn
+
+  structured-module-ui:
+    if: contains(github.event.head_commit.message, '[structured-ui-once]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: runner:integration_probes:.
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - name: Existing browser test dependencies
+        run: python -m pip install -r requirements-web-test.txt 'selenium>=4.24,<5'
+      - name: Offline structured module interaction and responsive layout
+        run: python -u integration_probes/season_module_structured_ui_browser.py
+      - name: Preserve structured UI receipt
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: structured-module-ui
+          path: out/structured-module-ui/
           retention-days: 7
           if-no-files-found: warn

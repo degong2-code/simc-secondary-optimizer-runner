@@ -111,7 +111,7 @@ def main():
             behavior=driver.execute_script("""
                 const doc=seasonModuleCatalog.modules.find(d=>d.input_model);
                 const card=[...document.querySelectorAll("#season-module-list .season-module-card")]
-                  .find(x=>x.firstElementChild.textContent===doc.label);
+                  .find(x=>x.dataset.definitionId===doc.definition_id);
                 const input=card.querySelector("textarea"),example=[...card.querySelectorAll("select")].find(x=>x.getAttribute("aria-label")?.endsWith(" 원본 예시"));
                 example.value="1";example.dispatchEvent(new Event("change"));
                 const controls=[...card.querySelectorAll(".season-source-choices select")];
@@ -128,13 +128,13 @@ def main():
                 if(!controls.every(c=>c.disabled)||!checks.every(c=>c.disabled))throw Error("UNKNOWN_RAW_NOT_PRESERVED");
                 input.value=structuredValue;input.dispatchEvent(new Event("input"));
                 if(controls.some(c=>c.disabled))throw Error("STRUCTURE_NOT_REENABLED");
-                [...card.querySelectorAll("button")].find(b=>b.textContent==="입력 적용").click();
+                [...card.querySelectorAll("button")].find(b=>b.textContent==="선택 적용").click();
                 const selected=seasonModuleDraft();
                 let row=[...document.querySelectorAll("#season-module-list .season-module-card")]
-                  .find(x=>x.firstElementChild.textContent===doc.label);
+                  .find(x=>x.dataset.definitionId===doc.definition_id);
                 [...row.querySelectorAll("button")].find(b=>b.textContent==="미사용").click();
                 row=[...document.querySelectorAll("#season-module-list .season-module-card")]
-                  .find(x=>x.firstElementChild.textContent===doc.label);
+                  .find(x=>x.dataset.definitionId===doc.definition_id);
                 const off=seasonModuleDraft().length===0&&!row.querySelector("textarea");
                 row.querySelector("button").click();
                 return {selected,structuredValue,choiceControls:controls.length,independentControls:checks.length,off,reenabled:!!document.querySelector("#season-module-list textarea")};
