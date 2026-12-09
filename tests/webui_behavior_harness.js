@@ -7,6 +7,18 @@ function element(tag="div") {
   const classes = new Set(), selectors = new Map();
   return {
     tagName:tag.toUpperCase(), children:[],
+    // The VM has no layout engine. Model DOM relationships and selectors;
+    // geometry/visibility is validated independently in real Chromium.
+    get className(){return [...classes].join(" ");},
+    set className(value){classes.clear();for(const x of String(value).split(/\s+/))if(x)classes.add(x);},
+    contains(other){for(let n=other;n;n=n.parentNode)if(n===this)return true;return false;},
+    matches(selector){
+      const parts=/^([A-Za-z][\w-]*)?(?:\.([\w-]+))?$/.exec(selector);
+      return Boolean(parts&&(!parts[1]||parts[1].toUpperCase()===this.tagName)&&
+        (!parts[2]||classes.has(parts[2])));
+    },
+    getClientRects(){return [];},
+    getBoundingClientRect(){return {top:0,bottom:0,left:0,right:0,width:0,height:0,x:0,y:0};},
     get firstChild(){return this.children[0]??null;},
     get lastChild(){return this.children[this.children.length-1]??null;},
     get value(){return this._value??"";},
@@ -39,7 +51,7 @@ function element(tag="div") {
     addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);},
     setAttribute(key,value){(this.attributes??={})[key]=String(value);},
     getAttribute(key){return this.attributes?.[key]??null;},
-    removeAttribute(key){if(this.attributes)delete this.attributes[key];},focus(){this.focused=true;},
+    removeAttribute(key){if(this.attributes)delete this.attributes[key];},focus(){this.focused=true;document.activeElement=this;},select(){this.selected=true;},
     scrollIntoView(){this.scrolled=true;},
     checkValidity(){return true;},reportValidity(){return true;},
     classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);},
@@ -49,7 +61,7 @@ function element(tag="div") {
 }
 const node = id => {if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
 const document = {
-  getElementById:node, querySelector:()=>null, querySelectorAll:()=>[], createElement:element,
+  activeElement:null,getElementById:node, querySelector:()=>null, querySelectorAll:()=>[], createElement:element,
   createTextNode:text=>({textContent:String(text)}),
   addEventListener(name,fn){assert.equal(name,"DOMContentLoaded");assert.equal(typeof fn,"function");}
 };
