@@ -5367,6 +5367,19 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             except (ValueError, OSError):
                 raise HTTPException(422, detail={"code":"SEASON_SOURCE_RESEARCH_SCOPE_INVALID"}) from None
 
+    @app.post("/api/v1/season-content/prepare-models")
+    def season_content_prepare_models(request: SeasonSourceInvestigationRequest):
+        # Optional source-only preparation, separate from G/J/F/O readiness.
+        # Never selects a value or starts SimC. Exact scope cache owns reuse.
+        with season_inventory_lock:
+            try:
+                return season_registration.prepare_source_inputs(updater,
+                    revision=request.revision,game_build=request.game_build,
+                    supported_specs=sessions.SUPPORTED)
+            except (ValueError,OSError,season_modules.ModuleBlocked):
+                return {"status":"SOURCE_DISCOVERY_UNRESOLVED","models":[],
+                        "native_calls_now":0,"source_scope_complete":False}
+
     @app.post("/api/v1/season-content/register-local")
     def season_content_register_local(request: SeasonLocalInputRequest):
         # Only a server-observed exact scope is usable. No client-supplied
