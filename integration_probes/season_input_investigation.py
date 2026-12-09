@@ -1,0 +1,136 @@
+"""Read-only research over SimC input evidence, not a module admission engine.
+
+Explicit comparable inputs and ownership come from the caller. Syntax adapters
+may be incomplete; unresolved source locations are first-class evidence.
+No content names, IDs, known option types or fixed value grammar are required.
+"""
+from collections import defaultdict
+import re
+
+_ASSIGNMENT = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(\+=|=)\s*(.*)$')
+_HELPER = re.compile(r'\b(opt_[A-Za-z0-9_]+)\s*\(')
+_LITERAL = re.compile(r'\s*"([A-Za-z_][A-Za-z0-9_.+]*?)"\s*,')
+_ATOMS = re.compile(r'\d+|[^\W\d_]+|_+|\s+|.', re.UNICODE)
+
+
+def _shape(value):
+    # Lexical fingerprint, NOT a semantic type or a valid input schema.
+    # Do not include user-supplied words or numbers in research output.
+    return ''.join('N' if p.isdecimal() else 'W' if p.isalpha() else
+                   '_' if p.startswith('_') else ' ' if p.isspace() else p
+                   for p in _ATOMS.findall(value))
+
+
+def _inventory(profile, excluded_prefixes):
+    rows, unresolved, excluded = defaultdict(list), [], defaultdict(int)
+    for number, line in enumerate(profile.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        match = _ASSIGNMENT.fullmatch(line)
+        if not match:
+            unresolved.append(number)
+            continue
+        key, operator, value = match.groups()
+        prefix = next((p for p in excluded_prefixes if key.startswith(p)), None)
+        if prefix is not None:
+            excluded[prefix] += 1
+            continue
+        rows[key].append((number, operator, value))
+    return rows, unresolved, dict(excluded)
+
+
+def compare_profiles(current, *, owned_keys, baseline=None, excluded_prefixes=()):
+    """Observe differences for a caller-selected comparable profile pair.
+
+    Owned keys are not dropped: new values/forms are visible for research.
+    A changed value is not proof of a new feature, invalidity or season content.
+    No raw values, actor-scope inference, execution or mutation.
+    """
+    prefixes = tuple(excluded_prefixes)
+    if any(not p.endswith('.') for p in prefixes):
+        raise ValueError('NAMESPACE_PREFIX_MUST_END_IN_DOT')
+    owned = frozenset(owned_keys)
+    new, unresolved, excluded = _inventory(current, prefixes)
+    old, old_unresolved, old_excluded = _inventory(baseline or '', prefixes)
+    observations = []
+    for key in sorted(new.keys() | old.keys()):
+        a, b = old.get(key, []), new.get(key, [])
+        exact = lambda rows: [(op, value) for _, op, value in rows]
+        shape = lambda rows: [(op, _shape(value)) for _, op, value in rows]
+        if baseline is None:
+            change = 'OBSERVED'
+        elif not a:
+            change = 'ADDED_KEY'
+        elif not b:
+            change = 'REMOVED_KEY'
+        elif exact(a) == exact(b):
+            change = 'UNCHANGED'
+        elif shape(a) == shape(b):
+            change = 'VALUE_CHANGED'
+        else:
+            change = 'FORM_CHANGED'
+        if change == 'UNCHANGED':
+            continue
+        observations.append({'key': key, 'ownership': 'CORE' if key in owned else 'UNRESOLVED',
+                             'change': change, 'baseline_lines': [n for n, _, _ in a],
+                             'current_lines': [n for n, _, _ in b],
+                             'baseline_forms': shape(a), 'current_forms': shape(b)})
+    return {'observations': observations, 'current_unresolved_lines': unresolved,
+            'baseline_unresolved_lines': old_unresolved,
+            'current_excluded_counts': excluded, 'baseline_excluded_counts': old_excluded}
+
+
+def inspect_option_source(source, *, registration_markers=('add_option',)):
+    """Inspect caller-selected C++ source scope, not a general C++ parser.
+
+    Literal names and helper symbols are observations, including new helpers.
+    Dynamic names, multiline/unrecognized registrations remain unresolved.
+    Caller supplies path/revision/scope; no claim that every option is found.
+    """
+    markers = tuple(registration_markers)
+    if not markers or any(not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', m) for m in markers):
+        raise ValueError('REGISTRATION_MARKER_INVALID')
+    marker = re.compile(r'\b(?:' + '|'.join(map(re.escape, markers)) + r')\s*\(')
+    records, unresolved = [], []
+    block = False
+    for number, line in enumerate(source.splitlines(), 1):
+        # Only support straightforward leading block/line comments. A lexical
+        # candidate is not parser registration proof, even with a literal name.
+        line = line.strip()
+        if block:
+            if '*/' not in line:
+                continue
+            line = line.split('*/', 1)[1].strip()
+            block = False
+        if line.startswith('/*'):
+            if '*/' not in line[2:]:
+                block = True
+                continue
+            line = line[2:].split('*/', 1)[1].strip()
+        call = marker.match(line)
+        if not call:
+            continue
+        tail = line[call.end():].lstrip()
+        found = _HELPER.match(tail)
+        literal = _LITERAL.match(tail, found.end()) if found else None
+        if not literal:
+            unresolved.append(number)
+            continue
+        records.append({'line': number, 'literal': literal.group(1), 'helper': found.group(1)})
+    return {'records': records, 'unresolved_lines': unresolved,
+            'status': 'SOURCE_OBSERVATIONS_ONLY'}
+
+
+def correlate(report, declarations):
+    """Join literal evidence; prefix evidence remains a hint, not permission."""
+    exact, prefixes = defaultdict(list), defaultdict(list)
+    for row in declarations:
+        literal = row['literal']
+        (prefixes if literal.endswith('.') else exact)[literal].append(row)
+    output = []
+    for row in report['observations']:
+        key = row['key']
+        hits = exact.get(key, []) + exact.get(key + '+', [])
+        hints = [record for prefix, rows in prefixes.items() if key.startswith(prefix) for record in rows]
+        output.append(dict(row, literal_evidence=hits, prefix_evidence=hints))
+    return output
