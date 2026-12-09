@@ -55,7 +55,8 @@ def main():
                 $("season-game-build").value=model.game_build;$("revision").value=model.simc_revision;
                 switchView("optimizer");designSetTask("enhance");
                 refreshSeasonModules().then(()=>{
-                  setSeasonModuleDraft([old]);document.querySelector(".season-module-section").open=true;
+                  applySelectiveDraft(planSelectiveDraft({user:{schema:"v098_target_ilevel_user_scenario_v1",season_modules:[{...old,assignments:old.manual_assignments}]}},["modules"],field("spec")));
+                  document.querySelector(".season-module-section").open=true;
                   const card=document.querySelector('[data-definition-id="'+model.definition_id+'"]');
                   const root=$("season-module-list");
                   done({visible:!!card,cards:root.querySelectorAll(".season-module-card").length,

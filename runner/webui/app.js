@@ -5417,7 +5417,7 @@ function renderLocalModuleInputs(doc,refs,row,displayRef=null){
     const count=inputs.reduce((n,{field,input})=>n+(input.value?(field.separator?input.value.split(field.separator).length:1):0),0);
     preview.textContent=(same?(selected?"적용됨":"미사용"):"변경사항 미적용")+(count?" · "+count+"개 항목":"");
     apply.disabled=same;
-    apply.textContent=Object.keys(v).length?"선택 적용":"선택 해제";
+    apply.textContent=Object.keys(v).length?(inputs.some(({field})=>field.structure)?"선택 적용":"입력 적용"):"선택 해제";
   };
   apply.addEventListener("click",()=>{
     try{const v=values();changeSeasonModule(doc,Object.keys(v).length?"manual":"",Object.keys(v).length?v:null,selected);}
