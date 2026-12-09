@@ -1,5 +1,5 @@
 import unittest
-from season_input_investigation import compare_profiles, inspect_option_source, correlate, compare_option_sources
+from season_input_investigation import compare_profiles, inspect_option_source, correlate, compare_option_sources, compare_source_inventory
 
 
 class InvestigationTests(unittest.TestCase):
@@ -82,6 +82,31 @@ add_option(
         r = compare_profiles('x=1', owned_keys=set())
         dec = [{'literal':'x','helper':'opt_bool','source':'A'}, {'literal':'x','helper':'opt_func','source':'B'}]
         self.assertEqual(len(correlate(r, dec)[0]['literal_evidence']), 2)
+
+    def test_unknown_line_change_with_same_location(self):
+        r = compare_profiles('future[0]=blue', baseline='future[0]=red', owned_keys=set())
+        self.assertEqual(r['observations'], [])
+        self.assertEqual(r['current_unresolved_lines'], r['baseline_unresolved_lines'])
+        self.assertTrue(r['unresolved_content_changed'])
+        self.assertTrue(r['source_changed'])
+        self.assertNotIn('blue', repr(r))
+        self.assertFalse(compare_profiles('future[0]=red', baseline='future[0]=red',
+                                          owned_keys=set())['unresolved_content_changed'])
+
+    def test_inventory_unknown_paths_and_formats(self):
+        before = {'engine/base.cpp': 'a', 'old.lua': 'b', 'stable': 'c'}
+        after = {'engine/base.cpp': 'd', 'new/unknown.format': 'e', 'stable': 'c'}
+        r = compare_source_inventory(after, baseline=before, complete_scope=True)
+        self.assertEqual([(x['path'], x['change']) for x in r['changes']],
+                         [('engine/base.cpp', 'MODIFIED'), ('new/unknown.format', 'ADDED'),
+                          ('old.lua', 'REMOVED')])
+
+    def test_partial_inventory_does_not_claim_removal(self):
+        r = compare_source_inventory({'new': 'a'}, baseline={'old': 'b'})
+        self.assertEqual([x['change'] for x in r['changes']], ['NEWLY_OBSERVED', 'NOT_OBSERVED'])
+        self.assertEqual(compare_source_inventory({'new': 'a'})['changes'][0]['change'], 'OBSERVED')
+        with self.assertRaises(ValueError):
+            compare_source_inventory({'bad': None})
 
 
 if __name__ == '__main__':
