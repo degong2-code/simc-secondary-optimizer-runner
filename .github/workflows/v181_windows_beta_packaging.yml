@@ -3,6 +3,7 @@ on:
   push:
     branches: [probe/chat-cache-v035-20261024]
     paths:
+      - tests/webui_behavior_harness.js
       - integration_probes/v181_windows_beta_packager.py
       - integration_probes/v223_pinned_source_budget_smoke.py
       - integration_probes/v181_windows_beta_live_http.py

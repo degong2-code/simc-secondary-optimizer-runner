@@ -3,6 +3,7 @@ on:
   push:
     branches: [probe/chat-cache-v035-20261024]
     paths:
+      - tests/webui_behavior_harness.js
       - runner/v660_simc_one_click_provision.py
       - runner/v193_simc_local_updater.py
       - runner/v659_simc_self_built_artifact.py

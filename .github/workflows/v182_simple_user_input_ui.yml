@@ -4,6 +4,7 @@ on:
   push:
     branches: [probe/chat-cache-v035-20261024]
     paths:
+      - tests/webui_behavior_harness.js
       - runner/v167_product_season_gear_adapter.py
       - runner/v108_native_consumable_inputs.py
       - runner/v188_user_choice_metadata.py
