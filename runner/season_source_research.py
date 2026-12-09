@@ -208,6 +208,46 @@ def discovery_plan(entries, supported_specs, *, baseline_entries=None, offset=0)
             "cohort_confirmed_current":False}
 
 
+def actor_input_scope(source, hit):
+    """Recognize the current simple player registration form, not arbitrary C++.
+
+    A source candidate must not become a simulator-global or file directive.
+    User-defined scopes use only direct actor member string/scalar assignments.
+    More complex consumers remain unresolved rather than guessed.
+    """
+    lines=source.splitlines()
+    i=hit["line"]-1
+    if not 0<=i<len(lines) or hit["helper"] not in ("opt_string","opt_bool","opt_int","opt_uint","opt_float"):
+        return False
+    match=re.fullmatch(r'\s*add_option\s*\(\s*opt_(?:string|bool|int|uint|float)\s*\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*,[^;]*)?\s*\)\s*\)\s*;\s*',lines[i])
+    if not match or match.group(1)!=hit["literal"] or not modules.local_key(match.group(1)):
+        return False
+    # Upstream player_t::create_options() currently uses top-level braces.
+    # Refuse other functions until their actor scope can be established.
+    start=next((j for j in range(i-1,-1,-1)
+                if re.fullmatch(r'\s*void\s+player_t::create_options\s*\(\s*\)\s*',lines[j])),None)
+    if start is None or any(s=="}" for s in lines[start+1:i]):
+        return False
+    symbol=match.group(2)
+    # Avoid aliases to a core/IO option; only direct identifier targets above.
+    for other in core.inspect_option_source(source)["records"]:
+        if other["literal"]==hit["literal"] or other["literal"]==hit["literal"]+"+":
+            continue
+        if re.search(r"\b"+re.escape(symbol)+r"\b",lines[other["line"]-1]) and not modules.local_key(other["literal"].rstrip("+")):
+            return False
+    return True
+
+
+def suggested_separator(values):
+    """Lexical editing aid only; values stay exact until the user edits them."""
+    if len(values)<1:
+        return ""
+    for sep in ("/",",",";","|"):
+        if all(sep in v and all(v.split(sep)) for v in values):
+            return sep
+    return ""
+
+
 def discover(manager, *, revision, game_build, supported_specs, baseline_revision=None,
              offset=0, opener=None):
     """Find candidate optional inputs without caller-supplied paths or keys.
@@ -296,6 +336,12 @@ def discover(manager, *, revision, game_build, supported_specs, baseline_revisio
                       and re.search(r"\b"+re.escape(symbol)+r"\b",s)]
                 consumers.append({"path":hit["path"],"symbol":symbol,"reference_lines":uses[:32]})
         record["consumer_hints"]=consumers
+        eligible=[h for h in hits if actor_input_scope(source_text[h["path"]],h)]
+        # Direct source observations are kept distinct from user authorization.
+        examples=[v["value"] for v in record["observed_values"]
+                  if v["operator"]=="=" and modules._manual_value(v["value"])]
+        record["local_input"]={"available":bool(eligible and examples),
+             "registrations":eligible,"examples":examples,"separator":suggested_separator(examples)}
         record["status"]="CORRELATED_OPTION_CANDIDATE" if hits else "UNRESOLVED_OPTION_CANDIDATE"
     result.update(status=("OPTION_INPUT_CANDIDATES" if observations else
                           "NO_CANDIDATES_IN_EXAMINED_SCOPE" if examined and not unresolved else
