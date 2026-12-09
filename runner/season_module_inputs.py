@@ -1,7 +1,7 @@
 """Versioned data-only optional SimC inputs.
 
-Only packaged, source-reviewed definitions are executable. User selections
-reference exact observed variants, not arbitrary keys/scripts/paths. Initial
+Only packaged, source-reviewed option scopes are executable. User selections
+reference exact observed variants or explicitly supplied values for those keys. Initial
 adapter: independent single-actor assignments, omission as OFF, no static CHMV
 delta. Other structures remain investigation candidates.
 """
@@ -22,6 +22,7 @@ BUILD = re.compile(r"\d+(?:\.\d+){3}")
 KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 ASSIGN = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(\+=|=)\s*(.*)$")
 REF_FIELDS = {"definition_id", "definition_sha256", "variant_id"}
+MANUAL_FIELDS = REF_FIELDS | {"manual_assignments"}
 # Core/runtime namespaces, not content-specific names. The actual producer
 # profile's assignments are checked separately, including append syntax.
 PROTECTED = frozenset(("input", "save", "output", "json", "json2", "html", "xml",
@@ -243,17 +244,47 @@ def catalog(game_build, revision, *, root=ROOT):
             "unavailable_definitions": unavailable, "native_calls_now": 0}
 
 
+def option_keys(doc):
+    return (set(doc["variants"][0]["assignments"]) if doc["schema"] == SCHEMA
+            else {doc["choice_model"]["option_key"]})
+
+
+def _manual_value(value):
+    # Exact single unquoted token in SimC option.cpp parse_line/parse_token.
+    # Do not allow another option, file, quote, escape or template substitution.
+    # Other value grammars need an explicit serializer, not a blanket bypass.
+    return (_value(value) and not any(ch.isspace() or ch in '\\"\'' for ch in value)
+            and "$(" not in value)
+
+
+def manual_variant(doc, values):
+    need(type(values) is dict and bool(values) and set(values) <= option_keys(doc)
+         and all(_key(k) and _manual_value(v) for k,v in values.items()),
+         "SEASON_MODULE_MANUAL_INPUT_INVALID")
+    return {"id":"manual", "label":"사용자 직접 입력", "assignments":dict(values)}
+
+
+def reference(row):
+    fields = MANUAL_FIELDS if "manual_assignments" in row else REF_FIELDS
+    need(fields <= set(row), "SEASON_MODULE_CHOICE_INVALID")
+    return {k:row[k] for k in fields}
+
+
 def resolve_choices(choices, *, root=ROOT):
-    """User supplies only references; effective input comes from the package."""
+    """Presets or explicit manual values for the same trusted option scope."""
     need(type(choices) is list and len(choices) <= 4, "SEASON_MODULE_CHOICES_INVALID")
     result, modules, keys = [], set(), set()
     for choice in choices:
-        need(type(choice) is dict and set(choice) == REF_FIELDS
+        need(type(choice) is dict and set(choice) in (REF_FIELDS, MANUAL_FIELDS)
              and _slug(choice["definition_id"]) and _slug(choice["variant_id"])
              and _hex(choice["definition_sha256"], SHA), "SEASON_MODULE_CHOICE_INVALID")
         doc, digest = load(choice["definition_id"], root=root,
                            expected_sha=choice["definition_sha256"])
-        variant = variant_for(doc, choice["variant_id"])
+        if "manual_assignments" in choice:
+            need(choice["variant_id"] == "manual", "SEASON_MODULE_CHOICE_INVALID")
+            variant = manual_variant(doc, choice["manual_assignments"])
+        else:
+            variant = variant_for(doc, choice["variant_id"])
         need(variant is not None, "SEASON_MODULE_VARIANT_UNAVAILABLE")
         overlap = {k.lower() for k in variant["assignments"]}
         need(doc["module_key"] not in modules and not (keys & overlap),
@@ -271,7 +302,7 @@ def verify_scope(sealed, game_build, revision, *, root=ROOT):
     need(type(sealed) is list and len(sealed) <= 4, "SEASON_MODULE_CHOICES_INVALID")
     need(all(type(row) is dict and REF_FIELDS <= set(row) for row in sealed),
          "SEASON_MODULE_CHOICE_INVALID")
-    verified = resolve_choices([{k: row[k] for k in REF_FIELDS} for row in sealed], root=root)
+    verified = resolve_choices([reference(row) for row in sealed], root=root)
     need(verified == sealed, "SEASON_MODULE_EFFECTIVE_INPUT_DRIFT")
     need(all((row["game_build"], row["simc_revision"]) == (game_build, revision)
              for row in verified), "SEASON_MODULE_SCOPE_MISMATCH")
@@ -303,7 +334,7 @@ def apply_profile(profile, verified):
 
 
 def import_choice(profile_text, *, definition_id, definition_sha256,
-                  game_build, revision, actor_keys, root=ROOT):
+                  game_build, revision, actor_keys, allow_manual=False, root=ROOT):
     """Extract an exact observed variant from a single actor export or option lines.
 
     Other settings are neither copied nor executed. Unobserved combinations
@@ -315,8 +346,7 @@ def import_choice(profile_text, *, definition_id, definition_sha256,
     doc, digest = load(definition_id, root=root, expected_sha=definition_sha256)
     need((doc["game_build"], doc["simc_revision"]) == (game_build, revision),
          "SEASON_MODULE_SCOPE_MISMATCH")
-    expected = (set(doc["variants"][0]["assignments"]) if doc["schema"] == SCHEMA
-                else {doc["choice_model"]["option_key"]})
+    expected = option_keys(doc)
     actor_keys = frozenset(k.lower() for k in actor_keys)
     values, actors = {}, 0
     for line in profile_text.splitlines():
@@ -339,6 +369,11 @@ def import_choice(profile_text, *, definition_id, definition_sha256,
              "SEASON_MODULE_IMPORT_ASSIGNMENT_AMBIGUOUS")
         values[key] = value
     variant = variant_from_assignments(doc, values)
+    if variant is None and allow_manual and values:
+        manual_variant(doc, values)
+        return {"status":"MANUAL_OPTION_INPUT", "choice":{
+            "definition_id":definition_id, "definition_sha256":digest,
+            "variant_id":"manual", "manual_assignments":values}}
     if variant is None:
         return {"status": "OBSERVED_VARIANT_NOT_AVAILABLE",
                 "missing_keys": sorted(expected - set(values)), "choice": None}
