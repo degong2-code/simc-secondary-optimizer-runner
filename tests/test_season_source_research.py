@@ -421,6 +421,8 @@ unsigned id_sub_tree; unsigned node_type;
         self.assertEqual([g["mode"] for g in field["structure"]["groups"]],
                          ["OPTIONAL_SINGLE","OPTIONAL_INDEPENDENT"])
         self.assertEqual([c["token"] for c in field["structure"]["groups"][0]["choices"]],["71","32"])
+        self.assertEqual([g["position"] for g in field["structure"]["groups"]],[{"row":1,"col":1},{"row":2,"col":1}])
+        self.assertEqual([c["selection_index"] for c in field["structure"]["groups"][0]["choices"]],[100,200])
         self.assertEqual(field["examples"],["71:2/93:1"])
         ref=got["models"][0]
         value="93:1/71:2"
@@ -439,6 +441,57 @@ unsigned id_sub_tree; unsigned node_type;
         self.assertEqual(other["structure_status"]["future_sequence"]["status"],"CONSUMER_GRAMMAR_UNRESOLVED")
         self.assertNotIn("structure",modules.catalog(BUILD,A,root=root)["modules"][0]["input_model"]["fields"][0])
 
+
+
+    def test_generic_scalar_presentation_and_exact_multi_option_serialization(self):
+        import season_module_inputs as modules
+        import season_module_registration as registration
+        # Exact parser excerpts from pinned option.cpp 911c5688856a50478348d6257db63d0d7e32c727.
+        # Test option names, actor registration and profile are synthetic.
+        helper="template<typename T, typename Converter>\nstruct opt_numeric_t : public option_t\n{\n  opt_numeric_t( util::string_view name, T& addr ) :\n    option_t( name ),\n    _ref( addr )\n  { }\nprotected:\n  opts::parse_status do_parse( sim_t*, util::string_view n, util::string_view v ) const override\n  {\n    if ( n != name() )\n      return opts::parse_status::CONTINUE;\n\n    if ( v.empty() )\n      _ref = {};\n    else\n      _ref = Converter::convert( v );\n\n    return opts::parse_status::OK;\n  }\n\n  void do_format_to( fmt::format_context::iterator out ) const override\n  {\n    fmt::format_to( out, \"{}={}\\n\", name(), _ref );\n  }\nprivate:\n  T& _ref;\n};\n\n\n/**\n * Option template for converting numeric type (unsigned, int, double, etc.) with min/max check\n *\n * Throws std::invalid_argument if value is out of min/max bounds.\n * Empty input string is silently interpreted as 0, allowing for options with empty value.\n */\ntemplate<typename T, typename Converter>\nstruct opt_numeric_mm_t : public option_t\n{\n  opt_numeric_mm_t( util::string_view name, T& addr, T min, T max ) :\n    option_t( name ),\n    _ref( addr ),\n    _min( min ),\n    _max( max )\n  { }\n\nprotected:\n  opts::parse_status do_parse( sim_t*, util::string_view n, util::string_view v ) const override\n  {\n    if ( n != name() )\n      return opts::parse_status::CONTINUE;\n\n    T tmp;\n    if ( v.empty() )\n      tmp = {};\n    else\n      tmp = Converter::convert( v );\n\n    // Range checking\n    if ( tmp < _min || tmp > _max ) {\n      throw std::invalid_argument( fmt::format(\n        \"Option '{}' with value '{}' not within valid boundaries [{}..{}]\", n, v, _min, _max ) );\n    }\n    _ref = tmp;\n    return opts::parse_status::OK;\n  }\n\n  void do_format_to( fmt::format_context::iterator out ) const override\n  {\n    fmt::format_to( out, \"{}={}\\n\", name(), _ref );\n  }\nprivate:\n  T& _ref;\n  T _min, _max;\n};\n\nstruct opt_bool_t : public option_t\n{\n  opt_bool_t( util::string_view name, bool& addr ) :\n    option_t( name ),\n    _ref( addr )\n  { }\nprotected:\n  opts::parse_status do_parse( sim_t*, util::string_view n, util::string_view v ) const override\n  {\n    if ( n != name() )\n      return opts::parse_status::CONTINUE;\n\n    if ( v != \"0\" && v != \"1\" )\n    {\n      throw std::invalid_argument( fmt::format( \"Acceptable values for '{}' are '1' or '0'\", n ) );\n    }\n\n    _ref = util::to_int( v ) != 0;\n    return opts::parse_status::OK;\n  }\n\n  void do_format_to( fmt::format_context::iterator out ) const override\n  {\n    fmt::format_to( out, \"{}={:d}\\n\", name(), _ref );\n  }\nprivate:\n  bool& _ref;\n};\n\nstruct opt_bool_int_t : public option_t\n{\n  opt_bool_int_t( util::string_view name, int& addr ) :\n    option_t( name ),\n    _ref( addr )\n  { }\nprotected:\n  opts::parse_status do_parse( sim_t*, util::string_view n, util::string_view v ) const override\n  {\n    if ( n != name() )\n      return opts::parse_status::CONTINUE;\n\n    if ( v != \"0\" && v != \"1\" )\n    {\n      throw std::invalid_argument( fmt::format( \"Acceptable values for '{}' are '1' or '0'\", n ) );\n    }\n\n    _ref = util::to_int( v );\n    return opts::parse_status::OK;\n  }\n  \n  void do_format_to( fmt::format_context::iterator out ) const override\n  {\n    fmt::format_to( out, \"{}={}\\n\", name(), _ref );\n  }\nprivate:\n  int& _ref;\n};\n\nstruct opts_sim_func_t : public option_t\nstd::unique_ptr<option_t> opt_bool( std::string_view n, int& v )\n{ return std::unique_ptr<option_t>( new opt_bool_int_t( n, v ) ); }\n\nstd::unique_ptr<option_t> opt_bool( std::string_view n, bool& v )\n{ return std::unique_ptr<option_t>( new opt_bool_t( n, v ) ); }\n\nstd::unique_ptr<option_t> opt_uint64( std::string_view n, uint64_t& v )\n{ return std::unique_ptr<option_t>( new opt_numeric_t<uint64_t, converter_uint64_t>( n, v ) ); }\n\nstd::unique_ptr<option_t> opt_int( std::string_view n, int& v )\n{ return std::unique_ptr<option_t>( new opt_numeric_t<int, converter_int_t>( n, v ) ); }\n\nstd::unique_ptr<option_t> opt_int( std::string_view n, int& v, int min, int max )\n{ return std::unique_ptr<option_t>( new opt_numeric_mm_t<int, converter_int_t>( n, v, min, max ) ); }\n\nstd::unique_ptr<option_t> opt_uint( std::string_view n, unsigned& v )\n{ return std::unique_ptr<option_t>( new opt_numeric_t<unsigned, converter_uint_t>( n, v ) ); }\n\nstd::unique_ptr<option_t> opt_uint( std::string_view n, unsigned& v, unsigned min, unsigned max )\n{ return std::unique_ptr<option_t>( new opt_numeric_mm_t<unsigned, converter_uint_t>( n, v, min, max ) ); }\n\nstd::unique_ptr<option_t> opt_float( std::string_view n, double& v )\n{ return std::unique_ptr<option_t>( new opt_numeric_t<double, converter_double_t>( n, v ) ); }\n\nstd::unique_ptr<option_t> opt_float( std::string_view n, double& v, double min, double max )\n{ return std::unique_ptr<option_t>( new opt_numeric_mm_t<double, converter_double_t>( n, v, min, max ) ); }\n"
+        actor=self.blob('void player_t::create_options()\n{\n'
+            '  add_option( opt_bool( "future_toggle", flag ) );\n'
+            '  add_option( opt_int( "future_rank", rank, 0, 9 ) );\n'
+            '  add_option( opt_uint( "future_count", count ) );\n'
+            '  add_option( opt_float( "future_fraction", ratio ) );\n'
+            '  add_option( opt_int( "future_unknown", other, FIRST, LAST ) );\n'
+            '}\n')
+        profile=self.blob("mage=x\nspec=fire\nfuture_toggle=0\nfuture_rank=3\nfuture_count=0\nfuture_fraction=0.25\nfuture_unknown=4\n")
+        entries={"profiles/NEW/NEW_Mage_Fire.simc":profile,"engine/player/player.cpp":actor,
+                 "engine/sim/option.cpp":self.blob(helper)}
+        self.store(B,entries)
+        get=self.opener()
+        report=research.discover(self.manager,revision=B,game_build=BUILD,
+                 supported_specs={("mage","fire")},opener=get,include_structure=True)
+        self.assertEqual(get.call_count,3)
+        rows={r["option_key"]:r for r in report["candidates"]}
+        kinds={"future_toggle":"boolean","future_rank":"integer","future_count":"unsigned","future_fraction":"decimal"}
+        for key,kind in kinds.items():
+            self.assertEqual(rows[key]["local_input"]["presentation"]["value_type"],kind)
+        self.assertEqual(rows["future_rank"]["local_input"]["presentation"]["bounds"],{"min":"0","max":"9"})
+        self.assertNotIn("presentation",rows["future_unknown"]["local_input"])
+        self.assertEqual(rows["future_unknown"]["structure_status"],"SCALAR_BOUNDS_UNRESOLVED")
+        root=self.manager.root/"mixed"
+        result=registration.register_local(report,revision=B,game_build=BUILD,label="Mixed input",
+             fields=[{"key":key,"label":key,"separator":""} for key in kinds],root=root)
+        doc=result["definition"]
+        self.assertEqual([f["presentation"]["value_type"] for f in doc["input_model"]["fields"]],list(kinds.values()))
+        values={"future_toggle":"0","future_rank":"+003","future_count":"0","future_fraction":"2.5e-1"}
+        ref={k:doc[k] for k in ("definition_id","definition_sha256")}
+        ref.update(variant_id="manual",manual_assignments=values)
+        sealed=modules.resolve_choices([ref],root=root)
+        self.assertEqual(modules.verify_scope(sealed,BUILD,B,root=root),sealed)
+        self.assertEqual(modules.apply_profile("mage=x\n",sealed),
+            "mage=x\nfuture_count=0\nfuture_fraction=2.5e-1\nfuture_rank=+003\nfuture_toggle=0\n")
+        self.assertEqual(modules.apply_profile("mage=x\n",[]),"mage=x\n")
+        bad=helper.replace('if ( v != "0" && v != "1" )','if ( v != "yes" && v != "no" )')
+        self.store(A,{**entries,"engine/sim/option.cpp":self.blob(bad)})
+        changed=research.discover(self.manager,revision=A,game_build=BUILD,
+                 supported_specs={("mage","fire")},opener=self.opener(),include_structure=True)
+        toggle=next(r for r in changed["candidates"] if r["option_key"]=="future_toggle")
+        self.assertTrue(toggle["local_input"]["available"])
+        self.assertNotIn("presentation",toggle["local_input"])
+        self.assertEqual(toggle["structure_status"],"SCALAR_HELPER_GRAMMAR_UNRESOLVED")
 
 if __name__ == "__main__":
     unittest.main()

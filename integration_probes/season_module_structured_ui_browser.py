@@ -134,6 +134,68 @@ def main():
             need(behavior["pending"] and behavior["restored"] and behavior["unknown"] and behavior["off"] and behavior["empty"] and behavior["emptyDraft"] and behavior["clear"],"UI_BEHAVIOR:"+str(behavior))
             need(behavior["migrated"][0]["definition_id"]==new["definition_id"] and behavior["migrated"][0]["manual_assignments"][key]==behavior["edited"],"EXPLICIT_EDIT_MIGRATION")
             need(behavior["edited"].split("/")[1:]==value.split("/")[1:] and behavior["edited"].split("/")[0]==behavior["next"],"RAW_ORDER_CHANGED")
+            # Different source shapes, no historical feature name dependency.
+            # This fixture tests presentation/serializer integration, not upstream discovery.
+            fixture_fields=[
+                {"key":"future_flag","label":"Toggle","separator":"","examples":["0","1"],"presentation":{"kind":"scalar","value_type":"boolean"}},
+                {"key":"future_level","label":"Level","separator":"","examples":["+003"],"presentation":{"kind":"scalar","value_type":"integer","bounds":{"min":"0","max":"9"}}},
+                {"key":"future_ratio","label":"Ratio","separator":"","examples":["2.5e-1"],"presentation":{"kind":"scalar","value_type":"decimal"}},
+                {"key":"future_series","label":"Series","separator":"/","examples":["91:2/73:1"],
+                 "structure":{"separator":"/","suffix_separator":":","coverage":"TRAIT_GROUPS_OBSERVED","groups":[
+                    {"mode":"OPTIONAL_INDEPENDENT","position":{"row":1,"col":2},"choices":[{"token":"91","aliases":[],"label":"Effect D","selection_index":100}]},
+                    {"mode":"OPTIONAL_SINGLE","position":{"row":2,"col":1},"choices":[{"token":"73","aliases":[],"label":"Effect A","selection_index":100},{"token":"74","aliases":[],"label":"Effect B","selection_index":200}]}]}},
+                {"key":"future_custom","label":"Custom input","separator":"|","examples":["x:2|y:4"]}
+            ]
+            import hashlib
+            fixture={"schema":"season_content_module_v3","module_key":"synthetic_mixed","label":"Synthetic mixed input",
+                "game_build":new["game_build"],"simc_revision":new["simc_revision"],"adapter":"LOCAL_ACTOR_INPUT",
+                "off_state":"OMIT_ON_PRISTINE_PROFILE","static_CHMV_policy":"NO_STATIC_DELTA_USER_ASSUMPTION",
+                "source_evidence":[{"path":"synthetic/fixture.cpp","blob_sha":"a"*40}],"input_model":{"fields":fixture_fields}}
+            fixture["definition_id"]="local_input_"+hashlib.sha256(json.dumps(fixture,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+            registered=registration.register(fixture,root=registry)
+            fixture["definition_sha256"]=registered["definition_sha256"]
+            driver.set_window_size(1024,1000)
+            mixed=driver.execute_async_script("""
+                const m=arguments[0],done=arguments[1];
+                refreshSeasonModules().then(()=>{
+                  const root=()=>document.querySelector('[data-definition-id="'+m.definition_id+'"]');
+                  const ref={definition_id:m.definition_id,definition_sha256:m.definition_sha256,variant_id:"manual",
+                    manual_assignments:{future_flag:"0",future_level:"+003",future_ratio:"2.5e-1",future_series:"91:2/73:1",future_custom:"x:2|y:4"}};
+                  setSeasonModuleDraft([ref]);
+                  const fields=()=>[...root().querySelectorAll(".season-source-choices")];
+                  const types=fields().map(x=>x.dataset.inputKind);
+                  const raw=()=>[...root().querySelectorAll(".season-source-raw textarea")].map(e=>e.value);
+                  const before=raw();
+                  const flag=fields()[0].querySelector("select");
+                  const count=fields()[1].querySelector("input");
+                  const ratio=fields()[2].querySelector("input");
+                  const position=[...fields()[3].querySelectorAll("[data-source-group-index]")].map(e=>[e.dataset.sourceRow,e.dataset.sourceCol]);
+                  const preserved=JSON.stringify(seasonModuleDraft())===JSON.stringify(seasonModuleReferences([ref]))&&
+                    flag.value==="0"&&count.value==="+003"&&ratio.value==="2.5e-1";
+                  flag.value="";flag.dispatchEvent(new Event("change"));
+                  count.value="0";count.dispatchEvent(new Event("input"));
+                  const list=fields()[3].querySelector("select");
+                  list.value="74";list.dispatchEvent(new Event("change"));
+                  const pending=seasonModuleDraft()[0].manual_assignments.future_flag==="0";
+                  [...root().querySelectorAll("button")].find(b=>b.textContent==="선택 적용").click();
+                  const applied=seasonModuleDraft()[0].manual_assignments;
+                  const ratioRaw=root().querySelector('textarea[aria-label="future_ratio"]');
+                  ratioRaw.value="unknown";ratioRaw.dispatchEvent(new Event("input"));
+                  const fallback=ratioRaw.parentElement.open&&fields()[2].querySelector("input").getAttribute("aria-invalid")==="true";
+                  done({types,before,position,preserved,pending,applied,fallback});
+                }).catch(e=>done({error:String(e)}));
+            """,fixture)
+            report["mixed_fixture"]=mixed
+            need(not mixed.get("error") and mixed["types"]==["scalar","scalar","scalar","ordered_choices"] and
+                 mixed["preserved"] and mixed["pending"] and mixed["fallback"] and mixed["position"]==[["1","2"],["2","1"]],"MIXED_RENDER:"+str(mixed))
+            expected={"future_level":"0","future_ratio":"2.5e-1","future_series":"91:2/74","future_custom":"x:2|y:4"}
+            need(mixed["applied"]==expected,"MIXED_EXACT_INPUT:"+str(mixed))
+            import season_module_inputs as module_inputs
+            ref={k:fixture[k] for k in ("definition_id","definition_sha256")}
+            ref.update(variant_id="manual",manual_assignments=mixed["applied"])
+            sealed=module_inputs.resolve_choices([ref],root=registry)
+            need(module_inputs.apply_profile("mage=x\n",sealed)=="mage=x\n"+"".join(k+"="+v+"\n" for k,v in sorted(expected.items())),"MIXED_SERIALIZER")
+            driver.save_screenshot(str(out/"synthetic-mixed-1024.png"))
             report["status"]="PASS"
         finally:
             if driver:driver.quit()

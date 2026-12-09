@@ -268,6 +268,73 @@ def _enum_value(text, enum, member):
     return None
 
 
+
+def _scalar_presentation(record, source_text, current, get, cache, budget):
+    """Presentation for verified direct scalar helpers, never effect/default inference.
+
+    Only one shared helper implementation blob is needed for all scalar candidates.
+    Unknown helpers, nonliteral bounds, grammar changes and unrecognized examples
+    keep the existing raw editor. Empty assignment is not supported by v3.
+    """
+    eligible=record["local_input"]["registrations"]
+    helpers={h["helper"] for h in eligible}
+    kinds={"opt_bool":"boolean","opt_int":"integer","opt_uint":"unsigned","opt_float":"decimal"}
+    if len(eligible)!=1 or len(helpers)!=1 or next(iter(helpers)) not in kinds:
+        return None
+    hit=eligible[0];helper=hit["helper"];kind=kinds[helper]
+    path="engine/sim/option.cpp"
+    if path not in current:
+        record["structure_status"]="SCALAR_HELPER_SOURCE_UNRESOLVED"
+        return None
+    identity=current[path];sha=identity.split()[-1]
+    if sha not in cache:
+        if budget[0]<=0:return None
+        budget[0]-=1
+    raw,status=_blob(identity,get,cache)
+    if raw is None:
+        record["structure_status"]="SCALAR_HELPER_SOURCE_UNAVAILABLE"
+        record["structure_fetch_failure"]={"path":path,"reason":status}
+        return None
+    compact=re.sub(r'\s+','',re.sub(r'//[^\n]*|/\*.*?\*/','',raw,flags=re.S))
+    line=source_text[hit["path"]].splitlines()[hit["line"]-1]
+    args=re.fullmatch(r'\s*add_option\s*\(\s*'+helper+r'\s*\(\s*"'+
+        re.escape(hit["literal"])+r'"\s*,\s*[A-Za-z_][A-Za-z0-9_]*\s*(?:,\s*([^,()]+),\s*([^,()]+))?\s*\)\s*\)\s*;\s*',line)
+    if not args:
+        record["structure_status"]="SCALAR_REGISTRATION_GRAMMAR_UNRESOLVED";return None
+    pattern=modules.SCALAR_PATTERNS[kind]
+    if not all(re.fullmatch(pattern,v) for v in record["local_input"]["examples"]):
+        record["structure_status"]="SCALAR_EXAMPLE_GRAMMAR_UNRESOLVED";return None
+    model={"kind":"scalar","value_type":kind}
+    if kind=="boolean":
+        verified=(args[1] is None and all(
+            f'opt_bool(std::string_viewn,{t}&v){{returnstd::unique_ptr<option_t>(new{cls}(n,v));}}' in compact
+            for t,cls in (("int","opt_bool_int_t"),("bool","opt_bool_t")))
+            and compact.count('if(v!="0"&&v!="1")')>=2
+            and '_ref=util::to_int(v)!=0;' in compact and '_ref=util::to_int(v);' in compact)
+    else:
+        t,converter={"integer":("int","converter_int_t"),"unsigned":("unsigned","converter_uint_t"),
+                     "decimal":("double","converter_double_t")}[kind]
+        bounded=args[1] is not None
+        signature=f'{helper}(std::string_viewn,{t}&v'
+        if bounded:
+            bounds=[args[1].strip(),args[2].strip()]
+            if not all(len(v)<=64 and re.fullmatch(pattern,v) for v in bounds):
+                record["structure_status"]="SCALAR_BOUNDS_UNRESOLVED";return None
+            model["bounds"]=dict(zip(("min","max"),bounds))
+            signature+=f',{t}min,{t}max)'
+            factory=f'newopt_numeric_mm_t<{t},{converter}>(n,v,min,max)'
+            grammar='if(v.empty())tmp={};elsetmp=Converter::convert(v);' in compact and 'if(tmp<_min||tmp>_max)' in compact and '_ref=tmp;' in compact
+        else:
+            signature+=')'
+            factory=f'newopt_numeric_t<{t},{converter}>(n,v)'
+            grammar='if(v.empty())_ref={};else_ref=Converter::convert(v);' in compact
+        verified=signature+'{returnstd::unique_ptr<option_t>('+factory+');}' in compact and grammar
+    if not verified:
+        record["structure_status"]="SCALAR_HELPER_GRAMMAR_UNRESOLVED";return None
+    record["structure_status"]="SCALAR_PRESENTATION_AVAILABLE"
+    return {**model,"source_evidence":[{"path":path,"blob_sha":sha}]}
+
+
 def _trait_structure(record, source_text, current, get, cache, game_build, budget):
     """Bounded adapter for direct actor string -> trait-list consumer.
 
@@ -392,8 +459,11 @@ def _trait_structure(record, source_text, current, get, cache, game_build, budge
         for entry in group["entries"]:
             name = entry["name"]
             aliases = [name.lower().replace(" ", "_")] if re.fullmatch(r'[A-Za-z0-9]+(?: [A-Za-z0-9]+)*', name) else []
-            choices.append({"label":name,"token":str(entry["entry_id"]),"aliases":aliases})
-        groups.append({"mode":group["mode"],"choices":choices})
+            choices.append({"label":name,"token":str(entry["entry_id"]),"aliases":aliases,
+                            "selection_index":entry["selection_index"]})
+        first=group["entries"][0]
+        groups.append({"mode":group["mode"],"choices":choices,
+                       "position":{"row":first["row"],"col":first["col"]}})
     # Do not promote a broad unrelated tree without a witness in the examples.
     known = {v.lower() for g in groups for c in g["choices"] for v in [c["token"],*c["aliases"]]}
     if not any(all(v.split(":",1)[0].lower() in known for v in ex.split("/"))
@@ -478,7 +548,8 @@ def discover(manager, *, revision, game_build, supported_specs, baseline_revisio
                 if len(record["witnesses"])<32:
                     record["witnesses"].append({"path":path,"line":line,
                         "blob_sha":current[path].split()[-1]})
-    structure_budget=[5]  # bounded extra source blobs across all candidates
+    structure_budget=[5]  # bounded extra trait source blobs across all candidates
+    scalar_budget=[1]  # one shared option helper implementation blob, only when needed
     for key,record in sorted(observations.items()):
         hits=registrations.get(key,[])+registrations.get(key+"+",[])
         record["registration_evidence"]=hits
@@ -502,9 +573,14 @@ def discover(manager, *, revision, game_build, supported_specs, baseline_revisio
         record["local_input"]={"available":bool(eligible and examples),
              "registrations":eligible,"examples":examples,"separator":suggested_separator(examples)}
         if include_structure and record["local_input"]["available"]:
-            structure=_trait_structure(record,source_text,current,get,cache,game_build,structure_budget)
-            if structure is not None:
-                record["local_input"]["structure"]=structure
+            if eligible and all(h["helper"] in ("opt_bool","opt_int","opt_uint","opt_float") for h in eligible):
+                scalar=_scalar_presentation(record,source_text,current,get,cache,scalar_budget)
+                if scalar is not None:
+                    record["local_input"]["presentation"]=scalar
+            elif eligible and all(h["helper"]=="opt_string" for h in eligible):
+                structure=_trait_structure(record,source_text,current,get,cache,game_build,structure_budget)
+                if structure is not None:
+                    record["local_input"]["structure"]=structure
         record["status"]="CORRELATED_OPTION_CANDIDATE" if hits else "UNRESOLVED_OPTION_CANDIDATE"
     result.update(status=("OPTION_INPUT_CANDIDATES" if observations else
                           "NO_CANDIDATES_IN_EXAMINED_SCOPE" if examined and not unresolved else

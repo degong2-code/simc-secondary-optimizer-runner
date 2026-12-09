@@ -5254,6 +5254,45 @@ function sourceChoiceState(structure,value){
   }
   return {tokens,selected,unknown};
 }
+// UI-only normalized model. Exact assignment strings remain the sole input owner.
+// Historical structure definitions are projected at read time, not rewritten.
+function sourceInputModel(field){
+  if(field.structure){
+    return {kind:"ordered_choices",grammar:field.structure,rows:field.structure.groups.map((g,i)=>({
+      kind:g.mode==="OPTIONAL_INDEPENDENT"?"independent":"enum",mode:g.mode,
+      label:"항목 "+(i+1),choices:g.choices,position:g.position??null
+    }))};
+  }
+  const p=field.presentation;
+  if(p?.kind==="scalar"&&["boolean","integer","unsigned","decimal"].includes(p.value_type)){
+    return {kind:"scalar",grammar:p,rows:[{kind:p.value_type==="boolean"?"enum":"number",
+      label:"값",choices:p.value_type==="boolean"?[{token:"0",label:"끄기 (0)"},{token:"1",label:"켜기 (1)"}]:[]}]};
+  }
+  return {kind:"raw",rows:[]};
+}
+function sourceScalarKnown(grammar,value){
+  if(value==="")return true;
+  return ({boolean:/^[01]$/,integer:/^[+-]?[0-9]+$/,unsigned:/^\+?[0-9]+$/,
+    decimal:/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/})[grammar.value_type]?.test(value)===true;
+}
+function sourceInputState(model,value){
+  if(model.kind==="ordered_choices")return sourceChoiceState(model.grammar,value);
+  return {unknown:model.kind==="scalar"&&!sourceScalarKnown(model.grammar,value),
+    selected:new Map([[0,{token:value,c:{token:value}}]])};
+}
+function sourceInputEdit(model,raw,i,value){
+  const state=sourceInputState(model,raw);
+  if(model.kind==="scalar")return value;
+  if(model.kind!=="ordered_choices"||state.unknown)return raw;
+  const old=state.selected.get(i);
+  if(old?.c.token===value)return raw;
+  if(old){
+    const at=state.tokens.indexOf(old.token);
+    if(value)state.tokens[at]=value;else state.tokens.splice(at,1);
+  }else if(value)state.tokens.push(value);
+  return state.tokens.join(model.grammar.separator);
+}
+function sourceHasStructuredInput(field){return sourceInputModel(field).kind!=="raw";}
 function seasonModuleDisplayLabel(doc){
   const fields=doc.input_model?.fields||[];
   return fields.length===1&&doc.label===fields[0].key&&/^[a-z][a-z0-9_]*$/.test(doc.label)?
@@ -5263,7 +5302,7 @@ function sourceModelPresentation(modules,refs,automatic){
   // Presentation-only association. Never change saved refs until user applies.
   const signature=m=>JSON.stringify(seasonModuleOptionKeys(m).slice().sort());
   const bySignature=new Map(),displayRefs=new Map(),hidden=new Set();
-  for(const m of modules.filter(m=>m.input_model?.fields.some(f=>f.structure))){
+  for(const m of modules.filter(m=>m.input_model?.fields.some(sourceHasStructuredInput))){
     const key=signature(m);if(!bySignature.has(key))bySignature.set(key,[]);
     bySignature.get(key).push(m);
   }
@@ -5285,69 +5324,78 @@ function sourceModelPresentation(modules,refs,automatic){
     }
     for(const m of same){
       if(m===target||m===prior)continue;
-      if(m.input_model?.fields.every(f=>!f.structure)&&m.module_key===target.module_key)hidden.add(m.definition_id);
+      if(m.input_model?.fields.every(f=>!sourceHasStructuredInput(f))&&m.module_key===target.module_key)hidden.add(m.definition_id);
     }
   }
   return {displayRefs,hidden};
 }
 
-function renderSourceChoiceStructure(field,input,row,refresh){
-  const structure=field.structure;
-  const controls=[],groups=structure.groups;
+function renderSourceInput(field,input,row,refresh){
+  const model=sourceInputModel(field),controls=[];
   const wrap=document.createElement("div");wrap.className="season-source-choices";
+  wrap.dataset.inputKind=model.kind;
   const note=document.createElement("p");note.className="hint";
-  const parse=()=>sourceChoiceState(structure,input.value);
   const sync=()=>{
-    const state=parse();
-    for(const {i,control,independent} of controls){
+    const state=sourceInputState(model,input.value);
+    for(const {i,control,kind} of controls){
       const choice=state.selected.get(i);
-      if(independent)control.checked=!!choice;
+      if(kind==="independent")control.checked=!!choice;
       else control.value=choice?.c.token||"";
-      control.disabled=state.unknown;
+      control.disabled=state.unknown&&kind!=="number";
+      if(kind==="number")control.setAttribute("aria-invalid",String(state.unknown));
     }
-    note.textContent=state.unknown?"미확인 또는 중복 항목 · 원문에서 수정 가능":"";
+    note.textContent=state.unknown?"구조화할 수 없는 원문 값 · 직접 입력에서 확인하세요.":"";
     note.hidden=!state.unknown;
     return state;
   };
   const change=(i,token)=>{
-    const state=parse();if(state.unknown)return;
-    const old=state.selected.get(i);
-    if(old?.c.token===token)return;
-    if(old){
-      const at=state.tokens.indexOf(old.token);
-      if(token)state.tokens[at]=token;else state.tokens.splice(at,1);
-    }else if(token)state.tokens.push(token);
-    input.value=state.tokens.join(structure.separator);sync();refresh();
+    input.value=sourceInputEdit(model,input.value,i,token);
+    sync();refresh();
   };
   const guide=document.createElement("p");guide.className="hint season-source-guide";
-  guide.textContent="각 항목은 선택 사항입니다.";wrap.append(guide);
-  // The model is already ordered by source row, column and selection_index.
-  // Render every group in that order; selection type is not priority.
-  groups.forEach((g,i)=>{
+  guide.textContent=model.kind==="ordered_choices"?"각 항목은 선택 사항입니다.":"비워 두면 옵션을 전달하지 않습니다.";
+  wrap.append(guide);
+  // Layout order is independent of input serialization and selection priority.
+  model.rows.forEach((g,i)=>{
     const line=document.createElement("div");line.className="field";
     const id="source-choice-"+field.key+"-"+i+"-"+row.dataset.definitionId;
-    const label=document.createElement("label");label.textContent="항목 "+(i+1);label.htmlFor=id;
-    const independent=g.mode==="OPTIONAL_INDEPENDENT";
+    const label=document.createElement("label");label.textContent=g.label;label.htmlFor=id;
     line.dataset.sourceGroupIndex=String(i);
-    line.dataset.sourceGroupMode=g.mode;
+    if(g.mode)line.dataset.sourceGroupMode=g.mode;
+    if(g.position){line.dataset.sourceRow=String(g.position.row);line.dataset.sourceCol=String(g.position.col);}
     let control,value;
-    if(independent){
+    if(g.kind==="independent"){
       control=document.createElement("input");control.type="checkbox";
       const check=document.createElement("label");check.className="season-source-check";check.htmlFor=id;
       const name=document.createElement("span");name.textContent=g.choices[0].label;
       check.append(control,name);value=check;
-      control.setAttribute("aria-label","항목 "+(i+1)+" "+g.choices[0].label);
+      control.setAttribute("aria-label",g.label+" "+g.choices[0].label);
       control.addEventListener("change",()=>change(i,control.checked?g.choices[0].token:""));
+    }else if(g.kind==="number"){
+      // Text preserves exact lexical values (leading zeros, sign, exponent).
+      // No numeric coercion and no invented bounds or game validity claim.
+      control=document.createElement("input");control.type="text";
+      control.inputMode=model.grammar.value_type==="decimal"?"decimal":"numeric";
+      control.maxLength=4096;control.placeholder="입력 생략";
+      control.className="season-source-number";value=control;
+      control.setAttribute("aria-label",field.key+" 값");
+      control.addEventListener("input",()=>change(i,control.value));
+      control.addEventListener("change",()=>{sync();refresh();});
     }else{
       control=document.createElement("select");value=control;
-      control.setAttribute("aria-label",field.key+" 항목 "+(i+1));
-      control.appendChild(option("","선택 안 함"));
+      control.setAttribute("aria-label",field.key+" "+g.label);
+      control.appendChild(option("",model.kind==="scalar"?"입력 생략":"선택 안 함"));
       g.choices.forEach(c=>control.appendChild(option(c.token,c.label)));
       control.addEventListener("change",()=>change(i,control.value));
     }
     control.id=id;line.append(label,value);wrap.append(line);
-    controls.push({i,control,independent});
+    controls.push({i,control,kind:g.kind});
   });
+  if(model.kind==="scalar"&&model.grammar.bounds){
+    const bounds=document.createElement("p");bounds.className="hint";
+    bounds.textContent="원본 입력 범위: "+model.grammar.bounds.min+" ~ "+model.grammar.bounds.max;
+    wrap.append(bounds);
+  }
   wrap.append(note);row.append(wrap);sync();return sync;
 }
 
@@ -5382,17 +5430,20 @@ function renderLocalModuleInputs(doc,refs,row,displayRef=null){
     const join=document.createElement("button");join.type="button";join.className="btn secondary";join.textContent="수정 항목 연결";
     join.addEventListener("click",()=>{input.value=items.value.split(/\r?\n/).filter(x=>x!=="").join(sep.value);syncStructure();refresh();});
     editor.append(summary,sep,split,items,join);
-    if(field.structure){
+    if(sourceHasStructuredInput(field)){
       if(doc.input_model.fields.length>1)row.append(label);
-      syncStructure=renderSourceChoiceStructure(field,input,row,()=>refresh());
+      syncStructure=renderSourceInput(field,input,row,()=>refresh());
       const advanced=document.createElement("details");advanced.className="fold season-source-raw";
       const title=document.createElement("summary");title.textContent="원문 입력 · "+field.key;
-      advanced.append(title,input,editor);row.append(examples,advanced);
+      advanced.append(title,input);
+      if(field.separator)advanced.append(editor);
+      if(field.examples.length)row.append(examples);
+      row.append(advanced);
       const originalSync=syncStructure;
       syncStructure=()=>{const parsed=originalSync();if(parsed.unknown)advanced.open=true;};
       syncStructure();
     }else row.append(label,input,examples,editor);
-    if(field.separator&&!field.structure){
+    if(field.separator&&!sourceHasStructuredInput(field)){
       const observed=[...new Set(field.examples.flatMap(v=>v.split(field.separator)).filter(Boolean))];
       if(observed.length>1){
         const pick=document.createElement("select");
@@ -5416,13 +5467,13 @@ function renderLocalModuleInputs(doc,refs,row,displayRef=null){
     const count=inputs.reduce((n,{field,input})=>n+(input.value?(field.separator?input.value.split(field.separator).length:1):0),0);
     preview.textContent=(same?(selected?"적용됨":"미사용"):"변경사항 미적용")+(count?" · "+count+"개 항목":"");
     apply.disabled=same;
-    apply.textContent=Object.keys(v).length?(inputs.some(({field})=>field.structure)?"선택 적용":"입력 적용"):"선택 해제";
+    apply.textContent=Object.keys(v).length?(inputs.some(({field})=>sourceHasStructuredInput(field))?"선택 적용":"입력 적용"):"선택 해제";
   };
   apply.addEventListener("click",()=>{
     try{const v=values();changeSeasonModule(doc,Object.keys(v).length?"manual":"",Object.keys(v).length?v:null,selected);}
     catch(err){$("season-module-status").textContent=err.message+" · 기존 선택 유지";}
   });
-  off.addEventListener("click",()=>{seasonDisabledModules.add(doc.definition_id);changeSeasonModule(doc,"");});
+  off.addEventListener("click",()=>{seasonDisabledModules.add(doc.definition_id);changeSeasonModule(doc,"",null,selected);});
   const hint=document.createElement("p");hint.className="hint";hint.textContent="사용자 정의 입력 · 기존 예산 밖 정적 CHMV가 추가되지 않는다는 가정으로 계산합니다. 게임 내 적격성은 확인하지 않습니다.";
   const actions=document.createElement("div");actions.className="season-source-actions";actions.append(preview,apply,off);
   row.append(hint,actions);refresh();

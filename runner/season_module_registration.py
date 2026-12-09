@@ -212,6 +212,11 @@ def register_local(report, *, revision, game_build, label, fields, root=None):
             item["structure"]={k:v for k,v in structure.items() if k!="source_evidence"}
             for hit in structure["source_evidence"]:
                 evidence.add((hit["path"],hit["blob_sha"]))
+        presentation=available.get("presentation")
+        if presentation and field["separator"]=="" and "structure" not in item:
+            item["presentation"]={k:v for k,v in presentation.items() if k!="source_evidence"}
+            for hit in presentation["source_evidence"]:
+                evidence.add((hit["path"],hit["blob_sha"]))
         model.append(item)
     # Content-address the definition. Edits create another identity rather
     # than replacing an older saved-session definition.

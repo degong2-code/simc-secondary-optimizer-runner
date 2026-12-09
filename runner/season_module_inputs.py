@@ -129,7 +129,7 @@ def _validate(doc, definition_id):
              "SEASON_LOCAL_MODEL_INVALID")
         keys=set()
         for field in model["fields"]:
-            need(type(field) is dict and set(field) in ({"key","label","examples","separator"},{"key","label","examples","separator","structure"})
+            need(type(field) is dict and set(field) in ({"key","label","examples","separator"},{"key","label","examples","separator","structure"},{"key","label","examples","separator","presentation"})
                  and local_key(field["key"]) and field["key"].lower() not in keys
                  and _label(field["label"]) and field["separator"] in ("","/",",",";","|",":")
                  and type(field["examples"]) is list and len(field["examples"])<=32
@@ -137,6 +137,8 @@ def _validate(doc, definition_id):
                  "SEASON_LOCAL_FIELD_INVALID")
             if "structure" in field:
                 _validate_local_structure(field["structure"], field["separator"])
+            if "presentation" in field:
+                _validate_scalar_presentation(field["presentation"], field["separator"])
             keys.add(field["key"].lower())
         return doc
     if doc["schema"] == CHOICE_SCHEMA:
@@ -167,6 +169,29 @@ def _validate(doc, definition_id):
 
 
 
+# Presentation grammar is intentionally narrower than SimC's full parser.
+# It never becomes a new manual assignment admission rule.
+SCALAR_PATTERNS = {
+    "boolean": r"[01]",
+    "integer": r"[+-]?[0-9]+",
+    "unsigned": r"\+?[0-9]+",
+    "decimal": r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?",
+}
+
+
+def _validate_scalar_presentation(model, separator):
+    need(type(model) is dict and set(model) in ({"kind","value_type"},
+             {"kind","value_type","bounds"}) and model["kind"]=="scalar"
+         and type(model["value_type"]) is str and model["value_type"] in SCALAR_PATTERNS
+         and separator=="", "SEASON_SCALAR_PRESENTATION_INVALID")
+    if "bounds" in model:
+        bounds=model["bounds"]
+        need(model["value_type"]!="boolean" and type(bounds) is dict
+             and set(bounds)=={"min","max"} and all(type(v) is str
+                 and 0<len(v)<=64 and re.fullmatch(SCALAR_PATTERNS[model["value_type"]],v)
+                 for v in bounds.values()),"SEASON_SCALAR_BOUNDS_INVALID")
+
+
 def _validate_local_structure(model, separator):
     """Optional presentation only; does not restrict exact raw assignments."""
     need(type(model) is dict and set(model)=={"separator","suffix_separator","groups","coverage"}
@@ -176,18 +201,23 @@ def _validate_local_structure(model, separator):
          "SEASON_LOCAL_STRUCTURE_INVALID")
     tokens=set()
     for group in model["groups"]:
-        need(type(group) is dict and set(group)=={"mode","choices"}
+        need(type(group) is dict and set(group) in ({"mode","choices"},{"mode","choices","position"})
              and group["mode"] in ("OPTIONAL_SINGLE","OPTIONAL_INDEPENDENT")
              and type(group["choices"]) is list and 1<=len(group["choices"])<=64
              and (group["mode"]!="OPTIONAL_INDEPENDENT" or len(group["choices"])==1),
              "SEASON_LOCAL_STRUCTURE_GROUP_INVALID")
+        if "position" in group:
+            pos=group["position"]
+            need(type(pos) is dict and set(pos)=={"row","col"} and all(type(v) is int and -32768<=v<=32767 for v in pos.values()),"SEASON_SOURCE_POSITION_INVALID")
         for choice in group["choices"]:
-            need(type(choice) is dict and set(choice)=={"label","token","aliases"}
+            need(type(choice) is dict and set(choice) in ({"label","token","aliases"},{"label","token","aliases","selection_index"})
                  and _label(choice["label"]) and type(choice["token"]) is str
                  and re.fullmatch(r"[1-9]\d*",choice["token"]) and choice["token"] not in tokens
                  and type(choice["aliases"]) is list and len(choice["aliases"])<=4
                  and all(type(a) is str and re.fullmatch(r"[a-z0-9_]+",a) for a in choice["aliases"]),
                  "SEASON_LOCAL_STRUCTURE_CHOICE_INVALID")
+            if "selection_index" in choice:
+                need(type(choice["selection_index"]) is int and -32768<=choice["selection_index"]<=32767,"SEASON_SOURCE_SELECTION_INDEX_INVALID")
             tokens.add(choice["token"])
 
 
