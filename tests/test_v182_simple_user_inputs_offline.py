@@ -209,7 +209,9 @@ assert.equal(id.value,"","changing recipe/slot restores automatic ID selection")
         self.assertIn('class="gear-section gear-special"',html)
         self.assertIn('class="gear-section gear-embellishments profile-embellishments"',html)
         self.assertLess(html.index('id="crafted-rows"'),html.index('id="conditions-title"'))
-        self.assertIn("Omnium Folio · 4열 스탯",html)
+        self.assertIn('id="season-module-list"',html)
+        self.assertIn('id="season-module-refresh"',html)
+        self.assertNotIn("Omnium Folio · 4열 스탯",html)
 
 
     def test_v852_actual_craft_choice_respects_recipe_item_and_weapon_form(self):

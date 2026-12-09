@@ -154,6 +154,9 @@ function populateSelect(id,values,labeler){
   for(const value of values)el.appendChild(option(value,labeler(value)));
 }
 function refreshDefaultConsumableSummaries(){}
+// This extracted legacy-consumable snippet has no full module UI.
+// The complete script has a dedicated module restore behavior test.
+function setSeasonModuleDraft(rows){assert.deepStrictEqual(rows,[]);}
 function syncCraftRow(){}
 `;
 const ca=raw.indexOf("function craftMetadata()");
