@@ -23,7 +23,10 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--definition",required=True)
     p.add_argument("--variant",required=True)
-    p.add_argument("--image",required=True)
+    target=p.add_mutually_exclusive_group(required=True)
+    target.add_argument("--image")
+    target.add_argument("--simc",type=pathlib.Path)
+    p.add_argument("--source-profile",type=pathlib.Path)
     p.add_argument("--out",type=pathlib.Path,required=True)
     a=p.parse_args()
     doc,digest=modules.load(a.definition)
@@ -34,8 +37,13 @@ def main():
     prefix=["docker","run","--rm","--network=none"]
     source=variant["source"]
     assert re.fullmatch(r"profiles/[A-Za-z0-9_./-]+\.simc",source["path"])
-    raw=subprocess.check_output(prefix+["--entrypoint","cat",a.image,
-        "/app/SimulationCraft/"+source["path"]],timeout=30)
+    if a.image:
+        raw=subprocess.check_output(prefix+["--entrypoint","cat",a.image,
+            "/app/SimulationCraft/"+source["path"]],timeout=30)
+    else:
+        assert a.source_profile is not None,"PINNED_SOURCE_PROFILE_REQUIRED"
+        raw=a.source_profile.read_bytes()
+        a.simc=a.simc.resolve()
     actual=hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
     assert actual==source["blob_sha"],"OFFICIAL_PROFILE_BLOB_MISMATCH"
     profile=raw.decode("utf8")
@@ -71,20 +79,30 @@ def main():
     save()
     # The image tag is not binary attestation. Record image digest, hash the
     # exact executable and verify the actual JSON2 revision/build.
-    image_info=json.loads(subprocess.check_output(["docker","image","inspect",a.image],timeout=30))[0]
-    evidence["image_id"]=image_info["Id"]
-    evidence["image_repo_digests"]=image_info["RepoDigests"]
-    evidence["binary_sha256"]=subprocess.check_output(prefix+["--entrypoint","sha256sum",
-        a.image,"/app/SimulationCraft/simc"],timeout=30,text=True).split()[0]
+    if a.image:
+        image_info=json.loads(subprocess.check_output(["docker","image","inspect",a.image],timeout=30))[0]
+        evidence["image_id"]=image_info["Id"]
+        evidence["image_repo_digests"]=image_info["RepoDigests"]
+        evidence["binary_sha256"]=subprocess.check_output(prefix+["--entrypoint","sha256sum",
+            a.image,"/app/SimulationCraft/simc"],timeout=30,text=True).split()[0]
+    else:
+        import v193_simc_local_updater as updater
+        updater.probe_cli(a.simc,expected_build=build)
+        evidence["binary_sha256"]=updater.sha256(a.simc)
+        evidence["execution_transport"]="OFFICIAL_WINDOWS_CLI"
     save()
     for name,text in (("off",off),("on",on)):
         d=out/name
         d.mkdir(exist_ok=True)
-        (d/"input.simc").write_text(text,encoding="utf8")
+        if a.simc:
+            text=text.replace("json2=/proof/result.json\n", "json2="+str(d/"result.json").replace("\\","/")+"\n")
+        (d/"input.simc").write_bytes(text.encode("utf8"))
         evidence["native_attempts"]+=1
         save()
         with (d/"simc.log").open("wb") as log:
-            result=subprocess.run(prefix+["-v",str(d)+":/proof",a.image,"/proof/input.simc"],
+            command=(prefix+["-v",str(d)+":/proof",a.image,"/proof/input.simc"] if a.image
+                     else [str(a.simc),str(d/"input.simc")])
+            result=subprocess.run(command,cwd=None if a.image else a.simc.parent,
                 stdout=log,stderr=subprocess.STDOUT,timeout=150)
         assert result.returncode==0,(name,"SIMC_RETURN_CODE",result.returncode)
         report=json.loads((d/"result.json").read_text(encoding="utf8"))

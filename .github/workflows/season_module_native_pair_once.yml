@@ -4,6 +4,7 @@ on:
     branches: [probe/chat-cache-v035-20261024]
     paths:
       - integration_probes/season_module_native_pair_once.py
+      - integration_probes/season_module_windows_exact_acquisition_once.py
       - .github/workflows/season_module_native_pair_once.yml
 permissions:
   contents: read
@@ -51,3 +52,34 @@ jobs:
           path: out/season-module-native/
           retention-days: 7
           if-no-files-found: error
+  exact-windows-pair:
+    if: contains(github.event.head_commit.message, '[season-module-windows-pair-once]')
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Reuse only exact official Windows nightly
+        shell: pwsh
+        run: |
+          python integration_probes/season_module_windows_exact_acquisition_once.py --definition midnight_folio_71319_04e8e41 --variant mage_fire --out out/acquisition
+          if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_EXACT_ACQUISITION_FAILED' }
+          if (Test-Path out/acquisition/binary_path.txt) {
+            $exe=Get-Content -Raw out/acquisition/binary_path.txt
+            python integration_probes/season_module_native_pair_once.py --definition midnight_folio_71319_04e8e41 --variant mage_fire --simc "$exe" --source-profile out/acquisition/source.simc --out out/pair
+            if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_NATIVE_PAIR_FAILED' }
+          } else { Write-Host 'Exact archive unavailable; Native skipped, no substitute' }
+      - name: Retain compact acquisition and public profile proof only
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: season-module-windows-exact-native-pair
+          path: |
+            out/acquisition/receipt.json
+            out/pair/
+          retention-days: 7
+          if-no-files-found: warn
