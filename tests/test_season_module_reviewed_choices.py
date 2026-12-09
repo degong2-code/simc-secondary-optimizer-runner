@@ -221,6 +221,52 @@ node("revision").value="a".repeat(40);renderSeasonModules();
 resolveDiscovery(discovery);await staleRequest;
 assert.equal(node("season-module-discovery-list").children.length,0);
 assert.deepEqual(seasonModuleDraft(),[manual]);
+node("revision").value=catalog.simc_revision;renderSeasonModules();
+const localDoc={definition_id:"local_input_test",definition_sha256:"a".repeat(64),
+  module_key:"local_future",label:"Future input",game_build:catalog.game_build,
+  simc_revision:catalog.simc_revision,input_model:{fields:[{key:"future_option",label:"Sequence",
+    separator:"/",examples:["33:1/42:2"]}]}};
+discovery.candidates[0].local_input={available:true,separator:"/",examples:["33:1/42:2"]};
+let localCalls=0;
+api=async(path,opt)=>{
+  if(path.endsWith("inspect-source"))return discovery;
+  if(path.endsWith("register-local")){
+    localCalls++;
+    assert.equal(opt.payload.fields[0].key,"future_option");
+    assert.equal(opt.payload.fields[0].separator,"|");
+    return {status:"LOCAL_INPUT_DEFINITION_AVAILABLE",definition:localDoc};
+  }
+  assert(path.startsWith("/api/v1/season-content/modules?"));
+  return {...catalog,status:"SOURCE_REVIEWED_MODULE_CATALOG",modules:[...catalog.modules,localDoc]};
+};
+await discoverSeasonInputs();
+let tree=flatten(node("season-module-discovery-list"));
+const modelSep=tree.find(e=>e.tagName==="SELECT");modelSep.value="|";
+await tree.find(e=>e.tagName==="BUTTON"&&e.textContent==="입력 모델 만들기").listeners.click[0]();
+assert.equal(localCalls,1);
+assert.deepEqual(seasonModuleDraft(),[manual]); // registration is not selection
+let localRow=node("season-module-list").children.find(r=>flatten(r).some(e=>e.textContent==="Future input"));
+tree=flatten(localRow);
+const localInput=tree.find(e=>e.tagName==="TEXTAREA");
+const examples=tree.find(e=>e.tagName==="SELECT");examples.value="1";examples.listeners.change[0]();
+assert.equal(localInput.value,"33:1/42:2");
+const split=tree.find(e=>e.tagName==="BUTTON"&&e.textContent==="현재 값 분리");
+const join=tree.find(e=>e.tagName==="BUTTON"&&e.textContent==="수정 항목 연결");
+const items=tree.filter(e=>e.tagName==="TEXTAREA")[1];
+const localSep=tree.filter(e=>e.tagName==="SELECT")[1];localSep.value="/";split.listeners.click[0]();
+assert.equal(items.value,"33:1\n42:2");
+items.value="42:7\n33:1\nnew:9";localSep.value="|";join.listeners.click[0]();
+assert.equal(localInput.value,"42:7|33:1|new:9");
+tree.find(e=>e.tagName==="BUTTON"&&e.textContent==="입력 적용").listeners.click[0]();
+const localRef=seasonModuleDraft().find(r=>r.definition_id===localDoc.definition_id);
+assert.equal(localRef.manual_assignments.future_option,"42:7|33:1|new:9");
+assert.equal(seasonModuleDraft().length,2);
+assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls.season_modules)),seasonModuleDraft());
+const savedLocal={user:{schema:"v098_target_ilevel_user_scenario_v1",season_modules:seasonModuleDraft().map(r=>({...r,
+  assignments:r.manual_assignments}))}};
+setSeasonModuleDraft([]);
+applySelectiveDraft(planSelectiveDraft(savedLocal,["modules"],fixture.spec));
+assert.deepEqual(seasonModuleDraft().find(r=>r.definition_id===localDoc.definition_id),localRef);
 console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
 """
         result=subprocess.run([node,str(root/"tests/webui_behavior_harness.js"),str(root/"runner/webui/app.js")],
@@ -290,6 +336,28 @@ console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
             self.assertEqual(m["budget_preview_unadmitted"],a["budget_preview_unadmitted"])
             self.assertNotEqual(m["source_profile_sha256"],b["source_profile_sha256"])
             self.assertEqual(m["new_native_calls"],0)
+            # Local model for a future option (synthetic source witness) goes
+            # through the same v106/v098 route, no packaged entry or Native.
+            from season_module_registration import register_local
+            key="future_sequence"
+            hit={"path":"engine/player/player.cpp","blob_sha":"1"*40}
+            discovery={"source_revision":REV,"game_build":BUILD,"candidates":[{
+                "option_key":key,"witnesses":[{"path":"profiles/sample.simc","blob_sha":"2"*40}],
+                "local_input":{"available":True,"registrations":[hit],"examples":["a:1/b:2"]}}]}
+            local_root=root/"local-definitions"
+            new=register_local(discovery,revision=REV,game_build=BUILD,label="Future input",
+                fields=[{"key":key,"label":"Sequence","separator":"/"}],root=local_root)["definition"]
+            local_ref={k:new[k] for k in ("definition_id","definition_sha256")}
+            local_ref.update(variant_id="manual",manual_assignments={key:"b:7/a:1"})
+            with mock.patch.object(modules,"LOCAL_ROOT",local_root):
+                local_user=sessions.user_scenario(dict(controls,season_modules=[local_ref]))
+                d=compose(local_user,"local");e=compose(local_user,"local_replay")
+                self.assertEqual(d,e)
+                self.assertEqual(d["profile_simc"].replace("future_sequence=b:7/a:1\n",""),a["profile_simc"])
+                self.assertEqual(d["profile_simc"].count("future_sequence=b:7/a:1\n"),1)
+                self.assertEqual(d["budget_preview_unadmitted"],a["budget_preview_unadmitted"])
+                self.assertNotEqual(d["source_profile_sha256"],a["source_profile_sha256"])
+                self.assertEqual(d["new_native_calls"],0)
 
     def test_published_choice_model_if_present(self):
         # Run against actual registry only after source-derived publication.
