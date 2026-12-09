@@ -38,6 +38,7 @@ import v531_current_season_positive_E_bridge as exact_positive_enchant
 import v193_simc_local_updater as simc_updates
 import v660_simc_one_click_provision as simc_one_click
 import v1000_local_simc_source_build as simc_local_build
+import season_source_inventory as season_inventory
 import v645_simc_connection_prefs as simc_connection
 import v148_local_batch_results as batch_view
 import v167_product_season_gear_adapter as season_gear
@@ -1226,6 +1227,12 @@ class SimCAutoPrepareRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     allow_local_build: bool = False
     allow_tool_install: bool = False
+
+class SeasonSourceInvestigationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: str = Field(pattern=r"^(?:[a-f0-9]{7,12}|[a-f0-9]{40})$")
+    game_build: str = Field(pattern=r"^\d+(?:\.\d+){3}$", max_length=32)
+    baseline_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
 
 class SimCConnectionConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -5049,6 +5056,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     app.state.simc_updates=updater
     simc_prefs=simc_connection.LocalSimCConnectionPrefs(simc_root)
     local_builder=simc_local_build.LocalBuilder(updater)
+    season_inventory_lock=threading.Lock()
     simc_prepare_progress={}
     simc_prepare_progress_lock=threading.Lock()
     # Only the real local launcher enables switching its own data workspace.
@@ -5280,6 +5288,15 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             if tracked:
                 with simc_prepare_progress_lock:
                     simc_prepare_progress.pop(tracked,None)
+
+    @app.post("/api/v1/season-content/investigate-source")
+    def season_content_investigate_source(request: SeasonSourceInvestigationRequest):
+        # Explicit optional research action only. No install, core environment,
+        # automatic invocation, binary attestation or module admission.
+        with season_inventory_lock:
+            return season_inventory.investigate(
+                updater, revision=request.revision, game_build=request.game_build,
+                baseline_revision=request.baseline_revision)
 
     @app.post("/api/v1/simc-updates/check-compatible")
     def simc_update_check_compatible():
