@@ -7,6 +7,9 @@ review targets. Never admit a module, run SimC, or mutate core input.
 from __future__ import annotations
 import base64
 import hashlib
+import re
+from pathlib import PurePosixPath
+import season_module_inputs as modules
 
 import season_source_inventory as inventory
 import season_investigation_core as core
@@ -151,3 +154,155 @@ def investigate(manager, *, revision, game_build, baseline_revision=None,
                  groups=groups, profiles=projected_profiles, declarations=declarations,
                  actor_keys=actor_keys)} if groups else {}),
             "native_dps_calls_now": 0}
+
+
+def discovery_plan(entries, supported_specs, *, baseline_entries=None, offset=0):
+    """Bounded, automatic first-pass profile/registration search.
+
+    SimC's current representative profile naming and generic player/sim
+    source conventions are discovery hints only. Novel layouts are unresolved,
+    not rejected by the product. No content name, trait grammar or tree ID.
+    """
+    inventory.need(type(offset) is int and offset >= 0, "SOURCE_RESEARCH_OFFSET_INVALID")
+    norm = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())
+    supported = {norm(cl)+norm(spec):(cl,spec) for cl,spec in supported_specs}
+    cohorts = {}
+    source_paths = []
+    for path, identity in entries.items():
+        if not identity.startswith(("100644 blob ", "100755 blob ")):
+            continue
+        p = PurePosixPath(path)
+        # Current upstream profile cohort layout, not a universal eligibility rule.
+        if len(p.parts) == 3 and p.parts[0] == "profiles" and p.suffix == ".simc":
+            cohort = p.parts[1]
+            stem = p.stem
+            prefix = cohort + "_"
+            if stem.startswith(prefix) and norm(stem[len(prefix):]) in supported:
+                cl,spec = supported[norm(stem[len(prefix):])]
+                cohorts.setdefault(cohort, []).append((cl,spec,path))
+        if p.suffix in (".cpp",".cc",".cxx") and p.stem in ("player","sim"):
+            source_paths.append(path)
+    if not cohorts:
+        return {"status":"PROFILE_LAYOUT_UNRESOLVED", "profiles":[], "sources":[], "cohorts":[]}
+    def score(row):
+        name, profiles = row
+        changed = sum(baseline_entries.get(p) != entries[p] for _,_,p in profiles) if baseline_entries else 0
+        # Numbered siblings are ordered within a naming family only.
+        m = re.fullmatch(r"(.*?)([0-9]+)", name)
+        return changed, (m.group(1) if m else name).lower(), int(m.group(2)) if m else -1, len(profiles)
+    ranked = sorted(cohorts.items(), key=score, reverse=True)
+    cohort, profiles = ranked[0]
+    # Spread initial observations across classes before subsequent specs.
+    by_class = {}
+    for cl,spec,path in sorted(profiles):
+        by_class.setdefault(cl, []).append(path)
+    ordered = [paths[i] for i in range(max(map(len,by_class.values())))
+               for paths in by_class.values() if i<len(paths)]
+    sources = sorted(source_paths, key=lambda p:(not p.startswith("engine/"),len(PurePosixPath(p).parts),p))[:2]
+    capacity = MAX_PATHS-len(sources)
+    batch = ordered[offset:offset+capacity]
+    return {"status":"BOUNDED_SOURCE_SCOPE", "cohort_hint":cohort,
+            "cohorts":[{"name":n,"representative_count":len(p)} for n,p in ranked],
+            "profiles":batch, "sources":sources, "profile_count":len(ordered),
+            "next_offset":offset+len(batch) if offset+len(batch)<len(ordered) else None,
+            "cohort_confirmed_current":False}
+
+
+def discover(manager, *, revision, game_build, supported_specs, baseline_revision=None,
+             offset=0, opener=None):
+    """Find candidate optional inputs without caller-supplied paths or keys.
+
+    Scope is an exact upstream revision; no web guide, game DB2, effects,
+    or gameplay legality review. Unknown options remain candidates, not
+    automatically executable. Empty/partial observations do not block core.
+    """
+    cached = inventory.read_cached(manager,revision,game_build)
+    if cached is None:
+        found=inventory.investigate(manager,revision=revision,game_build=game_build,opener=opener)
+        if found["status"]!="SOURCE_INVENTORY_AVAILABLE":
+            return {"status":"SOURCE_DISCOVERY_UNRESOLVED","reason":found["status"],
+                    "candidates":[], "module_admitted":False, "native_dps_calls_now":0}
+        cached=inventory.read_cached(manager,revision,game_build)
+    current=cached[0]["entries"]
+    previous=inventory.read_cached(manager,baseline_revision) if baseline_revision else None
+    plan=discovery_plan(current,supported_specs,
+        baseline_entries=previous[0]["entries"] if previous else None,offset=offset)
+    result={"status":"SOURCE_DISCOVERY_UNRESOLVED","source_revision":revision,
+            "game_build":game_build,"plan":plan,"candidates":[],
+            "module_admitted":False,"native_dps_calls_now":0,"core_product_blocked":False}
+    if not plan["profiles"]:
+        return result
+    actors={cl.lower() for cl,_ in supported_specs}
+    # These are existing core/profile ownership categories, not content keys.
+    slots={"head","neck","shoulder","shoulders","back","chest","shirt","tabard",
+           "wrists","hands","waist","legs","feet","finger1","finger2",
+           "trinket1","trinket2","main_hand","off_hand","ranged"}
+    known=modules.PROTECTED|actors|slots
+    get=lambda relative:inventory._get_json(relative,opener=opener)
+    cache={}; registrations={}; source_text={}; unresolved=[]
+    for path in plan["sources"]:
+        raw,status=_blob(current[path],get,cache)
+        if raw is None:
+            unresolved.append({"path":path,"reason":status})
+            continue
+        source_text[path]=raw
+        parsed=core.inspect_option_source(raw)
+        for row in parsed["records"]:
+            registrations.setdefault(row["literal"],[]).append(
+                {**row,"path":path,"blob_sha":current[path].split()[-1]})
+        if parsed["unresolved_lines"]:
+            unresolved.append({"path":path,"unresolved_registrations":len(parsed["unresolved_lines"])})
+    observations={}; examined=0
+    for path in plan["profiles"]:
+        raw,status=_blob(current[path],get,cache)
+        if raw is None:
+            unresolved.append({"path":path,"reason":status})
+            continue
+        rows,unparsed,_=core._inventory(raw,())
+        examined+=1
+        if unparsed:
+            unresolved.append({"path":path,"unparsed_lines":unparsed[:MAX_RECORDS]})
+        for key,values in rows.items():
+            if key.lower() in known or not modules._key(key):
+                continue
+            record=observations.setdefault(key,{"option_key":key,"observed_values":[],
+                "forms":[], "witnesses":[], "registration_evidence":[]})
+            for line,op,value in values:
+                if len(value)>4096:
+                    unresolved.append({"path":path,"reason":"INPUT_VALUE_LIMIT","line":line})
+                    continue
+                pair={"operator":op,"value":value}
+                if pair not in record["observed_values"] and len(record["observed_values"])<32:
+                    record["observed_values"].append(pair)
+                form={"operator":op,"shape":core._shape(value)}
+                if form not in record["forms"]:
+                    record["forms"].append(form)
+                if len(record["witnesses"])<32:
+                    record["witnesses"].append({"path":path,"line":line,
+                        "blob_sha":current[path].split()[-1]})
+    for key,record in sorted(observations.items()):
+        hits=registrations.get(key,[])+registrations.get(key+"+",[])
+        record["registration_evidence"]=hits
+        # Direct symbol uses in the same source file are investigation leads,
+        # not a parser semantic proof. Keep unknown helpers/structures visible.
+        consumers=[]
+        for hit in hits:
+            lines=source_text[hit["path"]].splitlines()
+            line=lines[hit["line"]-1]
+            target=re.search(r'"'+re.escape(hit["literal"])+r'"\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)',line)
+            if target:
+                symbol=target.group(1)
+                uses=[i+1 for i,s in enumerate(lines) if i+1!=hit["line"]
+                      and re.search(r"\b"+re.escape(symbol)+r"\b",s)]
+                consumers.append({"path":hit["path"],"symbol":symbol,"reference_lines":uses[:32]})
+        record["consumer_hints"]=consumers
+        record["status"]="CORRELATED_OPTION_CANDIDATE" if hits else "UNRESOLVED_OPTION_CANDIDATE"
+    result.update(status=("OPTION_INPUT_CANDIDATES" if observations else
+                          "NO_CANDIDATES_IN_EXAMINED_SCOPE" if examined and not unresolved else
+                          "SOURCE_DISCOVERY_UNRESOLVED"),
+                  candidates=[v for _,v in sorted(observations.items(),
+                      key=lambda x:(not bool(x[1]["registration_evidence"]),x[0]))][:MAX_RECORDS],
+                  candidate_count=len(observations),candidate_preview_truncated=len(observations)>MAX_RECORDS,
+                  examined_profiles=examined,unresolved=unresolved,
+                  unique_blob_attempts=len(cache))
+    return result
