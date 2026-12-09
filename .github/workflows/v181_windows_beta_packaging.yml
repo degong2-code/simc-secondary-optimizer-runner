@@ -109,6 +109,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   windows-beta:
+    if: '!contains(github.event.head_commit.message, ''[local-input-existing-package-once]'')'
     strategy:
       fail-fast: false
       matrix:
@@ -189,6 +190,33 @@ jobs:
           path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA.zip
           retention-days: 7
           if-no-files-found: error
+
+  local-input-existing-package:
+    # Reuse the already verified production ZIP; do not rebuild or rerun
+    # 605 unrelated offline cases just for the additional extracted smoke.
+    if: contains(github.event.head_commit.message, '[local-input-existing-package-once]')
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        with:
+          name: v181-windows-source-beta-48243889665
+          run-id: 48243889665
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Existing extracted application dependencies
+        run: python -m pip install -r requirements-web-test.txt
+      - name: Actual extracted package source input creation and restart smoke
+        shell: pwsh
+        run: |
+          python integration_probes/v181_windows_beta_live_http.py --zip dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA.zip --local-input-smoke
+          if ($LASTEXITCODE -ne 0) { throw "Extracted local input smoke failed" }
 
 # v668 display-only status facts: latest v114 scope-guard harness is injected here;
 # verify both Windows Python versions before publishing a replacement ZIP.
