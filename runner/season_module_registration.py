@@ -283,8 +283,10 @@ def prepare_source_inputs(manager, *, revision, game_build, supported_specs, roo
     structure_status={r["option_key"]:{"status":r["structure_status"],
         **({"fetch_failure":r["structure_fetch_failure"]} if "structure_fetch_failure" in r else {})}
         for r in report.get("candidates",[]) if "structure_status" in r}
+    callback_observations={r["option_key"]:r["callback_observation"]
+        for r in report.get("candidates",[]) if "callback_observation" in r}
     result={"schema":"simc_source_input_preparation_v2","scope":scope,
-        "structure_status":structure_status,
+        "structure_status":structure_status,"callback_observations":callback_observations,
         "status":report["status"],"models":refs,"unresolved_options":unresolved,
         "examined_profiles":report.get("examined_profiles",0),
         "profile_count":report.get("plan",{}).get("profile_count",0),

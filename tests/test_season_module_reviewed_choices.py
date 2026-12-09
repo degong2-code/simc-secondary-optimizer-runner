@@ -216,6 +216,20 @@ resolveDiscovery(discovery);await pending;
 assert(node("season-module-discovery-status").textContent.includes("입력 후보 1개"));
 assert.equal(flatten(node("season-module-discovery-list")).find(e=>e.tagName==="TEXTAREA").value,
   "future_option=33:1/42:2");
+// A finite callback observation is visible but cannot create or apply a module.
+discovery.candidates.push({option_key:"future_callback",observed_values:[{operator:"=",value:"blue"}],
+  registration_evidence:[{path:"engine/player/player.cpp",line:20}],local_input:{available:false},
+  callback_observation:{status:"FINITE_ACTOR_ENUM_OBSERVED",admitted:false,target_member:"setting",
+    source:{path:"engine/player/player.cpp"},consumer_lines:[1,19],input_model:{kind:"enum",
+      choices:[{token:"blue",aliases:["azure"]},{token:"red",aliases:[]}]}}});
+const callbackBefore=JSON.stringify(seasonModuleDraft());
+const callbackPending=discoverSeasonInputs();resolveDiscovery(discovery);await callbackPending;
+const callbackTree=flatten(node("season-module-discovery-list").children[1]);
+assert(callbackTree.some(e=>e.textContent==="blue / azure"));
+assert(callbackTree.some(e=>e.textContent==="red"));
+assert(!callbackTree.some(e=>e.tagName==="BUTTON"&&e.textContent==="입력 모델 만들기"));
+assert.equal(JSON.stringify(seasonModuleDraft()),callbackBefore);
+discovery.candidates.pop();
 assert.deepEqual(seasonModuleDraft(),[manual]);
 assert.equal(node("season-module-discover").disabled,false);
 const staleRequest=discoverSeasonInputs();

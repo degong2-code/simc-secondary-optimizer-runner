@@ -493,5 +493,63 @@ unsigned id_sub_tree; unsigned node_type;
         self.assertNotIn("presentation",toggle["local_input"])
         self.assertEqual(toggle["structure_status"],"SCALAR_HELPER_GRAMMAR_UNRESOLVED")
 
+
+    def test_callback_finite_choices_observation_does_not_admit_option(self):
+        import season_module_inputs as modules
+        import season_module_registration as registration
+        # Exact finite callback excerpt, pinned player.cpp dc9604b6d3849d011ebc2e18deed08b8cecb3691
+        # and exact registration line, isolated from the rest of actor implementation.
+        actual="bool parse_timeofday( sim_t* sim, std::string_view, std::string_view override_str )\n{\n  player_t* p = sim->active_player;\n\n  if ( util::str_compare_ci( override_str, \"night\" ) || util::str_compare_ci( override_str, \"nighttime\" ) )\n  {\n    p->timeofday = player_t::NIGHT_TIME;\n  }\n  else if ( util::str_compare_ci( override_str, \"day\" ) || util::str_compare_ci( override_str, \"daytime\" ) )\n  {\n    p->timeofday = player_t::DAY_TIME;\n  }\n  else\n  {\n    sim->error( \"{} timeofday string '{}' not valid.\", sim->active_player->name(), override_str );\n    return false;\n  }\n\n  return true;\n}\n"
+        actor=actual+'\nvoid player_t::create_options()\n{\n  add_option( opt_func( "timeofday", parse_timeofday ) );\n}\n'
+        profile=self.blob("mage=x\nspec=fire\ntimeofday=nighttime\n")
+        entries={"profiles/NEW/NEW_Mage_Fire.simc":profile,"engine/player/player.cpp":self.blob(actor)}
+        self.store(B,entries)
+        get=self.opener()
+        report=research.discover(self.manager,revision=B,game_build=BUILD,
+             supported_specs={("mage","fire")},opener=get)
+        self.assertEqual(get.call_count,2)
+        row=report["candidates"][0]
+        observed=row["callback_observation"]
+        self.assertEqual(observed["status"],"FINITE_ACTOR_ENUM_OBSERVED")
+        self.assertEqual(observed["target_member"],"timeofday")
+        self.assertEqual([(c["token"],c["aliases"],c["assigned_symbol"]) for c in observed["input_model"]["choices"]],
+                         [("night",["nighttime"],"NIGHT_TIME"),("day",["daytime"],"DAY_TIME")])
+        self.assertEqual(observed["ownership"],"UNRESOLVED")
+        self.assertFalse(observed["admitted"])
+        self.assertFalse(row["local_input"]["available"])
+        root=self.manager.root/"models"
+        prep=registration.prepare_source_inputs(self.manager,revision=B,game_build=BUILD,
+            supported_specs={("mage","fire")},root=root,opener=self.opener())
+        self.assertEqual(prep["models"],[])
+        self.assertEqual(prep["unresolved_options"],["timeofday"])
+        self.assertEqual(prep["callback_observations"]["timeofday"],observed)
+        with self.assertRaises(modules.ModuleBlocked):
+            registration.register_local(report,revision=B,game_build=BUILD,label="Not admitted",
+                fields=[{"key":"timeofday","label":"time","separator":""}],root=root)
+        never=mock.Mock(side_effect=AssertionError("NO_REPEAT_SOURCE_FETCH"))
+        self.assertTrue(registration.prepare_source_inputs(self.manager,revision=B,game_build=BUILD,
+            supported_specs={("mage","fire")},root=root,opener=never)["reused"])
+        never.assert_not_called()
+        # Unrelated names: same grammar, no content-specific recognition.
+        synthetic=actor.replace("timeofday","future_setting").replace("NIGHT_TIME","SECOND").replace("DAY_TIME","FIRST").replace('"night"','"blue"').replace('"nighttime"','"azure"').replace('"day"','"red"').replace('"daytime"','"scarlet"')
+        hit=next(r for r in research.core.inspect_option_source(synthetic)["records"] if r["literal"]=="future_setting")
+        got=research._callback_observation(synthetic,hit)
+        self.assertEqual(got["status"],"FINITE_ACTOR_ENUM_OBSERVED")
+        self.assertEqual([c["token"] for c in got["input_model"]["choices"]],["blue","red"])
+        for bad in (
+            synthetic.replace("util::str_compare_ci","util::str_prefix_ci",1),
+            synthetic.replace("p->future_setting = player_t::SECOND;", "p->future_setting = player_t::SECOND; mutate_other_state();"),
+            synthetic.replace("p->future_setting = player_t::FIRST;", "p->other_state = player_t::FIRST;"),
+            synthetic.replace('"scarlet"','"BLUE"'),
+            synthetic.replace("return false;","return true;"),
+            synthetic.replace("player_t::create_options","sim_t::create_options"),
+        ):
+            other=research._callback_observation(bad,hit)
+            self.assertNotIn("input_model",other)
+            self.assertFalse(other["admitted"])
+        # A registered callback without an accessible direct body remains unresolved.
+        self.assertEqual(research._callback_observation(
+            synthetic.replace("bool parse_future_setting(", "bool elsewhere("),hit)["status"],"CALLBACK_FUNCTION_UNRESOLVED")
+
 if __name__ == "__main__":
     unittest.main()

@@ -5039,6 +5039,27 @@ async function discoverSeasonInputs(){
       const evidence=document.createElement("p");evidence.className="hint";
       evidence.textContent=(candidate.registration_evidence||[]).map(x=>x.path+":"+x.line).join(" · ")||"자동 입력으로 확정되지 않았습니다.";
       details.append(summary,input,evidence);
+      const callback=candidate.callback_observation;
+      if(callback){
+        const finding=document.createElement("div");finding.className="source-callback-observation";
+        const message=document.createElement("p");message.className="hint";
+        if(callback.status==="FINITE_ACTOR_ENUM_OBSERVED"){
+          summary.textContent=candidate.option_key+" · 선택 문법 확인";
+          message.textContent="원본 소비 함수에서 확인된 값입니다. 적용 범위·기본값·예산 소유권은 미확정이며 자동 적용되지 않습니다.";
+          finding.append(message);
+          for(const choice of callback.input_model.choices){
+            const line=document.createElement("p");line.className="hint";
+            line.textContent=[choice.token,...choice.aliases].join(" / ");finding.append(line);
+          }
+          const source=document.createElement("p");source.className="hint";
+          source.textContent=callback.source.path+":"+callback.consumer_lines.join("–")+" · "+callback.target_member;
+          finding.append(source);
+        }else{
+          message.textContent="콜백형 입력 · 분석되지 않은 문법 (자동 적용하지 않음)";
+          finding.append(message);
+        }
+        details.append(finding);
+      }
       if(candidate.local_input?.available){
         const label=document.createElement("input");label.type="text";label.value=candidate.option_key;
         label.maxLength=160;label.setAttribute("aria-label","사용자 모듈 이름");

@@ -238,6 +238,88 @@ def actor_input_scope(source, hit):
     return True
 
 
+
+def _callback_observation(source, hit):
+    """Bounded read-only projection of a finite actor callback.
+
+    Recognize complete direct literal comparisons -> one active-player member
+    assignment -> explicit rejection -> return true. No arbitrary C++ execution,
+    no effect/default/CHMV or feature classification. Other callback shapes are
+    reported as unresolved. Even a complete projection is not local admission.
+    """
+    result={"status":"CALLBACK_REGISTRATION_UNRESOLVED","admitted":False}
+    lines=source.splitlines()
+    i=hit["line"]-1
+    if not 0<=i<len(lines) or hit["helper"]!="opt_func":
+        return result
+    registration=re.fullmatch(
+        r'\s*add_option\s*\(\s*opt_func\s*\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*\)\s*;\s*',
+        lines[i])
+    if not registration or registration[1]!=hit["literal"] or not modules.local_key(registration[1]):
+        return result
+    start=next((j for j in range(i-1,-1,-1)
+                if re.fullmatch(r'\s*void\s+player_t::create_options\s*\(\s*\)\s*',lines[j])),None)
+    if start is None or any(s=="}" for s in lines[start+1:i]):
+        result["status"]="CALLBACK_ACTOR_REGISTRATION_UNRESOLVED"
+        return result
+    symbol=registration[2]
+    result.update(symbol=symbol,status="CALLBACK_FUNCTION_UNRESOLVED")
+    # Current upstream free function signature. Unique complete top-level body.
+    signatures=list(re.finditer(r'^[ \t]*(?:static\s+)?bool\s+'+re.escape(symbol)+
+        r'\s*\(\s*sim_t\s*\*\s*(\w+)\s*,\s*std::string_view\s*,\s*std::string_view\s+(\w+)\s*\)\s*\n\{(.*?)^\}',
+        source,re.M|re.S))
+    if len(signatures)!=1:
+        return result
+    m=signatures[0];sim,value,body=m.groups()
+    result.update(status="CALLBACK_GRAMMAR_UNRESOLVED",
+                  consumer_lines=[source.count("\n",0,m.start())+1,source.count("\n",0,m.end())+1])
+    if len(body)>16384:
+        return result
+    # Do not strip comments/macros or ignore intervening statements.
+    # Parse branch-by-branch, then demand an exact rejection tail and end.
+    head=re.match(r'\s*player_t\s*\*\s*(\w+)\s*=\s*'+re.escape(sim)+r'\s*->\s*active_player\s*;\s*',body)
+    if not head:
+        return result
+    actor=head[1]
+    if len({sim,value,actor})!=3:
+        return result
+    cmp=r'util::str_compare_ci\s*\(\s*'+re.escape(value)+r'\s*,\s*"([A-Za-z0-9_-]{1,120})"\s*\)'
+    # ORs of exact literal comparisons, no prefix/mixed comparison inference.
+    comparison=re.compile(cmp)
+    branch=re.compile(r'\s*(?:else\s+)?if\s*\(\s*('+cmp+r'(?:\s*\|\|\s*'+cmp+r')*)\s*\)\s*\{\s*'+
+        re.escape(actor)+r'\s*->\s*(\w+)\s*=\s*player_t::(\w+)\s*;\s*\}')
+    choices=[];aliases=set();targets=set();assigned=set();pos=head.end()
+    while len(choices)<64:
+        b=branch.match(body,pos)
+        if not b:
+            break
+        prefix=body[pos:b.start(1)]
+        if bool(choices)!=bool(re.search(r'\belse\b',prefix)):
+            return result
+        tokens=[c[1] for c in comparison.finditer(b[1])]
+        target,constant=b.groups()[-2:]
+        folded=[t.lower() for t in tokens]
+        if not tokens or len(tokens)>16 or len(set(folded))!=len(folded) or aliases.intersection(folded) or constant in assigned:
+            return result
+        aliases.update(folded);targets.add(target);assigned.add(constant)
+        choices.append({"label":tokens[0],"token":tokens[0],"aliases":tokens[1:],"assigned_symbol":constant})
+        pos=b.end()
+    tail=re.fullmatch(r'\s*else\s*\{\s*'+re.escape(sim)+
+        r'\s*->\s*error\s*\(\s*"[^"\\\r\n]*"\s*,\s*'+re.escape(sim)+
+        r'\s*->\s*active_player\s*->\s*name\s*\(\s*\)\s*,\s*'+re.escape(value)+
+        r'\s*\)\s*;\s*return\s+false\s*;\s*\}\s*return\s+true\s*;\s*',body[pos:])
+    if not tail or len(choices)<2 or len(targets)!=1:
+        return result
+    target=next(iter(targets))
+    result.update(status="FINITE_ACTOR_ENUM_OBSERVED",target_member=target,
+                  input_model={"kind":"enum","comparison":"ASCII_CASE_INSENSITIVE","choices":choices},
+                  ownership="UNRESOLVED",off_semantics="UNRESOLVED")
+    # Bounded use locations for follow-up ownership research; no semantics inferred.
+    target_re=re.compile(r'\b'+re.escape(target)+r'\b')
+    result["target_reference_lines"]=[j+1 for j,line in enumerate(lines) if target_re.search(line)][:32]
+    return result
+
+
 def suggested_separator(values):
     """Lexical editing aid only; values stay exact until the user edits them."""
     if len(values)<1:
@@ -566,6 +648,15 @@ def discover(manager, *, revision, game_build, supported_specs, baseline_revisio
                       and re.search(r"\b"+re.escape(symbol)+r"\b",s)]
                 consumers.append({"path":hit["path"],"symbol":symbol,"reference_lines":uses[:32]})
         record["consumer_hints"]=consumers
+        callback_hits=[h for h in hits if h["helper"]=="opt_func"]
+        if callback_hits:
+            if len(callback_hits)==1 and len(hits)==1:
+                hit=callback_hits[0]
+                observation=_callback_observation(source_text[hit["path"]],hit)
+                record["callback_observation"]={**observation,
+                    "source":{"path":hit["path"],"blob_sha":hit["blob_sha"],"line":hit["line"]}}
+            else:
+                record["callback_observation"]={"status":"CALLBACK_REGISTRATION_AMBIGUOUS","admitted":False}
         eligible=[h for h in hits if actor_input_scope(source_text[h["path"]],h)]
         # Direct source observations are kept distinct from user authorization.
         examples=[v["value"] for v in record["observed_values"]
