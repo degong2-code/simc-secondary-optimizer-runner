@@ -92,6 +92,66 @@ class ModuleInputs(unittest.TestCase):
             with self.assertRaisesRegex(boot.UserScenarioBlocked,"SEASON_MODULE_REQUIRES_EXACT_INSTALLED_PROFILE"):
                 boot.build(on,root/"legacy",binary,REV)
 
+    def test_v098_fresh_path_module_survives_actual_budget_serializers(self):
+        # Reuse established synthetic season documents, NOT a new fake Native
+        # proof. Mock only original-file authentication and final admission;
+        # execute real v098 producer, v108/v091, v061/v062/v065 and seed plan.
+        from unittest import mock
+        from tests.test_v287_zero_history_v222_user_budget_bridge import ZeroHistoryPreprofileUserBudget
+        fx=ZeroHistoryPreprofileUserBudget()
+        bundle=fx.synthetic_future_season_source_bundle()
+        bundle["gear"]["season_build"]=BUILD
+        bundle["tier"]["retail_build"]=BUILD
+        bundle["budget"]["retail_build"]=BUILD
+        bundle["settings"]["default_consumables"]["omnium_talents"]=None
+        inp=fx.dynamic_season_profile_inputs(oil=False)
+        inp["v216_numeric_preview"]["calculation"].update(game_build=BUILD,simc_revision=REV)
+        doc, choice=self.actual()
+        choice={**choice,"variant_id":"mage_fire"}
+        controls=sessions.standard_controls(("mage","frost"))
+        controls.update(final_T=3400,oil_hands=[])
+        off=sessions.user_scenario(controls)
+        on=sessions.user_scenario(dict(controls,season_modules=[choice]))
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            binary=root/"fake_simc"
+            binary.write_bytes(b"OFFLINE_NOT_SIMC")
+            def compose(user,name):
+                with mock.patch.object(boot,"_v191_raw_gear_tier_link",return_value={}), \
+                     mock.patch.object(boot,"_materialize_admitted_season_v096",
+                        side_effect=lambda **kw:kw["source_only"]) as final:
+                    result=boot.build(user,root/name,binary,REV,
+                        current_season_product=True,season_source_bundle=bundle,
+                        season_profile_inputs=inp,season_original_source_paths={},
+                        fresh_installed_environment_path=root/"synthetic-install.json")
+                    final.assert_called_once()
+                    return result
+            a=compose(off,"off")
+            b=compose(on,"on")
+            c=compose(on,"replay")
+            d=compose(off,"off_again")
+            value=next(v["assignments"]["omnium_talents"] for v in doc["variants"]
+                       if v["id"]=="mage_fire")
+            line="omnium_talents="+value+"\n"
+            self.assertEqual(b["profile_simc"].count(line),1)
+            self.assertEqual(b["profile_simc"].replace(line,""),a["profile_simc"])
+            self.assertEqual(c,b)
+            self.assertEqual(d,a)
+            self.assertEqual(a["budget_preview_unadmitted"],b["budget_preview_unadmitted"])
+            for key in ("base_B","final_T","fixed_O","flask_F"):
+                self.assertEqual(a["v096_typed_input_unadmitted"][key],
+                                 b["v096_typed_input_unadmitted"][key])
+            self.assertEqual(b["v096_typed_input_unadmitted"]["final_T"],3400)
+            self.assertEqual(b["source_profile_sha256"],
+                             hashlib.sha256(b["profile_simc"].encode("utf8")).hexdigest())
+            self.assertNotEqual(a["source_profile_sha256"],b["source_profile_sha256"])
+            self.assertNotEqual(a["v096_typed_input_unadmitted"]["scenario_digest"],
+                                b["v096_typed_input_unadmitted"]["scenario_digest"])
+            self.assertEqual(a["v096_typed_input_unadmitted"]["adaptive_seed_plan_unadmitted"]["seed_targets_B"],
+                             b["v096_typed_input_unadmitted"]["adaptive_seed_plan_unadmitted"]["seed_targets_B"])
+            self.assertFalse((root/"on").exists())
+            self.assertEqual(b["new_native_calls"],0)
+
     def test_future_multifield_shape_data_only_and_protected_core(self):
         doc, _ = self.actual()
         definition_id = "new_structure_v1"
