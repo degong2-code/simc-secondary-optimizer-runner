@@ -28,6 +28,52 @@ class RealHTTPPageOffline(unittest.TestCase):
         cls.head={"x-simc-local-token":"ui-offline-token",
                   "origin":"http://127.0.0.1:8765"}
 
+    def test_generic_season_module_selection_import_restore_and_stale_scope(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+const rev="a".repeat(40);
+node("revision").value=rev;
+const definition={definition_id:"future_v1",definition_sha256:"b".repeat(64),
+  label:"Future Content",variants:[{id:"one",label:"One",assignments:{future_state:"1"}},
+    {id:"two",label:"Two",assignments:{future_state:"2"}}]};
+const ref=id=>({definition_id:definition.definition_id,definition_sha256:definition.definition_sha256,variant_id:id});
+const catalog={status:"SOURCE_REVIEWED_MODULE_CATALOG",game_build:f.build,simc_revision:rev,modules:[definition]};
+const baseline=buildRequest();
+assert(!Object.hasOwn(baseline.controls,"season_modules"));
+let calls=[];
+api=async(path,opt)=>{calls.push([path,opt?.method||"GET"]);return path.includes("import-module")?
+  {status:"EXACT_OBSERVED_VARIANT_MATCH",choice:ref("two")}:catalog;};
+await refreshSeasonModules();
+assert.equal(calls.length,1);
+assert(node("season-module-list").textContent.includes("Future Content"));
+changeSeasonModule(definition,"one");
+assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls.season_modules)),[ref("one")]);
+const off={...baseline.controls};
+const on={...buildRequest().controls};delete on.season_modules;
+assert.deepEqual(on,off);
+await importSeasonModule(definition,"future_state=2");
+assert.deepEqual(JSON.parse(JSON.stringify(seasonModuleDraft())),[ref("two")]);
+const saved={user:{schema:"v098_target_ilevel_user_scenario_v1",season_modules:[
+  {...ref("one"),assignments:{future_state:"1"}}]}};
+assert.deepEqual(JSON.parse(JSON.stringify(planSelectiveDraft(saved,["modules"],f.spec).modules)),[ref("one")]);
+assert(!Object.hasOwn(planSelectiveDraft(saved,["combat"],f.spec),"modules"));
+applySelectiveDraft(planSelectiveDraft(saved,["modules"],f.spec));
+assert.equal(seasonModuleDraft()[0].variant_id,"one");
+const original=seasonBuildInputScope(false,true);
+node("revision").value="c".repeat(40);
+renderSeasonModules();
+assert(node("season-module-status").textContent.includes("유지"));
+assert.equal(seasonModuleDraft()[0].variant_id,"one");
+assert.throws(()=>requireSeasonModuleChoices(seasonModuleDraft()),/다시 확인/);
+assert.throws(()=>planSelectiveDraft(saved,["modules"],f.spec),/다시 확인/);
+node("revision").value=rev;
+setSeasonModuleDraft([]);
+assert.notEqual(seasonBuildInputScope(false,true),original);
+assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls)),JSON.parse(JSON.stringify(baseline.controls)));
+assert.deepEqual(planSelectiveDraft({user:{schema:saved.user.schema}},["modules"],f.spec).modules,[]);
+""")
+
     def test_v1105_power_infusion_checkbox_request_and_combat_restore(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

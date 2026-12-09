@@ -2482,6 +2482,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
     $("duration").value=item.duration_seconds;
     $("raid_buffs").checked=item.raid_buffs;
     $("design-pi-preview").checked=false;
+    setSeasonModuleDraft([]);
     oilUseIntent=true;
   }
   updateManualTMode();
@@ -4285,6 +4286,7 @@ function fillSessionInputs(payload) {
     historical.dataset.historic="true";omni.appendChild(historical);
   }
   omni.value=oldOmnium;
+  setSeasonModuleDraft(u.season_modules??[]);
   const diamondValue=String(choices.diamond_id??0);
   const diamond=$("diamond");
   for(const x of Array.from(diamond.options))
@@ -4907,6 +4909,152 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
   setNotice("시즌 준비 완료 · 장신구와 계산 조건을 확인하세요.");
   return true;
 }
+// Optional data modules are separate from the core environment and budget.
+let seasonModuleCatalog=null,seasonModuleReadSequence=0;
+function seasonModuleScope(){
+  return {game_build:field("season-game-build")||state.verifiedInstalledBuildFromThisPage||"",
+    revision:field("revision")};
+}
+function seasonModuleScopeMatches(catalog=seasonModuleCatalog){
+  const scope=seasonModuleScope();
+  return catalog?.game_build===scope.game_build&&catalog?.simc_revision===scope.revision;
+}
+function seasonModuleReferences(rows){
+  if(!Array.isArray(rows)||rows.length>4)throw Error("시즌 특수 콘텐츠 저장 형식을 확인해 주세요.");
+  const seen=new Set();
+  return rows.map(row=>{
+    if(!row||typeof row!=="object"||!/^[a-z][a-z0-9_]{0,95}$/.test(row.definition_id||"")||
+       !/^[a-f0-9]{64}$/.test(row.definition_sha256||"")||
+       !/^[a-z][a-z0-9_]{0,95}$/.test(row.variant_id||"")||seen.has(row.definition_id))
+      throw Error("시즌 특수 콘텐츠 저장 형식을 확인해 주세요.");
+    seen.add(row.definition_id);
+    return {definition_id:row.definition_id,definition_sha256:row.definition_sha256,variant_id:row.variant_id};
+  }).sort((a,b)=>a.definition_id.localeCompare(b.definition_id));
+}
+function seasonModuleDraft(){
+  return seasonModuleReferences(JSON.parse(field("season-module-intent")||"[]"));
+}
+function seasonModuleDefinition(ref,catalog=seasonModuleCatalog){
+  if(!seasonModuleScopeMatches(catalog))return null;
+  const doc=catalog.modules?.find(m=>m.definition_id===ref.definition_id&&
+    m.definition_sha256===ref.definition_sha256);
+  return doc&&doc.variants?.some(v=>v.id===ref.variant_id)?doc:null;
+}
+function requireSeasonModuleChoices(refs){
+  if(refs.some(ref=>!seasonModuleDefinition(ref)))
+    throw Object.assign(Error("시즌 특수 콘텐츠 선택을 현재 SimC 원본에서 다시 확인하거나 미사용으로 바꿔 주세요."),
+      {localInputCode:"USER_SEASON_MODULE_UNVERIFIED"});
+  return refs;
+}
+function seasonModuleDescription(refs){
+  if(!refs.length)return "미사용";
+  return refs.map(ref=>{
+    const doc=seasonModuleDefinition(ref);
+    return doc?doc.label+" · "+doc.variants.find(v=>v.id===ref.variant_id).label:
+      ref.definition_id+" · "+ref.variant_id+" (현재 원본 미확인)";
+  }).join("\n");
+}
+function setSeasonModuleDraft(rows,{edited=false}={}){
+  const refs=seasonModuleReferences(rows);
+  $("season-module-intent").value=JSON.stringify(refs);
+  // Restores and user edits use the same reference owner.
+  renderSeasonModules();
+  if(edited){
+    if(state.lastUserBlocker)clearUserBlocker();
+    updateBudgetPreview();
+    if(typeof designRefreshOptimizer==="function")designRefreshOptimizer();
+  }
+}
+function changeSeasonModule(doc,variantId){
+  const remaining=seasonModuleDraft().filter(r=>r.definition_id!==doc.definition_id);
+  if(variantId){
+    const ref={definition_id:doc.definition_id,definition_sha256:doc.definition_sha256,variant_id:variantId};
+    requireSeasonModuleChoices([ref]);remaining.push(ref);
+  }
+  setSeasonModuleDraft(remaining,{edited:true});
+}
+function renderSeasonModules(){
+  const root=$("season-module-list"),status=$("season-module-status");
+  const refs=seasonModuleDraft();
+  const matching=seasonModuleScopeMatches();
+  const modules=matching?(seasonModuleCatalog.modules||[]):[];
+  root.replaceChildren();
+  const stale=refs.filter(ref=>!seasonModuleDefinition(ref));
+  for(const doc of modules){
+    const row=document.createElement("div");row.className="field";
+    const id="season-module-"+doc.definition_id;
+    const label=document.createElement("label");label.textContent=doc.label;label.htmlFor=id;
+    const select=document.createElement("select");select.id=id;
+    select.appendChild(option("","미사용"));
+    for(const v of doc.variants)select.appendChild(option(v.id,v.label+" · 원본 관측 설정"));
+    const selected=refs.find(r=>r.definition_id===doc.definition_id);
+    if(selected&&seasonModuleDefinition(selected))select.value=selected.variant_id;
+    else select.value="";
+    select.addEventListener("change",()=>changeSeasonModule(doc,select.value));
+    row.append(label,select);
+    const details=document.createElement("details");details.className="fold";
+    const summary=document.createElement("summary");summary.textContent="/simc에서 설정 가져오기";
+    const input=document.createElement("textarea");input.rows=3;input.maxLength=65536;
+    input.placeholder="/simc 출력 또는 해당 설정 줄";input.setAttribute("aria-label",doc.label+" SimC 입력");
+    const button=document.createElement("button");button.type="button";button.className="btn secondary";
+    button.textContent="설정 확인·가져오기";
+    button.addEventListener("click",()=>withBusy(async()=>{
+      try{await importSeasonModule(doc,input.value);}
+      catch(err){$("season-module-status").textContent="가져오기 실패 · "+err.message+" · 기존 선택 유지";}
+    }));
+    details.append(summary,input,button);row.append(details);root.append(row);
+  }
+  if(stale.length){
+    const p=document.createElement("p");p.className="hint";
+    p.textContent="현재 원본 미확인 선택 · "+seasonModuleDescription(stale);
+    root.append(p);
+  }
+  const legacy=field("omnium");
+  $("season-module-legacy-note").hidden=!legacy||legacy==="source_default";
+  $("season-module-clear").disabled=!refs.length&&(!legacy||legacy==="source_default");
+  status.textContent=stale.length?"저장된 선택을 유지했습니다. 현재 원본을 확인하거나 미사용으로 바꿔 주세요.":
+    matching?(modules.length?"현재 원본에서 확인된 설정만 선택 가능합니다. 미선택은 OFF입니다.":"현재 원본에 등록된 선택형 모듈이 없습니다. 기본 계산은 이용 가능합니다."):
+    "특수 콘텐츠 미사용이 기본입니다. 필요할 때 현재 SimC 원본의 모듈을 확인하세요.";
+}
+async function refreshSeasonModules(){
+  const scope=seasonModuleScope(),sequence=++seasonModuleReadSequence;
+  const status=$("season-module-status");
+  if(!/^\d+(?:\.\d+){3}$/.test(scope.game_build)||!/^[a-f0-9]{40}$/.test(scope.revision)){
+    status.textContent="게임 빌드와 정확한 전체 SimC revision이 필요합니다. 기본 최적화는 이용 가능합니다.";
+    return;
+  }
+  status.textContent="등록된 선택형 모듈 확인 중…";
+  try{
+    const data=await api("/api/v1/season-content/modules?"+new URLSearchParams(scope));
+    if(sequence!==seasonModuleReadSequence||JSON.stringify(scope)!==JSON.stringify(seasonModuleScope()))return;
+    if(data?.status!=="SOURCE_REVIEWED_MODULE_CATALOG"||
+       data.game_build!==scope.game_build||data.simc_revision!==scope.revision||!Array.isArray(data.modules))
+      throw Error("SEASON_MODULE_CATALOG_SCOPE_MISMATCH");
+    seasonModuleCatalog=data;
+    renderSeasonModules();
+  }catch(err){
+    if(sequence===seasonModuleReadSequence&&JSON.stringify(scope)===JSON.stringify(seasonModuleScope()))
+      status.textContent="모듈 목록 조회 실패 · "+err.message+" · 기존 선택 유지";
+  }
+}
+async function importSeasonModule(doc,profileText){
+  const scope=seasonModuleScope(),before=JSON.stringify(seasonModuleDraft());
+  if(!seasonModuleScopeMatches()||!seasonModuleCatalog.modules.includes(doc))throw Error("현재 모듈 목록을 다시 확인하세요.");
+  const response=await api("/api/v1/season-content/import-module",{method:"POST",payload:{
+    ...scope,definition_id:doc.definition_id,definition_sha256:doc.definition_sha256,profile_text:profileText}});
+  if(JSON.stringify(scope)!==JSON.stringify(seasonModuleScope())||
+     before!==JSON.stringify(seasonModuleDraft())||!seasonModuleScopeMatches()||
+     !seasonModuleCatalog.modules.includes(doc))return;
+  if(response?.status!=="EXACT_OBSERVED_VARIANT_MATCH"||!response.choice){
+    $("season-module-status").textContent="현재 등록된 설정과 일치하지 않습니다. 기존 선택 유지 · 추가 모듈 조사 필요.";
+    return;
+  }
+  const [ref]=seasonModuleReferences([response.choice]);
+  if(ref.definition_id!==doc.definition_id||ref.definition_sha256!==doc.definition_sha256||
+     !seasonModuleDefinition(ref))throw Error("SEASON_MODULE_IMPORT_SCOPE_MISMATCH");
+  changeSeasonModule(doc,ref.variant_id);
+}
+
 function buildRequest() {
   // v356: binary/revision moved into settings and are no longer form descendants.
   // Keep their same required/pattern validation before any session request.
@@ -4978,6 +5126,8 @@ function buildRequest() {
       diamond_id:Number(field("diamond")),omnium_talents:field("omnium")
     }
   };
+  const moduleRefs=requireSeasonModuleChoices(seasonModuleDraft());
+  if(moduleRefs.length)controls.season_modules=moduleRefs;
   requireDistinctSelectedGearSlots();
   const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
     refreshCombinedEmbellishmentStatus():null;
@@ -7087,7 +7237,7 @@ function seasonBuildInputScope(forUserVariant=false,optimizerEntry=false) {
     // response must not bind after an executable/revision edit, even when
     // preparation was started from settings or the selected F/J/O path.
     ["binary",field("binary")],["revision",field("revision")],
-    ...(optimizerEntry?[["userTargetManual",state.userTargetIlevelManualOverride],
+    ...(optimizerEntry?[["season-module-intent",field("season-module-intent")],["userTargetManual",state.userTargetIlevelManualOverride],
       ["autoTarget",state.autoSeasonTargetEnabled]]:[]),
     // Season G track follows the actual selected spec, not an ilvl guess.
     ["referenceGSpec",field("spec")],["referenceGManualT",field("final_T")]
@@ -7992,8 +8142,11 @@ function renderResultContext(doc){
     ["외부 마력 주입 공급",p["external_buffs.pool"]],
     ["음식",p.food],["영약",p.flask],
     ["전투 물약",p.potion],["증강 룬",p.augmentation],["무기 기름",p.temporary_enchant],
-    ["옴니움 장서",p.omnium_talents]
+    ...(doc.applied_season_modules?.length?[]:[["옴니움 장서 (이전 형식)",p.omnium_talents]])
   ]);
+  if(Array.isArray(doc.applied_season_modules)&&doc.applied_season_modules.length)
+    section("시즌 특수 콘텐츠 · 실제 실행 입력",doc.applied_season_modules.flatMap(m=>
+      Object.entries(m.assignments||{}).map(([key,value])=>[m.module_key+" · "+key,value])));
   section("실제 장비 입력 (보석·마부·장식 옵션 포함)",
     [["티어 구성",doc.configured_tier_pieces?.map(t=>{
        const line=doc.equipment?.[t.slot];
@@ -8682,7 +8835,7 @@ async function refreshStoredDraftOil(){
 }
 // Partial draft copying has no authority over the stored session or installed
 // source. Only explicitly selected, present input fields can be copied.
-const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","special","craft","gems","flask","oil","enchants","runes","consumables"];
+const selectiveDraftGroups=["combat","talents","level","total","cap","trinkets","special","craft","gems","flask","oil","enchants","runes","consumables","modules"];
 function permanentEnchantSlotControls(){
   return [["head","env-enchant-helm"],["neck","env-enchant-neck"],
     ["shoulders","env-enchant-shoulders"],["back","env-enchant-back"],
@@ -8767,7 +8920,7 @@ function renderSelectiveCurrent(){
     oil:oilUseIntent?[["main","main_hand"],["off","off_hand"]].filter(([hand])=>hand==="main"||oilNeedsOffhand()).map(([hand,slot])=>
       (slotNames[slot]||slot)+" · "+(field("optimizer-oil-"+hand+"-id")?selectiveStoredChoice("oil-preparation-"+hand,field("optimizer-oil-"+hand+"-id")):"선택 확인 필요")).join("\n"):"미사용",
     enchants:selectiveCurrentMap(selectiveEnchantSlotControls()),runes:selectiveCurrentMap(selectiveRuneSlotControls()),
-    consumables:['food','potion','augmentation'].map((k,i)=>['음식','물약','룬'][i]+' · '+selectiveChoiceText(k)).join('\n')};
+    consumables:['food','potion','augmentation'].map((k,i)=>['음식','물약','룬'][i]+' · '+selectiveChoiceText(k)).join('\n'),modules:seasonModuleDescription(seasonModuleDraft())};
   for(const key of selectiveDraftGroups)selectivePreviewValue(['current',key],values[key]);
 }
 function renderSelectiveSaved(inputs){
@@ -8791,7 +8944,7 @@ function renderSelectiveSaved(inputs){
     }).join("\n")||"미사용":"기록 형식 확인 필요"),
     enchants:selectiveSavedMap(u.selected_season_enchants,selectiveEnchantSlotControls(),"enchant"),
     runes:selectiveSavedMap(u.runeforge_by_hand,selectiveRuneSlotControls(),"rune"),
-    consumables:['food','potion','augmentation'].map((k,i)=>['음식','물약','룬'][i]+' · '+present(u.consumable_choices,k,v=>selectiveStoredChoice(k,v))).join('\n')};
+    consumables:['food','potion','augmentation'].map((k,i)=>['음식','물약','룬'][i]+' · '+present(u.consumable_choices,k,v=>selectiveStoredChoice(k,v))).join('\n'),modules:has(u,'season_modules')?seasonModuleDescription(seasonModuleReferences(u.season_modules)):u.schema==='v098_target_ilevel_user_scenario_v1'?'신규 모듈 미사용':'기록 없음'};
   for(const key of selectiveDraftGroups)selectivePreviewValue(['saved',key],values[key]);
 }
 function resetSelectivePreview(){
@@ -9154,6 +9307,10 @@ function planSelectiveDraft(inputs,groups,currentSpec){
       plan.consumables=copy;
     }
   }
+  if(selected.has("modules")){
+    if(has(u,"season_modules"))plan.modules=requireSeasonModuleChoices(seasonModuleReferences(u.season_modules));
+    else if(u.schema==="v098_target_ilevel_user_scenario_v1")plan.modules=[];
+  }
   return plan;
 }
 function applySelectiveDraft(plan){
@@ -9236,6 +9393,7 @@ function applySelectiveDraft(plan){
       $(id).value=String(plan.runes[hand]??"");
     runeCompatibility();
   }
+  if(has("modules"))setSeasonModuleDraft(plan.modules);
   if(has("raid_buffs"))$("raid_buffs").checked=plan.raid_buffs;
   if(has("power_infusion"))$("design-pi-preview").checked=plan.power_infusion;
   if(has("cap"))$("max-single-stat-percent").value=String(plan.cap);
@@ -9281,7 +9439,7 @@ async function loadSelectedViewedDraft(){
   resetSelectiveDraftControls();
   switchView("optimizer");
   if(designUi.ready)designSetTask(Object.keys(plan).every(key=>
-    ["craft","gems","flask","oil","enchants","runes","consumables"].includes(key))?"enhance":"character");
+    ["craft","gems","flask","oil","enchants","runes","consumables","modules"].includes(key))?"enhance":"character");
   setNotice("선택한 이전 조건만 반영했습니다. 기록에 없는 값과 나머지 입력·실행 대상은 유지됩니다."+
     (Object.hasOwn(plan,"ilevel")?" · 목표 레벨의 환경은 실행 전 확인":""));
 }
@@ -10767,6 +10925,11 @@ async function requestEnvironmentWorkspaceChange(action){
   }
 }
 function registerHandlers() {
+  $("season-module-refresh").addEventListener("click",()=>withBusy(refreshSeasonModules));
+  $("season-module-clear").addEventListener("click",()=>{
+    $("omnium").value="source_default";
+    setSeasonModuleDraft([],{edited:true});
+  });
   $("environment-reset-btn").addEventListener("click",()=>withBusy(()=>requestEnvironmentWorkspaceChange("reset")));
   $("environment-restore-btn").addEventListener("click",()=>withBusy(()=>requestEnvironmentWorkspaceChange("restore")));
   $("result-context-load").addEventListener("click",loadResultContext);
@@ -10804,6 +10967,7 @@ function registerHandlers() {
     $(id).addEventListener("input",()=>{
       if(state.lastUserBlocker){clearUserBlocker();buttonState(state.running,state.longrunResultReady);}
       if(id==="binary"||id==="revision")state.simcBuildObservation=null;
+      if(id==="revision"||id==="season-game-build"){seasonModuleReadSequence++;renderSeasonModules();}
       if(id!=="season-game-build")state.simcConnectionObservation=null;
       if(id!=="season-game-build")
         $("simc-connection-status").textContent=
@@ -11501,6 +11665,8 @@ function designSummary(needs){
     ["음식",Number(foodChosen),1,foodChosen&&!isSelectable(selectedOption("food"))?"선택 확인 필요":""],
     ["딜 물약",potionChosen?(selectedOption("potion")?.textContent||"확인 필요").replace(/ · 기본값$/,""):"미사용",null,potionChosen&&!isSelectable(selectedOption("potion"))?"선택 확인 필요":""],
     ...($("design-pi-preview").checked?[["마력 주입","외부 1개",null]]:[]),
+    ...(seasonModuleDraft().length?[["시즌 특수 콘텐츠",seasonModuleDraft().length,null,
+      seasonModuleDraft().some(r=>!seasonModuleDefinition(r))?"현재 원본 확인 필요":""]]:[]),
     ["마법부여",enchantN,enchantCap,null,enchantPending?`미확인 선택 ${enchantPending}개`:"",true]
   ];
   const key=JSON.stringify([statuses,extras]);
