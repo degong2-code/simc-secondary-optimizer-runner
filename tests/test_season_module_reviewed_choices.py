@@ -65,6 +65,38 @@ class ReviewedChoices(unittest.TestCase):
             with self.assertRaises(modules.ModuleBlocked):
                 modules.apply_profile("mage=x\nfuture_traits=existing\n",selected)
 
+    def test_manual_known_scope_accepts_exact_unregistered_values_without_preset_membership(self):
+        doc=fixture()
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td);path=root/(doc["definition_id"]+".json")
+            raw=json.dumps(doc).encode("utf8");path.write_bytes(raw)
+            scope=dict(definition_id=doc["definition_id"],definition_sha256=hashlib.sha256(raw).hexdigest(),
+                       game_build=BUILD,revision=REV,actor_keys={"mage"},root=root)
+            exact="33:1/99:2/11:1"
+            text="mage=x\nfuture_traits="+exact+"\nthreads=99"
+            self.assertIsNone(modules.import_choice(text,**scope)["choice"])
+            result=modules.import_choice(text,allow_manual=True,**scope)
+            self.assertEqual(result["status"],"MANUAL_OPTION_INPUT")
+            ref=result["choice"]
+            self.assertEqual(ref["manual_assignments"],{"future_traits":exact})
+            selected=modules.resolve_choices([ref],root=root)
+            self.assertEqual(modules.verify_scope(selected,BUILD,REV,root=root),selected)
+            self.assertEqual(modules.apply_profile("mage=x\n",selected),"mage=x\nfuture_traits="+exact+"\n")
+            for bad in ("x threads=99","x\nthreads=99","$(template)","x#comment",'"x"', "x\\"):
+                with self.assertRaises(modules.ModuleBlocked):
+                    modules.resolve_choices([{**ref,"manual_assignments":{"future_traits":bad}}],root=root)
+            for key in ("threads","input","unknown_option"):
+                with self.assertRaises(modules.ModuleBlocked):
+                    modules.resolve_choices([{**ref,"manual_assignments":{key:"2"}}],root=root)
+            bad=copy.deepcopy(selected);bad[0]["assignments"]["future_traits"]="11:1"
+            with self.assertRaises(modules.ModuleBlocked):
+                modules.verify_scope(bad,BUILD,REV,root=root)
+            with self.assertRaises(modules.ModuleBlocked):
+                modules.verify_scope(selected,BUILD,"a"*40,root=root)
+            other=modules.resolve_choices([{**ref,"manual_assignments":{"future_traits":"33:1"}}],root=root)
+            self.assertNotEqual(selected,other)
+            self.assertEqual(modules.apply_profile("mage=x\n",[]),"mage=x\n")
+
     def test_model_rejects_unsafe_keys_and_ambiguous_tokens(self):
         for field,value in (("option_key","threads"),("separator","\n")):
             doc=fixture();doc["choice_model"][field]=value
@@ -114,8 +146,14 @@ assert.deepEqual(seasonModuleDraft(),[oldref]);
 assert.equal(c.selects[0].value,"2");
 assert.equal(c.selects[3].value,"4");
 c.selects[0].value="0";c.selects[0].listeners.change[0]();
-assert.equal(c.apply.disabled,true);
+assert.equal(c.apply.disabled,false);
 assert.deepEqual(seasonModuleDraft(),[oldref]);
+c.apply.listeners.click[0]();
+const partial=seasonModuleDraft()[0];
+assert.equal(partial.variant_id,"manual");
+assert.equal(partial.manual_assignments.omnium_talents,"136816:1/136817:1/136820:1/141201:1");
+assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls.season_modules)),[partial]);
+c=controls();assert.equal(c.selects[0].value,"0");assert.equal(c.selects[3].value,"4");
 c.selects[0].value="1";c.selects[5].value="1";
 c.selects[0].listeners.change[0]();
 assert.equal(c.apply.disabled,false);
@@ -137,9 +175,23 @@ assert(!Object.hasOwn(buildRequest().controls,"season_modules"));
 applySelectiveDraft(planSelectiveDraft(saved,["modules"],fixture.spec));
 assert.deepEqual(seasonModuleDraft(),[ref]);
 assert.equal(controls().selects[5].value,"1");
+const manual={definition_id:doc.definition_id,definition_sha256:doc.definition_sha256,variant_id:"manual",
+  manual_assignments:{omnium_talents:"141198:1/136822:1"}};
+let calls=0;
+api=async(path,opt)=>{calls++;assert(opt.payload.allow_manual);return {status:"MANUAL_OPTION_INPUT",choice:manual};};
+await importSeasonModule(doc,"omnium_talents=141198:1/136822:1",true);
+assert.equal(calls,1);
+assert.deepEqual(seasonModuleDraft(),[manual]);
+assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls.season_modules)),[manual]);
+const savedManual={user:{schema:"v098_target_ilevel_user_scenario_v1",season_modules:[{...manual,assignments:manual.manual_assignments}]}};
+controls().off.listeners.click[0]();assert.deepEqual(seasonModuleDraft(),[]);
+applySelectiveDraft(planSelectiveDraft(savedManual,["modules"],fixture.spec));
+assert.deepEqual(seasonModuleDraft(),[manual]);
+const textarea=flatten(node("season-module-list").children[0]).find(e=>e.tagName==="TEXTAREA");
+assert.equal(textarea.value,"omnium_talents=141198:1/136822:1");
 node("revision").value="a".repeat(40);
 renderSeasonModules();
-assert.equal(seasonModuleDraft()[0].variant_id,ref.variant_id);
+assert.equal(seasonModuleDraft()[0].variant_id,manual.variant_id);
 assert.throws(()=>requireSeasonModuleChoices(seasonModuleDraft()),/다시 확인/);
 console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
 """
@@ -200,6 +252,16 @@ console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
             self.assertEqual(a["v096_typed_input_unadmitted"]["adaptive_seed_plan_unadmitted"]["seed_targets_B"],
                              b["v096_typed_input_unadmitted"]["adaptive_seed_plan_unadmitted"]["seed_targets_B"])
             self.assertEqual(b["new_native_calls"],0)
+            manual={**ref,"variant_id":"manual","manual_assignments":{"omnium_talents":"141198:1/136822:1"}}
+            muser=sessions.user_scenario(dict(controls,season_modules=[manual]))
+            m=compose(muser,"manual");replay=compose(muser,"manual_replay")
+            exact="omnium_talents=141198:1/136822:1\n"
+            self.assertEqual(m["profile_simc"].count(exact),1)
+            self.assertEqual(m["profile_simc"].replace(exact,""),a["profile_simc"])
+            self.assertEqual(m,replay)
+            self.assertEqual(m["budget_preview_unadmitted"],a["budget_preview_unadmitted"])
+            self.assertNotEqual(m["source_profile_sha256"],b["source_profile_sha256"])
+            self.assertEqual(m["new_native_calls"],0)
 
     def test_published_choice_model_if_present(self):
         # Run against actual registry only after source-derived publication.
