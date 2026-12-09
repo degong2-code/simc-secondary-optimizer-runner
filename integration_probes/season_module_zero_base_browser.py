@@ -61,6 +61,7 @@ def main():
                 need(doc["label"]==field["key"] and field["examples"] and field["separator"]=="/",
                      "SOURCE_ONLY_VALUE_MODEL_MISSING")
                 need(all(x.isascii() for x in field["examples"]),"UNEXPECTED_TRANSLATED_SOURCE_VALUES")
+                result.update(preparation=prepared,models=docs,source_api_calls=count)
                 structure=field.get("structure")
                 need(structure and len(structure["groups"])==7 and sum(len(g["choices"]) for g in structure["groups"])==15, "ACTUAL_STRUCTURE_MISSING")
                 need(sum(g["mode"]=="OPTIONAL_SINGLE" for g in structure["groups"])==4,"ACTUAL_CHOICE_GROUPS_MISSING")

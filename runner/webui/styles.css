@@ -549,3 +549,12 @@ html{scroll-padding-top:var(--design-scroll-safe-top,96px)}
 #season-module-discovery-list{min-width:0;max-width:760px}
 #season-module-discovery-list details{min-width:0;overflow-wrap:anywhere}
 @media(max-width:480px){#season-module-list .season-module-card>.field{grid-template-columns:minmax(0,1fr);gap:3px}}
+
+/* Source-derived controls use the same compact grid as the existing module form. */
+#season-module-list .season-source-choices{display:flex;flex-direction:column;gap:6px;width:100%;min-width:0}
+#season-module-list .season-source-choices>.field{display:grid;grid-template-columns:minmax(0,140px) minmax(0,1fr);gap:6px 9px;align-items:center;width:100%;min-width:0}
+#season-module-list .season-source-choices>.field>label{overflow-wrap:anywhere}
+#season-module-list .season-source-choices>.field>select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+#season-module-list .season-source-choices>.field>input[type=checkbox]{justify-self:start;width:auto}
+#season-module-list .season-source-choices>.hint{margin:0;overflow-wrap:anywhere}
+@media(max-width:480px){#season-module-list .season-source-choices>.field{grid-template-columns:minmax(0,1fr);gap:3px}}

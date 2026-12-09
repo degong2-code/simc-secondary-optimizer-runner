@@ -275,14 +275,19 @@ def prepare_source_inputs(manager, *, revision, game_build, supported_specs, roo
             refs.append({k:doc[k] for k in ("definition_id","definition_sha256")})
         except (modules.ModuleBlocked,OSError):
             unresolved.append(key)
+    structure_status={r["option_key"]:{"status":r["structure_status"],
+        **({"fetch_failure":r["structure_fetch_failure"]} if "structure_fetch_failure" in r else {})}
+        for r in report.get("candidates",[]) if "structure_status" in r}
     result={"schema":"simc_source_input_preparation_v2","scope":scope,
+        "structure_status":structure_status,
         "status":report["status"],"models":refs,"unresolved_options":unresolved,
         "examined_profiles":report.get("examined_profiles",0),
         "profile_count":report.get("plan",{}).get("profile_count",0),
         "source_scope_complete":False,"reused":False,"native_calls_now":0}
     # Cache a successful bounded observation, not failed fetch/unknown layout.
     if report["status"] in ("OPTION_INPUT_CANDIDATES","NO_CANDIDATES_IN_EXAMINED_SCOPE") and not any(
-        "reason" in x for x in report.get("unresolved",[])):
+        "reason" in x for x in report.get("unresolved",[])) and not any(
+        "fetch_failure" in x for x in structure_status.values()):
         directory.mkdir(parents=True,exist_ok=True)
         fd,name=tempfile.mkstemp(dir=directory)
         try:

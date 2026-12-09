@@ -284,7 +284,9 @@ def _trait_structure(record, source_text, current, get, cache, game_build, budge
             if budget[0] <= 0:
                 return None
             budget[0] -= 1
-        raw, _ = _blob(identity, get, cache)
+        raw, status = _blob(identity, get, cache)
+        if raw is None:
+            record["structure_fetch_failure"]={"path":path,"reason":status}
         if raw is not None:
             evidence[path] = sha
         return raw
@@ -300,14 +302,17 @@ def _trait_structure(record, source_text, current, get, cache, game_build, budge
         for m in re.finditer(r'^\s*(\w+)::(\w+)\s*\(\s*this\s*,\s*'+symbol+r'\s*\)\s*;', source_text[hit["path"]], re.M):
             calls.add((m[1], m[2]))
     if len(calls) != 1:
+        record["structure_status"]="DIRECT_CONSUMER_UNRESOLVED"
         return None
     namespace, function = next(iter(calls))
     paths = [p for p in current if p.startswith("engine/") and
              PurePosixPath(p).suffix == ".cpp" and PurePosixPath(p).stem == namespace]
     if len(paths) != 1:
+        record["structure_status"]="CONSUMER_PATH_UNRESOLVED"
         return None
     consumer = fetch(paths[0])
     if not consumer:
+        record["structure_status"]="CONSUMER_BLOB_UNAVAILABLE"
         return None
     # This adapter intentionally recognizes the known list parser structure,
     # including numeric and named lookup, and the ignored suffix. It refuses
@@ -315,6 +320,7 @@ def _trait_structure(record, source_text, current, get, cache, game_build, budge
     body = re.search(r'void\s+'+re.escape(namespace+"::"+function)+
         r'\s*\(\s*player_t\*\s+player,\s*std::string_view\s+(\w+)\s*\)\s*\{(.*?)\n\}', consumer, re.S)
     if not body:
+        record["structure_status"]="CONSUMER_SIGNATURE_UNRESOLVED"
         return None
     text = body[2]
     ignored = re.search(r'//\s*auto\s+_rank\s*=\s*split\.size\(\)\s*>\s*1\s*\?\s*split\[1\]\s*:\s*"1";\s*ignored for now', text)
@@ -326,6 +332,7 @@ def _trait_structure(record, source_text, current, get, cache, game_build, budge
         'spell_id=trait_data_t::find(util::to_unsigned(_trait),player->is_ptr())->id_spell;'
         'elsespell_id=trait_data_t::find(talent_tree::')
     if not ignored or not compact.startswith(expected):
+        record["structure_status"]="CONSUMER_GRAMMAR_UNRESOLVED"
         return None
     tail = re.fullmatch(r'(\w+),_trait,(\d+),SPEC_NONE,player->is_ptr\(\),true\)->id_spell;'
         r'if\(!spell_id\)throwsc_invalid_player_argument\(fmt::format\("[^"]*",_trait\)\);'
@@ -333,40 +340,49 @@ def _trait_structure(record, source_text, current, get, cache, game_build, budge
         r'unique_gear::initialize_special_effect\(_effect,spell_id\);'
         r'player->special_effects\.push_back\(newspecial_effect_t\(_effect\)\);\}', compact[len(expected):])
     if not tail:
+        record["structure_status"]="CONSUMER_TAIL_UNRESOLVED"
         return None
     enums = fetch("engine/sc_enums.hpp")
     header = fetch("engine/dbc/trait_data.hpp")
     lookup = fetch("engine/dbc/trait_data.cpp")
     if not enums or not header or not lookup:
+        record["structure_status"]="TRAIT_DECLARATION_BLOB_UNAVAILABLE"
         return None
     tree = _enum_value(enums, "talent_tree", tail[1])
     normal = _enum_value(enums, "trait_node_type_e", "NODE_NORMAL")
     choice = _enum_value(enums, "trait_node_type_e", "NODE_CHOICE")
     if None in (tree, normal, choice):
+        record["structure_status"]="TRAIT_ENUM_UNRESOLVED"
         return None
     layout = re.search(r'struct trait_data_t\s*\{(.*?)// static functions', header, re.S)
     if not layout:
+        record["structure_status"]="TRAIT_LAYOUT_UNRESOLVED"
         return None
     fields = re.findall(r'\b(?:unsigned|short|const char\*|std::array<unsigned,\s*4>)\s+(\w+)\s*;',
                         re.sub(r'//[^\n]*', '', layout[1]))
     if fields != ["tree_index","id_class","id_trait_node_entry","id_node","max_ranks",
         "req_points","id_trait_definition","id_spell","id_replace_spell","id_override_spell",
         "row","col","selection_index","name","id_spec","id_spec_starter","id_sub_tree","node_type"]:
+        record["structure_status"]="TRAIT_FIELDS_UNRESOLVED"
         return None
     # Verify the lookup actually uses the entry identifier and named tree scope.
     if ('&trait_data_t::id_trait_node_entry' not in lookup or
         'data( class_id, tree, ptr )' not in lookup or
         'util::tokenize_fn( entry.name )' not in lookup):
+        record["structure_status"]="TRAIT_LOOKUP_UNRESOLVED"
         return None
     include = re.findall(r'^#include "(generated/trait_data\.inc)"', lookup, re.M)
     if len(include) != 1:
+        record["structure_status"]="TRAIT_TABLE_INCLUDE_UNRESOLVED"
         return None
     data = fetch("engine/dbc/"+include[0])
     if not data:
+        record["structure_status"]="TRAIT_TABLE_BLOB_UNAVAILABLE"
         return None
     projected = core.project_trait_choice_groups(data, game_build=game_build,
         tree_index=tree, class_id=int(tail[2]), normal_type=normal, choice_type=choice)
     if projected["status"] not in ("TRAIT_GROUPS_OBSERVED","TRAIT_GROUPS_PARTIAL") or not projected["groups"]:
+        record["structure_status"]=projected.get("reason",projected["status"])
         return None
     # Only exact numeric tokens and simple ASCII names (observed alias matching
     # is optional presentation, never a rewrite of a saved raw assignment).
@@ -382,7 +398,9 @@ def _trait_structure(record, source_text, current, get, cache, game_build, budge
     known = {v.lower() for g in groups for c in g["choices"] for v in [c["token"],*c["aliases"]]}
     if not any(all(v.split(":",1)[0].lower() in known for v in ex.split("/"))
                for ex in record["local_input"]["examples"]):
+        record["structure_status"]="TRAIT_EXAMPLE_JOIN_UNRESOLVED"
         return None
+    record["structure_status"]="STRUCTURE_AVAILABLE"
     return {"separator":"/","suffix_separator":":","groups":groups,
             "source_evidence":[{"path":p,"blob_sha":sha} for p,sha in sorted(evidence.items())],
             "coverage":projected["status"]}
