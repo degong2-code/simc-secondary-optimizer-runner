@@ -16,6 +16,7 @@ on:
       - runner/season_investigation_core.py
       - tests/test_season_source_research.py
       - runner/season_module_inputs.py
+      - runner/season_module_projection.py
       - data/season_modules/**
       - tests/test_season_module_inputs.py
       - .github/workflows/p3_v1000_local_simc_build_offline.yml
@@ -33,3 +34,52 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest tests.test_v1000_local_simc_source_build tests.test_v1000_source_inventory tests.test_season_source_inventory tests.test_season_source_research tests.test_season_module_inputs -v
+      - name: Exact upstream module projection (opt-in, no Native)
+        if: runner.os == 'Linux' && contains(github.event.head_commit.message, '[season-module-source-once]')
+        env:
+          SOURCE_API_TOKEN: ${{ github.token }}
+          PYTHONPATH: runner
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, tempfile, urllib.request
+          import season_source_inventory as inv
+          import season_source_research as research
+          import season_module_inputs as modules
+          import v106_user_session_controller as sessions
+          import v193_simc_local_updater as updater
+
+          # Existing reviewed definition is the comparison fixture only.
+          expected,_=modules.load("midnight_folio_71319_04e8e41")
+          rev=expected["simc_revision"]
+          build=expected["game_build"]
+          profiles=[v["source"]["path"] for v in expected["variants"]]
+          engine=expected["source_evidence"][0]["path"]
+          keys=sorted(expected["variants"][0]["assignments"])
+          calls=[]
+          def official(req,timeout):
+              assert req.full_url.startswith(inv.API)
+              req.add_header("Authorization","Bearer "+os.environ["SOURCE_API_TOKEN"])
+              calls.append(req.full_url)
+              return urllib.request.urlopen(req,timeout=timeout)
+          with tempfile.TemporaryDirectory() as td:
+              manager=updater.SimCManager(pathlib.Path(td)/"managed")
+              receipt=inv.investigate(manager,revision=rev,game_build=build,opener=official)
+              assert receipt["status"]=="SOURCE_INVENTORY_AVAILABLE",receipt
+              result=research.investigate(manager,revision=rev,game_build=build,
+                  paths=[engine],profile_paths=profiles,module_option_groups=[keys],
+                  actor_keys={cl for cl,_ in sessions.SUPPORTED},opener=official)
+              draft=result["module_drafts"][0]
+              sig=lambda row:json.dumps(row["assignments"],sort_keys=True)
+              assert {sig(v) for v in draft["variants"]}=={sig(v) for v in expected["variants"]},draft
+              assert {w["path"]:w["blob_sha"] for v in draft["variants"] for w in v["witnesses"]}=={
+                  v["source"]["path"]:v["source"]["blob_sha"] for v in expected["variants"]}
+              assert draft["definition_draft"] is not None and not draft["module_admitted"]
+              assert result["unique_blob_attempts"]==6 and result["native_dps_calls_now"]==0
+              print("SEASON_MODULE_REAL_SOURCE_RECEIPT",json.dumps({
+                  "revision":rev,"game_build":build,"inventory_entries":receipt["entry_count"],
+                  "profile_count":len(profiles),"variant_count":len(draft["variants"]),
+                  "unique_blob_attempts":result["unique_blob_attempts"],
+                  "source_api_calls":len(calls),"module_admitted":False,"native_calls":0},
+                  sort_keys=True))
+          PY
