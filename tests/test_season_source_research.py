@@ -250,6 +250,33 @@ class ResearchTests(unittest.TestCase):
             research.resolve_manual_scopes(self.manager,revision=B,game_build=BUILD,
                 fields=[{**fields[0],"key":"invented"}],opener=self.opener())
 
+    def test_source_only_auto_preparation_and_reuse(self):
+        import season_module_inputs as modules
+        import season_module_registration as registration
+        source=self.blob('void player_t::create_options()\n{\n'
+                         '  add_option( opt_string( "unseen_choice", state ) );\n}\n')
+        profile=self.blob("mage=x\nspec=fire\nunseen_choice=red:2/blue:3\n")
+        self.store(B,{"profiles/NEW/NEW_Mage_Fire.simc":profile,"engine/player/player.cpp":source})
+        root=self.manager.root/"new-registry"
+        get=self.opener()
+        result=registration.prepare_source_inputs(self.manager,revision=B,game_build=BUILD,
+            supported_specs={("mage","fire")},root=root,opener=get)
+        self.assertEqual(result["status"],"OPTION_INPUT_CANDIDATES")
+        self.assertEqual(get.call_count,2)
+        self.assertFalse(result["reused"])
+        self.assertEqual(len(result["models"]),1)
+        doc=modules.catalog(BUILD,B,root=root)["modules"][0]
+        self.assertEqual(doc["label"],"unseen_choice")
+        self.assertEqual(doc["input_model"]["fields"][0]["examples"],["red:2/blue:3"])
+        self.assertEqual(doc["input_model"]["fields"][0]["separator"],"/")
+        never=mock.Mock(side_effect=AssertionError("NO_REPEAT_SOURCE_FETCH"))
+        again=registration.prepare_source_inputs(self.manager,revision=B,game_build=BUILD,
+            supported_specs={("mage","fire")},root=root,opener=never)
+        self.assertTrue(again["reused"])
+        never.assert_not_called()
+        self.assertEqual(again["models"],result["models"])
+        self.assertEqual(modules.apply_profile("mage=x\n",[]),"mage=x\n")
+
     def test_automatic_discovery_no_candidate_and_unknown_are_normal_distinct_results(self):
         profile=self.blob("mage=x\nspec=fire\nhead=id=7\n")
         source=self.blob('add_option( opt_string("spec", spec_str) );')
