@@ -172,6 +172,11 @@ def main():
                   const position=[...fields()[3].querySelectorAll("[data-source-group-index]")].map(e=>[e.dataset.sourceRow,e.dataset.sourceCol]);
                   const preserved=JSON.stringify(seasonModuleDraft())===JSON.stringify(seasonModuleReferences([ref]))&&
                     flag.value==="0"&&count.value==="+003"&&ratio.value==="2.5e-1";
+                  const compact=root().querySelectorAll(".season-source-guide").length===1&&
+                    root().querySelectorAll(".season-source-advanced").length===1&&
+                    !root().querySelector(".season-source-advanced").open&&
+                    [...root().querySelectorAll('select[aria-label$="원본 예시"]')].every(x=>x.closest(".season-source-advanced"))&&
+                    fields().slice(0,3).map(x=>x.querySelector(".field>label").textContent).join("|")==="Toggle|Level|Ratio";
                   flag.value="";flag.dispatchEvent(new Event("change"));
                   count.value="0";count.dispatchEvent(new Event("input"));
                   const list=fields()[3].querySelector("select");
@@ -181,13 +186,16 @@ def main():
                   const applied=seasonModuleDraft()[0].manual_assignments;
                   const ratioRaw=root().querySelector('textarea[aria-label="future_ratio"]');
                   ratioRaw.value="unknown";ratioRaw.dispatchEvent(new Event("input"));
-                  const fallback=ratioRaw.parentElement.open&&fields()[2].querySelector("input").getAttribute("aria-invalid")==="true";
-                  done({types,before,position,preserved,pending,applied,fallback});
+                  const fallback=ratioRaw.parentElement.open&&ratioRaw.closest(".season-source-advanced").open&&
+                    fields()[2].querySelector("input").getAttribute("aria-invalid")==="true";
+                  ratioRaw.value=applied.future_ratio;ratioRaw.dispatchEvent(new Event("input"));
+                  ratioRaw.parentElement.open=false;ratioRaw.closest(".season-source-advanced").open=false;
+                  done({types,before,position,preserved,pending,applied,fallback,compact});
                 }).catch(e=>done({error:String(e)}));
             """,fixture)
             report["mixed_fixture"]=mixed
             need(not mixed.get("error") and mixed["types"]==["scalar","scalar","scalar","ordered_choices"] and
-                 mixed["preserved"] and mixed["pending"] and mixed["fallback"] and mixed["position"]==[["1","2"],["2","1"]],"MIXED_RENDER:"+str(mixed))
+                 mixed["preserved"] and mixed["pending"] and mixed["fallback"] and mixed["compact"] and mixed["position"]==[["1","2"],["2","1"]],"MIXED_RENDER:"+str(mixed))
             expected={"future_level":"0","future_ratio":"2.5e-1","future_series":"91:2/74","future_custom":"x:2|y:4"}
             need(mixed["applied"]==expected,"MIXED_EXACT_INPUT:"+str(mixed))
             import season_module_inputs as module_inputs
@@ -195,7 +203,26 @@ def main():
             ref.update(variant_id="manual",manual_assignments=mixed["applied"])
             sealed=module_inputs.resolve_choices([ref],root=registry)
             need(module_inputs.apply_profile("mage=x\n",sealed)=="mage=x\n"+"".join(k+"="+v+"\n" for k,v in sorted(expected.items())),"MIXED_SERIALIZER")
-            driver.save_screenshot(str(out/"synthetic-mixed-1024.png"))
+            mixed_geometry=[]
+            for width in (1440,1024,390):
+                driver.set_window_size(width,1150)
+                g=driver.execute_script("""
+                    const card=document.querySelector('[data-definition-id="'+arguments[0]+'"]');
+                    card.scrollIntoView({block:"start"});window.scrollBy(0,-175);
+                    const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,w:r.width,h:r.height}};
+                    const rows=[...card.querySelectorAll(".season-source-choices>.field,.season-source-raw-primary")];
+                    return {card:rect(card),rows:rows.map(e=>({row:rect(e),label:rect(e.children[0]),value:rect(e.children[1])})),
+                      advancedClosed:!card.querySelector(".season-source-advanced").open};
+                """,fixture["definition_id"])
+                need(g["advancedClosed"] and len(g["rows"])==6 and all(x["value"]["w"]>=100 and
+                    x["value"]["right"]<=g["card"]["right"]+1 and
+                    (x["label"]["right"]<=x["value"]["x"]+1 or x["label"]["bottom"]<=x["value"]["y"]+1)
+                    for x in g["rows"]),"MIXED_GEOMETRY:"+str(g))
+                need(all(a["row"]["bottom"]<=b["row"]["y"]+1 for a,b in zip(g["rows"],g["rows"][1:])),"MIXED_ROW_OVERLAP")
+                mixed_geometry.append({"width":width,"rows":len(g["rows"]),"min_value_width":min(x["value"]["w"] for x in g["rows"]),"advanced_closed":True})
+                time.sleep(.15)
+                driver.save_screenshot(str(out/f"synthetic-mixed-{width}.png"))
+            report["mixed_geometry"]=mixed_geometry
             report["status"]="PASS"
         finally:
             if driver:driver.quit()

@@ -5292,7 +5292,14 @@ function sourceInputEdit(model,raw,i,value){
   }else if(value)state.tokens.push(value);
   return state.tokens.join(model.grammar.separator);
 }
-function sourceHasStructuredInput(field){return sourceInputModel(field).kind!=="raw";}
+function sourceHasStructuredInput(field){
+  return !!field.structure||(field.presentation?.kind==="scalar"&&
+    ["boolean","integer","unsigned","decimal"].includes(field.presentation.value_type));
+}
+function sourceFieldDisplayLabel(field){
+  return field.label===field.key&&/^[a-z][a-z0-9_]*$/.test(field.label)?
+    field.label.replaceAll("_"," ").replace(/^\w/,c=>c.toUpperCase()):field.label;
+}
 function seasonModuleDisplayLabel(doc){
   const fields=doc.input_model?.fields||[];
   return fields.length===1&&doc.label===fields[0].key&&/^[a-z][a-z0-9_]*$/.test(doc.label)?
@@ -5330,7 +5337,7 @@ function sourceModelPresentation(modules,refs,automatic){
   return {displayRefs,hidden};
 }
 
-function renderSourceInput(field,input,row,refresh){
+function renderSourceInput(field,input,row,refresh,{compact=false}={}){
   const model=sourceInputModel(field),controls=[];
   const wrap=document.createElement("div");wrap.className="season-source-choices";
   wrap.dataset.inputKind=model.kind;
@@ -5352,14 +5359,21 @@ function renderSourceInput(field,input,row,refresh){
     input.value=sourceInputEdit(model,input.value,i,token);
     sync();refresh();
   };
-  const guide=document.createElement("p");guide.className="hint season-source-guide";
-  guide.textContent=model.kind==="ordered_choices"?"각 항목은 선택 사항입니다.":"비워 두면 옵션을 전달하지 않습니다.";
-  wrap.append(guide);
+  if(!compact){
+    const guide=document.createElement("p");guide.className="hint season-source-guide";
+    guide.textContent=model.kind==="ordered_choices"?"각 항목은 선택 사항입니다.":"비워 두면 옵션을 전달하지 않습니다.";
+    wrap.append(guide);
+  }else if(model.kind==="ordered_choices"){
+    const heading=document.createElement("div");heading.className="season-source-field-heading";
+    heading.textContent=sourceFieldDisplayLabel(field);wrap.append(heading);
+  }
   // Layout order is independent of input serialization and selection priority.
   model.rows.forEach((g,i)=>{
     const line=document.createElement("div");line.className="field";
     const id="source-choice-"+field.key+"-"+i+"-"+row.dataset.definitionId;
-    const label=document.createElement("label");label.textContent=g.label;label.htmlFor=id;
+    const label=document.createElement("label");
+    label.textContent=compact&&model.kind==="scalar"?sourceFieldDisplayLabel(field):g.label;
+    label.htmlFor=id;
     line.dataset.sourceGroupIndex=String(i);
     if(g.mode)line.dataset.sourceGroupMode=g.mode;
     if(g.position){line.dataset.sourceRow=String(g.position.row);line.dataset.sourceCol=String(g.position.col);}
@@ -5388,14 +5402,14 @@ function renderSourceInput(field,input,row,refresh){
       g.choices.forEach(c=>control.appendChild(option(c.token,c.label)));
       control.addEventListener("change",()=>change(i,control.value));
     }
-    control.id=id;line.append(label,value);wrap.append(line);
-    controls.push({i,control,kind:g.kind});
+    control.id=id;line.append(label,value);
+    if(model.kind==="scalar"&&model.grammar.bounds){
+      const bounds=document.createElement("p");bounds.className="hint season-source-bounds";
+      bounds.textContent="원본 범위 "+model.grammar.bounds.min+" ~ "+model.grammar.bounds.max;
+      line.append(bounds);
+    }
+    wrap.append(line);controls.push({i,control,kind:g.kind});
   });
-  if(model.kind==="scalar"&&model.grammar.bounds){
-    const bounds=document.createElement("p");bounds.className="hint";
-    bounds.textContent="원본 입력 범위: "+model.grammar.bounds.min+" ~ "+model.grammar.bounds.max;
-    wrap.append(bounds);
-  }
   wrap.append(note);row.append(wrap);sync();return sync;
 }
 
@@ -5404,8 +5418,20 @@ function renderLocalModuleInputs(doc,refs,row,displayRef=null){
   const prior=selected&&seasonModuleDefinition(selected);
   const current=prior?seasonModuleRefVariant(prior,selected)?.assignments||{}:{};
   const inputs=[];
+  const compact=doc.input_model.fields.length>1&&doc.input_model.fields.some(sourceHasStructuredInput);
+  const shared=compact?document.createElement("details"):null;
+  if(compact){
+    row.dataset.compactInput="true";
+    const guide=document.createElement("p");guide.className="hint season-source-guide";
+    guide.textContent="선택하지 않거나 비워 둔 항목은 SimC에 전달하지 않습니다.";
+    row.append(guide);
+    shared.className="fold season-source-advanced";
+    const summary=document.createElement("summary");summary.textContent="원본 예시 · 직접 입력";
+    shared.append(summary);
+  }
   for(const field of doc.input_model.fields){
-    const label=document.createElement("label");label.textContent=field.label===field.key?field.key:field.label+" · "+field.key;
+    const label=document.createElement("label");
+    label.textContent=compact?sourceFieldDisplayLabel(field):field.label===field.key?field.key:field.label+" · "+field.key;
     const input=document.createElement("textarea");input.rows=2;input.maxLength=4096;
     input.value=current[field.key]??"";input.setAttribute("aria-label",field.key);
     input.placeholder="값 입력 (비워 두면 미적용)";
@@ -5430,18 +5456,32 @@ function renderLocalModuleInputs(doc,refs,row,displayRef=null){
     const join=document.createElement("button");join.type="button";join.className="btn secondary";join.textContent="수정 항목 연결";
     join.addEventListener("click",()=>{input.value=items.value.split(/\r?\n/).filter(x=>x!=="").join(sep.value);syncStructure();refresh();});
     editor.append(summary,sep,split,items,join);
+    let rawTools=row;
     if(sourceHasStructuredInput(field)){
-      if(doc.input_model.fields.length>1)row.append(label);
-      syncStructure=renderSourceInput(field,input,row,()=>refresh());
+      syncStructure=renderSourceInput(field,input,row,()=>refresh(),{compact});
       const advanced=document.createElement("details");advanced.className="fold season-source-raw";
-      const title=document.createElement("summary");title.textContent="원문 입력 · "+field.key;
-      advanced.append(title,input);
+      const title=document.createElement("summary");title.textContent=compact?sourceFieldDisplayLabel(field)+" · "+field.key:"원문 입력 · "+field.key;
+      advanced.append(title);
+      if(compact&&field.examples.length)advanced.append(examples);
+      advanced.append(input);
       if(field.separator)advanced.append(editor);
-      if(field.examples.length)row.append(examples);
-      row.append(advanced);
+      if(!compact&&field.examples.length)row.append(examples);
+      (shared||row).append(advanced);
       const originalSync=syncStructure;
-      syncStructure=()=>{const parsed=originalSync();if(parsed.unknown)advanced.open=true;};
+      syncStructure=()=>{const parsed=originalSync();if(parsed.unknown){if(shared)shared.open=true;advanced.open=true;}};
       syncStructure();
+    }else if(compact){
+      const line=document.createElement("div");line.className="field season-source-raw-primary";
+      input.id="source-raw-"+field.key+"-"+row.dataset.definitionId;label.htmlFor=input.id;
+      line.append(label,input);row.append(line);
+      if(field.examples.length||field.separator){
+        rawTools=document.createElement("details");rawTools.className="fold";
+        const title=document.createElement("summary");title.textContent=sourceFieldDisplayLabel(field)+" · "+field.key;
+        rawTools.append(title);
+        if(field.examples.length)rawTools.append(examples);
+        if(field.separator)rawTools.append(editor);
+        shared.append(rawTools);
+      }
     }else row.append(label,input,examples,editor);
     if(field.separator&&!sourceHasStructuredInput(field)){
       const observed=[...new Set(field.examples.flatMap(v=>v.split(field.separator)).filter(Boolean))];
@@ -5452,11 +5492,12 @@ function renderLocalModuleInputs(doc,refs,row,displayRef=null){
         observed.forEach((v,i)=>pick.appendChild(option(String(i+1),v)));
         pick.addEventListener("change",()=>{const v=observed[Number(pick.value)-1];if(v){
           input.value=input.value?input.value+field.separator+v:v;refresh();}pick.value="";});
-        row.append(pick);
+        rawTools.append(pick);
       }
     }
     inputs.push({field,input});input.addEventListener("input",()=>{syncStructure();refresh();});
   }
+  if(shared)row.append(shared);
   const preview=document.createElement("p");preview.className="hint";
   const apply=document.createElement("button");apply.type="button";apply.className="btn secondary";apply.textContent="입력 적용";
   const off=document.createElement("button");off.type="button";off.className="btn secondary";off.textContent="미사용";
