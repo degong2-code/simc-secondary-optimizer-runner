@@ -2229,9 +2229,10 @@ def build(user,folder,binary,revision,static_cache_path=None,
                     probe_profile.encode("utf8")).hexdigest(),
                 "native_calls":0,"no_optimization_or_budget_produced":True}
     if verified_modules:
-        # Static G/L and oil probes above exclude this adapter. Supported
-        # variants have source-reviewed no static delta; ordinary runtime
-        # Native rating checks remain authoritative.
+        # Static G/L and oil probes above exclude these inputs. Packaged
+        # variants are source-reviewed; local user models explicitly assume
+        # no extra static CHMV outside the budget. Ordinary runtime input
+        # accounting does not independently prove that assumption.
         profile=season_modules.apply_profile(profile,verified_modules)
         cfg["source"]["profile_sha256"]=hashlib.sha256(profile.encode("utf8")).hexdigest()
     if power_infusion:
