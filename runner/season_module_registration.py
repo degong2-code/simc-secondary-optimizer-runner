@@ -201,7 +201,7 @@ def register_local(report, *, revision, game_build, label, fields, root=None):
         candidate=candidates.get(key,{})
         available=candidate.get("local_input",{})
         modules.need(available.get("available") and available.get("registrations")
-                     and available.get("examples"),"SEASON_LOCAL_ACTOR_SCOPE_UNRESOLVED")
+                     and type(available.get("examples")) is list,"SEASON_LOCAL_ACTOR_SCOPE_UNRESOLVED")
         for hit in available["registrations"]:
             evidence.add((hit["path"],hit["blob_sha"]))
         for hit in candidate["witnesses"]:
