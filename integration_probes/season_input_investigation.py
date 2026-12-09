@@ -4,7 +4,8 @@ Explicit comparable inputs and ownership come from the caller. Syntax adapters
 may be incomplete; unresolved source locations are first-class evidence.
 No content names, IDs, known option types or fixed value grammar are required.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
+import hashlib
 import re
 
 _ASSIGNMENT = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(\+=|=)\s*(.*)$')
@@ -119,6 +120,38 @@ def inspect_option_source(source, *, registration_markers=('add_option',)):
         records.append({'line': number, 'literal': literal.group(1), 'helper': found.group(1)})
     return {'records': records, 'unresolved_lines': unresolved,
             'status': 'SOURCE_OBSERVATIONS_ONLY'}
+
+
+
+def compare_option_sources(current, *, baseline=None, registration_markers=('add_option',)):
+    """Compare an explicitly paired source scope, including unrecognized changes.
+
+    An unchanged lexical projection must not hide a changed source. A digest
+    difference is a review hint, not proof of a new option or changed semantics.
+    This does not discover arbitrary source paths or parse new C++ syntax.
+    """
+    now = inspect_option_source(current, registration_markers=registration_markers)
+    old = (None if baseline is None else
+           inspect_option_source(baseline, registration_markers=registration_markers))
+    digest = lambda text: hashlib.sha256(text.encode('utf-8')).hexdigest()
+    inventory = lambda result: Counter((r['literal'], r['helper']) for r in result['records'])
+    source_changed = None if baseline is None else digest(current) != digest(baseline)
+    changes = []
+    if old is not None:
+        before, after = inventory(old), inventory(now)
+        changes = [{'literal': key[0], 'helper': key[1], 'before': before[key], 'after': after[key]}
+                   for key in sorted(before.keys() | after.keys()) if before[key] != after[key]]
+    if not now['records'] or now['unresolved_lines'] or (old and old['unresolved_lines']):
+        status = 'COVERAGE_REVIEW_REQUIRED'
+    elif source_changed and not changes:
+        status = 'SOURCE_CHANGED_WITHOUT_REGISTRATION_DELTA'
+    elif source_changed:
+        status = 'SOURCE_CHANGED_WITH_REGISTRATION_DELTA'
+    else:
+        status = 'SOURCE_OBSERVATIONS_ONLY'
+    return {'status': status, 'source_changed': source_changed, 'current_sha256': digest(current),
+            'baseline_sha256': None if baseline is None else digest(baseline),
+            'registration_changes': changes, 'current': now, 'baseline': old}
 
 
 def correlate(report, declarations):
