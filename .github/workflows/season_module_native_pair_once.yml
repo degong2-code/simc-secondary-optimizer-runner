@@ -227,7 +227,7 @@ jobs:
 
   exact-trait-source:
     # Independent source observations only; no build or Native dependency.
-    if: contains(github.event.head_commit.message, '[season-module-trait-source-once]')
+    if: contains(github.event.head_commit.message, '[season-module-trait-source-once]') || contains(github.event.head_commit.message, '[season-module-trait-source-reuse-once]')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -239,11 +239,24 @@ jobs:
           python-version: '3.12'
       - name: Focused pure trait graph regressions
         run: python -m unittest tests.test_season_module_trait_source_once -v
+      - name: Recover exact retained response from prior source observation
+        if: contains(github.event.head_commit.message, '[season-module-trait-source-reuse-once]')
+        uses: actions/download-artifact@v5
+        with:
+          name: season-module-trait-source-observation
+          run-id: 48236397773
+          github-token: ${{ github.token }}
+          path: out/prior-trait-response
       - name: Observe exact-build original DB2 relations for existing reviewed choices
+        shell: bash
         run: |
+          extra=()
+          if [ -f out/prior-trait-response/receipt.json ]; then
+            extra+=(--prior-observation out/prior-trait-response)
+          fi
           python integration_probes/season_module_trait_source_once.py \
             --definition midnight_folio_71319_04e8e41 --option omnium_talents \
-            --out out/season-trait-source
+            --out out/season-trait-source "${extra[@]}"
       - name: Retain reusable sealed source bytes and scoped observations
         if: always()
         uses: actions/upload-artifact@v6
