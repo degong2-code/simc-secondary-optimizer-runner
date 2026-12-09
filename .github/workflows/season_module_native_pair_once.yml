@@ -91,3 +91,134 @@ jobs:
             out/pair/
           retention-days: 7
           if-no-files-found: warn
+
+  exact-pinned-build-pair:
+    # Developer-only, explicit one-shot. Never a normal user/update prerequisite.
+    if: contains(github.event.head_commit.message, '[season-module-pinned-build-once]')
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Reuse exact project cache or build pinned source once with existing recipe
+        shell: pwsh
+        env:
+          PYTHONPATH: runner
+        run: |
+          @'
+          import hashlib, json, pathlib, subprocess, sys, tempfile, urllib.request
+          import season_module_inputs as modules
+          import v193_simc_local_updater as updater
+          import v660_simc_one_click_provision as cache
+          import v1000_local_simc_source_build as builder
+
+          # Fixed QA case only; production discovery remains data-driven.
+          definition, variant_id = "midnight_folio_71319_04e8e41", "mage_fire"
+          doc, digest = modules.load(definition)
+          rev, build = doc["simc_revision"], doc["game_build"]
+          source = next(v["source"] for v in doc["variants"] if v["id"] == variant_id)
+          out = pathlib.Path("out/pinned-build-pair").resolve()
+          out.mkdir(parents=True, exist_ok=True)
+          receipt = {"status": "STARTED", "source_revision": rev, "game_build": build,
+                     "definition_sha256": digest, "compile_attempts": 0,
+                     "cache_archive_attempts": 0, "pair_invocations": 0}
+          def save(status):
+              receipt["status"] = status
+              (out/"acquisition.json").write_text(json.dumps(receipt, indent=2)+"\n", encoding="utf8")
+              print("PINNED_PAIR_ACQUISITION", json.dumps(receipt, sort_keys=True), flush=True)
+          save("STARTED")
+          try:
+              with tempfile.TemporaryDirectory(prefix="simc-pinned-qa-") as td:
+                  scratch = pathlib.Path(td)
+                  exe = None
+                  raw = None
+                  # Same trusted project-release index and digest checks as product.
+                  try:
+                      choices = [c for c in cache.published_candidates(build) if c["source_sha"] == rev]
+                      receipt["exact_cache_candidates"] = len(choices)
+                      if len(choices) == 1:
+                          candidate = choices[0]
+                          receipt["cache_archive_attempts"] = 1
+                          save("CHECKING_EXACT_PROJECT_CACHE")
+                          proof = updater.generated_source_build(rev)
+                          assert proof["source_build"] == build and proof["source_revision"] == rev
+                          archive = scratch/"cache.zip"
+                          cache.download_release_zip(candidate, archive)
+                          inner = cache.inspect_artifact(archive)
+                          assert (inner["source_sha"], inner["game_build"]) == (rev, build)
+                          manager = updater.SimCManager(scratch/"managed")
+                          result = manager.install_self_built(str(archive), sevenzip=updater.find_sevenzip())
+                          candidate_exe = pathlib.Path(result["active_binary"]).resolve()
+                          assert updater.sha256(candidate_exe) == inner["cli_sha256"]
+                          url = updater.SOURCE_BASE+rev+"/"+source["path"]
+                          with urllib.request.urlopen(url, timeout=20) as res:
+                              assert res.status == 200 and res.geturl() == url
+                              raw = res.read(1024*1024+1)
+                          assert len(raw) <= 1024*1024
+                          assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest() == source["blob_sha"]
+                          exe = candidate_exe
+                          receipt["origin"] = "PROJECT_SELF_BUILT_CACHE"
+                          receipt["cache_archive_sha256"] = inner["artifact_sha256"]
+                  except (OSError, ValueError, KeyError, AssertionError, RuntimeError) as exc:
+                      receipt["cache_blocker"] = str(exc)[:300]
+                      exe = None
+                      raw = None
+                  if exe is None:
+                      tools = builder.discover_tools()
+                      if tools is None:
+                          raise updater.UpdateBlocked("PINNED_QA_EXISTING_BUILD_TOOLS_UNAVAILABLE")
+                      # Do not install tools, publish releases, or alter the user's environment.
+                      log = out/"build.log"
+                      log.write_bytes(b"")
+                      save("FETCH_PINNED_SOURCE")
+                      upstream = scratch/"upstream"
+                      env = builder.fetch_source(tools, upstream, rev, build, log)
+                      # Read the exact Git blob, not a potentially CRLF-converted working tree.
+                      raw = subprocess.check_output([tools["git"], "show", rev+":"+source["path"]],
+                          cwd=str(upstream), env=env, timeout=30)
+                      assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest() == source["blob_sha"]
+                      receipt["compile_attempts"] = 1
+                      save("BUILD_REQUESTED")
+                      exe, parallel = builder.compile_cli(tools, upstream, scratch/"build", env, log,
+                          lambda stage: save(stage))
+                      receipt["origin"] = "PINNED_OFFICIAL_SOURCE_LOCAL_BUILD"
+                      receipt["parallel"] = parallel
+                      updater.probe_cli(exe, expected_build=build)
+                  receipt["binary_sha256"] = updater.sha256(exe)
+                  (out/"source.simc").write_bytes(raw)
+                  save("EXACT_CLI_AVAILABLE")
+                  receipt["pair_invocations"] = 1
+                  save("PAIR_REQUESTED")
+                  subprocess.run([sys.executable, "integration_probes/season_module_native_pair_once.py",
+                      "--definition", definition, "--variant", variant_id,
+                      "--simc", str(exe), "--source-profile", str(out/"source.simc"),
+                      "--out", str(out/"pair")], check=True, timeout=360)
+                  pair = json.loads((out/"pair"/"receipt.json").read_text(encoding="utf8"))
+                  assert pair["status"] == "PASS_REAL_OFF_ON_SAME_STATIC_RATING"
+                  assert pair["binary_sha256"] == receipt["binary_sha256"]
+                  receipt["native_attempts"] = pair["native_attempts"]
+                  save("PAIR_PASS")
+          except Exception as exc:
+              receipt["problem"] = str(exc)[:500]
+              pair_path = out/"pair"/"receipt.json"
+              if pair_path.is_file():
+                  receipt["native_attempts"] = json.loads(pair_path.read_text(encoding="utf8")).get("native_attempts")
+              save("BLOCKED")
+              raise
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'PINNED_QA_FAILED' }
+      - name: Retain bounded build log and actual public-profile proof
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: season-module-pinned-build-native-pair
+          path: |
+            out/pinned-build-pair/acquisition.json
+            out/pinned-build-pair/build.log
+            out/pinned-build-pair/pair/
+          retention-days: 7
+          if-no-files-found: warn
