@@ -1,0 +1,34 @@
+{
+  "definition_id": "midnight_folio_71319_04e8e41_choices_v2",
+  "predecessor_definition_id": "midnight_folio_71319_04e8e41",
+  "predecessor_sha256": "437e4becc835cc226eb0ece09ebbacfee8f4cd1e1cadf2916e085c2ba70ad978",
+  "graph_sha256": "c631a8ec648e6b89a8747b475161ad83d1f8dc04107f091fa08f257d9a0618d5",
+  "trait_source": {
+    "path": "engine/dbc/generated/trait_data.inc",
+    "blob_sha": "a5a0a1d1114cba09f0916aca350c480a3d658ff0"
+  },
+  "shape": "COMPLETE_OBSERVED_CHAIN_AND_INDEPENDENT_SINGLETON_LEAVES",
+  "option_key": "omnium_talents",
+  "required_group_count": 5,
+  "optional_group_count": 2,
+  "scope_label": "기본 5개 해금 기준 · 추가 강화는 목표 시점에 해금할 룬만 선택하세요. 실제 캐릭터의 해금 상태는 확인하지 않습니다.",
+  "references": [
+    "https://worldofwarcraft.blizzard.com/en-us/news/24277442/",
+    "https://worldofwarcraft.blizzard.com/ko-kr/news/24317868",
+    "https://www.wowhead.com/guide/midnight/omnium-folio-unlock-buffs-rewards",
+    "https://github.com/Gethe/wow-ui-source/blob/440c243e015489ff216f2f57a92530ee10643c2d/Interface/AddOns/Blizzard_APIDocumentationGenerated/SharedTraitsDocumentation.lua",
+    "https://github.com/simulationcraft/simc/blob/04e8e41dba7876cf9853224bf74fb7f7c60a8cab/engine/player/unique_gear_midnight.cpp"
+  ],
+  "localized_labels": {
+    "Rune of Void-Touched Orbs": "공허에 물든 보주의 룬",
+    "Rune of Unleashed Fire": "해방된 화염의 룬",
+    "Rune of Lingering": "잔존의 룬",
+    "Rune of Critical Power": "치명적인 힘의 룬",
+    "Rune of Burning Haste": "불타는 가속의 룬",
+    "Rune of Masterful Cunning": "능수능란한 계략의 룬",
+    "Rune of the Versatile Warrior": "다재다능한 전사의 룬",
+    "Rune of Empowerment": "강화의 룬",
+    "Rune of Critical Mass": "임계 질량의 룬"
+  },
+  "review_notes": "Human-reviewed scope, not a universal rule or client-state certificate. Blizzard original description confirms one selection per original enhancement row and one Mote per unlock; original graph and all five exact predecessors corroborate distinct complete base chain. Korean 12.1.7 official patch notes confirm two new independent enhancements and two additional Motes; updated Wowhead search excerpt explicitly confirms either new rune can be unlocked first. Exact client C_Traits APIs confirm actual account-dependent availability/cost are live state; target scenario assumes selected unlocks, no claim of present account eligibility. All base groups required in this adapter; partial base progression not modeled. New independent singleton leaves each attach to a required node. SimC player initialization and exact expansion parser review plus unique_gear_midnight.cpp 6547–6823,7176–7191 establish current reviewed no additional static CHMV path: selected stat buff is triggered, Empowerment multiplies that triggered buff, Critical Mass uses proc action, Echoes/Residual/Overload are effect modifiers; defensive entries all already occur in prior reviewed profiles. SimC owns actual effect behavior, warnings and DPS; previous Native pair covers one exact v1 choice only. No hardcoded node/entry list; labels use Korean official text where confirmed, English source names otherwise. Original exact variants remain executable without migration."
+}
