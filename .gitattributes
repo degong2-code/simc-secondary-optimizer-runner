@@ -3,3 +3,7 @@
 # JSON caches globally; only the seven pinned original SimC fixtures require
 # byte-identical worktree materialization across Windows/Linux.
 integration_probes/fixtures/*.simc text eol=lf
+
+# Module selection references pin exact definition bytes; checkout must not
+# introduce CRLF-dependent identities. Keep other JSON files unchanged.
+data/season_modules/*.json text eol=lf
