@@ -128,6 +128,52 @@ class ResearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_research(paths=["not-in-tree"], opener=no_http)
 
+    def test_automatic_discovery_uses_actual_profile_names_and_registration_not_content_names(self):
+        old=self.blob("mage=x\nspec=fire\n")
+        core_source=self.blob('add_option( opt_string("future_option", future_state) );\nconsume(future_state);\n')
+        other=self.blob('add_option( opt_bool("ordinary_runtime", flag) );')
+        mage=self.blob("mage=x\nspec=fire\nfuture_option=17:3/19:1\nhead=id=123\nactions=x\n")
+        rogue=self.blob("rogue=y\nspec=subtlety\nfuture_option=4/5\nnew_form+=abc\n")
+        self.store(B,{"profiles/TIER1/TIER1_Mage_Fire.simc":old,
+                      "profiles/TIER2/TIER2_Mage_Fire.simc":mage,
+                      "profiles/TIER2/TIER2_Rogue_Subtlety.simc":rogue,
+                      "engine/player/player.cpp":core_source,"engine/sim/sim.cpp":other})
+        get=self.opener()
+        got=research.discover(self.manager,revision=B,game_build=BUILD,
+              supported_specs={("mage","fire"),("rogue","subtlety")},opener=get)
+        self.assertEqual(got["status"],"OPTION_INPUT_CANDIDATES")
+        self.assertEqual(got["plan"]["cohort_hint"],"TIER2")
+        self.assertFalse(got["plan"]["cohort_confirmed_current"])
+        self.assertFalse(got["module_admitted"])
+        self.assertFalse(got["core_product_blocked"])
+        rows={r["option_key"]:r for r in got["candidates"]}
+        self.assertEqual(set(rows),{"future_option","new_form"})
+        self.assertEqual(rows["future_option"]["status"],"CORRELATED_OPTION_CANDIDATE")
+        self.assertEqual(rows["future_option"]["consumer_hints"][0]["reference_lines"],[2])
+        self.assertEqual(rows["future_option"]["observed_values"],
+                         [{"operator":"=","value":"17:3/19:1"},{"operator":"=","value":"4/5"}])
+        self.assertEqual(rows["new_form"]["status"],"UNRESOLVED_OPTION_CANDIDATE")
+        self.assertEqual(rows["new_form"]["forms"][0]["operator"],"+=")
+        self.assertEqual(get.call_count,4)
+        self.assertEqual(got["unique_blob_attempts"],4)
+
+    def test_automatic_discovery_no_candidate_and_unknown_are_normal_distinct_results(self):
+        profile=self.blob("mage=x\nspec=fire\nhead=id=7\n")
+        source=self.blob('add_option( opt_string("spec", spec_str) );')
+        spec={("mage","fire")}
+        self.store(B,{"profiles/NEW/NEW_Mage_Fire.simc":profile,"engine/player/player.cpp":source})
+        got=research.discover(self.manager,revision=B,game_build=BUILD,supported_specs=spec,opener=self.opener())
+        self.assertEqual(got["status"],"NO_CANDIDATES_IN_EXAMINED_SCOPE")
+        self.assertFalse(got["core_product_blocked"])
+        self.assertFalse(got["module_admitted"])
+        self.store(B,{"unrecognized.layout":profile})
+        never=mock.Mock(side_effect=AssertionError("NO_FETCH_FOR_UNRESOLVED_LAYOUT"))
+        unknown=research.discover(self.manager,revision=B,game_build=BUILD,supported_specs=spec,opener=never)
+        self.assertEqual(unknown["status"],"SOURCE_DISCOVERY_UNRESOLVED")
+        self.assertEqual(unknown["plan"]["status"],"PROFILE_LAYOUT_UNRESOLVED")
+        self.assertFalse(unknown["core_product_blocked"])
+        never.assert_not_called()
+
     def test_bounded_batches_and_unchanged_source_skip(self):
         ident = self.blob("new structure")
         self.store(A, {"same": ident, "deleted": ident})
