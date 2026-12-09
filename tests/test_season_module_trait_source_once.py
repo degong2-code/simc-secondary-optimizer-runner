@@ -1,5 +1,8 @@
 """Focused pure relationship observation regressions; no HTTP or Native."""
 import unittest
+import hashlib
+import pathlib
+import tempfile
 from integration_probes import season_module_trait_source_once as probe
 
 
@@ -66,6 +69,29 @@ class TestTraitSourceObservation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "DUPLICATE_ID"):
             list(probe.parse(raw, "TraitNode"))
         self.assertFalse(probe.header_ok(b"ID,ID,Type\n", "TraitNode"))
+
+    def test_actual_wago_header_alias_and_prior_response_reuse(self):
+        table = "TraitNodeXTraitNodeEntry"
+        raw = b"ID,TraitNodeID,TraitNodeEntryID,_Index\n1,2,3,0\n"
+        self.assertTrue(probe.header_ok(raw, table))
+        self.assertFalse(probe.header_ok(b"ID,TraitNodeID,TraitNodeEntryID,Index,_Index\n", table))
+        self.assertEqual(list(probe.parse(raw, table))[0]["_Index"], "0")
+        build = "1.2.3.4"
+        url = "https://wago.tools/db2/example"
+        prior = {"game_build":build,"unverified_response":{"table":table,
+                 "source_url":url,"content_type":"text/csv","bytes":len(raw),
+                 "sha256":hashlib.sha256(raw).hexdigest()}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            (root/"unverified").mkdir()
+            path=root/"unverified"/(table+".response")
+            path.write_bytes(raw)
+            self.assertEqual(probe.reuse_prior_response(root,prior,table,build,url),raw)
+            with self.assertRaisesRegex(ValueError,"SCOPE_MISMATCH"):
+                probe.reuse_prior_response(root,prior,table,"1.2.3.5",url)
+            path.write_bytes(raw+b" ")
+            with self.assertRaisesRegex(ValueError,"HASH_MISMATCH"):
+                probe.reuse_prior_response(root,prior,table,build,url)
 
     def test_observed_grammar_not_general_option_permission(self):
         doc={"variants":[{"assignments":{"arbitrary_trait_option":"101:1/103:2"}},
