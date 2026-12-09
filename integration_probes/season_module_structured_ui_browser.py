@@ -271,8 +271,8 @@ def main():
                 record_behavior["draftBefore"]=="x:2|y:4" and
                 record_behavior["applied"]=="newer:7|new:9","LOSSLESS_RECORD_EDITOR:"+str(record_behavior))
             draft_behavior=driver.execute_async_script("""
-                const model=arguments[0],done=arguments[1];
-                const card=()=>document.querySelector('[data-definition-id="'+model.definition_id+'"]');
+                const definitionId=arguments[0],done=arguments[1];
+                const card=()=>document.querySelector('[data-definition-id="'+definitionId+'"]');
                 const raw=()=>card().querySelector('textarea[aria-label="future_custom"]');
                 const before=JSON.stringify(seasonModuleDraft());
                 raw().value="pending:9|next:2";raw().dispatchEvent(new Event("input"));
