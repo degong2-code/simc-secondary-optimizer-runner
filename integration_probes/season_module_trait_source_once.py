@@ -65,9 +65,35 @@ def header_fields(raw):
     except (UnicodeError, csv.Error, StopIteration):
         return []
 
+def missing_columns(header, table):
+    # WoWDBDefs Index -> actual Wago CSV _Index. This is a reviewed source
+    # field alias, not a game content rule. Preserve the original column name.
+    observed = set(header)
+    if table == "TraitNodeXTraitNodeEntry" and "_Index" in observed:
+        if "Index" in observed:
+            return ["AMBIGUOUS_Index"]
+        observed.add("Index")
+    return sorted(set(COLUMNS[table]) - observed)
+
 def header_ok(raw, table):
     header = header_fields(raw)
-    return len(header) == len(set(header)) and set(COLUMNS[table]) <= set(header)
+    return len(header) == len(set(header)) and not missing_columns(header, table)
+
+def reuse_prior_response(directory, prior, table, build, url):
+    row = prior.get("unverified_response", {})
+    if row.get("table") != table:
+        return None
+    need(prior.get("game_build") == build and row.get("source_url") == url
+         and row.get("content_type","").startswith("text/csv"),
+         "TRAIT_PRIOR_RESPONSE_SCOPE_MISMATCH")
+    path = directory / "unverified" / (table+".response")
+    need(path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_TABLE,
+         "TRAIT_PRIOR_RESPONSE_FILE_INVALID")
+    raw = path.read_bytes()
+    need(len(raw) == row.get("bytes") and hashlib.sha256(raw).hexdigest() == row.get("sha256"),
+         "TRAIT_PRIOR_RESPONSE_HASH_MISMATCH")
+    need(header_ok(raw, table), "TRAIT_PRIOR_RESPONSE_SCHEMA_UNRESOLVED")
+    return raw
 
 def parse(raw, table):
     need(header_ok(raw, table), "TRAIT_SOURCE_SCHEMA_MISMATCH:" + table)
@@ -157,19 +183,22 @@ def main():
     p.add_argument("--definition", required=True)
     p.add_argument("--option", required=True)
     p.add_argument("--out", type=pathlib.Path, required=True)
+    p.add_argument("--prior-observation", type=pathlib.Path)
     a = p.parse_args()
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/"runner"))
     import season_module_inputs as modules
     import v216_environment_build_coordinator as coordinator
     doc, digest = modules.load(a.definition)
     build = doc["game_build"]
+    prior = (json.loads((a.prior_observation/"receipt.json").read_text(encoding="utf8"))
+             if a.prior_observation else {})
     need(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+", build), "TRAIT_SOURCE_BUILD_INVALID")
     a.out.mkdir(parents=True, exist_ok=True)
     root = a.out / build
     root.mkdir(exist_ok=True)
     receipt = {"status": "STARTED", "game_build": build, "simc_revision": doc["simc_revision"],
                "definition_sha256": digest, "option": a.option, "http_attempts": 0,
-               "total_bytes": 0, "tables": {}, "native_calls": 0,
+               "total_bytes": 0, "prior_response_reuses": 0, "tables": {}, "native_calls": 0,
                "gameplay_legality_verified": False, "module_admitted": False}
     def save():
         (a.out/"receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False)+"\n", encoding="utf8")
@@ -179,7 +208,17 @@ def main():
         url = "https://wago.tools/db2/"+table+"/csv?"+urlencode({"build":build,"locale":"enUS"})
         receipt["current_table"] = table
         save()
+        origin = "EXISTING_SAME_BUILD_SEAL"
         def obtain():
+            nonlocal origin
+            if a.prior_observation:
+                reused = reuse_prior_response(a.prior_observation, prior, table, build, url)
+                if reused is not None:
+                    origin = "PRIOR_EXACT_RESPONSE_REVALIDATED"
+                    receipt["prior_response_reuses"] += 1
+                    save()
+                    return reused
+            origin = "HTTP_EXACT_BUILD_REQUEST"
             receipt["http_attempts"] += 1
             save()
             data = bytearray()
@@ -205,7 +244,7 @@ def main():
                 receipt["unverified_response"] = {"table":table, "source_url":url,
                     "bytes":len(raw), "sha256":hashlib.sha256(raw).hexdigest(),
                     "content_type":content_type, "header": [x[:160] for x in fields[:80]],
-                    "missing_columns": sorted(set(COLUMNS[table])-set(fields)),
+                    "missing_columns": missing_columns(fields, table),
                     "first_bytes_preview":raw[:240].decode("utf8",errors="replace")}
                 save()
             return raw
@@ -216,7 +255,7 @@ def main():
         receipt["total_bytes"] += len(raw)
         need(len(raw) <= MAX_TABLE and receipt["total_bytes"] <= MAX_TOTAL, "TRAIT_SOURCE_SIZE_LIMIT")
         receipt["tables"][table] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
-                                    "source_url": url, "receipt_sha256": stamp}
+                                    "source_url": url, "receipt_sha256": stamp, "origin": origin}
         save()
         yield from parse(raw, table)
     try:
