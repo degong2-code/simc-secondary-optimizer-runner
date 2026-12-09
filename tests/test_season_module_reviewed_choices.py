@@ -254,11 +254,32 @@ const examples=tree.find(e=>e.tagName==="SELECT");examples.value="1";examples.li
 assert.equal(localInput.value,"33:1/42:2");
 const split=tree.find(e=>e.tagName==="BUTTON"&&e.textContent==="현재 값 분리");
 const join=tree.find(e=>e.tagName==="BUTTON"&&e.textContent==="수정 항목 연결");
-const items=tree.filter(e=>e.tagName==="TEXTAREA")[1];
-const localSep=tree.filter(e=>e.tagName==="SELECT")[1];localSep.value="/";split.listeners.click[0]();
-assert.equal(items.value,"33:1\n42:2");
-items.value="42:7\n33:1\nnew:9";localSep.value="|";join.listeners.click[0]();
+const localSep=tree.find(e=>e.className==="season-record-delimiters");
+const editor=()=>flatten(localRow);
+const values=()=>editor().filter(e=>e.className==="season-record-value");
+const press=label=>editor().find(e=>e.getAttribute("aria-label")===label).listeners.click[0]();
+localSep.value="/";split.listeners.click[0]();
+assert.equal(values().map(e=>e.value).join("|"),"33:1|42:2");
+press("항목 2 위로");
+values()[0].value="42:7";values()[0].listeners.input[0]();
+localSep.value="|";press("구분자 통일");press("항목 추가");
+values()[2].value="new:9";values()[2].listeners.input[0]();
+assert.equal(localInput.value,"33:1/42:2");
+join.listeners.click[0]();
 assert.equal(localInput.value,"42:7|33:1|new:9");
+for(const raw of ["", "a:1//b:2|", "/a|b/", "prefix,x:1|y:2:0/z", "a||b//"]){
+  const records=sourceRecordSplit(raw,["/","|",","]);
+  assert.equal(sourceRecordJoin(records),raw);
+}
+localInput.value="prefix,91:2:0|73//74:1/";
+localSep.value="/|,";split.listeners.click[0]();
+assert.equal(values().map(e=>e.value).join("~"),"prefix~91:2:0~73~~74:1~");
+join.listeners.click[0]();
+assert.equal(localInput.value,"prefix,91:2:0|73//74:1/");
+values()[1].value="91:3:1";values()[1].listeners.input[0]();
+localInput.value="newer:7";join.listeners.click[0]();
+assert.equal(localInput.value,"newer:7"); // stale record draft cannot overwrite current raw
+localInput.value="42:7|33:1|new:9";
 tree.find(e=>e.tagName==="BUTTON"&&e.textContent==="입력 적용").listeners.click[0]();
 const localRef=seasonModuleDraft().find(r=>r.definition_id===localDoc.definition_id);
 assert.equal(localRef.manual_assignments.future_option,"42:7|33:1|new:9");

@@ -223,6 +223,53 @@ def main():
                 time.sleep(.15)
                 driver.save_screenshot(str(out/f"synthetic-mixed-{width}.png"))
             report["mixed_geometry"]=mixed_geometry
+            # Historical real parser shape, synthetic tokens, exact lexical editing only.
+            # No historical callback or actual game rules are registered.
+            record_behavior=driver.execute_script("""
+                const card=document.querySelector('[data-definition-id="'+arguments[0]+'"]');
+                const raw=card.querySelector('textarea[aria-label="future_custom"]');
+                const detail=[...card.querySelectorAll(".season-record-editor")].find(e=>e.querySelector('[aria-label="future_custom 구분자"]'));
+                detail.closest(".season-source-advanced").open=true;
+                detail.parentElement.open=true;detail.open=true;
+                const sep=detail.querySelector(".season-record-delimiters");
+                const btn=s=>[...detail.querySelectorAll("button")].find(e=>e.textContent===s);
+                const values=()=>[...detail.querySelectorAll(".season-record-value")];
+                const boundaries=()=>[...detail.querySelectorAll(".season-record-boundary")].map(x=>x.value);
+                const initial="tree,91:2:0|73//74:1/";
+                raw.value=initial;raw.dispatchEvent(new Event("input"));
+                sep.value="/|,";btn("현재 값 분리").click();
+                const parsed=values().map(x=>x.value),separators=boundaries();
+                btn("수정 항목 연결").click();
+                const roundtrip=raw.value===initial;
+                values()[1].value="91:3:1";values()[1].dispatchEvent(new Event("input"));
+                const pending=raw.value===initial;
+                btn("수정 항목 연결").click();
+                const edited=raw.value;
+                detail.querySelector('[aria-label="항목 3 위로"]').click();
+                btn("수정 항목 연결").click();
+                const moved=raw.value;
+                raw.value="newer:7";raw.dispatchEvent(new Event("input"));
+                btn("수정 항목 연결").click();
+                const stale=raw.value==="newer:7";
+                sep.value="/";btn("현재 값 분리").click();btn("항목 추가").click();
+                values()[1].value="new:9";values()[1].dispatchEvent(new Event("input"));
+                sep.value="|";btn("구분자 통일").click();btn("수정 항목 연결").click();
+                const unified=raw.value;
+                // Explicit module application, not a side effect of record editor.
+                const draftBefore=seasonModuleDraft()[0].manual_assignments.future_custom;
+                [...card.querySelectorAll("button")].find(e=>e.textContent==="선택 적용").click();
+                return {parsed,separators,roundtrip,pending,edited,moved,stale,unified,draftBefore,
+                    applied:seasonModuleDraft()[0].manual_assignments.future_custom};
+            """,fixture["definition_id"])
+            report["record_editor"]=record_behavior
+            need(record_behavior["parsed"]==["tree","91:2:0","73","","74:1",""] and
+                record_behavior["separators"]==["",",","|","/","/","/"] and
+                record_behavior["roundtrip"] and record_behavior["pending"] and record_behavior["stale"] and
+                record_behavior["edited"]=="tree,91:3:1|73//74:1/" and
+                record_behavior["moved"]=="tree,73|91:3:1//74:1/" and
+                record_behavior["unified"]=="newer:7|new:9" and
+                record_behavior["draftBefore"]=="x:2|y:4" and
+                record_behavior["applied"]=="newer:7|new:9","LOSSLESS_RECORD_EDITOR:"+str(record_behavior))
             report["status"]="PASS"
         finally:
             if driver:driver.quit()

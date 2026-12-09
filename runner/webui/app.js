@@ -5413,6 +5413,115 @@ function renderSourceInput(field,input,row,refresh,{compact=false}={}){
   wrap.append(note);row.append(wrap);sync();return sync;
 }
 
+// Lexical editing aid for unfamiliar compound inputs. This is not a parser
+// for game effects, ranks, slot roles or accepted SimC grammar.
+function sourceRecordDelimiters(value){
+  return typeof value==="string"&&/^[/,;|:]{1,5}$/.test(value)&&
+    new Set(value).size===value.length?[...value]:null;
+}
+function sourceRecordSplit(raw,delimiters){
+  const selected=new Set(delimiters),records=[];
+  if(raw==="")return records;
+  let before="",value="";
+  for(const c of raw){
+    if(selected.has(c)){records.push({before,value});before=c;value="";}
+    else value+=c;
+  }
+  records.push({before,value});
+  return records;
+}
+function sourceRecordJoin(records){
+  return records.map(r=>r.before+r.value).join("");
+}
+function renderSourceRecordEditor(field,input,refresh){
+  const editor=document.createElement("details");editor.className="fold season-record-editor";
+  const summary=document.createElement("summary");summary.textContent="항목 나누어 편집";
+  const guide=document.createElement("p");guide.className="hint";
+  guide.textContent="구분자만 기준으로 편집합니다. 각 값의 의미나 게임 내 유효성은 판단하지 않습니다.";
+  const tools=document.createElement("div");tools.className="season-record-tools";
+  const label=document.createElement("label");label.textContent="구분자";
+  const sep=document.createElement("input");sep.type="text";sep.value=field.separator||"/";sep.maxLength=5;
+  sep.className="season-record-delimiters";sep.setAttribute("aria-label",field.key+" 구분자");
+  sep.placeholder="/|";label.append(sep);
+  const status=document.createElement("p");status.className="hint";status.setAttribute("aria-live","polite");
+  const list=document.createElement("div");list.className="season-record-list";
+  const button=(name,action,aria=name)=>{
+    const el=document.createElement("button");el.type="button";el.className="btn secondary";
+    el.textContent=name;el.setAttribute("aria-label",aria);el.addEventListener("click",action);return el;
+  };
+  let records=null,base="",parsedDelimiters=[];
+  const delimiters=()=>sourceRecordDelimiters(sep.value);
+  const note=msg=>{status.textContent=msg;};
+  const fresh=()=>{
+    if(records===null){note("먼저 현재 값을 분리하세요.");return false;}
+    if(input.value!==base){note("원문이 변경되었습니다. 현재 값을 다시 분리하세요.");return false;}
+    return true;
+  };
+  const render=()=>{
+    list.replaceChildren();
+    if(records===null)return;
+    records.forEach((record,i)=>{
+      const line=document.createElement("div");line.className="season-record-row";
+      const n=document.createElement("span");n.textContent=String(i+1).padStart(2,"0");
+      const boundary=document.createElement("select");boundary.className="season-record-boundary";
+      boundary.setAttribute("aria-label","항목 "+(i+1)+" 앞 구분자");
+      if(i===0){boundary.appendChild(option("","—"));boundary.disabled=true;}
+      else [...new Set([...parsedDelimiters,...(delimiters()||[]),record.before])].filter(Boolean)
+        .forEach(c=>boundary.appendChild(option(c,c)));
+      boundary.value=record.before;
+      boundary.addEventListener("change",()=>{record.before=boundary.value;});
+      const value=document.createElement("input");value.type="text";value.maxLength=4096;
+      value.className="season-record-value";value.value=record.value;value.placeholder="빈 항목";
+      value.setAttribute("aria-label","항목 "+(i+1)+" 값");
+      value.addEventListener("input",()=>{record.value=value.value;});
+      const actions=document.createElement("div");actions.className="season-record-row-actions";
+      const move=delta=>{
+        const j=i+delta;if(j<0||j>=records.length)return;
+        // Boundary positions are kept; explicitly moving a value changes only its order.
+        [records[i].value,records[j].value]=[records[j].value,records[i].value];render();
+      };
+      const up=button("↑",()=>move(-1),"항목 "+(i+1)+" 위로");up.disabled=i===0;
+      const down=button("↓",()=>move(1),"항목 "+(i+1)+" 아래로");down.disabled=i===records.length-1;
+      const remove=button("×",()=>{
+        records.splice(i,1);if(records.length)records[0].before="";render();
+      },"항목 "+(i+1)+" 삭제");
+      actions.append(up,down,remove);line.append(n,boundary,value,actions);list.append(line);
+    });
+  };
+  const split=button("현재 값 분리",()=>{
+    const ds=delimiters();
+    if(!ds){note("서로 다른 구분자 문자 / , ; | : 를 지정하세요.");return;}
+    const next=sourceRecordSplit(input.value,ds);
+    if(next.length>128){note("128개를 초과하는 항목은 원문에서 수정하세요.");return;}
+    records=next;base=input.value;parsedDelimiters=ds;render();
+    note(records.length+"개 항목 · 빈 항목과 원래 구분자 유지");
+  });
+  const add=button("항목 추가",()=>{
+    if(!fresh())return;
+    const ds=delimiters();
+    if(!ds||records.length>=128){note("구분자 또는 항목 수를 확인하세요.");return;}
+    records.push({before:records.length?ds[0]:"",value:""});render();
+  });
+  const unify=button("구분자 통일",()=>{
+    if(!fresh())return;
+    const ds=delimiters();
+    if(ds?.length!==1){note("통일할 구분자 하나를 지정하세요.");return;}
+    records.forEach((rec,i)=>{rec.before=i?ds[0]:"";});parsedDelimiters=ds;render();
+    note("구분자 변경 초안 · 연결하기 전까지 원문 유지");
+  });
+  const join=button("수정 항목 연결",()=>{
+    if(!fresh())return;
+    const next=sourceRecordJoin(records);
+    if(next.length>4096||/[\s"'\\#]/u.test(next)||next.includes("$(")){
+      note("입력 길이 또는 SimC 단일 값 형식을 확인하세요. 원문은 유지됩니다.");return;
+    }
+    input.value=next;base=next;refresh();
+    note("원문 편집값 반영 · 모듈 적용은 별도로 실행하세요.");
+  });
+  tools.append(label,split,add,unify,join);
+  editor.append(summary,guide,tools,list,status);return editor;
+}
+
 function renderLocalModuleInputs(doc,refs,row,displayRef=null){
   const selected=displayRef||refs.find(r=>r.definition_id===doc.definition_id);
   const prior=selected&&seasonModuleDefinition(selected);
@@ -5445,17 +5554,7 @@ function renderLocalModuleInputs(doc,refs,row,displayRef=null){
       const item=option(String(i+1),label);item.title=v;examples.appendChild(item);
     });
     examples.addEventListener("change",()=>{if(Number(examples.value)>0){input.value=field.examples[Number(examples.value)-1];syncStructure();refresh();}});
-    const editor=document.createElement("details");editor.className="fold";
-    const summary=document.createElement("summary");summary.textContent="구분자 · 항목 수정";
-    const sep=document.createElement("select");sep.setAttribute("aria-label",field.key+" 구분자");
-    for(const d of ["/",",",";","|",":"])sep.appendChild(option(d,d));
-    sep.value=field.separator||"/";
-    const items=document.createElement("textarea");items.rows=3;items.maxLength=4096;items.placeholder="한 줄에 한 항목";
-    const split=document.createElement("button");split.type="button";split.className="btn secondary";split.textContent="현재 값 분리";
-    split.addEventListener("click",()=>{items.value=input.value.split(sep.value).join("\n");});
-    const join=document.createElement("button");join.type="button";join.className="btn secondary";join.textContent="수정 항목 연결";
-    join.addEventListener("click",()=>{input.value=items.value.split(/\r?\n/).filter(x=>x!=="").join(sep.value);syncStructure();refresh();});
-    editor.append(summary,sep,split,items,join);
+    const editor=renderSourceRecordEditor(field,input,()=>{syncStructure();refresh();});
     let rawTools=row;
     if(sourceHasStructuredInput(field)){
       syncStructure=renderSourceInput(field,input,row,()=>refresh(),{compact});
