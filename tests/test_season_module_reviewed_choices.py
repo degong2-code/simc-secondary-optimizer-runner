@@ -89,8 +89,11 @@ class ReviewedChoices(unittest.TestCase):
         oldref={"definition_id":old["definition_id"],"definition_sha256":old["definition_sha256"],
                 "variant_id":"mage_fire"}
         script="const catalog="+json.dumps(catalog,ensure_ascii=True)+";const oldref="+json.dumps(oldref)+";\n"+r"""
+const fixture=setupOptimizerRequestFixture();
+state.seasonGear.season_build=catalog.game_build;
+state.oilCatalog.game_build=catalog.game_build;
 setFields({"season-game-build":catalog.game_build,revision:catalog.simc_revision,
-  "season-module-intent":"[]",omnium:""});
+  "season-module-intent":"[]",omnium:"source_default"});
 updateBudgetPreview=()=>{};designRefreshOptimizer=()=>{};
 state.lastUserBlocker=null;
 seasonModuleCatalog=catalog;
@@ -122,19 +125,81 @@ assert.equal(seasonModuleDraft().length,1);
 assert.equal(ref.definition_id,doc.definition_id);
 assert.equal(ref.variant_id,"pick_1_2_1_4_1_1_0");
 assert.equal(requireSeasonModuleChoices([ref]).length,1);
-assert.equal(seasonModuleVariant(doc,ref.variant_id).assignments.omnium_talents,
+const applied=seasonModuleVariant(doc,ref.variant_id).assignments;
+assert.equal(applied.omnium_talents,
   "136825:1/136816:1/136817:1/136820:1/141201:1/141294:1");
+assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls.season_modules)),[ref]);
+const saved={user:{schema:"v098_target_ilevel_user_scenario_v1",season_modules:[{...ref,assignments:applied}]}};
 c=controls();assert.equal(c.selects[5].value,"1");assert.equal(c.apply.disabled,true);
 c.off.listeners.click[0]();assert.deepEqual(seasonModuleDraft(),[]);
 assert.equal(controls().off.disabled,true);
-setSeasonModuleDraft([ref]);
+assert(!Object.hasOwn(buildRequest().controls,"season_modules"));
+applySelectiveDraft(planSelectiveDraft(saved,["modules"],fixture.spec));
+assert.deepEqual(seasonModuleDraft(),[ref]);
 assert.equal(controls().selects[5].value,"1");
+node("revision").value="a".repeat(40);
+renderSeasonModules();
+assert.equal(seasonModuleDraft()[0].variant_id,ref.variant_id);
+assert.throws(()=>requireSeasonModuleChoices(seasonModuleDraft()),/다시 확인/);
 console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
 """
         result=subprocess.run([node,str(root/"tests/webui_behavior_harness.js"),str(root/"runner/webui/app.js")],
             input=script,cwd=root,text=True,capture_output=True,timeout=30,encoding="utf8")
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS",result.stdout)
+
+    def test_v098_actual_source_composer_with_new_group_choice(self):
+        # Same established synthetic environment seam as the old v1 test.
+        # Actual production profile, budget, seed and replay path; no Native.
+        from unittest import mock
+        import v098_target_user_scenario_bootstrap as boot
+        import v106_user_session_controller as sessions
+        from tests.test_v287_zero_history_v222_user_budget_bridge import ZeroHistoryPreprofileUserBudget
+        doc=next((d for d in modules.catalog(BUILD,REV)["modules"] if d.get("choice_model")),None)
+        if doc is None:
+            self.skipTest("source-generated definition not yet packaged")
+        ref={"definition_id":doc["definition_id"],"definition_sha256":doc["definition_sha256"],
+             "variant_id":"pick_1_2_1_4_3_1_1"}
+        fx=ZeroHistoryPreprofileUserBudget()
+        bundle=fx.synthetic_future_season_source_bundle()
+        bundle["gear"]["season_build"]=BUILD
+        bundle["tier"]["retail_build"]=BUILD
+        bundle["budget"]["retail_build"]=BUILD
+        bundle["settings"]["default_consumables"]["omnium_talents"]=None
+        inp=fx.dynamic_season_profile_inputs(oil=False)
+        inp["v216_numeric_preview"]["calculation"].update(game_build=BUILD,simc_revision=REV)
+        controls=sessions.standard_controls(("mage","frost"))
+        controls.update(final_T=3400,oil_hands=[])
+        off=sessions.user_scenario(controls)
+        on=sessions.user_scenario(dict(controls,season_modules=[ref]))
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td);binary=root/"fake_simc"
+            binary.write_bytes(b"OFFLINE_NOT_SIMC")
+            def compose(user,name):
+                with mock.patch.object(boot,"_v191_raw_gear_tier_link",return_value={}), \
+                     mock.patch.object(boot,"_materialize_admitted_season_v096",
+                         side_effect=lambda **kw:kw["source_only"]) as final:
+                    result=boot.build(user,root/name,binary,REV,current_season_product=True,
+                        season_source_bundle=bundle,season_profile_inputs=inp,season_original_source_paths={},
+                        fresh_installed_environment_path=root/"synthetic-install.json")
+                    final.assert_called_once()
+                    return result
+            a=compose(off,"off");b=compose(on,"on");c=compose(on,"replay")
+            value=modules.variant_for(doc,ref["variant_id"])["assignments"]["omnium_talents"]
+            line="omnium_talents="+value+"\n"
+            self.assertEqual(b["profile_simc"].count(line),1)
+            self.assertEqual(b["profile_simc"].replace(line,""),a["profile_simc"])
+            self.assertEqual(b,c)
+            self.assertEqual(a["budget_preview_unadmitted"],b["budget_preview_unadmitted"])
+            for key in ("base_B","final_T","fixed_O","flask_F"):
+                self.assertEqual(a["v096_typed_input_unadmitted"][key],b["v096_typed_input_unadmitted"][key])
+            self.assertEqual(b["v096_typed_input_unadmitted"]["final_T"],3400)
+            self.assertNotEqual(a["source_profile_sha256"],b["source_profile_sha256"])
+            self.assertNotEqual(a["v096_typed_input_unadmitted"]["scenario_digest"],
+                                b["v096_typed_input_unadmitted"]["scenario_digest"])
+            self.assertEqual(a["v096_typed_input_unadmitted"]["adaptive_seed_plan_unadmitted"]["seed_targets_B"],
+                             b["v096_typed_input_unadmitted"]["adaptive_seed_plan_unadmitted"]["seed_targets_B"])
+            self.assertEqual(b["new_native_calls"],0)
 
     def test_published_choice_model_if_present(self):
         # Run against actual registry only after source-derived publication.
