@@ -55,7 +55,7 @@ def _preview(records):
 
 def investigate(manager, *, revision, game_build, baseline_revision=None,
                 paths=None, profile_paths=(), offset=0, module_option_groups=None,
-                actor_keys=(), opener=None):
+                actor_keys=(), opener=None, _shared_blob_cache=None):
     """Inspect an explicit bounded batch or the next batch of changed paths.
 
     Both inventories must already exist locally. No remote inventory rebuild or
@@ -95,7 +95,8 @@ def investigate(manager, *, revision, game_build, baseline_revision=None,
     inventory.need(all(p in current or p in old for p in chosen + profiles),
                    "SOURCE_RESEARCH_PATH_NOT_IN_INVENTORY")
     get = lambda relative: inventory._get_json(relative, opener=opener)
-    cache, results, declarations, profile_reports = {}, [], [], []
+    cache = {} if _shared_blob_cache is None else _shared_blob_cache
+    results, declarations, profile_reports = [], [], []
     projected_profiles = {}
     for path in chosen + profiles:
         now_id, old_id = current.get(path), old.get(path)

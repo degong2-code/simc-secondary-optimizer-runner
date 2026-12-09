@@ -17,6 +17,9 @@ on:
       - tests/test_season_source_research.py
       - runner/season_module_inputs.py
       - runner/season_module_projection.py
+      - runner/season_module_registration.py
+      - integration_probes/season_module_reviews/**
+      - tests/test_season_module_registration.py
       - data/season_modules/**
       - tests/test_season_module_inputs.py
       - .github/workflows/p3_v1000_local_simc_build_offline.yml
@@ -33,7 +36,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest tests.test_v1000_local_simc_source_build tests.test_v1000_source_inventory tests.test_season_source_inventory tests.test_season_source_research tests.test_season_module_inputs -v
+      - run: python -m unittest tests.test_v1000_local_simc_source_build tests.test_v1000_source_inventory tests.test_season_source_inventory tests.test_season_source_research tests.test_season_module_inputs tests.test_season_module_registration -v
       - name: Exact upstream module projection (opt-in, no Native)
         if: runner.os == 'Linux' && contains(github.event.head_commit.message, '[season-module-source-once]')
         env:
@@ -76,6 +79,19 @@ jobs:
                   v["source"]["path"]:v["source"]["blob_sha"] for v in expected["variants"]}
               assert draft["definition_draft"] is not None and not draft["module_admitted"]
               assert result["unique_blob_attempts"]==6 and result["native_dps_calls_now"]==0
+              import season_module_registration as registration
+              review=json.loads(pathlib.Path("integration_probes/season_module_reviews",
+                  expected["definition_id"]+".json").read_text(encoding="utf8"))
+              generated,registration_receipt=registration.generate(manager,review,
+                  actor_keys={cl for cl,_ in sessions.SUPPORTED},opener=official)
+              original=pathlib.Path("data/season_modules",expected["definition_id"]+".json").read_bytes()
+              registry=pathlib.Path(td)/"registry"
+              published=registration.register(generated,root=registry)
+              assert (registry/(expected["definition_id"]+".json")).read_bytes()==original
+              assert registration.register(generated,root=registry)["status"]=="ALREADY_REGISTERED"
+              assert modules.catalog(build,rev,root=registry)["modules"][0]["definition_sha256"]==published["definition_sha256"]
+              print("SEASON_MODULE_REGISTRATION_RECEIPT",json.dumps({
+                  **registration_receipt,**published,"original_bytes_identical":True},sort_keys=True))
               print("SEASON_MODULE_REAL_SOURCE_RECEIPT",json.dumps({
                   "revision":rev,"game_build":build,"inventory_entries":receipt["entry_count"],
                   "profile_count":len(profiles),"variant_count":len(draft["variants"]),
