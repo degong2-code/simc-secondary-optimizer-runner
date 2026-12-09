@@ -76,6 +76,21 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(research.call_args.kwargs["module_option_groups"],[["future.flags","future_state"]])
             self.assertIn("rogue",research.call_args.kwargs["actor_keys"])
 
+    def test_automatic_season_source_discovery_uses_current_supported_specs(self):
+        payload={"revision":"a"*40,"game_build":"12.1.7.71319","auto_discover":True}
+        endpoint="/api/v1/season-content/inspect-source"
+        with mock.patch.object(web.season_research,"discover",
+                return_value={"status":"NO_CANDIDATES_IN_EXAMINED_SCOPE","candidates":[]}) as discover:
+            self.assertEqual(self.client.post(endpoint,json=payload).status_code,403)
+            self.assertEqual(self.post(endpoint,{**payload,"paths":["source"]}).status_code,422)
+            discover.assert_not_called()
+            r=self.post(endpoint,payload)
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(r.json()["candidates"],[])
+            discover.assert_called_once_with(self.app.state.simc_updates,
+                revision="a"*40,game_build="12.1.7.71319",baseline_revision=None,
+                offset=0,supported_specs=sessions.SUPPORTED)
+
     def test_source_reviewed_season_module_catalog_and_import(self):
         scope={"game_build":"12.1.7.71319",
                "revision":"04e8e41dba7876cf9853224bf74fb7f7c60a8cab"}
@@ -93,6 +108,17 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(r.json()["choice"]["variant_id"],variant["id"])
         self.assertEqual(self.post("/api/v1/season-content/import-module",
             {**payload,"definition_sha256":"a"*64}).status_code,422)
+        partial={**payload,"profile_text":"rogue=x\nomnium_talents=141198:1/136822:1"}
+        r=self.post("/api/v1/season-content/import-module",partial)
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertIsNone(r.json()["choice"])
+        r=self.post("/api/v1/season-content/import-module",{**partial,"allow_manual":True})
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(r.json()["status"],"MANUAL_OPTION_INPUT")
+        self.assertEqual(r.json()["choice"]["manual_assignments"],
+                         {"omnium_talents":"141198:1/136822:1"})
+        self.assertEqual(self.post("/api/v1/season-content/import-module",
+            {**partial,"allow_manual":True,"profile_text":"omnium_talents=x threads=99"}).status_code,422)
 
     def plan(self):
         r=self.post("/api/v1/sessions/plan",self.payload)
