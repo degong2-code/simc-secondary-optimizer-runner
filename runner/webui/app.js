@@ -4990,7 +4990,32 @@ async function discoverSeasonInputs(){
       input.setAttribute("aria-label",candidate.option_key+" 원본 관측 입력");
       const evidence=document.createElement("p");evidence.className="hint";
       evidence.textContent=(candidate.registration_evidence||[]).map(x=>x.path+":"+x.line).join(" · ")||"자동 입력으로 확정되지 않았습니다.";
-      details.append(summary,input,evidence);root.append(details);
+      details.append(summary,input,evidence);
+      if(candidate.local_input?.available){
+        const label=document.createElement("input");label.type="text";label.value=candidate.option_key;
+        label.maxLength=160;label.setAttribute("aria-label","사용자 모듈 이름");
+        const sep=document.createElement("select");sep.setAttribute("aria-label","값 구분자");
+        for(const delimiter of ["","/",",",";","|",":"])sep.appendChild(option(delimiter,delimiter||"단일 값 · 직접 입력"));
+        sep.value=candidate.local_input.separator||"";
+        const hint=document.createElement("p");hint.className="hint";
+        hint.textContent="선택한 옵션의 직접 입력 모델을 만듭니다. 기존 CHMV 예산 외 정적 rating을 추가하지 않는 입력에 사용하세요. 실제 효과·오류는 SimC가 처리합니다.";
+        const create=document.createElement("button");create.type="button";create.className="btn secondary";create.textContent="입력 모델 만들기";
+        create.addEventListener("click",async()=>{
+          if(create.disabled||key!==JSON.stringify(seasonModuleScope()))return;
+          create.disabled=true;
+          try{
+            const result=await api("/api/v1/season-content/register-local",{method:"POST",payload:{
+              ...scope,label:label.value,fields:[{key:candidate.option_key,label:label.value,separator:sep.value}]}});
+            if(key!==JSON.stringify(seasonModuleScope()))return;
+            if(result?.status!=="LOCAL_INPUT_DEFINITION_AVAILABLE")throw Error("SEASON_LOCAL_REGISTRATION_FAILED");
+            await refreshSeasonModules();
+            if(key===JSON.stringify(seasonModuleScope()))status.textContent="입력 모델 생성 완료 · 아래 모듈에서 값을 적용하세요.";
+          }catch(err){if(key===JSON.stringify(seasonModuleScope()))status.textContent="입력 모델 생성 실패 · "+err.message;}
+          finally{create.disabled=false;}
+        });
+        details.append(hint,label,sep,create);
+      }
+      root.append(details);
     }
   }catch(err){
     if(current())status.textContent="원본 조사 실패 · "+err.message+" · 기존 선택 유지";
@@ -5032,6 +5057,7 @@ function seasonModuleDraft(){
   return seasonModuleReferences(JSON.parse(field("season-module-intent")||"[]"));
 }
 function seasonModuleOptionKeys(doc){
+  if(doc.input_model)return doc.input_model.fields.map(f=>f.key);
   return doc.choice_model?[doc.choice_model.option_key]:Object.keys(doc.variants?.[0]?.assignments||{});
 }
 function seasonModuleRefVariant(doc,ref){
@@ -5105,9 +5131,14 @@ function setSeasonModuleDraft(rows,{edited=false}={}){
   }
 }
 function changeSeasonModule(doc,variantId,manualAssignments=null){
-  const remaining=seasonModuleDraft().filter(r=>r.definition_id!==doc.definition_id&&
-    !(doc.choice_model?.supersedes||[]).includes(r.definition_id)&&
-    seasonModuleDefinition(r)?.module_key!==doc.module_key);
+  const targetKeys=seasonModuleOptionKeys(doc).slice().sort().join("|");
+  const remaining=seasonModuleDraft().filter(r=>{
+    const prior=seasonModuleDefinition(r);
+    return r.definition_id!==doc.definition_id&&
+      !(doc.choice_model?.supersedes||[]).includes(r.definition_id)&&
+      prior?.module_key!==doc.module_key&&
+      (!variantId||!prior||seasonModuleOptionKeys(prior).slice().sort().join("|")!==targetKeys);
+  });
   if(variantId){
     const ref={definition_id:doc.definition_id,definition_sha256:doc.definition_sha256,variant_id:variantId};
     if(manualAssignments!==null)ref.manual_assignments=manualAssignments;
@@ -5160,6 +5191,49 @@ function renderReviewedModuleChoices(doc,refs,row){
   off.addEventListener("click",()=>changeSeasonModule(doc,""));
   controls.append(apply,off);row.append(preview,controls);refresh();
 }
+function renderLocalModuleInputs(doc,refs,row){
+  const selected=refs.find(r=>r.definition_id===doc.definition_id);
+  const current=selected?.manual_assignments||{};
+  const inputs=[];
+  for(const field of doc.input_model.fields){
+    const label=document.createElement("label");label.textContent=field.label+" · "+field.key;
+    const input=document.createElement("textarea");input.rows=2;input.maxLength=4096;
+    input.value=current[field.key]??"";input.setAttribute("aria-label",field.key);
+    input.placeholder="값 입력 (비워 두면 미적용)";
+    const examples=document.createElement("select");examples.setAttribute("aria-label",field.key+" 원본 예시");
+    examples.appendChild(option("","원본 예시에서 선택"));
+    field.examples.forEach((v,i)=>examples.appendChild(option(String(i+1),v)));
+    examples.addEventListener("change",()=>{if(Number(examples.value)>0){input.value=field.examples[Number(examples.value)-1];refresh();}});
+    const editor=document.createElement("details");editor.className="fold";
+    const summary=document.createElement("summary");summary.textContent="구분자 · 항목 수정";
+    const sep=document.createElement("select");sep.setAttribute("aria-label",field.key+" 구분자");
+    for(const d of ["/",",",";","|",":"])sep.appendChild(option(d,d));
+    sep.value=field.separator||"/";
+    const items=document.createElement("textarea");items.rows=3;items.maxLength=4096;items.placeholder="한 줄에 한 항목";
+    const split=document.createElement("button");split.type="button";split.className="btn secondary";split.textContent="현재 값 분리";
+    split.addEventListener("click",()=>{items.value=input.value.split(sep.value).join("\n");});
+    const join=document.createElement("button");join.type="button";join.className="btn secondary";join.textContent="수정 항목 연결";
+    join.addEventListener("click",()=>{input.value=items.value.split(/\r?\n/).filter(x=>x!=="").join(sep.value);refresh();});
+    editor.append(summary,sep,split,items,join);row.append(label,input,examples,editor);
+    inputs.push({field,input});input.addEventListener("input",()=>refresh());
+  }
+  const preview=document.createElement("p");preview.className="hint";
+  const apply=document.createElement("button");apply.type="button";apply.className="btn secondary";apply.textContent="입력 적용";
+  const off=document.createElement("button");off.type="button";off.className="btn secondary";off.textContent="미사용";off.disabled=!selected;
+  const values=()=>Object.fromEntries(inputs.filter(({input})=>input.value!=="").map(({field,input})=>[field.key,input.value]));
+  const refresh=()=>{
+    const v=values();
+    preview.textContent=Object.entries(v).map(([k,x])=>k+"="+x).join(" · ")||"미적용";
+    apply.disabled=!Object.keys(v).length||JSON.stringify(v)===JSON.stringify(current);
+  };
+  apply.addEventListener("click",()=>{
+    try{changeSeasonModule(doc,"manual",values());}
+    catch(err){$("season-module-status").textContent=err.message+" · 기존 선택 유지";}
+  });
+  off.addEventListener("click",()=>changeSeasonModule(doc,""));
+  const hint=document.createElement("p");hint.className="hint";hint.textContent="사용자 정의 입력 · 게임 내 적격성은 확인하지 않습니다.";
+  row.append(hint,preview,apply,off);refresh();
+}
 function renderSeasonModules(){
   resetSeasonDiscoveryScope();
   const root=$("season-module-list"),status=$("season-module-status");
@@ -5173,7 +5247,9 @@ function renderSeasonModules(){
     const row=document.createElement("div");row.className="field";
     const id="season-module-"+doc.definition_id;
     const label=document.createElement("label");label.textContent=doc.label;label.htmlFor=id;
-    if(doc.choice_model){
+    if(doc.input_model){
+      label.removeAttribute("for");row.append(label);renderLocalModuleInputs(doc,refs,row);
+    }else if(doc.choice_model){
       label.removeAttribute("for");row.append(label);renderReviewedModuleChoices(doc,refs,row);
     }else{
       const select=document.createElement("select");select.id=id;
