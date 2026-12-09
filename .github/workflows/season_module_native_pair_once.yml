@@ -1,0 +1,53 @@
+name: Optional module exact-source Native pair (one-shot)
+on:
+  push:
+    branches: [probe/chat-cache-v035-20261024]
+    paths:
+      - integration_probes/season_module_native_pair_once.py
+      - .github/workflows/season_module_native_pair_once.yml
+permissions:
+  contents: read
+jobs:
+  exact-source-pair:
+    if: contains(github.event.head_commit.message, '[season-module-native-pair-once]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Find exact official existing image only (no rebuild)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/season-module-native
+          for date in 2026-12-07 2026-12-08 2026-12-09; do
+            image="simulationcraftorg/simc:1217-$date-04e8e41"
+            if docker manifest inspect "$image" >/dev/null 2>>out/season-module-native/image-discovery.log; then
+              echo "SIMC_TEST_IMAGE=$image" >> "$GITHUB_ENV"
+              echo "EXACT_SOURCE_IMAGE_FOUND=$image"
+              exit 0
+            fi
+          done
+          echo '{"status":"EXACT_OFFICIAL_IMAGE_UNAVAILABLE","native_attempts":0}' > out/season-module-native/receipt.json
+          echo 'No exact image found; do not use latest or compile.'
+      - name: Reuse image and run exactly two official representative profile simulations
+        if: env.SIMC_TEST_IMAGE != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull "$SIMC_TEST_IMAGE"
+          python integration_probes/season_module_native_pair_once.py \
+            --definition midnight_folio_71319_04e8e41 --variant mage_fire \
+            --image "$SIMC_TEST_IMAGE" --out out/season-module-native
+      - name: Preserve public-profile Native and acquisition evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: season-module-exact-native-pair
+          path: out/season-module-native/
+          retention-days: 7
+          if-no-files-found: error
