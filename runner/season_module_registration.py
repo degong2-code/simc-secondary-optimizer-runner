@@ -12,6 +12,7 @@ Unsupported content needs a suitable adapter/review; absence is optional.
 """
 from __future__ import annotations
 from collections import Counter
+import hashlib
 import json
 import os
 import pathlib
@@ -177,3 +178,49 @@ def register(doc, *, root=modules.ROOT):
                 "definition_sha256":digest}
     finally:
         os.unlink(name)
+
+
+def register_local(report, *, revision, game_build, label, fields, root=None):
+    """User-selected, exact observed actor input scope; no gameplay approval.
+
+    Report is server-owned source discovery, never a browser-supplied proof.
+    Structure hints are editable presentation metadata, not accepted grammar.
+    """
+    modules.need(report.get("source_revision")==revision and report.get("game_build")==game_build,
+                 "SEASON_LOCAL_DISCOVERY_SCOPE_MISMATCH")
+    modules.need(modules._label(label) and type(fields) is list and 1<=len(fields)<=16,
+                 "SEASON_LOCAL_MODEL_INVALID")
+    candidates={r["option_key"]:r for r in report.get("candidates",[])}
+    evidence=set(); model=[]; keys=set()
+    for field in fields:
+        modules.need(type(field) is dict and set(field)=={"key","label","separator"}
+                     and modules.local_key(field["key"]) and modules._label(field["label"])
+                     and field["separator"] in ("","/",",",";","|",":")
+                     and field["key"].lower() not in keys,"SEASON_LOCAL_FIELD_INVALID")
+        key=field["key"]; keys.add(key.lower())
+        candidate=candidates.get(key,{})
+        available=candidate.get("local_input",{})
+        modules.need(available.get("available") and available.get("registrations")
+                     and available.get("examples"),"SEASON_LOCAL_ACTOR_SCOPE_UNRESOLVED")
+        for hit in available["registrations"]:
+            evidence.add((hit["path"],hit["blob_sha"]))
+        for hit in candidate["witnesses"]:
+            evidence.add((hit["path"],hit["blob_sha"]))
+        model.append({**field,"examples":available["examples"]})
+    # Content-address the definition. Edits create another identity rather
+    # than replacing an older saved-session definition.
+    source=[{"path":p,"blob_sha":s} for p,s in sorted(evidence)]
+    digest=lambda obj:hashlib.sha256(json.dumps(obj,sort_keys=True,ensure_ascii=False,
+                separators=(",",":")).encode("utf8")).hexdigest()
+    doc={"schema":modules.LOCAL_SCHEMA,"label":label,"game_build":game_build,
+         "simc_revision":revision,"adapter":"LOCAL_ACTOR_INPUT",
+         "off_state":"OMIT_ON_PRISTINE_PROFILE","static_CHMV_policy":"NO_STATIC_DELTA_USER_ASSUMPTION",
+         "source_evidence":source,"input_model":{"fields":model},
+         "module_key":"local_"+digest(sorted(keys))}
+    doc["definition_id"]=modules.LOCAL_PREFIX+digest(doc)
+    root=modules.LOCAL_ROOT if root is None else pathlib.Path(root)
+    modules._local_directory_safe(root)
+    receipt=register(doc,root=root)
+    return {"status":"LOCAL_INPUT_DEFINITION_AVAILABLE","definition":{
+        **doc,"definition_sha256":receipt["definition_sha256"]},
+        "registration_status":receipt["status"],"native_calls_now":0}
