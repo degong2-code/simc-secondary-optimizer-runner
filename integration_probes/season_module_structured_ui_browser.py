@@ -45,7 +45,10 @@ def main():
             for arg in ("--headless=new","--no-sandbox","--disable-dev-shm-usage","--window-size=1440,1000"):options.add_argument(arg)
             driver=webdriver.Chrome(options=options);driver.set_script_timeout(45)
             driver.get(url)
-            WebDriverWait(driver,30).until(lambda d:d.execute_script("return !!state.token && state.defaults.length===26"))
+            # Defaults are not fully initialized merely because their list was fetched:
+            # fillDefault() clears startup draft after several subsequent local GETs.
+            WebDriverWait(driver,45).until(lambda d:d.execute_script(
+                "return !!state.token && state.defaults.length===26 && state.pollTimer!==null && currentView==='optimizer'"))
             field=new["input_model"]["fields"][0]
             key=field["key"];value=field["examples"][1]
             ref={"definition_id":old["definition_id"],"definition_sha256":old["definition_sha256"],
@@ -101,7 +104,7 @@ def main():
                 const next=[...first.options].find(o=>o.value&&o.value!==first.value).value;
                 first.value=next;first.dispatchEvent(new Event("change"));
                 const edited=raw().value;
-                const pending=seasonModuleDraft()[0].definition_id===old.definition_id;
+                const pending=seasonModuleDraft()[0]?.definition_id===old.definition_id;
                 button("선택 적용").click();
                 const migrated=seasonModuleDraft();
                 const restored=raw().value===edited;
