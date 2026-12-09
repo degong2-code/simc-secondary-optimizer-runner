@@ -14,6 +14,7 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "data" / "season_modules"
 FIELD = "season_modules"
 SCHEMA = "season_content_module_v1"
+CHOICE_SCHEMA = "season_content_module_v2"
 SLUG = re.compile(r"[a-z][a-z0-9_]{0,95}")
 SHA = re.compile(r"[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{40}")
@@ -79,13 +80,15 @@ def _evidence(row):
 
 
 def _validate(doc, definition_id):
-    need(type(doc) is dict and set(doc) == {"schema", "definition_id", "module_key",
-         "label", "game_build", "simc_revision", "adapter", "off_state",
-         "static_CHMV_policy", "source_evidence", "variants"}
-         and doc["schema"] == SCHEMA and doc["definition_id"] == definition_id
+    common = {"schema", "definition_id", "module_key", "label", "game_build",
+              "simc_revision", "adapter", "off_state", "static_CHMV_policy", "source_evidence"}
+    need(type(doc) is dict and ((doc.get("schema") == SCHEMA and set(doc) == common | {"variants"})
+         or (doc.get("schema") == CHOICE_SCHEMA and set(doc) == common | {"choice_model"}))
+         and doc["definition_id"] == definition_id
          and _slug(doc["module_key"]) and _label(doc["label"])
          and _hex(doc["game_build"], BUILD) and _hex(doc["simc_revision"], REV)
-         and doc["adapter"] == "EXACT_ACTOR_ASSIGNMENTS"
+         and doc["adapter"] == ("EXACT_ACTOR_ASSIGNMENTS" if doc["schema"] == SCHEMA
+                                else "REVIEWED_ORDERED_TOKEN_LIST")
          and doc["off_state"] == "OMIT_ON_PRISTINE_PROFILE"
          and doc["static_CHMV_policy"] == "NO_STATIC_DELTA_SOURCE_REVIEWED",
          "SEASON_MODULE_DEFINITION_UNSUPPORTED")
@@ -93,6 +96,9 @@ def _validate(doc, definition_id):
     need(type(evidence) is list and 1 <= len(evidence) <= 32
          and all(_evidence(row) for row in evidence),
          "SEASON_MODULE_SOURCE_EVIDENCE_REQUIRED")
+    if doc["schema"] == CHOICE_SCHEMA:
+        _validate_choice_model(doc["choice_model"])
+        return doc
     variants = doc["variants"]
     need(type(variants) is list and 1 <= len(variants) <= 128,
          "SEASON_MODULE_VARIANTS_INVALID")
@@ -115,6 +121,95 @@ def _validate(doc, definition_id):
         signatures.add(signature)
         ids.add(variant["id"])
     return doc
+
+
+def _validate_choice_model(model):
+    """Only reviewed independent groups; other semantics require another adapter.
+
+    Every selection is one exact token (or omission for an optional group).
+    Ordinal references are bound to the exact immutable definition digest.
+    The adapter never interprets arbitrary user values, ranks or dependencies.
+    """
+    need(type(model) is dict and set(model) == {"option_key", "separator", "groups",
+         "scope_label", "review_evidence", "supersedes"}
+         and _key(model["option_key"]) and model["separator"] in ("/", ",", ";")
+         and _label(model["scope_label"]), "SEASON_MODULE_CHOICE_MODEL_INVALID")
+    supersedes = model["supersedes"]
+    need(type(supersedes) is list and len(supersedes) <= 16
+         and all(_slug(x) for x in supersedes) and len(set(supersedes)) == len(supersedes),
+         "SEASON_MODULE_CHOICE_MODEL_PREDECESSOR_INVALID")
+    review = model["review_evidence"]
+    need(type(review) is dict and set(review) == {"graph_sha256", "references"}
+         and _hex(review["graph_sha256"], SHA)
+         and type(review["references"]) is list and 1 <= len(review["references"]) <= 16
+         and all(type(x) is str and x.startswith("https://") and 0 < len(x) <= 512
+                 and x.isprintable() for x in review["references"]),
+         "SEASON_MODULE_CHOICE_MODEL_EVIDENCE_INVALID")
+    groups = model["groups"]
+    need(type(groups) is list and 1 <= len(groups) <= 24, "SEASON_MODULE_GROUPS_INVALID")
+    group_ids, tokens = set(), set()
+    for group in groups:
+        need(type(group) is dict and set(group) == {"id", "label", "required", "choices"}
+             and _slug(group["id"]) and group["id"] not in group_ids
+             and _label(group["label"]) and type(group["required"]) is bool
+             and type(group["choices"]) is list and 1 <= len(group["choices"]) <= 32,
+             "SEASON_MODULE_GROUP_INVALID")
+        group_ids.add(group["id"])
+        for choice in group["choices"]:
+            need(type(choice) is dict and set(choice) == {"label", "token"}
+                 and _label(choice["label"]) and _value(choice["token"])
+                 and model["separator"] not in choice["token"] and choice["token"] not in tokens,
+                 "SEASON_MODULE_CHOICE_TOKEN_INVALID")
+            tokens.add(choice["token"])
+    need(any(g["required"] for g in groups), "SEASON_MODULE_GROUPS_NO_REQUIRED")
+    # Upper bound on one serialized assignment and its stable reference.
+    need(sum(max(len(c["token"]) for c in g["choices"]) for g in groups)
+         + len(groups) - 1 <= 4096, "SEASON_MODULE_GROUPS_VALUE_TOO_LONG")
+
+
+def variant_for(doc, variant_id):
+    if doc["schema"] == SCHEMA:
+        return next((v for v in doc["variants"] if v["id"] == variant_id), None)
+    model = doc["choice_model"]
+    if not _slug(variant_id) or not re.fullmatch(r"pick_(?:0|[1-9][0-9]?)(?:_(?:0|[1-9][0-9]?))*", variant_id):
+        return None
+    picks = [int(v) for v in variant_id.split("_")[1:]]
+    if len(picks) != len(model["groups"]):
+        return None
+    selected = []
+    for group, pick in zip(model["groups"], picks):
+        if pick == 0:
+            if group["required"]:
+                return None
+        elif pick > len(group["choices"]):
+            return None
+        else:
+            selected.append(group["choices"][pick-1])
+    value = model["separator"].join(c["token"] for c in selected)
+    if not _value(value):
+        return None
+    return {"id": variant_id, "label": " / ".join(c["label"] for c in selected),
+            "assignments": {model["option_key"]: value}}
+
+
+def variant_from_assignments(doc, values):
+    if doc["schema"] == SCHEMA:
+        return next((v for v in doc["variants"] if v["assignments"] == values), None)
+    model = doc["choice_model"]
+    if set(values) != {model["option_key"]}:
+        return None
+    tokens = values[model["option_key"]].split(model["separator"])
+    if len(tokens) != len(set(tokens)):
+        return None
+    picks = []
+    for group in model["groups"]:
+        matched = [i+1 for i,c in enumerate(group["choices"]) if c["token"] in tokens]
+        if len(matched) > 1:
+            return None
+        picks.append(matched[0] if matched else 0)
+    variant = variant_for(doc, "pick_"+"_".join(map(str,picks)))
+    # Do not silently reorder or normalize imported assignments.
+    return variant if variant and variant["assignments"] == values else None
 
 
 def load(definition_id, *, root=ROOT, expected_sha=None):
@@ -158,7 +253,7 @@ def resolve_choices(choices, *, root=ROOT):
              and _hex(choice["definition_sha256"], SHA), "SEASON_MODULE_CHOICE_INVALID")
         doc, digest = load(choice["definition_id"], root=root,
                            expected_sha=choice["definition_sha256"])
-        variant = next((v for v in doc["variants"] if v["id"] == choice["variant_id"]), None)
+        variant = variant_for(doc, choice["variant_id"])
         need(variant is not None, "SEASON_MODULE_VARIANT_UNAVAILABLE")
         overlap = {k.lower() for k in variant["assignments"]}
         need(doc["module_key"] not in modules and not (keys & overlap),
@@ -220,7 +315,8 @@ def import_choice(profile_text, *, definition_id, definition_sha256,
     doc, digest = load(definition_id, root=root, expected_sha=definition_sha256)
     need((doc["game_build"], doc["simc_revision"]) == (game_build, revision),
          "SEASON_MODULE_SCOPE_MISMATCH")
-    expected = set(doc["variants"][0]["assignments"])
+    expected = (set(doc["variants"][0]["assignments"]) if doc["schema"] == SCHEMA
+                else {doc["choice_model"]["option_key"]})
     actor_keys = frozenset(k.lower() for k in actor_keys)
     values, actors = {}, 0
     for line in profile_text.splitlines():
@@ -242,7 +338,7 @@ def import_choice(profile_text, *, definition_id, definition_sha256,
         need(op == "=" and key not in values and _value(value),
              "SEASON_MODULE_IMPORT_ASSIGNMENT_AMBIGUOUS")
         values[key] = value
-    variant = next((v for v in doc["variants"] if v["assignments"] == values), None)
+    variant = variant_from_assignments(doc, values)
     if variant is None:
         return {"status": "OBSERVED_VARIANT_NOT_AVAILABLE",
                 "missing_keys": sorted(expected - set(values)), "choice": None}
