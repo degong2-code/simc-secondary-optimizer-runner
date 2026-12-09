@@ -5251,7 +5251,7 @@ function renderLocalModuleInputs(doc,refs,row){
     catch(err){$("season-module-status").textContent=err.message+" · 기존 선택 유지";}
   });
   off.addEventListener("click",()=>changeSeasonModule(doc,""));
-  const hint=document.createElement("p");hint.className="hint";hint.textContent="사용자 정의 입력 · 게임 내 적격성은 확인하지 않습니다.";
+  const hint=document.createElement("p");hint.className="hint";hint.textContent="사용자 정의 입력 · 기존 예산 밖 정적 CHMV가 추가되지 않는다는 가정으로 계산합니다. 게임 내 적격성은 확인하지 않습니다.";
   row.append(hint,preview,apply,off);refresh();
 }
 function renderSeasonModules(){
@@ -8505,7 +8505,8 @@ function renderResultContext(doc){
   ]);
   if(Array.isArray(doc.applied_season_modules)&&doc.applied_season_modules.length)
     section("시즌 특수 콘텐츠 · 실제 실행 입력",doc.applied_season_modules.flatMap(m=>
-      Object.entries(m.assignments||{}).map(([key,value])=>[m.module_key+" · "+key,value])));
+      Object.entries(m.assignments||{}).map(([key,value])=>[m.module_key+" · "+key,value]).concat(
+        m.definition_id?.startsWith("local_input_")?[["사용자 정의 입력 · CHMV","기존 예산 외 정적 rating 추가 없음 가정 (독립 검증 아님)"]]:[])));
   section("실제 장비 입력 (보석·마부·장식 옵션 포함)",
     [["티어 구성",doc.configured_tier_pieces?.map(t=>{
        const line=doc.equipment?.[t.slot];
