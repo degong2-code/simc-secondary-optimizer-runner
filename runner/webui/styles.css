@@ -420,3 +420,116 @@ h1[data-section-icon]::before{flex-basis:21px;width:21px;height:21px;margin-righ
 /* Actionable retained physical-ID mismatch, not a new layout system. */
 #crafted-rows .craft-slot-note[data-identity-issue=true]{color:var(--bad)}
 #crafted-rows input[aria-invalid=true]{border-color:var(--bad)}
+
+/* Lab57-R2: two columns at sufficient content width, regardless of selection count. */
+.inline-equipment-special{container:lab-special / inline-size}
+@container lab-special (min-width:760px){
+  #equipment-selected-specials{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px}
+  #equipment-selected-specials>.selected-special-control{grid-template-columns:minmax(0,1fr) minmax(92px,116px) 28px;gap:5px}
+  #equipment-selected-specials .selected-special-level{grid-template-columns:auto minmax(0,1fr);gap:4px}
+  #equipment-selected-specials .selected-special-level input{width:100%}
+  #equipment-selected-specials .equipment-compact-clear{width:28px;min-width:28px}
+}
+/* One existing guide owner, inside the settings rail, not above the plate. */
+ :is(#design-settings-guide,#design-settings-guide-narrow)[data-suppressed=true]{display:none}
+#design-settings-guide:not(:empty) .guide-step-body{flex-wrap:wrap;row-gap:1px}
+#design-settings-guide:not(:empty) .guide-step-body strong{overflow-wrap:anywhere}
+.environment-summary-rail:has(#design-settings-guide details[open]:not([hidden])){position:static;align-self:start}
+
+#design-settings-guide-narrow:not(:empty) .user-guide{padding:0 0 10px;margin:0 0 10px}
+
+/* Lab58: keep native scroll targets and focused controls clear of sticky navigation. */
+html{scroll-padding-top:var(--design-scroll-safe-top,96px)}
+.inline-equipment-grid,.choice-results{scroll-padding-block:4px}
+
+/* Lab59: compact catalogue view controls, no new selection owner. */
+.lab59-equipment-filter{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}
+.lab59-equipment-filter>label{min-width:0;display:block;margin:0}
+.lab59-equipment-filter>label input{width:100%;min-width:0}
+.lab59-available-toggle{font:inherit;font-size:12px;white-space:nowrap;align-self:stretch;padding:0 10px;border:1px solid var(--softedge);border-radius:4px;background:transparent;color:var(--muted);cursor:pointer}
+.lab59-available-toggle[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--input));border-color:color-mix(in srgb,var(--accent) 45%,var(--softedge))}
+.lab59-available-toggle:hover{background:var(--hover);color:var(--ink)}
+.lab59-available-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.inline-equipment-grid>button[hidden],.inline-equipment-grid>.equipment-group-marker[hidden]{display:none!important}
+.inline-item:disabled .lab59-restriction{color:var(--muted);font-weight:600}
+.inline-item:disabled:has(.lab59-restriction){opacity:.65}
+.lab59-filter-count{color:var(--muted)}
+@media(max-width:420px){.lab59-equipment-filter{gap:5px}.lab59-available-toggle{font-size:11px;padding-inline:7px}}
+
+/* Lab60: normal receipt details retain the original live status nodes. */
+#view-settings .lab60-receipt-details{margin:5px 0 0;padding:5px 0 0;border-top:1px solid var(--softedge)}
+#view-settings .lab60-receipt-details>summary{font-size:12px;color:var(--muted)}
+#lab60-receipt-body>.hint{margin:5px 0;overflow-wrap:anywhere}
+#view-settings #lab60-receipt-note{margin:3px 0;font-size:11px;color:var(--muted)}
+
+/* Lab61: no permanent status banner; current view owns a small status line. */
+#design-notice-home,#design-global-guide:empty,#design-restore-receipt[hidden],.lab61-notice-dock:empty,.guide-local[data-suppressed=true]{display:none!important}
+.lab61-notice-dock{min-width:0}
+.lab61-notice-dock>#notice{background:none;border:0;margin:0 0 8px;padding:0;color:var(--muted);font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.lab61-notice-dock>#notice.error{color:var(--bad)}
+#lab61-notice-settings:not(:empty),#lab61-notice-settings-narrow:not(:empty),#lab61-notice-history:not(:empty){margin-top:8px}
+#lab61-notice-home>#notice{margin:0 0 10px}
+.lab61-critical-alert{position:fixed;z-index:150;inset:auto max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) auto;width:min(385px,calc(100vw - 24px));max-height:min(55vh,440px);overflow:auto;padding:14px 16px;display:grid;gap:10px;background:var(--bg);color:var(--ink);border:1px solid color-mix(in srgb,var(--bad) 55%,var(--edge));border-left:3px solid var(--bad);border-radius:7px;box-shadow:0 10px 30px #0005;overflow-wrap:anywhere}
+.lab61-alert-content>strong{font-size:13px;color:var(--bad)}.lab61-alert-content>p{font-size:12px;line-height:1.55;margin:5px 0 0;white-space:pre-wrap}
+.lab61-critical-alert>.btn{justify-self:end;min-height:30px;padding:4px 14px}
+@media(max-width:520px){.lab61-critical-alert{width:calc(100vw - 24px);max-height:42vh}}
+
+.lab61-notice-dock:has(>#notice[hidden]):not(:has(button:not([hidden]))),.lab61-notice-actions:not(:has(button:not([hidden]))),.lab61-notice-actions>.actions:not(:has(button:not([hidden]))){display:none!important}
+.lab61-notice-actions,.lab61-notice-actions>.actions{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 7px;padding:0}
+.lab61-notice-actions .btn{font-size:11px;min-height:28px;padding:4px 8px;max-width:100%;white-space:normal}
+.lab61-notice-dock>#notice[data-lab61-restore=true]{font-size:0;line-height:0;color:var(--ok)}
+.lab61-notice-dock>#notice[data-lab61-restore=true]::before{content:"이전 세션 복원 완료";display:block;font-size:11px;line-height:1.5}
+
+/* Lab62: existing guide, readable state rows. Status text never certifies a run. */
+.guide-local .guide-checklist>summary{color:var(--muted);font-weight:500;line-height:1.6}
+.guide-local .guide-steps{display:grid;gap:0;margin:5px 0 0}
+.guide-local .guide-step{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;column-gap:6px;padding:5px 0;border-bottom:1px solid var(--softedge);line-height:1.4}
+.guide-local .guide-step:last-child{border-bottom:0}
+.guide-local .guide-mark{display:grid;place-items:center;width:16px;height:16px;border-radius:4px;background:var(--input);font-size:12px;color:var(--muted);font-weight:600}
+.guide-local .guide-step-body{display:grid;gap:1px;min-width:0;overflow-wrap:anywhere}
+.guide-local .guide-step-body strong{font-size:11px;font-weight:500;color:var(--ink)}
+.guide-local .guide-step-body small{font-size:10px;line-height:1.4;color:var(--muted)}
+.lab62-guide-status{font-size:10px;color:var(--muted);white-space:nowrap;text-align:right}
+.guide-step:is([data-status=done],[data-status=observed]) :is(.guide-mark,.lab62-guide-status){color:var(--ok)}
+.guide-step:is([data-status=todo],[data-status=unknown]) :is(.guide-mark,.lab62-guide-status){color:var(--warn)}
+.guide-step[data-status=active] :is(.guide-mark,.lab62-guide-status){color:var(--accent)}
+.guide-step[data-status=blocked] :is(.guide-mark,.lab62-guide-status){color:var(--bad)}
+#lab61-guide-results .user-guide[data-lab62-result-attention=true]{padding:12px 14px;margin:8px 0 10px;gap:9px;border:0;border-left:2px solid var(--softedge);border-radius:4px;background:color-mix(in srgb,var(--input) 65%,transparent)}
+#lab61-guide-results .user-guide[data-tone=error]{border-left-color:var(--bad)}
+#lab61-guide-results .user-guide[data-tone=attention]{border-left-color:var(--warn)}
+#lab61-guide-results .user-guide[data-tone=attention] .user-guide-copy>strong{color:var(--warn)}
+#lab61-guide-results .user-guide-copy>strong{font-size:14px}
+#lab61-guide-results .guide-step-body strong{font-size:12px}
+#lab61-guide-results .guide-step-body small,#lab61-guide-results .lab62-guide-status{font-size:11px}
+#lab61-guide-results .user-guide .btn{min-height:30px;max-width:100%}
+@media(min-width:961px){#lab61-guide-results .user-guide[data-lab62-result-attention=true]{grid-template-columns:minmax(180px,1fr) auto;align-items:center;column-gap:16px}#lab61-guide-results .user-guide-copy{display:grid;grid-template-columns:minmax(160px,.8fr) minmax(220px,1.2fr);column-gap:18px;align-items:start}#lab61-guide-results .user-guide-copy>strong,#lab61-guide-results .user-guide-copy>span{grid-column:1}#lab61-guide-results .guide-checklist{grid-column:2;grid-row:1/span 2;margin:0}#lab61-guide-results .user-guide .btn{align-self:center;white-space:normal}}
+@media(max-width:420px){.guide-local .guide-step{column-gap:4px}.guide-local .lab62-guide-status{font-size:10px}#lab61-guide-results .user-guide[data-lab62-result-attention=true]{padding:10px}}
+
+/* Keep heading and explanation adjacent even when the right-hand checklist is taller. */
+@media(min-width:961px){#lab61-guide-results .user-guide-copy{grid-template-rows:min-content minmax(0,1fr);align-content:start}#lab61-guide-results .user-guide-copy>span{align-self:start;margin:4px 0 0}#lab61-guide-results .guide-step-body{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}#lab61-guide-results .guide-step-body small{font-size:11px}#lab61-guide-results .guide-step{padding:5px 0}}
+
+
+/* Lab62-R2: completed runs use a single, quiet disclosure line. */
+#lab62-run-top:not([hidden]),#lab62-run-body:not([hidden]){display:contents}
+#view-results .run-card[data-run-fold-mode=compact][data-run-fold-expanded=false]{padding:0 0 8px}
+.lab62-run-toggle{display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%;text-align:left;padding:6px 0;margin:0;background:none;border:0;color:var(--muted);font:inherit;cursor:pointer;min-height:34px}
+.lab62-run-toggle:hover .lab62-run-toggle-label{color:var(--ink)}
+.lab62-run-toggle:focus-visible{outline:1px solid var(--accent);outline-offset:3px;border-radius:3px}
+.lab62-run-name{color:var(--ink);font-weight:600;font-size:12px;white-space:nowrap}
+.lab62-run-complete-label{font-size:12px;color:var(--ok);font-weight:500}
+.lab62-run-count{font-size:11px;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+.lab62-run-toggle-label{margin-left:auto;font-size:11px;color:var(--muted);white-space:nowrap}
+#lab62-run-card[data-run-fold-mode=compact][data-run-fold-expanded=false][data-run-fold-routine=true] #lab61-notice-results>#notice:not(.error){display:none!important}
+#lab62-run-card[data-run-fold-mode=compact][data-run-fold-expanded=true] .lab62-run-toggle{margin-bottom:10px}
+@media(max-width:520px){.lab62-run-toggle{column-gap:8px;row-gap:3px}.lab62-run-name{flex:0 0 auto}.lab62-run-toggle-label{margin-left:auto}.lab62-run-count{flex:1 1 auto}}
+
+/* The expanded summary already names the run and its status. */
+#lab62-run-card[data-run-fold-mode=compact] #lab62-run-top>.section-head{display:none}
+
+/* Current production module controls: fit the existing Lab62-R2 section grid. */
+#season-module-list{display:grid;gap:9px;min-width:0}
+#season-module-list .field>details{grid-column:1/-1;margin:0 0 4px;min-width:0}
+#season-module-list .field>details>textarea{width:100%;min-width:0;resize:vertical;margin:6px 0}
+#season-module-list .field>select{min-width:0;width:100%}
+#season-module-list .field>details>button{margin-bottom:4px}
+#season-module-status{overflow-wrap:anywhere;margin:6px 0 8px}
