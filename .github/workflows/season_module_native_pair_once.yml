@@ -5,6 +5,8 @@ on:
     paths:
       - integration_probes/season_module_native_pair_once.py
       - integration_probes/season_module_windows_exact_acquisition_once.py
+      - integration_probes/season_module_trait_source_once.py
+      - tests/test_season_module_trait_source_once.py
       - .github/workflows/season_module_native_pair_once.yml
 permissions:
   contents: read
@@ -220,5 +222,34 @@ jobs:
             out/pinned-build-pair/acquisition.json
             out/pinned-build-pair/build.log
             out/pinned-build-pair/pair/
+          retention-days: 7
+          if-no-files-found: warn
+
+  exact-trait-source:
+    # Independent source observations only; no build or Native dependency.
+    if: contains(github.event.head_commit.message, '[season-module-trait-source-once]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Focused pure trait graph regressions
+        run: python -m unittest tests.test_season_module_trait_source_once -v
+      - name: Observe exact-build original DB2 relations for existing reviewed choices
+        run: |
+          python integration_probes/season_module_trait_source_once.py \
+            --definition midnight_folio_71319_04e8e41 --option omnium_talents \
+            --out out/season-trait-source
+      - name: Retain reusable sealed source bytes and scoped observations
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: season-module-trait-source-observation
+          path: out/season-trait-source/
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: warn
