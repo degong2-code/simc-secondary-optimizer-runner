@@ -1,0 +1,158 @@
+{
+  "module_key": "midnight_omnium_folio",
+  "label": "옴니움 장서",
+  "game_build": "12.1.7.71319",
+  "simc_revision": "04e8e41dba7876cf9853224bf74fb7f7c60a8cab",
+  "off_state": "OMIT_ON_PRISTINE_PROFILE",
+  "static_CHMV_policy": "NO_STATIC_DELTA_SOURCE_REVIEWED",
+  "source_evidence": [
+    {
+      "path": "engine/player/player.cpp",
+      "blob_sha": "dc9604b6d3849d011ebc2e18deed08b8cecb3691"
+    },
+    {
+      "path": "engine/player/unique_gear.cpp",
+      "blob_sha": "cfb8d765d9f099320071013cb365c3106aeb507c"
+    },
+    {
+      "path": "engine/player/unique_gear_midnight.cpp",
+      "blob_sha": "5cdcb053ce5fcc925e0cc65003c03f95622f294a"
+    },
+    {
+      "path": "engine/dbc/generated/trait_data.inc",
+      "blob_sha": "a5a0a1d1114cba09f0916aca350c480a3d658ff0"
+    }
+  ],
+  "schema": "season_content_module_v2",
+  "definition_id": "midnight_folio_71319_04e8e41_choices_v2",
+  "adapter": "REVIEWED_ORDERED_TOKEN_LIST",
+  "choice_model": {
+    "option_key": "omnium_talents",
+    "separator": "/",
+    "groups": [
+      {
+        "id": "node_110275",
+        "label": "기본 선택 1",
+        "required": true,
+        "choices": [
+          {
+            "label": "공허에 물든 보주의 룬",
+            "token": "136825:1"
+          },
+          {
+            "label": "해방된 화염의 룬",
+            "token": "136822:1"
+          }
+        ]
+      },
+      {
+        "id": "node_110274",
+        "label": "기본 선택 2",
+        "required": true,
+        "choices": [
+          {
+            "label": "Rune of Self-Mending",
+            "token": "136819:1"
+          },
+          {
+            "label": "Rune of Void-Tainted Shell",
+            "token": "136816:1"
+          },
+          {
+            "label": "Rune of Lynxlike Reflexes",
+            "token": "136823:1"
+          }
+        ]
+      },
+      {
+        "id": "node_110273",
+        "label": "기본 선택 3",
+        "required": true,
+        "choices": [
+          {
+            "label": "잔존의 룬",
+            "token": "136817:1"
+          }
+        ]
+      },
+      {
+        "id": "node_110272",
+        "label": "기본 선택 4",
+        "required": true,
+        "choices": [
+          {
+            "label": "치명적인 힘의 룬",
+            "token": "136815:1"
+          },
+          {
+            "label": "불타는 가속의 룬",
+            "token": "136821:1"
+          },
+          {
+            "label": "능수능란한 계략의 룬",
+            "token": "136818:1"
+          },
+          {
+            "label": "다재다능한 전사의 룬",
+            "token": "136820:1"
+          }
+        ]
+      },
+      {
+        "id": "node_113577",
+        "label": "기본 선택 5",
+        "required": true,
+        "choices": [
+          {
+            "label": "Rune of Overload",
+            "token": "141201:1"
+          },
+          {
+            "label": "Rune of Residual Energy",
+            "token": "141200:1"
+          },
+          {
+            "label": "Rune of Echoes",
+            "token": "141199:1"
+          }
+        ]
+      },
+      {
+        "id": "node_113632",
+        "label": "추가 강화 1",
+        "required": false,
+        "choices": [
+          {
+            "label": "강화의 룬",
+            "token": "141294:1"
+          }
+        ]
+      },
+      {
+        "id": "node_113576",
+        "label": "추가 강화 2",
+        "required": false,
+        "choices": [
+          {
+            "label": "임계 질량의 룬",
+            "token": "141198:1"
+          }
+        ]
+      }
+    ],
+    "scope_label": "기본 5개 해금 기준 · 추가 강화는 목표 시점에 해금할 룬만 선택하세요. 실제 캐릭터의 해금 상태는 확인하지 않습니다.",
+    "review_evidence": {
+      "graph_sha256": "c631a8ec648e6b89a8747b475161ad83d1f8dc04107f091fa08f257d9a0618d5",
+      "references": [
+        "https://worldofwarcraft.blizzard.com/en-us/news/24277442/",
+        "https://worldofwarcraft.blizzard.com/ko-kr/news/24317868",
+        "https://www.wowhead.com/guide/midnight/omnium-folio-unlock-buffs-rewards",
+        "https://github.com/Gethe/wow-ui-source/blob/440c243e015489ff216f2f57a92530ee10643c2d/Interface/AddOns/Blizzard_APIDocumentationGenerated/SharedTraitsDocumentation.lua",
+        "https://github.com/simulationcraft/simc/blob/04e8e41dba7876cf9853224bf74fb7f7c60a8cab/engine/player/unique_gear_midnight.cpp"
+      ]
+    },
+    "supersedes": [
+      "midnight_folio_71319_04e8e41"
+    ]
+  }
+}
