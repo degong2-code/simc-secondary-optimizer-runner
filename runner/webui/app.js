@@ -4969,11 +4969,41 @@ function seasonModuleReferences(rows){
 function seasonModuleDraft(){
   return seasonModuleReferences(JSON.parse(field("season-module-intent")||"[]"));
 }
+function seasonModuleVariant(doc,id){
+  if(!doc?.choice_model)return doc?.variants?.find(v=>v.id===id)||null;
+  if(!/^pick_(?:0|[1-9][0-9]?)(?:_(?:0|[1-9][0-9]?))*$/.test(id||""))return null;
+  const model=doc.choice_model,picks=id.split("_").slice(1).map(Number);
+  if(picks.length!==model.groups.length)return null;
+  const choices=[];
+  for(let i=0;i<picks.length;i++){
+    const group=model.groups[i],pick=picks[i];
+    if(!pick){if(group.required)return null;continue;}
+    if(!group.choices[pick-1])return null;
+    choices.push(group.choices[pick-1]);
+  }
+  return {id,label:choices.map(c=>c.label).join(" / "),
+    assignments:{[model.option_key]:choices.map(c=>c.token).join(model.separator)}};
+}
+function seasonModulePickForAssignments(doc,assignments){
+  const model=doc.choice_model;
+  if(!model||!assignments||Object.keys(assignments).length!==1||
+     typeof assignments[model.option_key]!=="string")return null;
+  const tokens=assignments[model.option_key].split(model.separator);
+  if(new Set(tokens).size!==tokens.length)return null;
+  const picks=[];
+  for(const g of model.groups){
+    const hits=g.choices.map((c,i)=>tokens.includes(c.token)?i+1:0).filter(Boolean);
+    if(hits.length>1)return null;
+    picks.push(hits[0]||0);
+  }
+  const id="pick_"+picks.join("_"),v=seasonModuleVariant(doc,id);
+  return v?.assignments[model.option_key]===assignments[model.option_key]?id:null;
+}
 function seasonModuleDefinition(ref,catalog=seasonModuleCatalog){
   if(!seasonModuleScopeMatches(catalog))return null;
   const doc=catalog.modules?.find(m=>m.definition_id===ref.definition_id&&
     m.definition_sha256===ref.definition_sha256);
-  return doc&&doc.variants?.some(v=>v.id===ref.variant_id)?doc:null;
+  return doc&&seasonModuleVariant(doc,ref.variant_id)?doc:null;
 }
 function requireSeasonModuleChoices(refs){
   if(refs.some(ref=>!seasonModuleDefinition(ref)))
@@ -4985,7 +5015,7 @@ function seasonModuleDescription(refs){
   if(!refs.length)return "미사용";
   return refs.map(ref=>{
     const doc=seasonModuleDefinition(ref);
-    return doc?doc.label+" · "+doc.variants.find(v=>v.id===ref.variant_id).label:
+    return doc?doc.label+" · "+seasonModuleVariant(doc,ref.variant_id).label:
       ref.definition_id+" · "+ref.variant_id+" (현재 원본 미확인)";
   }).join("\n");
 }
@@ -5001,12 +5031,48 @@ function setSeasonModuleDraft(rows,{edited=false}={}){
   }
 }
 function changeSeasonModule(doc,variantId){
-  const remaining=seasonModuleDraft().filter(r=>r.definition_id!==doc.definition_id);
+  const remaining=seasonModuleDraft().filter(r=>r.definition_id!==doc.definition_id&&
+    !(doc.choice_model?.supersedes||[]).includes(r.definition_id)&&
+    seasonModuleDefinition(r)?.module_key!==doc.module_key);
   if(variantId){
     const ref={definition_id:doc.definition_id,definition_sha256:doc.definition_sha256,variant_id:variantId};
     requireSeasonModuleChoices([ref]);remaining.push(ref);
   }
   setSeasonModuleDraft(remaining,{edited:true});
+}
+function renderReviewedModuleChoices(doc,refs,row){
+  const model=doc.choice_model,selected=refs.find(r=>r.definition_id===doc.definition_id||
+    (model.supersedes||[]).includes(r.definition_id));
+  const previous=selected&&seasonModuleDefinition(selected);
+  const previousVariant=previous&&seasonModuleVariant(previous,selected.variant_id);
+  const initial=previous===doc?selected.variant_id:
+    previousVariant?seasonModulePickForAssignments(doc,previousVariant.assignments):null;
+  const picks=initial?initial.split("_").slice(1).map(Number):[];
+  const scope=document.createElement("p");scope.className="hint";scope.textContent=model.scope_label;
+  row.append(scope);
+  const selectors=[];
+  for(let i=0;i<model.groups.length;i++){
+    const group=model.groups[i],fieldRow=document.createElement("div");fieldRow.className="field";
+    const id="season-module-"+doc.definition_id+"-"+group.id;
+    const label=document.createElement("label");label.htmlFor=id;label.textContent=group.label;
+    const select=document.createElement("select");select.id=id;
+    select.appendChild(option("0",group.required?"선택":"미적용"));
+    group.choices.forEach((choice,j)=>select.appendChild(option(String(j+1),choice.label)));
+    select.value=String(picks[i]??(group.required&&group.choices.length===1?1:0));
+    selectors.push(select);fieldRow.append(label,select);row.append(fieldRow);
+  }
+  const controls=document.createElement("div");controls.className="actions";
+  const apply=document.createElement("button");apply.type="button";apply.className="btn secondary";
+  apply.textContent="선택 적용";
+  const off=document.createElement("button");off.type="button";off.className="btn secondary";
+  off.textContent="미사용";off.disabled=!selected;
+  const currentId=()=> "pick_"+selectors.map(s=>s.value).join("_");
+  const refresh=()=>{apply.disabled=!seasonModuleVariant(doc,currentId())||
+    (previous===doc&&selected.variant_id===currentId());};
+  selectors.forEach(s=>s.addEventListener("change",refresh));
+  apply.addEventListener("click",()=>{const id=currentId();if(seasonModuleVariant(doc,id))changeSeasonModule(doc,id);});
+  off.addEventListener("click",()=>changeSeasonModule(doc,""));
+  controls.append(apply,off);row.append(controls);refresh();
 }
 function renderSeasonModules(){
   const root=$("season-module-list"),status=$("season-module-status");
@@ -5015,18 +5081,23 @@ function renderSeasonModules(){
   const modules=matching?(seasonModuleCatalog.modules||[]):[];
   root.replaceChildren();
   const stale=refs.filter(ref=>!seasonModuleDefinition(ref));
-  for(const doc of modules){
+  const superseded=new Set(modules.flatMap(m=>m.choice_model?.supersedes||[]));
+  for(const doc of modules.filter(m=>!superseded.has(m.definition_id))){
     const row=document.createElement("div");row.className="field";
     const id="season-module-"+doc.definition_id;
     const label=document.createElement("label");label.textContent=doc.label;label.htmlFor=id;
-    const select=document.createElement("select");select.id=id;
-    select.appendChild(option("","미사용"));
-    for(const v of doc.variants)select.appendChild(option(v.id,v.label+" · 원본 관측 설정"));
-    const selected=refs.find(r=>r.definition_id===doc.definition_id);
-    if(selected&&seasonModuleDefinition(selected))select.value=selected.variant_id;
-    else select.value="";
-    select.addEventListener("change",()=>changeSeasonModule(doc,select.value));
-    row.append(label,select);
+    if(doc.choice_model){
+      label.removeAttribute("for");row.append(label);renderReviewedModuleChoices(doc,refs,row);
+    }else{
+      const select=document.createElement("select");select.id=id;
+      select.appendChild(option("","미사용"));
+      for(const v of doc.variants)select.appendChild(option(v.id,v.label+" · 원본 관측 설정"));
+      const selected=refs.find(r=>r.definition_id===doc.definition_id);
+      if(selected&&seasonModuleDefinition(selected))select.value=selected.variant_id;
+      else select.value="";
+      select.addEventListener("change",()=>changeSeasonModule(doc,select.value));
+      row.append(label,select);
+    }
     const details=document.createElement("details");details.className="fold";
     const summary=document.createElement("summary");summary.textContent="/simc에서 설정 가져오기";
     const input=document.createElement("textarea");input.rows=3;input.maxLength=65536;
@@ -5048,7 +5119,7 @@ function renderSeasonModules(){
   $("season-module-legacy-note").hidden=!legacy||legacy==="source_default";
   $("season-module-clear").disabled=!refs.length&&(!legacy||legacy==="source_default");
   status.textContent=stale.length?"저장된 선택을 유지했습니다. 현재 원본을 확인하거나 미사용으로 바꿔 주세요.":
-    matching?(modules.length?"현재 원본에서 확인된 설정만 선택 가능합니다. 미선택은 OFF입니다.":"현재 원본에 등록된 선택형 모듈이 없습니다. 기본 계산은 이용 가능합니다."):
+    matching?(modules.length?"검토된 원본 설정을 적용할 수 있습니다. 미적용은 OFF입니다.":"현재 원본에 등록된 선택형 모듈이 없습니다. 기본 계산은 이용 가능합니다."):
     "특수 콘텐츠 미사용이 기본입니다. 필요할 때 현재 SimC 원본의 모듈을 확인하세요.";
 }
 async function refreshSeasonModules(){
