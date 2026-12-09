@@ -1253,6 +1253,7 @@ class SeasonLocalInputField(BaseModel):
     key: str = Field(min_length=1,max_length=120)
     label: str = Field(min_length=1,max_length=160)
     separator: str = Field(default="",max_length=1)
+    source_path: str | None = Field(default=None,max_length=512)
 
 class SeasonLocalInputRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -5372,10 +5373,12 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         # source proof, executable, filesystem location or arbitrary option key.
         with season_inventory_lock:
             try:
-                season_modules.need(season_discovery_report is not None,
-                                    "SEASON_LOCAL_DISCOVERY_REQUIRED")
-                return season_registration.register_local(season_discovery_report,
-                    **request.model_dump())
+                args=request.model_dump()
+                report,fields=season_research.resolve_manual_scopes(updater,
+                    revision=request.revision,game_build=request.game_build,
+                    fields=args["fields"],report=season_discovery_report)
+                args["fields"]=fields
+                return season_registration.register_local(report,**args)
             except (season_modules.ModuleBlocked,OSError) as exc:
                 raise HTTPException(422,detail={"code":str(exc) if isinstance(exc,season_modules.ModuleBlocked)
                     else "SEASON_LOCAL_REGISTRY_WRITE_FAILED"}) from None
