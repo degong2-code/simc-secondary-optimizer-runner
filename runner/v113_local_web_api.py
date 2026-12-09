@@ -40,6 +40,7 @@ import v660_simc_one_click_provision as simc_one_click
 import v1000_local_simc_source_build as simc_local_build
 import season_source_inventory as season_inventory
 import season_source_research as season_research
+import season_module_inputs as season_modules
 import v645_simc_connection_prefs as simc_connection
 import v148_local_batch_results as batch_view
 import v167_product_season_gear_adapter as season_gear
@@ -1243,6 +1244,14 @@ class SeasonSourceContentRequest(BaseModel):
     paths: list[str] | None = Field(default=None, max_length=6)
     profile_paths: list[str] = Field(default_factory=list, max_length=6)
     offset: int = Field(default=0, ge=0)
+
+class SeasonModuleImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: str = Field(pattern=r"^[a-f0-9]{40}$")
+    game_build: str = Field(pattern=r"^\d+(?:\.\d+){3}$",max_length=32)
+    definition_id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,95}$")
+    definition_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    profile_text: str = Field(min_length=1,max_length=65536)
 
 class SimCConnectionConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -3997,6 +4006,16 @@ class LocalJobs:
     def _effective_user(self,params):
         user=sessions.user_scenario(params.controls,
             allow_inherent_variable=params.current_season_product)
+        if user.get(season_modules.FIELD):
+            sessions.need(params.current_season_product and
+                params.installed_manifest_sha256 is not None and
+                params.installed_season_game_build is not None,
+                "SEASON_MODULE_REQUIRES_EXACT_INSTALLED_PROFILE")
+            try:
+                season_modules.verify_scope(user[season_modules.FIELD],
+                    params.installed_season_game_build,params.revision)
+            except season_modules.ModuleBlocked as exc:
+                raise sessions.SessionBlocked("V106_"+str(exc)) from exc
         # Normalize blank crafted levels before any new current-season
         # session/cache identity, without modifying explicit user levels.
         if (params.current_season_product and params.installed_manifest_sha256
@@ -5315,6 +5334,21 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 return season_research.investigate(updater, **request.model_dump())
             except (ValueError, OSError):
                 raise HTTPException(422, detail={"code":"SEASON_SOURCE_RESEARCH_SCOPE_INVALID"}) from None
+
+    @app.get("/api/v1/season-content/modules")
+    def season_content_modules(game_build: str, revision: str):
+        try:
+            return season_modules.catalog(game_build,revision)
+        except season_modules.ModuleBlocked as exc:
+            raise HTTPException(422,detail={"code":str(exc)}) from None
+
+    @app.post("/api/v1/season-content/import-module")
+    def season_content_import_module(request: SeasonModuleImportRequest):
+        try:
+            return season_modules.import_choice(**request.model_dump(),
+                actor_keys={cl for cl,_ in sessions.SUPPORTED})
+        except season_modules.ModuleBlocked as exc:
+            raise HTTPException(422,detail={"code":str(exc)}) from None
 
     @app.post("/api/v1/simc-updates/check-compatible")
     def simc_update_check_compatible():

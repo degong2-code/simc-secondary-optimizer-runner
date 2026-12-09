@@ -538,7 +538,13 @@ def result_context(folder):
         "optimal_raid","default_actions","food","flask","potion","augmentation",
         "temporary_enchant","iterations","omnium_talents","external_buffs.pool")
     slots=sessions.bootstrap.item_mod.SLOTS
-    allowed=set(profile_fields)|set(slots)|{"gear_"+s for s in durable.scenario.STATS}
+    applied_modules=user.get("season_modules",[])
+    module_settings={}
+    for module in applied_modules:
+        for key,value in module["assignments"].items():
+            need(key not in module_settings,"V959_RESULT_CONTEXT_CHANGED")
+            module_settings[key]=value
+    allowed=set(profile_fields)|set(slots)|{"gear_"+s for s in durable.scenario.STATS}|set(module_settings)
     assignments={}
     for line in raw.decode("utf8").splitlines():
         if line.startswith("#") or "=" not in line:continue
@@ -548,7 +554,8 @@ def result_context(folder):
              "V959_RESULT_CONTEXT_CHANGED")
         assignments[key]=value
     need(assignments.get("talents")==user["character"]["talents"] and
-         assignments.get("iterations")==str(row["iterations"]),
+         assignments.get("iterations")==str(row["iterations"]) and
+         all(assignments.get(k)==v for k,v in module_settings.items()),
          "V959_RESULT_CONTEXT_CHANGED")
     # Tier rows are configured physical pieces, not independent effect or
     # proc certification. Cross-check against the actual input's slot IDs.
@@ -591,6 +598,7 @@ def result_context(folder):
         "accepted_input_choices":accepted_input_choices(assignments),
         "saved_budget_context":saved_budget,
         "profile_settings":{k:assignments.get(k) for k in profile_fields},
+        **({"applied_season_modules":applied_modules} if applied_modules else {}),
         "equipment":{k:assignments[k] for k in sorted(slots) if k in assignments},
         "configured_tier_pieces":tiers,
         "raw_gear_override":{k:assignments.get("gear_"+k) for k in durable.scenario.STATS},

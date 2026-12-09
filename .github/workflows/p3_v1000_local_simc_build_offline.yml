@@ -15,6 +15,9 @@ on:
       - runner/season_source_research.py
       - runner/season_investigation_core.py
       - tests/test_season_source_research.py
+      - runner/season_module_inputs.py
+      - data/season_modules/**
+      - tests/test_season_module_inputs.py
       - .github/workflows/p3_v1000_local_simc_build_offline.yml
 permissions:
   contents: read
@@ -29,4 +32,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest tests.test_v1000_local_simc_source_build tests.test_v1000_source_inventory tests.test_season_source_inventory tests.test_season_source_research -v
+      - run: python -m unittest tests.test_v1000_local_simc_source_build tests.test_v1000_source_inventory tests.test_season_source_inventory tests.test_season_source_research tests.test_season_module_inputs -v

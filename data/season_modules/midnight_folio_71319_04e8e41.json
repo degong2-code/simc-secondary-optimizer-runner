@@ -1,0 +1,86 @@
+{
+  "schema": "season_content_module_v1",
+  "definition_id": "midnight_folio_71319_04e8e41",
+  "module_key": "midnight_omnium_folio",
+  "label": "옴니움 장서",
+  "game_build": "12.1.7.71319",
+  "simc_revision": "04e8e41dba7876cf9853224bf74fb7f7c60a8cab",
+  "adapter": "EXACT_ACTOR_ASSIGNMENTS",
+  "off_state": "OMIT_ON_PRISTINE_PROFILE",
+  "static_CHMV_policy": "NO_STATIC_DELTA_SOURCE_REVIEWED",
+  "source_evidence": [
+    {
+      "path": "engine/player/player.cpp",
+      "blob_sha": "dc9604b6d3849d011ebc2e18deed08b8cecb3691"
+    },
+    {
+      "path": "engine/player/unique_gear.cpp",
+      "blob_sha": "cfb8d765d9f099320071013cb365c3106aeb507c"
+    },
+    {
+      "path": "engine/player/unique_gear_midnight.cpp",
+      "blob_sha": "5cdcb053ce5fcc925e0cc65003c03f95622f294a"
+    },
+    {
+      "path": "engine/dbc/generated/trait_data.inc",
+      "blob_sha": "a5a0a1d1114cba09f0916aca350c480a3d658ff0"
+    }
+  ],
+  "variants": [
+    {
+      "id": "rogue_subtlety",
+      "label": "잠행 도적 대표 프로필",
+      "assignments": {
+        "omnium_talents": "136822:1/136816:1/136817:1/136818:1/141201:1"
+      },
+      "source": {
+        "path": "profiles/MID2/MID2_Rogue_Subtlety.simc",
+        "blob_sha": "eedc6cc59fbc4d2ecf9aa2be47679951f2d71cbf"
+      }
+    },
+    {
+      "id": "mage_fire",
+      "label": "화염 마법사 대표 프로필",
+      "assignments": {
+        "omnium_talents": "136822:1/136816:1/136817:1/136820:1/141201:1"
+      },
+      "source": {
+        "path": "profiles/MID2/MID2_Mage_Fire.simc",
+        "blob_sha": "8e07f58dd4f2e1f5920fedb6ecf15182d8df4d4e"
+      }
+    },
+    {
+      "id": "warrior_fury",
+      "label": "분노 전사 대표 프로필",
+      "assignments": {
+        "omnium_talents": "136822:1/136823:1/136817:1/136818:1/141201:1"
+      },
+      "source": {
+        "path": "profiles/MID2/MID2_Warrior_Fury.simc",
+        "blob_sha": "a8337d70c68056f74b41cf40634952c1d2749bdf"
+      }
+    },
+    {
+      "id": "warlock_affliction",
+      "label": "고통 흑마법사 대표 프로필",
+      "assignments": {
+        "omnium_talents": "136822:1/136819:1/136817:1/136815:1/141201:1"
+      },
+      "source": {
+        "path": "profiles/MID2/MID2_Warlock_Affliction.simc",
+        "blob_sha": "d6f3ee800175a1b88ff16b03f0f9f410fbe1ba69"
+      }
+    },
+    {
+      "id": "paladin_retribution",
+      "label": "징벌 성기사 대표 프로필",
+      "assignments": {
+        "omnium_talents": "136822:1/136816:1/136817:1/136821:1/141201:1"
+      },
+      "source": {
+        "path": "profiles/MID2/MID2_Paladin_Retribution.simc",
+        "blob_sha": "97c8c6d955c1f4d36eaf0bfc9b8d2f92082fdeb8"
+      }
+    }
+  ]
+}

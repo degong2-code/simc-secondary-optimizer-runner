@@ -29,6 +29,7 @@ import v212_environment_manifest as installed_manifest
 import v222_season_budget_contract as budget_contract
 import v432_selected_4pc_budget_bridge as selected_budget
 import v294_dk_runeforge_selection as runeforge_mod
+import season_module_inputs as season_modules
 
 SCHEMA="v098_target_ilevel_user_scenario_v1"
 FIELDS={"schema","character","target","trinkets","special_items",
@@ -1500,8 +1501,14 @@ def build(user,folder,binary,revision,static_cache_path=None,
               tuple(x|{SEASON_ENCHANT_FIELD} for x in base_accepted))
     accepted=accepted+tuple(x|{RUNEFORGE_FIELD} for x in accepted)
     accepted=accepted+tuple(x|{STAT_CAP_FIELD} for x in accepted)
+    accepted=accepted+tuple(x|{season_modules.FIELD} for x in accepted)
     need(type(user) is dict and set(user) in accepted
          and user.get("schema")==SCHEMA,"USER_SCENARIO_FIELDS")
+    module_choices=user.get(season_modules.FIELD,[])
+    need(type(module_choices) is list and (not module_choices or (
+         current_season_product and fresh_installed_environment_path is not None
+         and season_source_bundle is not None and season_profile_inputs is not None)),
+         "SEASON_MODULE_REQUIRES_EXACT_INSTALLED_PROFILE")
     if STAT_CAP_FIELD in user:
         need(type(user[STAT_CAP_FIELD]) is int and
              25<=user[STAT_CAP_FIELD]<=100,
@@ -1800,6 +1807,12 @@ def build(user,folder,binary,revision,static_cache_path=None,
                     "season_build":actual_season_build,
                     "season_catalog_source_only":True,
                     "native_evidence_not_promoted":True}
+    verified_modules=[]
+    if module_choices:
+        # Scope comes from the installed source, not a browser build label.
+        need(season_profile_inputs["v216_numeric_preview"]["calculation"]["simc_revision"]==revision,
+             "SEASON_MODULE_SOURCE_REVISION_DRIFT")
+        verified_modules=season_modules.verify_scope(module_choices,actual_season_build,revision)
     if pure_stage or source_free:
         need(ordinary_variant is None and
              (ilvl==334 or independent_target_level or current_season_product),
@@ -2215,6 +2228,12 @@ def build(user,folder,binary,revision,static_cache_path=None,
                 "source_profile_sha256":hashlib.sha256(
                     probe_profile.encode("utf8")).hexdigest(),
                 "native_calls":0,"no_optimization_or_budget_produced":True}
+    if verified_modules:
+        # Static G/L and oil probes above exclude this adapter. Supported
+        # variants have source-reviewed no static delta; ordinary runtime
+        # Native rating checks remain authoritative.
+        profile=season_modules.apply_profile(profile,verified_modules)
+        cfg["source"]["profile_sha256"]=hashlib.sha256(profile.encode("utf8")).hexdigest()
     if power_infusion:
         # SimC owns the external effect and the default APL invocation.
         # Only runtime profiles need the supply. The exact static probes

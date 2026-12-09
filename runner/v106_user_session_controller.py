@@ -15,6 +15,7 @@ import v206_nonchmv_eagle_selection as nonchmv_enchant
 import v531_current_season_positive_E_bridge as positive_enchant
 import v213_source_to_catalog as source_catalog_bridge
 import v218_v098_profile_stage_adapter as profile_stage
+import season_module_inputs as season_modules
 
 SCHEMA="v106_dps_user_session_v1"
 DEFAULT_ROOT=pathlib.Path.home()/"SIMC_Secondary_Optimizer"/"runs"
@@ -30,7 +31,7 @@ PURE_TRINKET_IDS=(250215,281215)
 # source-backed item/tier/native-L checks, not a second selector.
 OPTIONAL_CONTROLS=frozenset(("special_items","embellishments",
                              "consumable_choices","enchant_choices",
-                             "runeforge_by_hand","max_single_stat_percent","power_infusion"))
+                             "runeforge_by_hand","max_single_stat_percent","power_infusion",season_modules.FIELD))
 DUAL_FORMS=frozenset(("dual_two_hand","dual_one_hand"))
 
 class SessionBlocked(ValueError):pass
@@ -303,6 +304,13 @@ def user_scenario(controls,*,allow_inherent_variable=False):
     if controls.get("power_infusion",False):
         output["combat"]["power_infusion"]=True
     if choice is not None:output["consumable_choices"]=dict(choice)
+    if season_modules.FIELD in controls:
+        try:
+            modules=season_modules.resolve_choices(controls[season_modules.FIELD])
+        except season_modules.ModuleBlocked as exc:
+            raise SessionBlocked("V106_"+str(exc)) from exc
+        if modules:
+            output[season_modules.FIELD]=modules
     if stat_cap is not None:output["max_single_stat_percent"]=stat_cap
     if "enchant_choices" in controls:
         choice=controls["enchant_choices"]
@@ -360,6 +368,9 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
          "SPECIAL_EQUIPMENT_REQUIRES_EXACT_STATIC_CACHE")
     need(type(current_season_product) is bool,
          "CURRENT_SEASON_PRODUCT_MODE_BOOL_REQUIRED")
+    need(not user.get(season_modules.FIELD) or (current_season_product and
+         fresh_installed_manifest_sha256 is not None),
+         "SEASON_MODULE_REQUIRES_EXACT_INSTALLED_PROFILE")
     need(source_catalog_path is None or current_season_product,
          "V213_SOURCE_CATALOG_ONLY_CURRENT_SEASON_PRODUCT")
     need(package_manifest_path is None or source_catalog_path is not None,

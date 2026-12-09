@@ -70,6 +70,24 @@ class LocalWebAPIOffline(unittest.TestCase):
                 revision="a"*40,game_build="12.1.7.71319",baseline_revision=None,
                 paths=None,profile_paths=[],offset=0)
 
+    def test_source_reviewed_season_module_catalog_and_import(self):
+        scope={"game_build":"12.1.7.71319",
+               "revision":"04e8e41dba7876cf9853224bf74fb7f7c60a8cab"}
+        url="/api/v1/season-content/modules"
+        self.assertEqual(self.client.get(url,params=scope).status_code,403)
+        r=self.client.get(url,params=scope,headers=self.headers)
+        self.assertEqual(r.status_code,200,r.text)
+        doc=next(x for x in r.json()["modules"] if x["module_key"]=="midnight_omnium_folio")
+        variant=doc["variants"][0]
+        text="rogue=x\n"+"\n".join(k+"="+v for k,v in variant["assignments"].items())
+        payload={**scope,"definition_id":doc["definition_id"],
+                 "definition_sha256":doc["definition_sha256"],"profile_text":text}
+        r=self.post("/api/v1/season-content/import-module",payload)
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(r.json()["choice"]["variant_id"],variant["id"])
+        self.assertEqual(self.post("/api/v1/season-content/import-module",
+            {**payload,"definition_sha256":"a"*64}).status_code,422)
+
     def plan(self):
         r=self.post("/api/v1/sessions/plan",self.payload)
         self.assertEqual(r.status_code,200,r.text)
