@@ -5307,8 +5307,8 @@ function renderSeasonModules(){
   const superseded=new Set(modules.flatMap(m=>m.choice_model?.supersedes||[]));
   const automatic=seasonAutoPreparation?.key===JSON.stringify(seasonModuleScope())?
     seasonAutoPreparation.report:null;
-  const generatedKeys=new Set(modules.filter(m=>automatic?.models?.some(r=>r.definition_id===m.definition_id))
-    .flatMap(seasonModuleOptionKeys));
+  const generatedKeys=new Set(modules.filter(m=>m.input_model?.fields.some(f=>f.examples.length)||
+    automatic?.models?.some(r=>r.definition_id===m.definition_id)).flatMap(seasonModuleOptionKeys));
   for(const doc of modules.filter(m=>!superseded.has(m.definition_id)&&
       (m.input_model||refs.some(r=>r.definition_id===m.definition_id||
        (m.choice_model?.supersedes||[]).includes(r.definition_id))||
@@ -11887,7 +11887,9 @@ async function initialize() {
       "검증 설치 기름 목록 조회 실패: "+err.message;}
     // Load saved exact-scope module choices automatically. Source collection
     // is owned by environment preparation, not ordinary startup.
-    await refreshSeasonModules();
+    if(state.oilCatalog?.game_build&&state.oilCatalog.game_build===selectedObservedSimcBuild())
+      await prepareSeasonModuleModels();
+    else await refreshSeasonModules();
     // Local verified season only: zero external API calls on web startup.
     if(state.oilCatalog?.game_build) {
       try{await refreshOfficialGameTerms(state.oilCatalog.game_build);}
