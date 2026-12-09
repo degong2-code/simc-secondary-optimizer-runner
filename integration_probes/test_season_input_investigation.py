@@ -1,5 +1,5 @@
 import unittest
-from season_input_investigation import compare_profiles, inspect_option_source, correlate
+from season_input_investigation import compare_profiles, inspect_option_source, correlate, compare_option_sources
 
 
 class InvestigationTests(unittest.TestCase):
@@ -58,6 +58,25 @@ add_option(
         self.assertEqual(compare_profiles('x=1', baseline='', owned_keys=set())['observations'][0]['change'], 'ADDED_KEY')
         self.assertEqual(compare_profiles('x=1', owned_keys=set())['observations'][0]['change'], 'OBSERVED')
         self.assertEqual(compare_profiles('x=1', baseline='x=1', owned_keys=set())['observations'], [])
+
+    def test_unknown_source_structure_does_not_appear_unchanged(self):
+        old = 'add_option( opt_bool("known", a) );'
+        new = old + '\nbrand_new_schema.register("something", table);'
+        report = compare_option_sources(new, baseline=old)
+        self.assertTrue(report['source_changed'])
+        self.assertEqual(report['registration_changes'], [])
+        self.assertEqual(report['status'], 'SOURCE_CHANGED_WITHOUT_REGISTRATION_DELTA')
+        self.assertEqual(compare_option_sources('brand_new_schema.register("something", table);',
+                         baseline=old)['status'], 'COVERAGE_REVIEW_REQUIRED')
+
+    def test_source_registration_delta_and_digest(self):
+        old = 'add_option( opt_bool("known", a) );'
+        new = 'add_option( opt_new("known", a) );'
+        r = compare_option_sources(new, baseline=old)
+        self.assertEqual(r['status'], 'SOURCE_CHANGED_WITH_REGISTRATION_DELTA')
+        self.assertEqual(len(r['registration_changes']), 2)
+        self.assertNotEqual(r['current_sha256'], r['baseline_sha256'])
+        self.assertFalse(compare_option_sources(old, baseline=old)['source_changed'])
 
     def test_ambiguous_declarations_preserved(self):
         r = compare_profiles('x=1', owned_keys=set())
