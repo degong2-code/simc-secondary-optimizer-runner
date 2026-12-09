@@ -157,6 +157,64 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(get.call_count,4)
         self.assertEqual(got["unique_blob_attempts"],4)
 
+    def test_new_actor_input_model_is_registered_without_packaged_definition(self):
+        import season_module_inputs as modules
+        import season_module_registration as registration
+        source=self.blob('void player_t::create_options()\n{\n'
+                         '  add_option( opt_string( "future_sequence", seq ) );\n'
+                         '  add_option( opt_int( "future_rank", rank, 0, 9 ) );\n'
+                         '  add_option( opt_func( "ordinary_func", parse_custom ) );\n'
+                         '  add_option( opt_string( "save", destination ) );\n'
+                         '  add_option( opt_string( "alias", destination ) );\n'
+                         '}\n')
+        global_source=self.blob('void sim_t::create_options()\n{\n'
+                                '  add_option( opt_string( "global_setting", value ) );\n}\n')
+        profile=self.blob("mage=x\nspec=fire\nfuture_sequence=a:1/b:2\nfuture_rank=3\n"
+                          "ordinary_func=red\nalias=x\nglobal_setting=abc\n")
+        self.store(B,{"profiles/TIER2/TIER2_Mage_Fire.simc":profile,
+                      "engine/player/player.cpp":source,"engine/sim/sim.cpp":global_source})
+        got=research.discover(self.manager,revision=B,game_build=BUILD,
+             supported_specs={("mage","fire")},opener=self.opener())
+        rows={r["option_key"]:r for r in got["candidates"]}
+        self.assertTrue(rows["future_sequence"]["local_input"]["available"])
+        self.assertEqual(rows["future_sequence"]["local_input"]["separator"],"/")
+        self.assertTrue(rows["future_rank"]["local_input"]["available"])
+        for key in ("ordinary_func","alias","global_setting"):
+            self.assertFalse(rows[key]["local_input"]["available"])
+        root=self.manager.root/"local"
+        fields=[{"key":"future_sequence","label":"Sequence","separator":"|"},
+                {"key":"future_rank","label":"Rank","separator":""}]
+        result=registration.register_local(got,revision=B,game_build=BUILD,label="Future input",fields=fields,root=root)
+        doc=result["definition"]
+        self.assertEqual(result["registration_status"],"REGISTERED")
+        self.assertEqual(registration.register_local(got,revision=B,game_build=BUILD,
+             label="Future input",fields=fields,root=root)["registration_status"],"ALREADY_REGISTERED")
+        with mock.patch.object(modules,"LOCAL_ROOT",root):
+            self.assertIn(doc["definition_id"],[d["definition_id"] for d in modules.catalog(BUILD,B)["modules"]])
+            ref={k:doc[k] for k in ("definition_id","definition_sha256")}
+            ref.update(variant_id="manual",manual_assignments={"future_sequence":"z:7|q:4","future_rank":"6"})
+            sealed=modules.resolve_choices([ref])
+            self.assertEqual(modules.verify_scope(sealed,BUILD,B),sealed)
+            self.assertEqual(modules.apply_profile("mage=x\n",sealed),
+                             "mage=x\nfuture_rank=6\nfuture_sequence=z:7|q:4\n")
+            got_import=modules.import_choice("mage=x\nfuture_rank=7\n",definition_id=doc["definition_id"],
+                  definition_sha256=doc["definition_sha256"],game_build=BUILD,revision=B,actor_keys={"mage"})
+            self.assertEqual(got_import["choice"]["manual_assignments"],{"future_rank":"7"})
+            other=registration.register_local(got,revision=B,game_build=BUILD,
+                label="Edited model",fields=fields,root=root)["definition"]
+            self.assertNotEqual(other["definition_id"],doc["definition_id"])
+            self.assertEqual(modules.verify_scope(sealed,BUILD,B),sealed)
+            self.assertEqual(modules.apply_profile("mage=x\n",[]),"mage=x\n")
+            with self.assertRaises(modules.ModuleBlocked):
+                modules.resolve_choices([ref,{**ref,"definition_id":other["definition_id"],
+                                               "definition_sha256":other["definition_sha256"]}])
+        for key in ("threads","global_setting","ordinary_func","alias","invented"):
+            with self.assertRaises(modules.ModuleBlocked):
+                registration.register_local(got,revision=B,game_build=BUILD,label="Invalid",
+                    fields=[{"key":key,"label":key,"separator":""}],root=root)
+        with self.assertRaises(modules.ModuleBlocked):
+            registration.register_local(got,revision=A,game_build=BUILD,label="Wrong revision",fields=fields,root=root)
+
     def test_automatic_discovery_no_candidate_and_unknown_are_normal_distinct_results(self):
         profile=self.blob("mage=x\nspec=fire\nhead=id=7\n")
         source=self.blob('add_option( opt_string("spec", spec_str) );')
