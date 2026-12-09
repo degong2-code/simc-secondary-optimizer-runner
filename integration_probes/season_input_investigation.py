@@ -76,9 +76,17 @@ def compare_profiles(current, *, owned_keys, baseline=None, excluded_prefixes=()
                              'change': change, 'baseline_lines': [n for n, _, _ in a],
                              'current_lines': [n for n, _, _ in b],
                              'baseline_forms': shape(a), 'current_forms': shape(b)})
+    # Same unresolved line numbers do not imply the same unparsed input.
+    def unresolved_text(text, positions):
+        lines = text.splitlines()
+        return [lines[n - 1] for n in positions]
+    unresolved_changed = None if baseline is None else (
+        unresolved_text(current, unresolved) != unresolved_text(baseline, old_unresolved))
     return {'observations': observations, 'current_unresolved_lines': unresolved,
             'baseline_unresolved_lines': old_unresolved,
-            'current_excluded_counts': excluded, 'baseline_excluded_counts': old_excluded}
+            'current_excluded_counts': excluded, 'baseline_excluded_counts': old_excluded,
+            'source_changed': None if baseline is None else current != baseline,
+            'unresolved_content_changed': unresolved_changed}
 
 
 def inspect_option_source(source, *, registration_markers=('add_option',)):
@@ -167,3 +175,36 @@ def correlate(report, declarations):
         hints = [record for prefix, rows in prefixes.items() if key.startswith(prefix) for record in rows]
         output.append(dict(row, literal_evidence=hits, prefix_evidence=hints))
     return output
+
+
+def compare_source_inventory(current, *, baseline=None, complete_scope=False):
+    """Compare caller-paired source path -> byte identity inventories.
+
+    No extension, filename or language filter. Caller owns same-scope and
+    identity-domain evidence. Missing entries in a partial inventory are not
+    deletions. Never fetch or execute files; changed paths are review targets.
+    """
+    for inventory in (current, baseline):
+        if inventory is None:
+            continue
+        for path, identity in inventory.items():
+            if (not isinstance(path, str) or not path or not isinstance(identity, str)
+                    or not identity):
+                raise ValueError('SOURCE_INVENTORY_ENTRY_INVALID')
+    before = {} if baseline is None else baseline
+    changes = []
+    for path in sorted(current.keys() | before.keys()):
+        old, new = before.get(path), current.get(path)
+        if baseline is None:
+            change = 'OBSERVED'
+        elif old is None:
+            change = 'ADDED' if complete_scope else 'NEWLY_OBSERVED'
+        elif new is None:
+            change = 'REMOVED' if complete_scope else 'NOT_OBSERVED'
+        elif old != new:
+            change = 'MODIFIED'
+        else:
+            continue
+        changes.append({'path': path, 'change': change, 'before': old, 'after': new})
+    return {'status': 'PATH_OBSERVATIONS_ONLY', 'complete_scope': complete_scope,
+            'changes': changes}
