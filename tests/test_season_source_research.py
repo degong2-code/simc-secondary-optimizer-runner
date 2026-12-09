@@ -310,5 +310,49 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(skip["unique_blob_attempts"], 0)
 
 
+
+    def test_generated_trait_structure_groups_by_node_not_examples(self):
+        import season_investigation_core as core
+
+        def row(tree, cls, entry, node, order, name, kind, pos=1):
+            return (f'  {{ {tree}, {cls}, {entry}, {node}, 1, 0, 1, 2, 0, 0, '
+                    f'{pos}, 1, {order}, "{name}", {{ 0, 0, 0, 0 }}, '
+                    f'{{ 0, 0, 0, 0 }}, 0, {kind} }},')
+
+        def table(rows, count=None):
+            return (f'// Player trait definitions, wow build {BUILD}\n'
+                    f'static constexpr std::array<trait_data_t, {len(rows) if count is None else count}> '
+                    '__trait_data_data { {\n' + '\n'.join(rows) + '\n} };\n')
+
+        rows = [row(9, 0, 73, 4, 200, "Second", 8),
+                row(9, 0, 21, 4, 100, "First", 8),
+                row(9, 0, 91, 7, 100, "Independent", 3, 2),
+                row(5, 0, 11, 4, 100, "Other tree", 8)]
+        args = dict(game_build=BUILD, tree_index=9, class_id=0,
+                    normal_type=3, choice_type=8)
+        got = core.project_trait_choice_groups(table(rows), **args)
+        self.assertEqual(got["status"], "TRAIT_GROUPS_OBSERVED")
+        self.assertEqual(got["parsed_rows"], 4)
+        self.assertEqual([g["mode"] for g in got["groups"]],
+                         ["OPTIONAL_SINGLE", "OPTIONAL_INDEPENDENT"])
+        self.assertEqual([e["entry_id"] for e in got["groups"][0]["entries"]], [21, 73])
+        self.assertEqual(got["groups"][1]["entries"][0]["entry_id"], 91)
+        # No inferred rank serialization, required groups, or cross-node rules.
+        self.assertNotIn("rank", got["groups"][0]["entries"][0])
+        partial = core.project_trait_choice_groups(
+            table(rows + [row(9, 0, 62, 8, 100, "Unknown type", 77, 3)]), **args)
+        self.assertEqual(partial["status"], "TRAIT_GROUPS_PARTIAL")
+        self.assertEqual(partial["unresolved_nodes"], [8])
+        self.assertEqual(partial["groups"], got["groups"])
+        for bad in (table(rows, 5), table(rows + ["new unknown row"]),
+                    table(rows + [rows[0]]), table(rows).replace(BUILD, "1.2.3.4"),
+                    table(rows).replace("{ 0, 0, 0, 0 }", "{ 1, 0, 0, 0 }", 1)):
+            failed = core.project_trait_choice_groups(bad, **args)
+            self.assertEqual(failed["status"], "TRAIT_STRUCTURE_UNRESOLVED")
+            self.assertEqual(failed["groups"], [])
+        no_traits = core.project_trait_choice_groups(table(rows), **{**args, "tree_index": 19})
+        self.assertEqual(no_traits["status"], "NO_TRAITS_IN_SCOPE")
+
+
 if __name__ == "__main__":
     unittest.main()

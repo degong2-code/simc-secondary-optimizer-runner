@@ -208,3 +208,88 @@ def compare_source_inventory(current, *, baseline=None, complete_scope=False):
         changes.append({'path': path, 'change': change, 'before': old, 'after': new})
     return {'status': 'PATH_OBSERVATIONS_ONLY', 'complete_scope': complete_scope,
             'changes': changes}
+
+
+# Adapter for the generated SimC trait_data_t table, not a general C++ parser.
+# The caller must establish the consumer's tree/class scope and enum values
+# from the exact source. No feature key, content ID, or observed preset is
+# used to infer group membership or gameplay legality.
+_TRAIT_ARRAY = re.compile(
+    r'static constexpr std::array<trait_data_t,\s*(\d+)>\s+'
+    r'__trait_data_data\s*\{\s*\{\s*\n(.*?)\n\}\s*\};', re.S)
+_TRAIT_ROW = re.compile(
+    r'\s*\{\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),'
+    r'\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(-?\d+),\s*(-?\d+),'
+    r'\s*(-?\d+),\s*"((?:[^"\\]|\\.)*)",'
+    r'\s*\{\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\s*\},'
+    r'\s*\{\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\s*\},'
+    r'\s*(\d+),\s*(\d+)\s*\},?\s*')
+
+
+def project_trait_choice_groups(source, *, game_build, tree_index, class_id,
+                                normal_type, choice_type):
+    """Project optional UI groups from a source-established trait table scope.
+
+    This is a structural observation, not a new runtime admission rule.
+    Unknown/tiered/mixed nodes and spec/subtree-scoped data stay unresolved.
+    Entry IDs are not serialized here: the actual consuming parser owns the
+    token grammar and any rank meaning. Never infer exclusion from examples.
+    """
+    result = dict(status="TRAIT_STRUCTURE_UNRESOLVED", groups=[],
+                  unresolved_nodes=[], parsed_rows=0, declared_rows=0,
+                  source_sha256=hashlib.sha256(source.encode("utf8")).hexdigest())
+    if (not re.fullmatch(r'\d+(?:\.\d+){3}', game_build)
+            or any(type(v) is not int or v < 0 for v in
+                   (tree_index, class_id, normal_type, choice_type))
+            or normal_type == choice_type):
+        raise ValueError("TRAIT_PROJECTION_SCOPE_INVALID")
+    header = re.match(r'// Player trait definitions, wow build ([0-9.]+)\r?\n', source)
+    match = _TRAIT_ARRAY.search(source)
+    if not header or header.group(1) != game_build or not match:
+        return dict(result, reason="TRAIT_TABLE_OR_BUILD_UNRESOLVED")
+    result["declared_rows"] = int(match.group(1))
+    nodes = defaultdict(list)
+    ids = set()
+    for line in match.group(2).splitlines():
+        row = _TRAIT_ROW.fullmatch(line)
+        if not row:
+            return dict(result, reason="TRAIT_ROW_LAYOUT_UNRESOLVED")
+        result["parsed_rows"] += 1
+        if (int(row[1]), int(row[2])) != (tree_index, class_id):
+            continue
+        entry, node = int(row[3]), int(row[4])
+        # The generic consumer scope cannot silently include spec or subtree
+        # variants. Future adapters may explicitly model those scopes.
+        if any(int(row[i]) for i in range(15, 24)):
+            return dict(result, reason="TRAIT_SPEC_OR_SUBTREE_SCOPE_UNRESOLVED")
+        if not entry or not node or entry in ids:
+            return dict(result, reason="TRAIT_ENTRY_ID_UNRESOLVED")
+        ids.add(entry)
+        # Preserve names as source data; escaped C++ string syntax has not
+        # been established for this adapter's display labels.
+        if not row[14] or "\\" in row[14]:
+            return dict(result, reason="TRAIT_LABEL_UNRESOLVED")
+        nodes[node].append(dict(entry_id=entry, name=row[14],
+                                max_ranks=int(row[5]), row=int(row[11]),
+                                col=int(row[12]), selection_index=int(row[13]),
+                                node_type=int(row[24])))
+    if result["parsed_rows"] != result["declared_rows"]:
+        return dict(result, reason="TRAIT_ROW_COUNT_MISMATCH")
+    for node, entries in sorted(nodes.items()):
+        kinds = {e["node_type"] for e in entries}
+        order = {e["selection_index"] for e in entries}
+        positions = {(e["row"], e["col"]) for e in entries}
+        if kinds == {choice_type} and len(order) == len(entries) and len(positions) == 1:
+            mode = "OPTIONAL_SINGLE"
+        elif kinds == {normal_type} and len(entries) == 1:
+            mode = "OPTIONAL_INDEPENDENT"
+        else:
+            result["unresolved_nodes"].append(node)
+            continue
+        result["groups"].append(dict(node_id=node, mode=mode,
+            entries=sorted(entries, key=lambda e: e["selection_index"])))
+    result["groups"].sort(key=lambda g: (g["entries"][0]["row"],
+                                         g["entries"][0]["col"], g["node_id"]))
+    result["status"] = ("TRAIT_GROUPS_PARTIAL" if result["unresolved_nodes"] else
+                        "TRAIT_GROUPS_OBSERVED" if nodes else "NO_TRAITS_IN_SCOPE")
+    return result
