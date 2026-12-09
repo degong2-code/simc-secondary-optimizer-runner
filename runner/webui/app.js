@@ -4955,6 +4955,26 @@ function resetSeasonDiscoveryScope(){
   $("season-module-discovery-status").textContent="";
   $("season-module-discovery-list").replaceChildren();
 }
+async function createManualSeasonInputModel(){
+  const scope=seasonModuleScope(),scopeKey=JSON.stringify(scope),button=$("season-local-create");
+  const status=$("season-module-discovery-status");
+  const name=field("season-local-key").trim(),source=field("season-local-source").trim();
+  if(button.disabled)return;
+  if(!/^\d+(?:\.\d+){3}$/.test(scope.game_build)||!/^[a-f0-9]{40}$/.test(scope.revision)||
+     !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)||!source){
+    status.textContent="현재 빌드·revision, 정확한 옵션명과 SimC 원본 경로를 입력하세요.";return;
+  }
+  button.disabled=true;
+  try{
+    const result=await api("/api/v1/season-content/register-local",{method:"POST",payload:{
+      ...scope,label:name,fields:[{key:name,label:name,separator:"",source_path:source}]}});
+    if(scopeKey!==JSON.stringify(seasonModuleScope()))return;
+    if(result?.status!=="LOCAL_INPUT_DEFINITION_AVAILABLE")throw Error("SEASON_LOCAL_REGISTRATION_FAILED");
+    await refreshSeasonModules();
+    if(scopeKey===JSON.stringify(seasonModuleScope()))status.textContent="입력 모델 생성 완료 · 모듈 목록에서 값을 적용하세요.";
+  }catch(err){if(scopeKey===JSON.stringify(seasonModuleScope()))status.textContent="직접 입력 모델 생성 실패 · "+err.message;}
+  finally{button.disabled=false;}
+}
 async function discoverSeasonInputs(){
   resetSeasonDiscoveryScope();
   const scope=seasonModuleScope(),key=seasonDiscoveryScopeKey;
@@ -5009,7 +5029,7 @@ async function discoverSeasonInputs(){
             if(key!==JSON.stringify(seasonModuleScope()))return;
             if(result?.status!=="LOCAL_INPUT_DEFINITION_AVAILABLE")throw Error("SEASON_LOCAL_REGISTRATION_FAILED");
             await refreshSeasonModules();
-            if(key===JSON.stringify(seasonModuleScope()))status.textContent="입력 모델 생성 완료 · 아래 모듈에서 값을 적용하세요.";
+            if(key===JSON.stringify(seasonModuleScope()))status.textContent="입력 모델 생성 완료 · 모듈 목록에서 값을 적용하세요.";
           }catch(err){if(key===JSON.stringify(seasonModuleScope()))status.textContent="입력 모델 생성 실패 · "+err.message;}
           finally{create.disabled=false;}
         });
@@ -11274,6 +11294,7 @@ async function requestEnvironmentWorkspaceChange(action){
 function registerHandlers() {
   $("season-module-refresh").addEventListener("click",()=>withBusy(refreshSeasonModules));
   $("season-module-discover").addEventListener("click",discoverSeasonInputs);
+  $("season-local-create").addEventListener("click",createManualSeasonInputModel);
   $("season-module-clear").addEventListener("click",()=>{
     $("omnium").value="source_default";
     setSeasonModuleDraft([],{edited:true});
