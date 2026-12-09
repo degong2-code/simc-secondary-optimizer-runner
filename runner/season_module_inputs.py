@@ -15,6 +15,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1] / "data" / "season_modules"
 FIELD = "season_modules"
 SCHEMA = "season_content_module_v1"
 CHOICE_SCHEMA = "season_content_module_v2"
+LOCAL_SCHEMA = "season_content_module_v3"
+LOCAL_ROOT = pathlib.Path.home() / "SIMC_Secondary_Optimizer_control" / "season-module-definitions"
 SLUG = re.compile(r"[a-z][a-z0-9_]{0,95}")
 SHA = re.compile(r"[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{40}")
@@ -23,6 +25,7 @@ KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 ASSIGN = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(\+=|=)\s*(.*)$")
 REF_FIELDS = {"definition_id", "definition_sha256", "variant_id"}
 MANUAL_FIELDS = REF_FIELDS | {"manual_assignments"}
+LOCAL_PREFIX = "local_input_"
 # Core/runtime namespaces, not content-specific names. The actual producer
 # profile's assignments are checked separately, including append syntax.
 PROTECTED = frozenset(("input", "save", "output", "json", "json2", "html", "xml",
@@ -32,6 +35,19 @@ PROTECTED = frozenset(("input", "save", "output", "json", "json2", "html", "xml"
     "vary_combat_length", "optimal_raid", "default_actions", "item_db_source",
     "flask", "food", "potion", "augmentation", "temporary_enchant", "seed"))
 PROTECTED_PREFIXES = ("gear_", "actions", "profileset", "override.", "external_buffs.")
+# Additional core/IO ownership for user-created scopes. Historical packaged
+# refs keep their existing validation contract.
+LOCAL_RESERVED = frozenset(("name","origin","region","server","thumbnail","id",
+    "deathknight","demonhunter","druid","evoker","hunter","mage","monk","paladin",
+    "priest","rogue","shaman","warlock","warrior","head","neck","shoulder",
+    "shoulders","back","chest","shirt","tabard","wrists","hands","waist","legs",
+    "feet","finger1","finger2","trinket1","trinket2","main_hand","off_hand","ranged",
+    "items","set_bonus","class_talents","spec_talents","hero_talents",
+    "load_default_gear","load_default_talents","specialization","phial",
+    "action_list","use_apl","professions","bugs","disable_hotfixes","scale_player"))
+LOCAL_RESERVED_PREFIXES = ("save","report","file","path","url","log","debug","enchant",
+    "stat_","scale_","plot","dps_plot","reforge_plot","apl_","dbc_","cache","http",
+    "ptr","default_","load_","talent","item_","custom_stat","precombat","simulate_")
 
 
 class ModuleBlocked(ValueError):
@@ -69,6 +85,12 @@ def _key(value):
             and not value.lower().startswith(PROTECTED_PREFIXES))
 
 
+def local_key(value):
+    return (_key(value) and value.lower() not in LOCAL_RESERVED
+            and not value.lower().startswith(LOCAL_RESERVED_PREFIXES)
+            and "." not in value)
+
+
 def _value(value):
     return (type(value) is str and 0 < len(value) <= 4096 and value.isprintable()
             and value == value.strip() and "#" not in value and not value.endswith("\\"))
@@ -84,19 +106,37 @@ def _validate(doc, definition_id):
     common = {"schema", "definition_id", "module_key", "label", "game_build",
               "simc_revision", "adapter", "off_state", "static_CHMV_policy", "source_evidence"}
     need(type(doc) is dict and ((doc.get("schema") == SCHEMA and set(doc) == common | {"variants"})
-         or (doc.get("schema") == CHOICE_SCHEMA and set(doc) == common | {"choice_model"}))
+         or (doc.get("schema") == CHOICE_SCHEMA and set(doc) == common | {"choice_model"})
+         or (doc.get("schema") == LOCAL_SCHEMA and set(doc) == common | {"input_model"}))
          and doc["definition_id"] == definition_id
          and _slug(doc["module_key"]) and _label(doc["label"])
          and _hex(doc["game_build"], BUILD) and _hex(doc["simc_revision"], REV)
-         and doc["adapter"] == ("EXACT_ACTOR_ASSIGNMENTS" if doc["schema"] == SCHEMA
-                                else "REVIEWED_ORDERED_TOKEN_LIST")
+         and doc["adapter"] == {SCHEMA:"EXACT_ACTOR_ASSIGNMENTS", CHOICE_SCHEMA:"REVIEWED_ORDERED_TOKEN_LIST",
+                                LOCAL_SCHEMA:"LOCAL_ACTOR_INPUT"}[doc["schema"]]
          and doc["off_state"] == "OMIT_ON_PRISTINE_PROFILE"
-         and doc["static_CHMV_policy"] == "NO_STATIC_DELTA_SOURCE_REVIEWED",
+         and doc["static_CHMV_policy"] == ("NO_STATIC_DELTA_USER_ASSUMPTION" if doc["schema"] == LOCAL_SCHEMA
+                                         else "NO_STATIC_DELTA_SOURCE_REVIEWED"),
          "SEASON_MODULE_DEFINITION_UNSUPPORTED")
     evidence = doc["source_evidence"]
     need(type(evidence) is list and 1 <= len(evidence) <= 32
          and all(_evidence(row) for row in evidence),
          "SEASON_MODULE_SOURCE_EVIDENCE_REQUIRED")
+    if doc["schema"] == LOCAL_SCHEMA:
+        need(definition_id.startswith(LOCAL_PREFIX), "SEASON_LOCAL_DEFINITION_ID")
+        model=doc["input_model"]
+        need(type(model) is dict and set(model)=={"fields"}
+             and type(model["fields"]) is list and 1<=len(model["fields"])<=16,
+             "SEASON_LOCAL_MODEL_INVALID")
+        keys=set()
+        for field in model["fields"]:
+            need(type(field) is dict and set(field)=={"key","label","examples","separator"}
+                 and local_key(field["key"]) and field["key"].lower() not in keys
+                 and _label(field["label"]) and field["separator"] in ("","/",",",";","|",":")
+                 and type(field["examples"]) is list and len(field["examples"])<=32
+                 and all(_manual_value(v) for v in field["examples"]),
+                 "SEASON_LOCAL_FIELD_INVALID")
+            keys.add(field["key"].lower())
+        return doc
     if doc["schema"] == CHOICE_SCHEMA:
         _validate_choice_model(doc["choice_model"])
         return doc
@@ -169,6 +209,8 @@ def _validate_choice_model(model):
 
 
 def variant_for(doc, variant_id):
+    if doc["schema"] == LOCAL_SCHEMA:
+        return None
     if doc["schema"] == SCHEMA:
         return next((v for v in doc["variants"] if v["id"] == variant_id), None)
     model = doc["choice_model"]
@@ -194,6 +236,8 @@ def variant_for(doc, variant_id):
 
 
 def variant_from_assignments(doc, values):
+    if doc["schema"] == LOCAL_SCHEMA:
+        return None
     if doc["schema"] == SCHEMA:
         return next((v for v in doc["variants"] if v["assignments"] == values), None)
     model = doc["choice_model"]
@@ -215,7 +259,11 @@ def variant_from_assignments(doc, values):
 
 def load(definition_id, *, root=ROOT, expected_sha=None):
     need(_slug(definition_id), "SEASON_MODULE_DEFINITION_ID_INVALID")
-    path = pathlib.Path(root) / (definition_id + ".json")
+    directory=pathlib.Path(root)
+    if directory==ROOT and definition_id.startswith(LOCAL_PREFIX):
+        directory=LOCAL_ROOT
+        _local_directory_safe(directory)
+    path = directory / (definition_id + ".json")
     need(not path.is_symlink() and path.is_file(), "SEASON_MODULE_DEFINITION_UNAVAILABLE")
     try:
         with path.open("rb") as stream:
@@ -228,10 +276,31 @@ def load(definition_id, *, root=ROOT, expected_sha=None):
         raise ModuleBlocked("SEASON_MODULE_DEFINITION_UNAVAILABLE") from exc
 
 
+def _local_directory_safe(directory):
+    # Stable control-folder data survives package replacement and workspace
+    # switching. Do not follow redirected local definition storage.
+    import stat
+    for path in (directory.parent,directory):
+        try:
+            info=path.lstat()
+        except FileNotFoundError:
+            continue
+        need(stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
+             and not (getattr(info,"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0x400)),
+             "SEASON_LOCAL_REGISTRY_PATH_UNSAFE")
+
+
 def catalog(game_build, revision, *, root=ROOT):
     need(_hex(game_build, BUILD) and _hex(revision, REV), "SEASON_MODULE_SCOPE_INVALID")
     entries, unavailable = [], []
-    for path in sorted(pathlib.Path(root).glob("*.json")):
+    paths=list(pathlib.Path(root).glob("*.json"))
+    if pathlib.Path(root)==ROOT:
+        try:
+            _local_directory_safe(LOCAL_ROOT)
+            paths.extend(LOCAL_ROOT.glob(LOCAL_PREFIX+"*.json"))
+        except ModuleBlocked:
+            unavailable.append("local_registry")
+    for path in sorted(paths):
         try:
             doc, digest = load(path.stem, root=root)
         except ModuleBlocked:
@@ -245,6 +314,8 @@ def catalog(game_build, revision, *, root=ROOT):
 
 
 def option_keys(doc):
+    if doc["schema"] == LOCAL_SCHEMA:
+        return {f["key"] for f in doc["input_model"]["fields"]}
     return (set(doc["variants"][0]["assignments"]) if doc["schema"] == SCHEMA
             else {doc["choice_model"]["option_key"]})
 
@@ -369,7 +440,7 @@ def import_choice(profile_text, *, definition_id, definition_sha256,
              "SEASON_MODULE_IMPORT_ASSIGNMENT_AMBIGUOUS")
         values[key] = value
     variant = variant_from_assignments(doc, values)
-    if variant is None and allow_manual and values:
+    if variant is None and (allow_manual or doc["schema"] == LOCAL_SCHEMA) and values:
         manual_variant(doc, values)
         return {"status":"MANUAL_OPTION_INPUT", "choice":{
             "definition_id":definition_id, "definition_sha256":digest,
