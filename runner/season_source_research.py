@@ -248,8 +248,148 @@ def suggested_separator(values):
     return ""
 
 
+
+def _enum_value(text, enum, member):
+    """Recognize simple sequential/explicit integral C++ enum declarations."""
+    m = re.search(r'\benum\s+(?:class\s+)?'+re.escape(enum)+r'\s*(?::\s*\w+)?\s*\{([^}]+)\}', text)
+    if not m:
+        return None
+    value = -1
+    for entry in re.sub(r'//[^\n]*|/\*.*?\*/', '', m[1], flags=re.S).split(','):
+        entry = entry.strip()
+        if not entry:
+            continue
+        item = re.fullmatch(r'(\w+)(?:\s*=\s*(\d+))?', entry)
+        if not item:
+            return None
+        value = int(item[2]) if item[2] is not None else value + 1
+        if item[1] == member:
+            return value
+    return None
+
+
+def _trait_structure(record, source_text, current, get, cache, game_build, budget):
+    """Bounded adapter for direct actor string -> trait-list consumer.
+
+    Names of options/content, enum member, entry IDs and groups are not inputs.
+    Only recognize the current trait-data API/parser idiom; other consumers
+    remain raw-editable. This is not C++ semantic analysis or game legality.
+    """
+    def fetch(path):
+        if path not in current:
+            return None
+        identity = current[path]
+        sha = identity.split()[-1]
+        if sha not in cache:
+            if budget[0] <= 0:
+                return None
+            budget[0] -= 1
+        raw, _ = _blob(identity, get, cache)
+        if raw is not None:
+            evidence[path] = sha
+        return raw
+
+    evidence = {}
+    # Follow a direct namespace call whose second argument is the registered
+    # member; search the matching namespace's implementation file only.
+    calls = set()
+    for hit in record["consumer_hints"]:
+        if hit["path"] not in source_text:
+            continue
+        symbol = re.escape(hit["symbol"])
+        for m in re.finditer(r'^\s*(\w+)::(\w+)\s*\(\s*this\s*,\s*'+symbol+r'\s*\)\s*;', source_text[hit["path"]], re.M):
+            calls.add((m[1], m[2]))
+    if len(calls) != 1:
+        return None
+    namespace, function = next(iter(calls))
+    paths = [p for p in current if p.startswith("engine/") and
+             PurePosixPath(p).suffix == ".cpp" and PurePosixPath(p).stem == namespace]
+    if len(paths) != 1:
+        return None
+    consumer = fetch(paths[0])
+    if not consumer:
+        return None
+    # This adapter intentionally recognizes the known list parser structure,
+    # including numeric and named lookup, and the ignored suffix. It refuses
+    # changed or novel grammar rather than guessing a serializer.
+    body = re.search(r'void\s+'+re.escape(namespace+"::"+function)+
+        r'\s*\(\s*player_t\*\s+player,\s*std::string_view\s+(\w+)\s*\)\s*\{(.*?)\n\}', consumer, re.S)
+    if not body:
+        return None
+    text = body[2]
+    ignored = re.search(r'//\s*auto\s+_rank\s*=\s*split\.size\(\)\s*>\s*1\s*\?\s*split\[1\]\s*:\s*"1";\s*ignored for now', text)
+    compact = re.sub(r'\s+', '', re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S))
+    expected = ('if(!player||'+body[1]+'.empty())return;'
+        'for(autoentry:util::string_split<std::string_view>('+body[1]+',"/")){'
+        'autosplit=util::string_split<std::string_view>(entry,":");auto_trait=split[0];'
+        'unsignedspell_id;if(util::is_number(_trait))'
+        'spell_id=trait_data_t::find(util::to_unsigned(_trait),player->is_ptr())->id_spell;'
+        'elsespell_id=trait_data_t::find(talent_tree::')
+    if not ignored or not compact.startswith(expected):
+        return None
+    tail = re.fullmatch(r'(\w+),_trait,(\d+),SPEC_NONE,player->is_ptr\(\),true\)->id_spell;'
+        r'if\(!spell_id\)throwsc_invalid_player_argument\(fmt::format\("[^"]*",_trait\)\);'
+        r'special_effect_t_effect\(player\);_effect\.spell_id=spell_id;'
+        r'unique_gear::initialize_special_effect\(_effect,spell_id\);'
+        r'player->special_effects\.push_back\(newspecial_effect_t\(_effect\)\);\}', compact[len(expected):])
+    if not tail:
+        return None
+    enums = fetch("engine/sc_enums.hpp")
+    header = fetch("engine/dbc/trait_data.hpp")
+    lookup = fetch("engine/dbc/trait_data.cpp")
+    if not enums or not header or not lookup:
+        return None
+    tree = _enum_value(enums, "talent_tree", tail[1])
+    normal = _enum_value(enums, "trait_node_type_e", "NODE_NORMAL")
+    choice = _enum_value(enums, "trait_node_type_e", "NODE_CHOICE")
+    if None in (tree, normal, choice):
+        return None
+    layout = re.search(r'struct trait_data_t\s*\{(.*?)// static functions', header, re.S)
+    if not layout:
+        return None
+    fields = re.findall(r'\b(?:unsigned|short|const char\*|std::array<unsigned,\s*4>)\s+(\w+)\s*;',
+                        re.sub(r'//[^\n]*', '', layout[1]))
+    if fields != ["tree_index","id_class","id_trait_node_entry","id_node","max_ranks",
+        "req_points","id_trait_definition","id_spell","id_replace_spell","id_override_spell",
+        "row","col","selection_index","name","id_spec","id_spec_starter","id_sub_tree","node_type"]:
+        return None
+    # Verify the lookup actually uses the entry identifier and named tree scope.
+    if ('&trait_data_t::id_trait_node_entry' not in lookup or
+        'data( class_id, tree, ptr )' not in lookup or
+        'util::tokenize_fn( entry.name )' not in lookup):
+        return None
+    include = re.findall(r'^#include "(generated/trait_data\.inc)"', lookup, re.M)
+    if len(include) != 1:
+        return None
+    data = fetch("engine/dbc/"+include[0])
+    if not data:
+        return None
+    projected = core.project_trait_choice_groups(data, game_build=game_build,
+        tree_index=tree, class_id=int(tail[2]), normal_type=normal, choice_type=choice)
+    if projected["status"] not in ("TRAIT_GROUPS_OBSERVED","TRAIT_GROUPS_PARTIAL") or not projected["groups"]:
+        return None
+    # Only exact numeric tokens and simple ASCII names (observed alias matching
+    # is optional presentation, never a rewrite of a saved raw assignment).
+    groups = []
+    for group in projected["groups"]:
+        choices = []
+        for entry in group["entries"]:
+            name = entry["name"]
+            aliases = [name.lower().replace(" ", "_")] if re.fullmatch(r'[A-Za-z0-9]+(?: [A-Za-z0-9]+)*', name) else []
+            choices.append({"label":name,"token":str(entry["entry_id"]),"aliases":aliases})
+        groups.append({"mode":group["mode"],"choices":choices})
+    # Do not promote a broad unrelated tree without a witness in the examples.
+    known = {v.lower() for g in groups for c in g["choices"] for v in [c["token"],*c["aliases"]]}
+    if not any(all(v.split(":",1)[0].lower() in known for v in ex.split("/"))
+               for ex in record["local_input"]["examples"]):
+        return None
+    return {"separator":"/","suffix_separator":":","groups":groups,
+            "source_evidence":[{"path":p,"blob_sha":sha} for p,sha in sorted(evidence.items())],
+            "coverage":projected["status"]}
+ 
+
 def discover(manager, *, revision, game_build, supported_specs, baseline_revision=None,
-             offset=0, opener=None):
+             offset=0, opener=None, include_structure=False):
     """Find candidate optional inputs without caller-supplied paths or keys.
 
     Scope is an exact upstream revision; no web guide, game DB2, effects,
@@ -320,6 +460,7 @@ def discover(manager, *, revision, game_build, supported_specs, baseline_revisio
                 if len(record["witnesses"])<32:
                     record["witnesses"].append({"path":path,"line":line,
                         "blob_sha":current[path].split()[-1]})
+    structure_budget=[5]  # bounded extra source blobs across all candidates
     for key,record in sorted(observations.items()):
         hits=registrations.get(key,[])+registrations.get(key+"+",[])
         record["registration_evidence"]=hits
@@ -342,6 +483,10 @@ def discover(manager, *, revision, game_build, supported_specs, baseline_revisio
                   if v["operator"]=="=" and modules._manual_value(v["value"])]
         record["local_input"]={"available":bool(eligible and examples),
              "registrations":eligible,"examples":examples,"separator":suggested_separator(examples)}
+        if include_structure and record["local_input"]["available"]:
+            structure=_trait_structure(record,source_text,current,get,cache,game_build,structure_budget)
+            if structure is not None:
+                record["local_input"]["structure"]=structure
         record["status"]="CORRELATED_OPTION_CANDIDATE" if hits else "UNRESOLVED_OPTION_CANDIDATE"
     result.update(status=("OPTION_INPUT_CANDIDATES" if observations else
                           "NO_CANDIDATES_IN_EXAMINED_SCOPE" if examined and not unresolved else

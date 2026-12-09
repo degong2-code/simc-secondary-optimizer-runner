@@ -5241,6 +5241,69 @@ function renderReviewedModuleChoices(doc,refs,row){
   off.addEventListener("click",()=>{seasonDisabledModules.add(doc.definition_id);changeSeasonModule(doc,"");});
   controls.append(apply,off);row.append(preview,controls);refresh();
 }
+
+function renderSourceChoiceStructure(field,input,row,refresh){
+  const structure=field.structure;
+  const controls=[],groups=structure.groups;
+  const wrap=document.createElement("div");wrap.className="season-source-choices";
+  const note=document.createElement("p");note.className="hint";
+  const matches=(token,c)=>{
+    const key=token.split(structure.suffix_separator)[0].toLowerCase();
+    return key===c.token||c.aliases.includes(key);
+  };
+  const parse=()=>{
+    const tokens=input.value?input.value.split(structure.separator):[];
+    const selected=new Map();let unknown=false;
+    for(const token of tokens){
+      const found=groups.flatMap((g,i)=>g.choices.filter(c=>matches(token,c)).map(c=>({i,c})));
+      if(found.length!==1||selected.has(found[0].i)){unknown=true;continue;}
+      selected.set(found[0].i,{token,c:found[0].c});
+    }
+    return {tokens,selected,unknown};
+  };
+  const sync=()=>{
+    const state=parse();
+    for(const {i,control,independent} of controls){
+      const choice=state.selected.get(i);
+      if(independent)control.checked=!!choice;
+      else control.value=choice?.c.token||"";
+      control.disabled=state.unknown;
+    }
+    note.textContent=state.unknown?"직접 입력에 미확인 또는 중복 항목이 있습니다. 원문 수정 후 선택형 입력을 이용하세요.":
+      "선택하지 않은 항목은 적용하지 않습니다. 원문 값과 순서는 유지됩니다.";
+  };
+  const change=(i,token)=>{
+    const state=parse();if(state.unknown)return;
+    const old=state.selected.get(i);
+    if(old?.c.token===token)return;
+    if(old){
+      const at=state.tokens.indexOf(old.token);
+      if(token)state.tokens[at]=token;else state.tokens.splice(at,1);
+    }else if(token)state.tokens.push(token);
+    input.value=state.tokens.join(structure.separator);sync();refresh();
+  };
+  groups.forEach((g,i)=>{
+    const line=document.createElement("div");line.className="field";
+    const label=document.createElement("label");
+    const independent=g.mode==="OPTIONAL_INDEPENDENT";
+    let control;
+    if(independent){
+      control=document.createElement("input");control.type="checkbox";
+      label.textContent=g.choices[0].label;
+      control.setAttribute("aria-label",g.choices[0].label);
+      control.addEventListener("change",()=>change(i,control.checked?g.choices[0].token:""));
+    }else{
+      control=document.createElement("select");label.textContent="선택 "+(i+1);
+      control.setAttribute("aria-label",field.key+" 선택 "+(i+1));
+      control.appendChild(option("","선택 안 함"));
+      g.choices.forEach(c=>control.appendChild(option(c.token,c.label)));
+      control.addEventListener("change",()=>change(i,control.value));
+    }
+    line.append(label,control);wrap.append(line);controls.push({i,control,independent});
+  });
+  wrap.append(note);row.append(wrap);sync();return sync;
+}
+
 function renderLocalModuleInputs(doc,refs,row){
   const selected=refs.find(r=>r.definition_id===doc.definition_id);
   const current=selected?.manual_assignments||{};
@@ -5250,10 +5313,11 @@ function renderLocalModuleInputs(doc,refs,row){
     const input=document.createElement("textarea");input.rows=2;input.maxLength=4096;
     input.value=current[field.key]??"";input.setAttribute("aria-label",field.key);
     input.placeholder="값 입력 (비워 두면 미적용)";
+    let syncStructure=()=>{};
     const examples=document.createElement("select");examples.setAttribute("aria-label",field.key+" 원본 예시");
     examples.appendChild(option("","원본 예시에서 선택"));
     field.examples.forEach((v,i)=>examples.appendChild(option(String(i+1),v)));
-    examples.addEventListener("change",()=>{if(Number(examples.value)>0){input.value=field.examples[Number(examples.value)-1];refresh();}});
+    examples.addEventListener("change",()=>{if(Number(examples.value)>0){input.value=field.examples[Number(examples.value)-1];syncStructure();refresh();}});
     const editor=document.createElement("details");editor.className="fold";
     const summary=document.createElement("summary");summary.textContent="구분자 · 항목 수정";
     const sep=document.createElement("select");sep.setAttribute("aria-label",field.key+" 구분자");
@@ -5263,9 +5327,11 @@ function renderLocalModuleInputs(doc,refs,row){
     const split=document.createElement("button");split.type="button";split.className="btn secondary";split.textContent="현재 값 분리";
     split.addEventListener("click",()=>{items.value=input.value.split(sep.value).join("\n");});
     const join=document.createElement("button");join.type="button";join.className="btn secondary";join.textContent="수정 항목 연결";
-    join.addEventListener("click",()=>{input.value=items.value.split(/\r?\n/).filter(x=>x!=="").join(sep.value);refresh();});
-    editor.append(summary,sep,split,items,join);row.append(label,input,examples,editor);
-    if(field.separator){
+    join.addEventListener("click",()=>{input.value=items.value.split(/\r?\n/).filter(x=>x!=="").join(sep.value);syncStructure();refresh();});
+    editor.append(summary,sep,split,items,join);row.append(label);
+    if(field.structure)syncStructure=renderSourceChoiceStructure(field,input,row,()=>refresh());
+    row.append(input,examples,editor);
+    if(field.separator&&!field.structure){
       const observed=[...new Set(field.examples.flatMap(v=>v.split(field.separator)).filter(Boolean))];
       if(observed.length>1){
         const pick=document.createElement("select");
@@ -5277,7 +5343,7 @@ function renderLocalModuleInputs(doc,refs,row){
         row.append(pick);
       }
     }
-    inputs.push({field,input});input.addEventListener("input",()=>refresh());
+    inputs.push({field,input});input.addEventListener("input",()=>{syncStructure();refresh();});
   }
   const preview=document.createElement("p");preview.className="hint";
   const apply=document.createElement("button");apply.type="button";apply.className="btn secondary";apply.textContent="입력 적용";
@@ -5309,7 +5375,9 @@ function renderSeasonModules(){
     seasonAutoPreparation.report:null;
   const generatedKeys=new Set(modules.filter(m=>m.input_model?.fields.some(f=>f.examples.length)||
     automatic?.models?.some(r=>r.definition_id===m.definition_id)).flatMap(seasonModuleOptionKeys));
+  const structuredKeys=new Set(modules.filter(m=>m.input_model?.fields.some(f=>f.structure)).flatMap(seasonModuleOptionKeys));
   for(const doc of modules.filter(m=>!superseded.has(m.definition_id)&&
+      (!m.input_model||m.input_model.fields.some(f=>f.structure)||refs.some(r=>r.definition_id===m.definition_id)||!seasonModuleOptionKeys(m).every(k=>structuredKeys.has(k)))&&
       (m.input_model||refs.some(r=>r.definition_id===m.definition_id||
        (m.choice_model?.supersedes||[]).includes(r.definition_id))||
        !seasonModuleOptionKeys(m).every(k=>generatedKeys.has(k))))){

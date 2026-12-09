@@ -206,7 +206,13 @@ def register_local(report, *, revision, game_build, label, fields, root=None):
             evidence.add((hit["path"],hit["blob_sha"]))
         for hit in candidate["witnesses"]:
             evidence.add((hit["path"],hit["blob_sha"]))
-        model.append({**field,"examples":available["examples"]})
+        item={**field,"examples":available["examples"]}
+        structure=available.get("structure")
+        if structure and field["separator"]==structure["separator"]:
+            item["structure"]={k:v for k,v in structure.items() if k!="source_evidence"}
+            for hit in structure["source_evidence"]:
+                evidence.add((hit["path"],hit["blob_sha"]))
+        model.append(item)
     # Content-address the definition. Edits create another identity rather
     # than replacing an older saved-session definition.
     source=[{"path":p,"blob_sha":s} for p,s in sorted(evidence)]
@@ -238,21 +244,21 @@ def prepare_source_inputs(manager, *, revision, game_build, supported_specs, roo
                  "SEASON_AUTO_SCOPE_INVALID")
     scope={"revision":revision,"game_build":game_build,"specs":sorted([list(x) for x in supported_specs])}
     directory=inventory._directory(manager)
-    path=directory/("input-models-"+revision+".json")
+    path=directory/("input-models-v2-"+revision+".json")
     inventory.need(inventory.ordinary(path) and (not path.exists() or path.is_file()),
                    "SOURCE_INVENTORY_PATH_UNSAFE")
     try:
         if path.exists():
             with path.open("rb") as stream:
                 old=json.loads(stream.read(262145))
-            if old.get("schema")=="simc_source_input_preparation_v1" and old.get("scope")==scope:
+            if old.get("schema")=="simc_source_input_preparation_v2" and old.get("scope")==scope:
                 for ref in old["models"]:
                     modules.load(ref["definition_id"],root=root,expected_sha=ref["definition_sha256"])
                 return {**old,"reused":True,"native_calls_now":0}
     except (OSError,ValueError,TypeError,KeyError,modules.ModuleBlocked):
         pass
     report=research.discover(manager,revision=revision,game_build=game_build,
-                             supported_specs=supported_specs,opener=opener)
+                             supported_specs=supported_specs,opener=opener,include_structure=True)
     refs=[]; unresolved=[]
     for row in report.get("candidates",[]):
         candidate=row.get("local_input",{})
@@ -269,7 +275,7 @@ def prepare_source_inputs(manager, *, revision, game_build, supported_specs, roo
             refs.append({k:doc[k] for k in ("definition_id","definition_sha256")})
         except (modules.ModuleBlocked,OSError):
             unresolved.append(key)
-    result={"schema":"simc_source_input_preparation_v1","scope":scope,
+    result={"schema":"simc_source_input_preparation_v2","scope":scope,
         "status":report["status"],"models":refs,"unresolved_options":unresolved,
         "examined_profiles":report.get("examined_profiles",0),
         "profile_count":report.get("plan",{}).get("profile_count",0),

@@ -61,6 +61,9 @@ def main():
                 need(doc["label"]==field["key"] and field["examples"] and field["separator"]=="/",
                      "SOURCE_ONLY_VALUE_MODEL_MISSING")
                 need(all(x.isascii() for x in field["examples"]),"UNEXPECTED_TRANSLATED_SOURCE_VALUES")
+                structure=field.get("structure")
+                need(structure and len(structure["groups"])==7 and sum(len(g["choices"]) for g in structure["groups"])==15, "ACTUAL_STRUCTURE_MISSING")
+                need(sum(g["mode"]=="OPTIONAL_SINGLE" for g in structure["groups"])==4,"ACTUAL_CHOICE_GROUPS_MISSING")
                 value=field["examples"][0]
                 ref={"definition_id":doc["definition_id"],"definition_sha256":doc["definition_sha256"],
                      "variant_id":"manual","manual_assignments":{field["key"]:value}}
@@ -108,8 +111,18 @@ def main():
                 const doc=seasonModuleCatalog.modules.find(d=>d.input_model);
                 const card=[...document.querySelectorAll("#season-module-list .season-module-card")]
                   .find(x=>x.firstElementChild.textContent===doc.label);
-                const input=card.querySelector("textarea"),example=card.querySelector("select");
+                const input=card.querySelector("textarea"),example=[...card.querySelectorAll("select")].find(x=>x.getAttribute("aria-label")?.endsWith(" 원본 예시"));
                 example.value="1";example.dispatchEvent(new Event("change"));
+                const controls=[...card.querySelectorAll(".season-source-choices select")];
+                const checks=[...card.querySelectorAll(".season-source-choices input[type=checkbox]")];
+                if(controls.length!==4||checks.length!==3||controls.some(c=>c.disabled))throw Error("STRUCTURED_CONTROLS_MISSING");
+                const before=input.value;const first=controls[0];
+                const prior=first.value;const alternate=[...first.options].find(o=>o.value&&o.value!==prior).value;
+                first.value=alternate;first.dispatchEvent(new Event("change"));
+                const changed=input.value;
+                if(changed===before||!changed.split("/").includes(alternate))throw Error("GROUP_REPLACEMENT_FAILED");
+                const check=checks.find(c=>!c.checked);if(check){check.checked=true;check.dispatchEvent(new Event("change"));}
+                const structuredValue=input.value;
                 [...card.querySelectorAll("button")].find(b=>b.textContent==="입력 적용").click();
                 const selected=seasonModuleDraft();
                 let row=[...document.querySelectorAll("#season-module-list .season-module-card")]
@@ -119,7 +132,7 @@ def main():
                   .find(x=>x.firstElementChild.textContent===doc.label);
                 const off=seasonModuleDraft().length===0&&!row.querySelector("textarea");
                 row.querySelector("button").click();
-                return {selected,off,reenabled:!!document.querySelector("#season-module-list textarea")};
+                return {selected,structuredValue,choiceControls:controls.length,independentControls:checks.length,off,reenabled:!!document.querySelector("#season-module-list textarea")};
             """)
             need(behavior["selected"] and behavior["off"] and behavior["reenabled"],str(behavior))
             # Layout regression uses a generic fixture, not any prior Omnium

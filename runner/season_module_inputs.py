@@ -129,12 +129,14 @@ def _validate(doc, definition_id):
              "SEASON_LOCAL_MODEL_INVALID")
         keys=set()
         for field in model["fields"]:
-            need(type(field) is dict and set(field)=={"key","label","examples","separator"}
+            need(type(field) is dict and set(field) in ({"key","label","examples","separator"},{"key","label","examples","separator","structure"})
                  and local_key(field["key"]) and field["key"].lower() not in keys
                  and _label(field["label"]) and field["separator"] in ("","/",",",";","|",":")
                  and type(field["examples"]) is list and len(field["examples"])<=32
                  and all(_manual_value(v) for v in field["examples"]),
                  "SEASON_LOCAL_FIELD_INVALID")
+            if "structure" in field:
+                _validate_local_structure(field["structure"], field["separator"])
             keys.add(field["key"].lower())
         return doc
     if doc["schema"] == CHOICE_SCHEMA:
@@ -162,6 +164,31 @@ def _validate(doc, definition_id):
         signatures.add(signature)
         ids.add(variant["id"])
     return doc
+
+
+
+def _validate_local_structure(model, separator):
+    """Optional presentation only; does not restrict exact raw assignments."""
+    need(type(model) is dict and set(model)=={"separator","suffix_separator","groups","coverage"}
+         and model["separator"]==separator=="/" and model["suffix_separator"]==":"
+         and model["coverage"] in ("TRAIT_GROUPS_OBSERVED","TRAIT_GROUPS_PARTIAL")
+         and type(model["groups"]) is list and 1<=len(model["groups"])<=64,
+         "SEASON_LOCAL_STRUCTURE_INVALID")
+    tokens=set()
+    for group in model["groups"]:
+        need(type(group) is dict and set(group)=={"mode","choices"}
+             and group["mode"] in ("OPTIONAL_SINGLE","OPTIONAL_INDEPENDENT")
+             and type(group["choices"]) is list and 1<=len(group["choices"])<=64
+             and (group["mode"]!="OPTIONAL_INDEPENDENT" or len(group["choices"])==1),
+             "SEASON_LOCAL_STRUCTURE_GROUP_INVALID")
+        for choice in group["choices"]:
+            need(type(choice) is dict and set(choice)=={"label","token","aliases"}
+                 and _label(choice["label"]) and type(choice["token"]) is str
+                 and re.fullmatch(r"[1-9]\d*",choice["token"]) and choice["token"] not in tokens
+                 and type(choice["aliases"]) is list and len(choice["aliases"])<=4
+                 and all(type(a) is str and re.fullmatch(r"[a-z0-9_]+",a) for a in choice["aliases"]),
+                 "SEASON_LOCAL_STRUCTURE_CHOICE_INVALID")
+            tokens.add(choice["token"])
 
 
 def _validate_choice_model(model):
