@@ -270,6 +270,28 @@ def main():
                 record_behavior["unified"]=="newer:7|new:9" and
                 record_behavior["draftBefore"]=="x:2|y:4" and
                 record_behavior["applied"]=="newer:7|new:9","LOSSLESS_RECORD_EDITOR:"+str(record_behavior))
+            draft_behavior=driver.execute_async_script("""
+                const model=arguments[0],done=arguments[1];
+                const card=()=>document.querySelector('[data-definition-id="'+model.definition_id+'"]');
+                const raw=()=>card().querySelector('textarea[aria-label="future_custom"]');
+                const before=JSON.stringify(seasonModuleDraft());
+                raw().value="pending:9|next:2";raw().dispatchEvent(new Event("input"));
+                let blocked=false;
+                try{buildRequest();}catch(e){blocked=e.localInputCode==="USER_SEASON_MODULE_EDIT_PENDING";}
+                refreshSeasonModules().then(()=>{
+                  const preserved=raw().value==="pending:9|next:2";
+                  const refUnchanged=JSON.stringify(seasonModuleDraft())===before;
+                  const undo=[...card().querySelectorAll("button")].find(b=>b.textContent==="변경 취소"&&!b.hidden);
+                  undo.click();
+                  let cleared=true;
+                  try{requireAppliedSeasonModuleInputs();}catch(e){cleared=false;}
+                  done({blocked,preserved,refUnchanged,cleared,restored:raw().value,
+                    afterUndoRef:JSON.stringify(seasonModuleDraft())===before});
+                }).catch(e=>done({error:String(e)}));
+            """,fixture["definition_id"])
+            report["pending_draft"]=draft_behavior
+            need(draft_behavior=={"blocked":True,"preserved":True,"refUnchanged":True,"cleared":True,
+                "restored":"newer:7|new:9","afterUndoRef":True},"PENDING_DRAFT:"+str(draft_behavior))
             report["status"]="PASS"
         finally:
             if driver:driver.quit()
