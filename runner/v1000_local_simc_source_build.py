@@ -1,5 +1,6 @@
 """Windows-only, consented local CLI fallback. No DPS, remote dispatch or GUI."""
 from __future__ import annotations
+import hashlib
 import json
 import os
 import pathlib
@@ -171,6 +172,59 @@ def fetch_source(tools,folder,sha,build,log):
     return env
 
 
+def capture_source_inventory(tools, folder, root, sha, build, env):
+    """Preserve Git's tracked leaf identities before the existing scratch cleanup.
+
+    Optional research evidence, not a binary/season admission check. No source
+    download, working-tree reads, per-file hashing, or content interpretation.
+    Gitlinks are atomic entries; their nested repositories are not inspected.
+    """
+    try:
+        if not (folder / ".git").is_dir():
+            return {"status": "SOURCE_INVENTORY_UNAVAILABLE"}
+        need(re.fullmatch(r"[a-f0-9]{40}", sha) and updater.EXACT_BUILD.fullmatch(build),
+             "SOURCE_INVENTORY_PIN_INVALID")
+        git = [tools["git"], "-c", "core.hooksPath=" + os.devnull]
+        raw = _command(git + ["ls-tree", "-r", "-z", "--full-tree", sha],
+                       cwd=str(folder), env=env, timeout=20,
+                       code="SOURCE_INVENTORY_GIT_FAILED")
+        need(0 < len(raw) <= 16 * 1024 * 1024 and raw.endswith(b"\0"),
+             "SOURCE_INVENTORY_SIZE_OR_FORMAT")
+        entries = {}
+        for record in raw[:-1].split(b"\0"):
+            identity, sep, name = record.partition(b"\t")
+            need(sep and name and re.fullmatch(rb"[0-7]{6} (?:blob|commit) [a-f0-9]{40}", identity),
+                 "SOURCE_INVENTORY_ENTRY_INVALID")
+            path = name.decode("utf8")
+            need(path not in entries, "SOURCE_INVENTORY_DUPLICATE_PATH")
+            entries[path] = identity.decode("ascii")
+        document = {"schema": "simc_source_inventory_v1", "source_sha": sha,
+                    "game_build": build, "scope": "GIT_TRACKED_LEAVES",
+                    "identity_domain": "GIT_SHA1_MODE_TYPE_OBJECT", "entries": entries}
+        encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf8")
+        need(len(encoded) <= 32 * 1024 * 1024, "SOURCE_INVENTORY_SIZE_OR_FORMAT")
+        directory = root / "source-inventory"
+        target = directory / (sha + ".json")
+        need(ordinary(directory) and ordinary(target), "SOURCE_INVENTORY_PATH_UNSAFE")
+        directory.mkdir(exist_ok=True)
+        need(not target.exists() or target.is_file(), "SOURCE_INVENTORY_PATH_UNSAFE")
+        # Atomic write in the already validated managed root; no source checkout retention.
+        fd, name = tempfile.mkstemp(dir=directory)
+        scratch = pathlib.Path(name)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(encoded)
+            os.replace(scratch, target)
+        finally:
+            scratch.unlink(missing_ok=True)
+        return {"status": "SOURCE_INVENTORY_CAPTURED", "source_sha": sha,
+                "game_build": build, "entry_count": len(entries),
+                "sha256": hashlib.sha256(encoded).hexdigest()}
+    except (OSError, ValueError):
+        # Optional discovery must never prevent valid SimC installation.
+        return {"status": "SOURCE_INVENTORY_UNAVAILABLE"}
+
+
 def compile_cli(tools,source,build_dir,env,log,stage):
     # Conservative bounded parallelism; preserve Release/IPO used by existing CI.
     parallel=max(1,min(2,os.cpu_count() or 1))
@@ -253,7 +307,9 @@ class LocalBuilder:
                     receipt={"schema":"v1000_local_simc_cli_v1","source_sha":sha,
                              "game_build":build,"source_headers_checked":4,
                              "mode":"MSVC_RELEASE_CLI_IPO","parallel":parallel,
-                             "native_dps_calls":0}
+                             "native_dps_calls":0,
+                             "source_inventory":capture_source_inventory(
+                                 tools,temp/"upstream",root,sha,build,env)}
                     result=self.manager.activate_local_compiled(exe,source_sha=sha,
                          game_build=build,build_receipt=receipt)
                     return {**result,"status":"LOCAL_SOURCE_BUILT_INSTALLED",

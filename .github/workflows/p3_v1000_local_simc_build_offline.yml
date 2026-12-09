@@ -9,6 +9,7 @@ on:
       - runner/v113_local_web_api.py
       - runner/webui/app.js
       - tests/test_v1000_local_simc_source_build.py
+      - tests/test_v1000_source_inventory.py
       - .github/workflows/p3_v1000_local_simc_build_offline.yml
 permissions:
   contents: read
@@ -23,4 +24,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest tests.test_v1000_local_simc_source_build -v
+      - run: python -m unittest tests.test_v1000_local_simc_source_build tests.test_v1000_source_inventory -v
