@@ -354,5 +354,91 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(no_traits["status"], "NO_TRAITS_IN_SCOPE")
 
 
+
+    def test_source_consumer_to_group_model_without_feature_hints(self):
+        import season_module_registration as registration
+        import season_module_inputs as modules
+        actor=self.blob('void player_t::create_options()\n{\n'
+                         '  add_option( opt_string( "future_sequence", feature_str ) );\n}\n'
+                         'void player_t::init()\n{\n  choice_api::consume( this, feature_str );\n}\n')
+        consumer=self.blob('''void choice_api::consume( player_t* player, std::string_view input )
+{
+  if ( !player || input.empty() )
+    return;
+  for ( auto entry : util::string_split<std::string_view>( input, "/" ) )
+  {
+    auto split = util::string_split<std::string_view>( entry, ":" );
+    auto _trait = split[ 0 ];
+    // auto _rank = split.size() > 1 ? split[ 1 ] : "1"; ignored for now
+    unsigned spell_id;
+    if ( util::is_number( _trait ) )
+      spell_id = trait_data_t::find( util::to_unsigned( _trait ), player->is_ptr() )->id_spell;
+    else
+      spell_id = trait_data_t::find( talent_tree::FUTURE, _trait, 0, SPEC_NONE, player->is_ptr(), true )->id_spell;
+    if ( !spell_id )
+      throw sc_invalid_player_argument( fmt::format( "Unknown trait '{}'.", _trait ) );
+    special_effect_t _effect( player );
+    _effect.spell_id = spell_id;
+    unique_gear::initialize_special_effect( _effect, spell_id );
+    player->special_effects.push_back( new special_effect_t( _effect ) );
+  }
+}
+''')
+        enums=self.blob('enum class talent_tree : unsigned { NONE=0, FUTURE=9 };\n'
+                        'enum trait_node_type_e { NODE_NORMAL=3, NODE_CHOICE=8 };')
+        header=self.blob('''struct trait_data_t {
+unsigned tree_index; unsigned id_class; unsigned id_trait_node_entry; unsigned id_node;
+unsigned max_ranks; unsigned req_points; unsigned id_trait_definition; unsigned id_spell;
+unsigned id_replace_spell; unsigned id_override_spell;
+short row; short col; short selection_index; const char* name;
+std::array<unsigned, 4> id_spec; std::array<unsigned, 4> id_spec_starter;
+unsigned id_sub_tree; unsigned node_type;
+// static functions
+};''')
+        lookup=self.blob('#include "generated/trait_data.inc"\n'
+                         '&trait_data_t::id_trait_node_entry\n'
+                         'data( class_id, tree, ptr )\nutil::tokenize_fn( entry.name )\n')
+        data=self.blob(f'// Player trait definitions, wow build {BUILD}\n'
+                       'static constexpr std::array<trait_data_t, 3> __trait_data_data { {\n'
+                       '  { 9, 0, 71, 5, 1, 0, 1, 2, 0, 0, 1, 1, 100, "First", { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 0, 8 },\n'
+                       '  { 9, 0, 32, 5, 1, 0, 1, 2, 0, 0, 1, 1, 200, "Second", { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 0, 8 },\n'
+                       '  { 9, 0, 93, 6, 1, 0, 1, 2, 0, 0, 2, 1, 100, "Independent", { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 0, 3 },\n'
+                       '} };\n')
+        profile=self.blob("mage=x\nspec=fire\nfuture_sequence=71:2/93:1\n")
+        entries={"profiles/NEW/NEW_Mage_Fire.simc":profile,"engine/player/player.cpp":actor,
+                 "engine/player/choice_api.cpp":consumer,"engine/sc_enums.hpp":enums,
+                 "engine/dbc/trait_data.hpp":header,"engine/dbc/trait_data.cpp":lookup,
+                 "engine/dbc/generated/trait_data.inc":data}
+        self.store(B,entries)
+        root=self.manager.root/"models"
+        get=self.opener()
+        got=registration.prepare_source_inputs(self.manager,revision=B,game_build=BUILD,
+                  supported_specs={("mage","fire")},root=root,opener=get)
+        self.assertEqual(got["structure_status"],{"future_sequence":{"status":"STRUCTURE_AVAILABLE"}})
+        self.assertEqual(get.call_count,7)
+        model=modules.catalog(BUILD,B,root=root)["modules"][0]
+        field=model["input_model"]["fields"][0]
+        self.assertEqual([g["mode"] for g in field["structure"]["groups"]],
+                         ["OPTIONAL_SINGLE","OPTIONAL_INDEPENDENT"])
+        self.assertEqual([c["token"] for c in field["structure"]["groups"][0]["choices"]],["71","32"])
+        self.assertEqual(field["examples"],["71:2/93:1"])
+        ref=got["models"][0]
+        value="93:1/71:2"
+        sealed=modules.resolve_choices([{**ref,"variant_id":"manual","manual_assignments":{"future_sequence":value}}],root=root)
+        self.assertEqual(modules.apply_profile("mage=x\n",sealed),"mage=x\nfuture_sequence="+value+"\n")
+        never=mock.Mock(side_effect=AssertionError("NO_REPEAT_SOURCE_FETCH"))
+        self.assertTrue(registration.prepare_source_inputs(self.manager,revision=B,game_build=BUILD,
+                  supported_specs={("mage","fire")},root=root,opener=never)["reused"])
+        never.assert_not_called()
+        # Unknown syntax is optional fallback, not a rejected core environment.
+        changed=self.blob(self.blobs[consumer.split()[-1]]["content"] and
+            base64.b64decode(self.blobs[consumer.split()[-1]]["content"]).decode().replace('entry, ":"','entry, ","'))
+        self.store(A,{**entries,"engine/player/choice_api.cpp":changed})
+        other=registration.prepare_source_inputs(self.manager,revision=A,game_build=BUILD,
+                  supported_specs={("mage","fire")},root=root,opener=self.opener())
+        self.assertEqual(other["structure_status"]["future_sequence"]["status"],"CONSUMER_GRAMMAR_UNRESOLVED")
+        self.assertNotIn("structure",modules.catalog(BUILD,A,root=root)["modules"][0]["input_model"]["fields"][0])
+
+
 if __name__ == "__main__":
     unittest.main()

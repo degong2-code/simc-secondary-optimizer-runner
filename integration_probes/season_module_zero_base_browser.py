@@ -121,9 +121,13 @@ def main():
                 const prior=first.value;const alternate=[...first.options].find(o=>o.value&&o.value!==prior).value;
                 first.value=alternate;first.dispatchEvent(new Event("change"));
                 const changed=input.value;
-                if(changed===before||!changed.split("/").includes(alternate))throw Error("GROUP_REPLACEMENT_FAILED");
+                if(changed===before||!changed.split("/").includes(alternate)||changed.split("/").length!==before.split("/").length)throw Error("GROUP_REPLACEMENT_FAILED");
                 const check=checks.find(c=>!c.checked);if(check){check.checked=true;check.dispatchEvent(new Event("change"));}
                 const structuredValue=input.value;
+                input.value=structuredValue+"/unknown_entry";input.dispatchEvent(new Event("input"));
+                if(!controls.every(c=>c.disabled)||!checks.every(c=>c.disabled))throw Error("UNKNOWN_RAW_NOT_PRESERVED");
+                input.value=structuredValue;input.dispatchEvent(new Event("input"));
+                if(controls.some(c=>c.disabled))throw Error("STRUCTURE_NOT_REENABLED");
                 [...card.querySelectorAll("button")].find(b=>b.textContent==="입력 적용").click();
                 const selected=seasonModuleDraft();
                 let row=[...document.querySelectorAll("#season-module-list .season-module-card")]

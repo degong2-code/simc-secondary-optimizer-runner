@@ -5282,6 +5282,7 @@ function renderSourceChoiceStructure(field,input,row,refresh){
     }else if(token)state.tokens.push(token);
     input.value=state.tokens.join(structure.separator);sync();refresh();
   };
+  let choiceNumber=0;
   groups.forEach((g,i)=>{
     const line=document.createElement("div");line.className="field";
     const label=document.createElement("label");
@@ -5293,8 +5294,8 @@ function renderSourceChoiceStructure(field,input,row,refresh){
       control.setAttribute("aria-label",g.choices[0].label);
       control.addEventListener("change",()=>change(i,control.checked?g.choices[0].token:""));
     }else{
-      control=document.createElement("select");label.textContent="선택 "+(i+1);
-      control.setAttribute("aria-label",field.key+" 선택 "+(i+1));
+      control=document.createElement("select");choiceNumber+=1;label.textContent="선택 "+choiceNumber;
+      control.setAttribute("aria-label",field.key+" 선택 "+choiceNumber);
       control.appendChild(option("","선택 안 함"));
       g.choices.forEach(c=>control.appendChild(option(c.token,c.label)));
       control.addEventListener("change",()=>change(i,control.value));

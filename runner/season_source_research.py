@@ -323,7 +323,7 @@ def _trait_structure(record, source_text, current, get, cache, game_build, budge
         record["structure_status"]="CONSUMER_SIGNATURE_UNRESOLVED"
         return None
     text = body[2]
-    ignored = re.search(r'//\s*auto\s+_rank\s*=\s*split\.size\(\)\s*>\s*1\s*\?\s*split\[1\]\s*:\s*"1";\s*ignored for now', text)
+    ignored = re.search(r'//\s*auto\s+_rank\s*=\s*split\.size\(\)\s*>\s*1\s*\?\s*split\[\s*1\s*\]\s*:\s*"1";\s*ignored for now', text)
     compact = re.sub(r'\s+', '', re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S))
     expected = ('if(!player||'+body[1]+'.empty())return;'
         'for(autoentry:util::string_split<std::string_view>('+body[1]+',"/")){'
