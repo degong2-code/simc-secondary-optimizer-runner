@@ -4946,11 +4946,39 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
 }
 // Optional data modules are separate from the core environment and budget.
 let seasonModuleCatalog=null,seasonModuleReadSequence=0;
+let seasonAutoPreparation=null,seasonAutoPending=null;
+const seasonDisabledModules=new Set();
+async function prepareSeasonModuleModels(){
+  const scope=seasonModuleScope(),key=JSON.stringify(scope);
+  if(!/^\d+(?:\.\d+){3}$/.test(scope.game_build)||!/^[a-f0-9]{40}$/.test(scope.revision))return;
+  if(seasonAutoPending?.key===key)return seasonAutoPending.promise;
+  const owner={key};seasonAutoPending=owner;
+  owner.promise=(async()=>{
+    const status=$("season-module-status");
+    try{
+      status.textContent="SimC 원본에서 선택형 입력을 준비하는 중…";
+      const prepared=await api("/api/v1/season-content/prepare-models",{method:"POST",payload:scope});
+      if(seasonAutoPending!==owner||key!==JSON.stringify(seasonModuleScope()))return;
+      if(prepared.scope&&(prepared.scope.revision!==scope.revision||prepared.scope.game_build!==scope.game_build))
+        throw Error("SEASON_MODULE_PREPARATION_SCOPE_MISMATCH");
+      seasonAutoPreparation={key,report:prepared};
+      await refreshSeasonModules();
+    }catch(err){
+      if(seasonAutoPending===owner&&key===JSON.stringify(seasonModuleScope())){
+        await refreshSeasonModules();
+        status.textContent="특수 콘텐츠 원본 준비 미확정 · "+err.message+" · 기본 계산 이용 가능";
+      }
+    }finally{if(seasonAutoPending===owner)seasonAutoPending=null;}
+  })();
+  return owner.promise;
+}
 let seasonDiscoveryScopeKey="",seasonDiscoveryPending=null;
 function resetSeasonDiscoveryScope(){
   const key=JSON.stringify(seasonModuleScope());
   if(key===seasonDiscoveryScopeKey)return;
   seasonDiscoveryScopeKey=key;seasonDiscoveryPending=null;
+  seasonDisabledModules.clear();
+  if(seasonAutoPreparation?.key!==key)seasonAutoPreparation=null;
   $("season-module-discover").disabled=false;
   $("season-module-discovery-status").textContent="";
   $("season-module-discovery-list").replaceChildren();
@@ -5044,7 +5072,8 @@ async function discoverSeasonInputs(){
   }
 }
 function seasonModuleScope(){
-  return {game_build:field("season-game-build")||state.verifiedInstalledBuildFromThisPage||"",
+  return {game_build:field("season-game-build")||state.verifiedInstalledBuildFromThisPage||
+    (state.oilCatalog?.game_build===selectedObservedSimcBuild()?state.oilCatalog?.game_build:"")||"",
     revision:field("revision")};
 }
 function seasonModuleScopeMatches(catalog=seasonModuleCatalog){
@@ -5142,6 +5171,7 @@ function seasonModuleDescription(refs){
 function setSeasonModuleDraft(rows,{edited=false}={}){
   const refs=seasonModuleReferences(rows);
   $("season-module-intent").value=JSON.stringify(refs);
+  for(const ref of refs)seasonDisabledModules.delete(ref.definition_id);
   // Restores and user edits use the same reference owner.
   renderSeasonModules();
   if(edited){
@@ -5191,7 +5221,7 @@ function renderReviewedModuleChoices(doc,refs,row){
   const apply=document.createElement("button");apply.type="button";apply.className="btn secondary";
   apply.textContent="선택 적용";
   const off=document.createElement("button");off.type="button";off.className="btn secondary";
-  off.textContent="미사용";off.disabled=!selected;
+  off.textContent="미사용";
   const currentId=()=> "pick_"+selectors.map(s=>s.value).join("_");
   const value=()=>model.groups.map((g,i)=>g.choices[Number(selectors[i].value)-1]?.token)
     .filter(Boolean).join(model.separator);
@@ -5208,7 +5238,7 @@ function renderReviewedModuleChoices(doc,refs,row){
     if(seasonModuleVariant(doc,id))changeSeasonModule(doc,id);
     else changeSeasonModule(doc,"manual",{[model.option_key]:v});
   });
-  off.addEventListener("click",()=>changeSeasonModule(doc,""));
+  off.addEventListener("click",()=>{seasonDisabledModules.add(doc.definition_id);changeSeasonModule(doc,"");});
   controls.append(apply,off);row.append(preview,controls);refresh();
 }
 function renderLocalModuleInputs(doc,refs,row){
@@ -5235,11 +5265,23 @@ function renderLocalModuleInputs(doc,refs,row){
     const join=document.createElement("button");join.type="button";join.className="btn secondary";join.textContent="수정 항목 연결";
     join.addEventListener("click",()=>{input.value=items.value.split(/\r?\n/).filter(x=>x!=="").join(sep.value);refresh();});
     editor.append(summary,sep,split,items,join);row.append(label,input,examples,editor);
+    if(field.separator){
+      const observed=[...new Set(field.examples.flatMap(v=>v.split(field.separator)).filter(Boolean))];
+      if(observed.length>1){
+        const pick=document.createElement("select");
+        pick.setAttribute("aria-label",field.key+" 원본에서 관측된 항목 추가");
+        pick.appendChild(option("","원본 관측 항목 추가"));
+        observed.forEach((v,i)=>pick.appendChild(option(String(i+1),v)));
+        pick.addEventListener("change",()=>{const v=observed[Number(pick.value)-1];if(v){
+          input.value=input.value?input.value+field.separator+v:v;refresh();}pick.value="";});
+        row.append(pick);
+      }
+    }
     inputs.push({field,input});input.addEventListener("input",()=>refresh());
   }
   const preview=document.createElement("p");preview.className="hint";
   const apply=document.createElement("button");apply.type="button";apply.className="btn secondary";apply.textContent="입력 적용";
-  const off=document.createElement("button");off.type="button";off.className="btn secondary";off.textContent="미사용";off.disabled=!selected;
+  const off=document.createElement("button");off.type="button";off.className="btn secondary";off.textContent="미사용";
   const values=()=>Object.fromEntries(inputs.filter(({input})=>input.value!=="").map(({field,input})=>[field.key,input.value]));
   const refresh=()=>{
     const v=values();
@@ -5250,7 +5292,7 @@ function renderLocalModuleInputs(doc,refs,row){
     try{changeSeasonModule(doc,"manual",values());}
     catch(err){$("season-module-status").textContent=err.message+" · 기존 선택 유지";}
   });
-  off.addEventListener("click",()=>changeSeasonModule(doc,""));
+  off.addEventListener("click",()=>{seasonDisabledModules.add(doc.definition_id);changeSeasonModule(doc,"");});
   const hint=document.createElement("p");hint.className="hint";hint.textContent="사용자 정의 입력 · 기존 예산 밖 정적 CHMV가 추가되지 않는다는 가정으로 계산합니다. 게임 내 적격성은 확인하지 않습니다.";
   row.append(hint,preview,apply,off);refresh();
 }
@@ -5263,10 +5305,23 @@ function renderSeasonModules(){
   root.replaceChildren();
   const stale=refs.filter(ref=>!seasonModuleDefinition(ref));
   const superseded=new Set(modules.flatMap(m=>m.choice_model?.supersedes||[]));
-  for(const doc of modules.filter(m=>!superseded.has(m.definition_id))){
-    const row=document.createElement("div");row.className="field";
+  const automatic=seasonAutoPreparation?.key===JSON.stringify(seasonModuleScope())?
+    seasonAutoPreparation.report:null;
+  const generatedKeys=new Set(modules.filter(m=>automatic?.models?.some(r=>r.definition_id===m.definition_id))
+    .flatMap(seasonModuleOptionKeys));
+  for(const doc of modules.filter(m=>!superseded.has(m.definition_id)&&
+      (m.input_model||refs.some(r=>r.definition_id===m.definition_id||
+       (m.choice_model?.supersedes||[]).includes(r.definition_id))||
+       !seasonModuleOptionKeys(m).every(k=>generatedKeys.has(k))))){
+    const row=document.createElement("div");row.className="season-module-card";
     const id="season-module-"+doc.definition_id;
     const label=document.createElement("label");label.textContent=doc.label;label.htmlFor=id;
+    if(seasonDisabledModules.has(doc.definition_id)&&!refs.some(r=>r.definition_id===doc.definition_id||
+        (doc.choice_model?.supersedes||[]).includes(r.definition_id))){
+      const enable=document.createElement("button");enable.type="button";enable.className="btn secondary";
+      enable.textContent="사용";enable.addEventListener("click",()=>{seasonDisabledModules.delete(doc.definition_id);renderSeasonModules();});
+      label.removeAttribute("for");row.append(label,enable);root.append(row);continue;
+    }
     if(doc.input_model){
       label.removeAttribute("for");row.append(label);renderLocalModuleInputs(doc,refs,row);
     }else if(doc.choice_model){
@@ -5309,10 +5364,10 @@ function renderSeasonModules(){
   }
   const legacy=field("omnium");
   $("season-module-legacy-note").hidden=!legacy||legacy==="source_default";
-  $("season-module-clear").disabled=!refs.length&&(!legacy||legacy==="source_default");
+  $("season-module-clear").disabled=!refs.length&&!modules.some(m=>!seasonDisabledModules.has(m.definition_id))&&(!legacy||legacy==="source_default");
   status.textContent=stale.length?"저장된 선택을 유지했습니다. 현재 원본을 확인하거나 미사용으로 바꿔 주세요.":
-    matching?(modules.length?"검토된 원본 설정을 적용할 수 있습니다. 미적용은 OFF입니다.":"현재 원본에 등록된 선택형 모듈이 없습니다. 기본 계산은 이용 가능합니다."):
-    "특수 콘텐츠 미사용이 기본입니다. 필요할 때 현재 SimC 원본의 모듈을 확인하세요.";
+    matching?(modules.length?"필요한 입력을 선택하세요. 적용하지 않은 값은 SimC에 전달하지 않습니다.":(automatic?.status==="NO_CANDIDATES_IN_EXAMINED_SCOPE"?"조사 범위에서 입력 후보 없음 · 기본 계산 이용 가능":"현재 선택형 입력 없음 · 원본 조사 미확정일 수 있습니다.")):
+    "환경 구축에서 현재 SimC 입력을 자동 준비합니다. 기본 계산에는 미적용 상태입니다.";
 }
 async function refreshSeasonModules(){
   const scope=seasonModuleScope(),sequence=++seasonModuleReadSequence;
@@ -8058,6 +8113,10 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
         lastSeasonDiagnosticReceipt=JSON.stringify({...JSON.parse(lastSeasonDiagnosticReceipt),
           presentation_coverage:coverage},null,2);
       }
+    }
+    if(installedScope.environment_ready===true&&installedScope.environment_installed===true){
+      await prepareSeasonModuleModels();
+      if(!buildStillCurrent()){rejectStaleBuildResponse("OPTIONAL_INPUT_MODELS");return null;}
     }
     stopSeasonActivity.finish(report);
     setNotice(report?.web_environment_scope?.environment_ready===true&&
@@ -11293,11 +11352,12 @@ async function requestEnvironmentWorkspaceChange(action){
   }
 }
 function registerHandlers() {
-  $("season-module-refresh").addEventListener("click",()=>withBusy(refreshSeasonModules));
+  $("season-module-refresh").addEventListener("click",prepareSeasonModuleModels);
   $("season-module-discover").addEventListener("click",discoverSeasonInputs);
   $("season-local-create").addEventListener("click",createManualSeasonInputModel);
   $("season-module-clear").addEventListener("click",()=>{
     $("omnium").value="source_default";
+    if(seasonModuleScopeMatches())for(const doc of seasonModuleCatalog.modules)seasonDisabledModules.add(doc.definition_id);
     setSeasonModuleDraft([],{edited:true});
   });
   $("environment-reset-btn").addEventListener("click",()=>withBusy(()=>requestEnvironmentWorkspaceChange("reset")));
@@ -11825,6 +11885,9 @@ async function initialize() {
     try{await refreshInstalledOilLoadouts();}
     catch(err){$("optimizer-oil-loadout-status").textContent=
       "검증 설치 기름 목록 조회 실패: "+err.message;}
+    // Load saved exact-scope module choices automatically. Source collection
+    // is owned by environment preparation, not ordinary startup.
+    await refreshSeasonModules();
     // Local verified season only: zero external API calls on web startup.
     if(state.oilCatalog?.game_build) {
       try{await refreshOfficialGameTerms(state.oilCatalog.game_build);}
