@@ -7,6 +7,8 @@ on:
       - integration_probes/season_module_windows_exact_acquisition_once.py
       - integration_probes/season_module_trait_source_once.py
       - tests/test_season_module_trait_source_once.py
+      - integration_probes/season_module_choice_review_once.py
+      - tests/test_season_module_reviewed_choices.py
       - .github/workflows/season_module_native_pair_once.yml
 permissions:
   contents: read
@@ -264,5 +266,41 @@ jobs:
           name: season-module-trait-source-observation
           path: out/season-trait-source/
           include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn
+
+  reviewed-choice-generation:
+    if: contains(github.event.head_commit.message, '[season-module-choice-generate-once]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Reuse exact sealed graph artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: season-module-trait-source-observation
+          run-id: 48236627357
+          github-token: ${{ github.token }}
+          path: out/prior-trait-source
+      - name: Generate and register reviewed ordered groups in isolated registry
+        run: |
+          python integration_probes/season_module_choice_review_once.py \
+            --review integration_probes/season_module_reviews/midnight_folio_71319_04e8e41_choices_v2.json \
+            --observation out/prior-trait-source --out out/choice-model
+      - name: Test generated model through actual registry and existing input path
+        run: |
+          cp out/choice-model/registry/*.json data/season_modules/
+          python -m unittest tests.test_season_module_reviewed_choices tests.test_season_module_inputs -v
+      - name: Retain generated definition and actual receipt
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: season-module-reviewed-choices
+          path: out/choice-model/
           retention-days: 7
           if-no-files-found: warn
