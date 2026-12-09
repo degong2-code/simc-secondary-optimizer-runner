@@ -41,6 +41,7 @@ import v1000_local_simc_source_build as simc_local_build
 import season_source_inventory as season_inventory
 import season_source_research as season_research
 import season_module_inputs as season_modules
+import season_module_registration as season_registration
 import v645_simc_connection_prefs as simc_connection
 import v148_local_batch_results as batch_view
 import v167_product_season_gear_adapter as season_gear
@@ -1246,6 +1247,19 @@ class SeasonSourceContentRequest(BaseModel):
     offset: int = Field(default=0, ge=0)
     module_option_groups: list[list[str]] | None = Field(default=None, max_length=4)
     auto_discover: bool = False
+
+class SeasonLocalInputField(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    key: str = Field(min_length=1,max_length=120)
+    label: str = Field(min_length=1,max_length=160)
+    separator: str = Field(default="",max_length=1)
+
+class SeasonLocalInputRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: str = Field(pattern=r"^[a-f0-9]{40}$")
+    game_build: str = Field(pattern=r"^\d+(?:\.\d+){3}$",max_length=32)
+    label: str = Field(min_length=1,max_length=160)
+    fields: list[SeasonLocalInputField] = Field(min_length=1,max_length=16)
 
 class SeasonModuleImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -5089,6 +5103,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     simc_prefs=simc_connection.LocalSimCConnectionPrefs(simc_root)
     local_builder=simc_local_build.LocalBuilder(updater)
     season_inventory_lock=threading.Lock()
+    season_discovery_report=None
     simc_prepare_progress={}
     simc_prepare_progress_lock=threading.Lock()
     # Only the real local launcher enables switching its own data workspace.
@@ -5332,14 +5347,17 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
 
     @app.post("/api/v1/season-content/inspect-source")
     def season_content_inspect_source(request: SeasonSourceContentRequest):
+        nonlocal season_discovery_report
         with season_inventory_lock:
             try:
                 if request.auto_discover:
                     if request.paths is not None or request.profile_paths or request.module_option_groups is not None:
                         raise ValueError("AUTOMATIC_DISCOVERY_SCOPE_CONFLICT")
-                    return season_research.discover(updater, revision=request.revision,
+                    report=season_research.discover(updater, revision=request.revision,
                         game_build=request.game_build,baseline_revision=request.baseline_revision,
                         offset=request.offset,supported_specs=sessions.SUPPORTED)
+                    season_discovery_report=report
+                    return report
                 args=request.model_dump(exclude={"module_option_groups","auto_discover"})
                 if request.module_option_groups is not None:
                     args.update(module_option_groups=request.module_option_groups,
@@ -5347,6 +5365,20 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 return season_research.investigate(updater, **args)
             except (ValueError, OSError):
                 raise HTTPException(422, detail={"code":"SEASON_SOURCE_RESEARCH_SCOPE_INVALID"}) from None
+
+    @app.post("/api/v1/season-content/register-local")
+    def season_content_register_local(request: SeasonLocalInputRequest):
+        # Only a server-observed exact scope is usable. No client-supplied
+        # source proof, executable, filesystem location or arbitrary option key.
+        with season_inventory_lock:
+            try:
+                season_modules.need(season_discovery_report is not None,
+                                    "SEASON_LOCAL_DISCOVERY_REQUIRED")
+                return season_registration.register_local(season_discovery_report,
+                    **request.model_dump())
+            except (season_modules.ModuleBlocked,OSError) as exc:
+                raise HTTPException(422,detail={"code":str(exc) if isinstance(exc,season_modules.ModuleBlocked)
+                    else "SEASON_LOCAL_REGISTRY_WRITE_FAILED"}) from None
 
     @app.get("/api/v1/season-content/modules")
     def season_content_modules(game_build: str, revision: str):
