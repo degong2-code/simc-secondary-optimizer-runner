@@ -5015,8 +5015,10 @@ function seasonModulePickForAssignments(doc,assignments){
     if(hits.length>1)return null;
     picks.push(hits[0]||0);
   }
-  const id="pick_"+picks.join("_"),v=seasonModuleVariant(doc,id);
-  return v?.assignments[model.option_key]===assignments[model.option_key]?id:null;
+  const id="pick_"+picks.join("_");
+  const reconstructed=model.groups.map((g,i)=>g.choices[picks[i]-1]?.token)
+    .filter(Boolean).join(model.separator);
+  return reconstructed===assignments[model.option_key]?id:null;
 }
 function seasonModuleDefinition(ref,catalog=seasonModuleCatalog){
   if(!seasonModuleScopeMatches(catalog))return null;
