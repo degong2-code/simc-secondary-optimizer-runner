@@ -22,6 +22,7 @@ on:
       - tests/test_season_module_registration.py
       - data/season_modules/**
       - tests/test_season_module_inputs.py
+      - tests/test_season_module_reviewed_choices.py
       - .github/workflows/p3_v1000_local_simc_build_offline.yml
 permissions:
   contents: read
@@ -39,7 +40,7 @@ jobs:
       - name: Verify exact module registry Git bytes on both operating systems
         run: |
           python -c "import pathlib, subprocess, hashlib; paths=subprocess.check_output(['git','ls-files','data/season_modules/*.json'],text=True).splitlines(); assert paths; pairs=[(p,pathlib.Path(p).read_bytes(),subprocess.check_output(['git','show','HEAD:'+p])) for p in paths]; assert all(raw==blob for p,raw,blob in pairs), 'MODULE_DEFINITION_CHECKOUT_BYTES_DRIFT'; print('MODULE_DEFINITION_EXACT_BYTES',[(p,hashlib.sha256(raw).hexdigest()) for p,raw,blob in pairs])"
-      - run: python -m unittest tests.test_v1000_local_simc_source_build tests.test_v1000_source_inventory tests.test_season_source_inventory tests.test_season_source_research tests.test_season_module_inputs tests.test_season_module_registration -v
+      - run: python -m unittest tests.test_v1000_local_simc_source_build tests.test_v1000_source_inventory tests.test_season_source_inventory tests.test_season_source_research tests.test_season_module_inputs tests.test_season_module_registration tests.test_season_module_reviewed_choices -v
       - name: Exact upstream module projection (opt-in, no Native)
         if: runner.os == 'Linux' && contains(github.event.head_commit.message, '[season-module-source-once]')
         env:
