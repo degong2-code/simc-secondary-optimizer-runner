@@ -193,6 +193,34 @@ node("revision").value="a".repeat(40);
 renderSeasonModules();
 assert.equal(seasonModuleDraft()[0].variant_id,manual.variant_id);
 assert.throws(()=>requireSeasonModuleChoices(seasonModuleDraft()),/다시 확인/);
+node("revision").value=catalog.simc_revision;
+renderSeasonModules();
+const discovery={status:"OPTION_INPUT_CANDIDATES",source_revision:catalog.simc_revision,
+  game_build:catalog.game_build,examined_profiles:4,plan:{profile_count:24},candidate_count:1,
+  candidates:[{option_key:"future_option",observed_values:[{operator:"=",value:"33:1/42:2"}],
+    registration_evidence:[{path:"engine/player/player.cpp",line:123}]}]};
+let discoveryCalls=0,resolveDiscovery;
+api=async(path,opt)=>{
+  discoveryCalls++;assert.equal(path,"/api/v1/season-content/inspect-source");
+  assert.deepEqual(JSON.parse(JSON.stringify(opt.payload)),{game_build:catalog.game_build,
+    revision:catalog.simc_revision,auto_discover:true});
+  return new Promise(resolve=>{resolveDiscovery=resolve;});
+};
+const pending=discoverSeasonInputs();
+await discoverSeasonInputs();
+assert.equal(discoveryCalls,1);
+assert.equal(node("season-module-discover").disabled,true);
+resolveDiscovery(discovery);await pending;
+assert(node("season-module-discovery-status").textContent.includes("입력 후보 1개"));
+assert.equal(flatten(node("season-module-discovery-list")).find(e=>e.tagName==="TEXTAREA").value,
+  "future_option=33:1/42:2");
+assert.deepEqual(seasonModuleDraft(),[manual]);
+assert.equal(node("season-module-discover").disabled,false);
+const staleRequest=discoverSeasonInputs();
+node("revision").value="a".repeat(40);renderSeasonModules();
+resolveDiscovery(discovery);await staleRequest;
+assert.equal(node("season-module-discovery-list").children.length,0);
+assert.deepEqual(seasonModuleDraft(),[manual]);
 console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
 """
         result=subprocess.run([node,str(root/"tests/webui_behavior_harness.js"),str(root/"runner/webui/app.js")],
