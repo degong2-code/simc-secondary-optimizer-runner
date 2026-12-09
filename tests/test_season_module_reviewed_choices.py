@@ -357,6 +357,27 @@ await Promise.all([prepareSeasonModuleModels(),prepareSeasonModuleModels()]);
 assert.equal(prepareCalls,1);
 assert.equal(JSON.stringify(seasonModuleDraft()),autoBefore);
 assert(node("season-module-list").children.every(r=>r.className==="season-module-card"));
+// Distinct models may expose overlapping keys, but only effective
+// assignments conflict. Never silently remove a partially overlapping model.
+const multiDoc={...localDoc,definition_id:"local_input_multi",definition_sha256:"b".repeat(64),
+  module_key:"local_multi",label:"Mixed source options",input_model:{fields:[
+    {key:"FUTURE_OPTION",label:"Overlap",separator:"",examples:[]},
+    {key:"other_setting",label:"Other",separator:"",examples:[]}]}};
+seasonModuleCatalog={...seasonModuleCatalog,modules:[...seasonModuleCatalog.modules,multiDoc]};
+const beforeOverlap=JSON.stringify(seasonModuleDraft());
+assert.throws(()=>changeSeasonModule(multiDoc,"manual",{FUTURE_OPTION:"1",other_setting:"2"}),
+  e=>e.localInputCode==="USER_SEASON_MODULE_OWNERSHIP_CONFLICT");
+assert.equal(JSON.stringify(seasonModuleDraft()),beforeOverlap);
+changeSeasonModule(multiDoc,"manual",{other_setting:"2"});
+assert.equal(seasonModuleDraft().length,3);
+assert.equal(requireSeasonModuleChoices(seasonModuleDraft()).length,3);
+const conflictRef={definition_id:multiDoc.definition_id,definition_sha256:multiDoc.definition_sha256,
+  variant_id:"manual",manual_assignments:{FUTURE_OPTION:"1",other_setting:"2"}};
+setSeasonModuleDraft([...JSON.parse(beforeOverlap),conflictRef]);
+assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_SEASON_MODULE_OWNERSHIP_CONFLICT");
+changeSeasonModule(multiDoc,""); // removing one conflicting owner is allowed
+assert.equal(JSON.stringify(seasonModuleDraft()),beforeOverlap);
+requireSeasonModuleChoices(seasonModuleDraft());
 console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
 """
         result=subprocess.run([node,str(root/"tests/webui_behavior_harness.js"),str(root/"runner/webui/app.js")],
@@ -448,6 +469,41 @@ console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
                 self.assertEqual(d["budget_preview_unadmitted"],a["budget_preview_unadmitted"])
                 self.assertNotEqual(d["source_profile_sha256"],a["source_profile_sha256"])
                 self.assertEqual(d["new_native_calls"],0)
+
+            # Exact previously observed source-generated v3 model, not a
+            # hand-written trait model. Reuse immutable receipt bytes.
+            actual=json.loads(r'''{"schema":"season_content_module_v3","label":"omnium_talents","game_build":"12.1.7.71319","simc_revision":"04e8e41dba7876cf9853224bf74fb7f7c60a8cab","adapter":"LOCAL_ACTOR_INPUT","off_state":"OMIT_ON_PRISTINE_PROFILE","static_CHMV_policy":"NO_STATIC_DELTA_USER_ASSUMPTION","source_evidence":[{"path":"engine/dbc/generated/trait_data.inc","blob_sha":"a5a0a1d1114cba09f0916aca350c480a3d658ff0"},{"path":"engine/dbc/trait_data.cpp","blob_sha":"c03a9e0c54b1464cb6b2af1b28de7eb498f3bb1c"},{"path":"engine/dbc/trait_data.hpp","blob_sha":"f91716167e3cc040c3819e29edd1003edcd8de32"},{"path":"engine/player/player.cpp","blob_sha":"dc9604b6d3849d011ebc2e18deed08b8cecb3691"},{"path":"engine/player/unique_gear.cpp","blob_sha":"cfb8d765d9f099320071013cb365c3106aeb507c"},{"path":"engine/sc_enums.hpp","blob_sha":"ea596925b10056111f9812dbd2c0a0d25cfb18bc"},{"path":"profiles/MID2/MID2_Death_Knight_Frost.simc","blob_sha":"1d300486e23eeab2628915eb9bb99a79425529a6"},{"path":"profiles/MID2/MID2_Demon_Hunter_Devourer.simc","blob_sha":"957c23e14f7aca6951dc4e8998f65e8a96afb2d7"},{"path":"profiles/MID2/MID2_Druid_Feral.simc","blob_sha":"1ccbeb9ce7aa186a8bda97446407c846d067e19f"},{"path":"profiles/MID2/MID2_Hunter_Beast_Mastery.simc","blob_sha":"a1ebb90505f39e1d034339722e2d2d7a536db9db"}],"input_model":{"fields":[{"key":"omnium_talents","label":"omnium_talents","separator":"/","examples":["rune_of_unleashed_fire/rune_of_lynxlike_reflexes/rune_of_lingering/rune_of_burning_haste/rune_of_overload","136822:1/136819:1/136817:1/136818:1/141201:1","141201:1/136821:1/136817:1/136823:1/136822:1","136822:1/136819:1/136817:1/136821:1/141294:1/141201:1/141198:1"],"structure":{"separator":"/","suffix_separator":":","groups":[{"mode":"OPTIONAL_SINGLE","choices":[{"label":"Rune of Void-Touched Orbs","token":"136825","aliases":[]},{"label":"Rune of Unleashed Fire","token":"136822","aliases":["rune_of_unleashed_fire"]}]},{"mode":"OPTIONAL_SINGLE","choices":[{"label":"Rune of Self-Mending","token":"136819","aliases":[]},{"label":"Rune of Void-Tainted Shell","token":"136816","aliases":[]},{"label":"Rune of Lynxlike Reflexes","token":"136823","aliases":["rune_of_lynxlike_reflexes"]}]},{"mode":"OPTIONAL_INDEPENDENT","choices":[{"label":"Rune of Lingering","token":"136817","aliases":["rune_of_lingering"]}]},{"mode":"OPTIONAL_SINGLE","choices":[{"label":"Rune of Critical Power","token":"136815","aliases":["rune_of_critical_power"]},{"label":"Rune of Burning Haste","token":"136821","aliases":["rune_of_burning_haste"]},{"label":"Rune of Masterful Cunning","token":"136818","aliases":["rune_of_masterful_cunning"]},{"label":"Rune of the Versatile Warrior","token":"136820","aliases":["rune_of_the_versatile_warrior"]}]},{"mode":"OPTIONAL_INDEPENDENT","choices":[{"label":"Rune of Empowerment","token":"141294","aliases":["rune_of_empowerment"]}]},{"mode":"OPTIONAL_SINGLE","choices":[{"label":"Rune of Overload","token":"141201","aliases":["rune_of_overload"]},{"label":"Rune of Residual Energy","token":"141200","aliases":["rune_of_residual_energy"]},{"label":"Rune of Echoes","token":"141199","aliases":["rune_of_echoes"]}]},{"mode":"OPTIONAL_INDEPENDENT","choices":[{"label":"Rune of Critical Mass","token":"141198","aliases":["rune_of_critical_mass"]}]}],"coverage":"TRAIT_GROUPS_OBSERVED"}}]},"module_key":"local_5a1ef5c54341a4cfdecb056371db44067a75419fd63ec97ee7fc4d1ce22523f2","definition_id":"local_input_8d6089ab9d02ad9536d957fc7c6ced083e30bd4c5c6105f8392745e715aea859","definition_sha256":"fdbfb5a01361591a20e8285aa8b7f2e8fe506b0d3a713e21a2d275196774c50e"}''')
+            from season_module_registration import register
+            definition={k:v for k,v in actual.items() if k!="definition_sha256"}
+            saved=register(definition,root=local_root)
+            self.assertEqual(saved["definition_sha256"],actual["definition_sha256"])
+            actual_ref={k:actual[k] for k in ("definition_id","definition_sha256")}
+            exact_value="136825/rune_of_lynxlike_reflexes/rune_of_lingering/rune_of_burning_haste/rune_of_overload/141294"
+            actual_ref.update(variant_id="manual",manual_assignments={"omnium_talents":exact_value})
+            inp=fx.dynamic_season_profile_inputs(oil=True)
+            inp["v216_numeric_preview"]["calculation"].update(game_build=BUILD,simc_revision=REV)
+            both=dict(controls,oil_hands=["main_hand"],power_infusion=True)
+            with mock.patch.object(modules,"LOCAL_ROOT",local_root):
+                baseline_user=sessions.user_scenario(both)
+                actual_user=sessions.user_scenario(dict(both,season_modules=[actual_ref]))
+                restored=json.loads(json.dumps(actual_user))
+                self.assertEqual(restored,actual_user)
+                plain=compose(baseline_user,"oil_pi_off")
+                applied=compose(restored,"oil_pi_on")
+                exact_line="omnium_talents="+exact_value+"\n"
+                self.assertEqual(applied["profile_simc"].count(exact_line),1)
+                self.assertEqual(applied["profile_simc"].replace(exact_line,""),plain["profile_simc"])
+                self.assertEqual(applied["profile_simc"].count("external_buffs.pool=power_infusion:120:1\n"),1)
+                self.assertEqual(applied["profile_simc"].count("temporary_enchant=main_hand:thalassian_phoenix_oil_2\n"),1)
+                self.assertEqual(applied["budget_preview_unadmitted"],plain["budget_preview_unadmitted"])
+                budget=applied["v096_typed_input_unadmitted"]
+                self.assertEqual(budget["base_B"],3367)
+                self.assertEqual(budget["final_T"],3400)
+                self.assertEqual(sum(budget["fixed_O"].values()),33)
+                self.assertEqual(budget["scenario_digest"],applied["v096_typed_input_unadmitted"]["adaptive_seed_plan_unadmitted"]["scenario_digest"])
+                self.assertNotEqual(budget["scenario_digest"],plain["v096_typed_input_unadmitted"]["scenario_digest"])
+                self.assertEqual(hashlib.sha256(applied["profile_simc"].encode()).hexdigest(),applied["source_profile_sha256"])
+                self.assertEqual(applied["new_native_calls"],0)
 
     def test_published_choice_model_if_present(self):
         # Run against actual registry only after source-derived publication.

@@ -5193,10 +5193,30 @@ function seasonModuleDefinition(ref,catalog=seasonModuleCatalog){
     m.definition_sha256===ref.definition_sha256);
   return doc&&seasonModuleRefVariant(doc,ref)?doc:null;
 }
+// Match the existing backend ownership rule on effective assignments, not
+// merely the list of options a definition is capable of exposing.
+function requireSeasonModuleOwnership(refs){
+  const modules=new Map(),keys=new Map();
+  for(const ref of refs){
+    const doc=seasonModuleDefinition(ref);
+    if(!doc)continue; // unresolved saved refs have their own existing recovery path
+    const assignments=seasonModuleRefVariant(doc,ref).assignments;
+    const conflict=modules.get(doc.module_key);
+    const key=Object.keys(assignments).find(k=>keys.has(k.toLowerCase()));
+    if(conflict||key){
+      const prior=conflict||keys.get(key.toLowerCase());
+      throw Object.assign(Error("특수 콘텐츠 입력이 중복됩니다 · "+seasonModuleDisplayLabel(prior)+" / "+seasonModuleDisplayLabel(doc)+(key?" · "+key:"")+" · 한쪽의 중복 입력을 해제하세요."),
+        {localInputCode:"USER_SEASON_MODULE_OWNERSHIP_CONFLICT"});
+    }
+    modules.set(doc.module_key,doc);
+    for(const k of Object.keys(assignments))keys.set(k.toLowerCase(),doc);
+  }
+}
 function requireSeasonModuleChoices(refs){
   if(refs.some(ref=>!seasonModuleDefinition(ref)))
     throw Object.assign(Error("시즌 특수 콘텐츠 선택을 현재 SimC 원본에서 다시 확인하거나 미사용으로 바꿔 주세요."),
       {localInputCode:"USER_SEASON_MODULE_UNVERIFIED"});
+  requireSeasonModuleOwnership(refs);
   return refs;
 }
 function seasonModuleDescription(refs){
@@ -5235,6 +5255,8 @@ function changeSeasonModule(doc,variantId,manualAssignments=null,displayRef=null
     const ref={definition_id:doc.definition_id,definition_sha256:doc.definition_sha256,variant_id:variantId};
     if(manualAssignments!==null)ref.manual_assignments=manualAssignments;
     requireSeasonModuleChoices(seasonModuleReferences([ref]));remaining.push(ref);
+    // Validate before replacing the applied draft or discarding its edit.
+    requireSeasonModuleOwnership(seasonModuleReferences(remaining));
   }
   setSeasonModuleDraft(remaining,{edited:true,settledDoc:doc});
 }
@@ -5284,8 +5306,10 @@ function renderReviewedModuleChoices(doc,refs,row){
   apply.addEventListener("click",()=>{
     const id=currentId(),v=value();
     if(!v)return;
-    if(seasonModuleVariant(doc,id))changeSeasonModule(doc,id);
-    else changeSeasonModule(doc,"manual",{[model.option_key]:v});
+    try{
+      if(seasonModuleVariant(doc,id))changeSeasonModule(doc,id);
+      else changeSeasonModule(doc,"manual",{[model.option_key]:v});
+    }catch(err){$("season-module-status").textContent=err.message+" · 기존 선택 유지";}
   });
   off.addEventListener("click",()=>{seasonDisabledModules.add(doc.definition_id);changeSeasonModule(doc,"",null,selected);});
   controls.append(apply,undo,off);row.append(preview,controls);refresh();
@@ -5716,7 +5740,11 @@ function renderSeasonModules(){
         select.value=selected.variant_id;
       }
       else select.value="";
-      select.addEventListener("change",()=>{if(select.value!=="manual")changeSeasonModule(doc,select.value);});
+      select.addEventListener("change",()=>{
+        if(select.value==="manual")return;
+        try{changeSeasonModule(doc,select.value);}
+        catch(err){select.value=selected?.variant_id||"";$("season-module-status").textContent=err.message+" · 기존 선택 유지";}
+      });
       row.append(label,select);
     }
     const details=document.createElement("details");details.className="fold";
@@ -12108,6 +12136,9 @@ function registerHandlers() {
     manualFinalTOrNull();
     if(!equipmentOnly){
       requireAppliedSeasonModuleInputs();
+      // Only inspect resolved choices here. Catalog preparation can still
+      // restore a missing definition; final buildRequest verifies all refs.
+      requireSeasonModuleOwnership(seasonModuleDraft());
       requireSelectedSocketInput();
       requireDistinctSelectedGearSlots();
       const issue=knownSelectedEquipmentIssue();
