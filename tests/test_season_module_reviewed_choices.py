@@ -170,7 +170,9 @@ assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls.season_module
 const saved={user:{schema:"v098_target_ilevel_user_scenario_v1",season_modules:[{...ref,assignments:applied}]}};
 c=controls();assert.equal(c.selects[5].value,"1");assert.equal(c.apply.disabled,true);
 c.off.listeners.click[0]();assert.deepEqual(seasonModuleDraft(),[]);
-assert.equal(controls().off.disabled,true);
+assert.equal(controls().selects.length,0);
+const enable=flatten(node("season-module-list").children[0]).find(e=>e.tagName==="BUTTON"&&e.textContent==="사용");
+assert(enable);enable.listeners.click[0]();assert.equal(controls().selects.length,7);
 assert(!Object.hasOwn(buildRequest().controls,"season_modules"));
 applySelectiveDraft(planSelectiveDraft(saved,["modules"],fixture.spec));
 assert.deepEqual(seasonModuleDraft(),[ref]);
@@ -283,6 +285,24 @@ const beforeDirect=JSON.stringify(seasonModuleDraft());
 await createManualSeasonInputModel();
 assert.equal(directCalls,1);
 assert.equal(JSON.stringify(seasonModuleDraft()),beforeDirect);
+// Automatic environment preparation owns a catalog read, not input application.
+let prepareCalls=0;
+api=async(path,opt)=>{
+  if(path.endsWith("prepare-models")){
+    prepareCalls++;assert.deepEqual(JSON.parse(JSON.stringify(opt.payload)),
+      {game_build:catalog.game_build,revision:catalog.simc_revision});
+    return {status:"OPTION_INPUT_CANDIDATES",scope:{game_build:catalog.game_build,
+      revision:catalog.simc_revision},models:[{definition_id:localDoc.definition_id,
+      definition_sha256:localDoc.definition_sha256}]};
+  }
+  assert(path.startsWith("/api/v1/season-content/modules?"));
+  return {...catalog,status:"SOURCE_REVIEWED_MODULE_CATALOG",modules:[...catalog.modules,localDoc]};
+};
+const autoBefore=JSON.stringify(seasonModuleDraft());
+await Promise.all([prepareSeasonModuleModels(),prepareSeasonModuleModels()]);
+assert.equal(prepareCalls,1);
+assert.equal(JSON.stringify(seasonModuleDraft()),autoBefore);
+assert(node("season-module-list").children.every(r=>r.className==="season-module-card"));
 console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
 """
         result=subprocess.run([node,str(root/"tests/webui_behavior_harness.js"),str(root/"runner/webui/app.js")],
