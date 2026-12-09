@@ -1,0 +1,69 @@
+import unittest
+from season_input_investigation import compare_profiles, inspect_option_source, correlate
+
+
+class InvestigationTests(unittest.TestCase):
+    def test_non_trait_shapes_and_owned_values(self):
+        before = 'item=old,id=17\nowned=1\nformer=1\n'
+        after = 'item=new,id=18,unknown=blue:2\nowned=2\nnew_flag=1\nnew_text=abc\nnew_list=2/4:3\nnew_object=a,b=c\n'
+        report = compare_profiles(after, baseline=before, owned_keys={'item', 'owned'})
+        obs = {r['key']: r for r in report['observations']}
+        self.assertEqual(obs['item']['change'], 'FORM_CHANGED')
+        self.assertEqual(obs['item']['ownership'], 'CORE')
+        self.assertEqual(obs['owned']['change'], 'VALUE_CHANGED')
+        self.assertEqual(obs['former']['change'], 'REMOVED_KEY')
+        self.assertEqual(obs['new_flag']['change'], 'ADDED_KEY')
+        self.assertEqual(len(obs), 7)
+        self.assertNotIn('blue', repr(report))
+
+    def test_new_syntax_and_exclusions_remain_visible(self):
+        report = compare_profiles('# ignored\nfuture[0]=1\nfuture=2\nfuture+=3\nactions.x=/spell',
+                                  owned_keys=set(), excluded_prefixes=('actions.',))
+        self.assertEqual(report['current_unresolved_lines'], [2])
+        self.assertEqual(report['current_excluded_counts'], {'actions.': 1})
+        self.assertEqual(report['observations'][0]['current_forms'], [('=', 'N'), ('+=', 'N')])
+        with self.assertRaises(ValueError):
+            compare_profiles('x=1', owned_keys=set(), excluded_prefixes=('x',))
+
+    def test_registration_helper_is_open_ended(self):
+        src = '''add_option( opt_string( "future", text ) );
+add_option( opt_never_seen_before( "future_blob", value ) );
+add_option( opt_map( "future.", values ) );
+add_option( opt_append( "future+", text ) );
+add_option( opt_func( generated_name, handler ) );
+add_option( custom_registration( argument ) );
+add_option(
+// add_option( opt_bool( "fake", x ) );
+/* add_option( opt_bool( "fake2", x ) ); */'''
+        result = inspect_option_source(src)
+        self.assertEqual([r['helper'] for r in result['records']],
+                         ['opt_string', 'opt_never_seen_before', 'opt_map', 'opt_append'])
+        self.assertEqual(result['unresolved_lines'], [5, 6, 7])
+        report = compare_profiles('future=x\nfuture.child=y\nfuture_blob=3\nother=9', owned_keys=set())
+        linked = {r['key']: r for r in correlate(report, result['records'])}
+        self.assertEqual(len(linked['future']['literal_evidence']), 2)
+        self.assertEqual(len(linked['future.child']['prefix_evidence']), 1)
+        self.assertEqual(linked['other']['literal_evidence'], [])
+
+    def test_new_registration_callsite(self):
+        self.assertEqual(inspect_option_source('register_new( opt_new("x", y) );',
+                         registration_markers=('register_new',))['records'][0]['helper'], 'opt_new')
+
+    def test_order_and_operator_changes_are_not_collapsed(self):
+        r = compare_profiles('x=2\nx+=1', baseline='x=1\nx=2', owned_keys=set())
+        self.assertEqual(r['observations'][0]['change'], 'FORM_CHANGED')
+        self.assertEqual(r['observations'][0]['current_lines'], [1, 2])
+
+    def test_empty_baseline_is_not_missing(self):
+        self.assertEqual(compare_profiles('x=1', baseline='', owned_keys=set())['observations'][0]['change'], 'ADDED_KEY')
+        self.assertEqual(compare_profiles('x=1', owned_keys=set())['observations'][0]['change'], 'OBSERVED')
+        self.assertEqual(compare_profiles('x=1', baseline='x=1', owned_keys=set())['observations'], [])
+
+    def test_ambiguous_declarations_preserved(self):
+        r = compare_profiles('x=1', owned_keys=set())
+        dec = [{'literal':'x','helper':'opt_bool','source':'A'}, {'literal':'x','helper':'opt_func','source':'B'}]
+        self.assertEqual(len(correlate(r, dec)[0]['literal_evidence']), 2)
+
+
+if __name__ == '__main__':
+    unittest.main()
