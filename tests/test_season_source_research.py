@@ -215,6 +215,41 @@ class ResearchTests(unittest.TestCase):
         with self.assertRaises(modules.ModuleBlocked):
             registration.register_local(got,revision=A,game_build=BUILD,label="Wrong revision",fields=fields,root=root)
 
+    def test_manual_source_scope_without_profile_examples(self):
+        import season_module_inputs as modules
+        import season_module_registration as registration
+        path="engine/player/player.cpp"
+        source=self.blob('void player_t::create_options()\n{\n'
+                         '  add_option( opt_string( "unobserved_option", user_state ) );\n'
+                         '  add_option( opt_string( "unobserved_other", other_state ) );\n}\n')
+        self.store(B,{path:source})
+        fields=[{"key":"unobserved_option","label":"Manual option","separator":";","source_path":path},
+                {"key":"unobserved_other","label":"Other","separator":"","source_path":path}]
+        get=self.opener()
+        report,clean=research.resolve_manual_scopes(self.manager,revision=B,game_build=BUILD,
+                 fields=fields,opener=get)
+        self.assertEqual(get.call_count,1)
+        self.assertEqual(report["candidates"][0]["local_input"]["examples"],[])
+        result=registration.register_local(report,revision=B,game_build=BUILD,
+                 label="Manual",fields=clean,root=self.manager.root/"models")
+        doc=result["definition"]
+        self.assertEqual(doc["input_model"]["fields"][0]["examples"],[])
+        ref={k:doc[k] for k in ("definition_id","definition_sha256")}
+        ref.update(variant_id="manual",manual_assignments={"unobserved_option":"b;7"})
+        selected=modules.resolve_choices([ref],root=self.manager.root/"models")
+        self.assertEqual(modules.apply_profile("mage=x\n",selected),"mage=x\nunobserved_option=b;7\n")
+        again=self.opener()
+        research.resolve_manual_scopes(self.manager,revision=B,game_build=BUILD,
+                       fields=fields,report=report,opener=again)
+        again.assert_not_called()
+        for wrong in ("../../local.cpp","engine/missing.cpp"):
+            with self.assertRaisesRegex(modules.ModuleBlocked,"SOURCE_PATH_NOT_IN_INVENTORY"):
+                research.resolve_manual_scopes(self.manager,revision=B,game_build=BUILD,
+                    fields=[{**fields[0],"source_path":wrong}],opener=self.opener())
+        with self.assertRaisesRegex(modules.ModuleBlocked,"ACTOR_SCOPE_UNRESOLVED"):
+            research.resolve_manual_scopes(self.manager,revision=B,game_build=BUILD,
+                fields=[{**fields[0],"key":"invented"}],opener=self.opener())
+
     def test_automatic_discovery_no_candidate_and_unknown_are_normal_distinct_results(self):
         profile=self.blob("mage=x\nspec=fire\nhead=id=7\n")
         source=self.blob('add_option( opt_string("spec", spec_str) );')
