@@ -91,6 +91,37 @@ class LocalWebAPIOffline(unittest.TestCase):
                 revision="a"*40,game_build="12.1.7.71319",baseline_revision=None,
                 offset=0,supported_specs=sessions.SUPPORTED)
 
+    def test_source_discovered_local_input_definition_http(self):
+        scope={"revision":"a"*40,"game_build":"12.1.7.71319"}
+        key="future_sequence"
+        report={"status":"OPTION_INPUT_CANDIDATES","source_revision":scope["revision"],
+                "game_build":scope["game_build"],"candidates":[{"option_key":key,
+                "witnesses":[{"path":"profiles/sample.simc","blob_sha":"1"*40}],
+                "local_input":{"available":True,
+                    "registrations":[{"path":"engine/player/player.cpp","blob_sha":"2"*40}],
+                    "examples":["a:1/b:2"]}}]}
+        path="/api/v1/season-content/register-local"
+        payload={**scope,"label":"Future input","fields":[{"key":key,"label":"Sequence","separator":"|"}]}
+        with mock.patch.object(web.season_modules,"LOCAL_ROOT",self.root/"local-models"), \
+             mock.patch.object(web.season_research,"discover",return_value=report):
+            self.assertEqual(self.client.post(path,json=payload).status_code,403)
+            self.assertEqual(self.post(path,payload).status_code,422)
+            self.assertEqual(self.post("/api/v1/season-content/inspect-source",
+                                      {**scope,"auto_discover":True}).status_code,200)
+            self.assertEqual(self.post(path,{**payload,"source_evidence":[]}).status_code,422)
+            self.assertEqual(self.post(path,{**payload,"fields":[{"key":"threads","label":"Threads","separator":""}]}).status_code,422)
+            r=self.post(path,payload)
+            self.assertEqual(r.status_code,200,r.text)
+            doc=r.json()["definition"]
+            r=self.client.get("/api/v1/season-content/modules",params=scope,headers=self.headers)
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertIn(doc,r.json()["modules"])
+            r=self.post("/api/v1/season-content/import-module",{**scope,
+                "definition_id":doc["definition_id"],"definition_sha256":doc["definition_sha256"],
+                "profile_text":"mage=x\nfuture_sequence=b:4|a:1"})
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(r.json()["choice"]["manual_assignments"],{key:"b:4|a:1"})
+
     def test_source_reviewed_season_module_catalog_and_import(self):
         scope={"game_build":"12.1.7.71319",
                "revision":"04e8e41dba7876cf9853224bf74fb7f7c60a8cab"}
