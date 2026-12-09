@@ -4946,6 +4946,58 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
 }
 // Optional data modules are separate from the core environment and budget.
 let seasonModuleCatalog=null,seasonModuleReadSequence=0;
+let seasonDiscoveryScopeKey="",seasonDiscoveryPending=null;
+function resetSeasonDiscoveryScope(){
+  const key=JSON.stringify(seasonModuleScope());
+  if(key===seasonDiscoveryScopeKey)return;
+  seasonDiscoveryScopeKey=key;seasonDiscoveryPending=null;
+  $("season-module-discover").disabled=false;
+  $("season-module-discovery-status").textContent="";
+  $("season-module-discovery-list").replaceChildren();
+}
+async function discoverSeasonInputs(){
+  resetSeasonDiscoveryScope();
+  const scope=seasonModuleScope(),key=seasonDiscoveryScopeKey;
+  const status=$("season-module-discovery-status"),root=$("season-module-discovery-list");
+  const button=$("season-module-discover");
+  if(seasonDiscoveryPending)return;
+  if(!/^\d+(?:\.\d+){3}$/.test(scope.game_build)||!/^[a-f0-9]{40}$/.test(scope.revision)){
+    status.textContent="정확한 게임 빌드와 SimC revision이 필요합니다. 기본 계산은 이용 가능합니다.";
+    return;
+  }
+  const owner={};seasonDiscoveryPending=owner;button.disabled=true;
+  status.textContent="SimC 입력 후보 조사 중…";root.replaceChildren();
+  const current=()=>seasonDiscoveryPending===owner&&key===JSON.stringify(seasonModuleScope());
+  try{
+    const report=await api("/api/v1/season-content/inspect-source",
+      {method:"POST",payload:{...scope,auto_discover:true}});
+    if(!current())return;
+    if(!report||!Array.isArray(report.candidates))throw Error("SOURCE_DISCOVERY_RESPONSE_INVALID");
+    if(report.source_revision&&(report.source_revision!==scope.revision||report.game_build!==scope.game_build))
+      throw Error("SOURCE_DISCOVERY_SCOPE_MISMATCH");
+    const coverage=report.examined_profiles===undefined?"":(" · 대표 프로필 "+report.examined_profiles+"/"+(report.plan?.profile_count??"?")+"개 표본");
+    status.textContent=report.status==="OPTION_INPUT_CANDIDATES"?
+      ("입력 후보 "+report.candidate_count+"개"+coverage+" · 용도 확인 필요"):
+      report.status==="NO_CANDIDATES_IN_EXAMINED_SCOPE"?
+      ("조사 범위 내 후보 없음"+coverage+" · 기본 계산 이용 가능"):
+      "자동 조사 미확정 · 기본 계산은 이용 가능합니다.";
+    for(const candidate of report.candidates){
+      const details=document.createElement("details");details.className="fold";
+      const summary=document.createElement("summary");
+      summary.textContent=candidate.option_key+(candidate.registration_evidence?.length?" · 등록 위치 발견":" · 등록 위치 미확인");
+      const input=document.createElement("textarea");input.readOnly=true;input.rows=3;
+      input.value=(candidate.observed_values||[]).map(v=>candidate.option_key+v.operator+v.value).join("\n");
+      input.setAttribute("aria-label",candidate.option_key+" 원본 관측 입력");
+      const evidence=document.createElement("p");evidence.className="hint";
+      evidence.textContent=(candidate.registration_evidence||[]).map(x=>x.path+":"+x.line).join(" · ")||"자동 입력으로 확정되지 않았습니다.";
+      details.append(summary,input,evidence);root.append(details);
+    }
+  }catch(err){
+    if(current())status.textContent="원본 조사 실패 · "+err.message+" · 기존 선택 유지";
+  }finally{
+    if(seasonDiscoveryPending===owner){seasonDiscoveryPending=null;button.disabled=false;}
+  }
+}
 function seasonModuleScope(){
   return {game_build:field("season-game-build")||state.verifiedInstalledBuildFromThisPage||"",
     revision:field("revision")};
@@ -5109,6 +5161,7 @@ function renderReviewedModuleChoices(doc,refs,row){
   controls.append(apply,off);row.append(preview,controls);refresh();
 }
 function renderSeasonModules(){
+  resetSeasonDiscoveryScope();
   const root=$("season-module-list"),status=$("season-module-status");
   const refs=seasonModuleDraft();
   const matching=seasonModuleScopeMatches();
@@ -11144,6 +11197,7 @@ async function requestEnvironmentWorkspaceChange(action){
 }
 function registerHandlers() {
   $("season-module-refresh").addEventListener("click",()=>withBusy(refreshSeasonModules));
+  $("season-module-discover").addEventListener("click",discoverSeasonInputs);
   $("season-module-clear").addEventListener("click",()=>{
     $("omnium").value="source_default";
     setSeasonModuleDraft([],{edited:true});
