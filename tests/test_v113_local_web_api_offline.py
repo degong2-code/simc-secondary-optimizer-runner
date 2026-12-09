@@ -55,6 +55,21 @@ class LocalWebAPIOffline(unittest.TestCase):
             research.assert_called_once_with(self.app.state.simc_updates,
                 revision="a"*40,game_build="12.1.7.71319",baseline_revision=None)
 
+    def test_optional_season_source_content_route(self):
+        payload={"revision":"a"*40,"game_build":"12.1.7.71319"}
+        endpoint="/api/v1/season-content/inspect-source"
+        with mock.patch.object(web.season_research,"investigate",
+                return_value={"status":"CURRENT_INVENTORY_UNAVAILABLE"}) as research:
+            self.assertEqual(self.client.post(endpoint,json=payload).status_code,403)
+            self.assertEqual(self.post(endpoint,{**payload,"revision":"main"}).status_code,422)
+            self.assertEqual(self.post(endpoint,{**payload,"paths":["a"]*7}).status_code,422)
+            research.assert_not_called()
+            r=self.post(endpoint,payload)
+            self.assertEqual(r.status_code,200,r.text)
+            research.assert_called_once_with(self.app.state.simc_updates,
+                revision="a"*40,game_build="12.1.7.71319",baseline_revision=None,
+                paths=None,profile_paths=[],offset=0)
+
     def plan(self):
         r=self.post("/api/v1/sessions/plan",self.payload)
         self.assertEqual(r.status_code,200,r.text)

@@ -39,6 +39,7 @@ import v193_simc_local_updater as simc_updates
 import v660_simc_one_click_provision as simc_one_click
 import v1000_local_simc_source_build as simc_local_build
 import season_source_inventory as season_inventory
+import season_source_research as season_research
 import v645_simc_connection_prefs as simc_connection
 import v148_local_batch_results as batch_view
 import v167_product_season_gear_adapter as season_gear
@@ -1233,6 +1234,15 @@ class SeasonSourceInvestigationRequest(BaseModel):
     revision: str = Field(pattern=r"^(?:[a-f0-9]{7,12}|[a-f0-9]{40})$")
     game_build: str = Field(pattern=r"^\d+(?:\.\d+){3}$", max_length=32)
     baseline_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
+
+class SeasonSourceContentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: str = Field(pattern=r"^[a-f0-9]{40}$")
+    game_build: str = Field(pattern=r"^\d+(?:\.\d+){3}$", max_length=32)
+    baseline_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
+    paths: list[str] | None = Field(default=None, max_length=6)
+    profile_paths: list[str] = Field(default_factory=list, max_length=6)
+    offset: int = Field(default=0, ge=0)
 
 class SimCConnectionConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -5297,6 +5307,14 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             return season_inventory.investigate(
                 updater, revision=request.revision, game_build=request.game_build,
                 baseline_revision=request.baseline_revision)
+
+    @app.post("/api/v1/season-content/inspect-source")
+    def season_content_inspect_source(request: SeasonSourceContentRequest):
+        with season_inventory_lock:
+            try:
+                return season_research.investigate(updater, **request.model_dump())
+            except (ValueError, OSError):
+                raise HTTPException(422, detail={"code":"SEASON_SOURCE_RESEARCH_SCOPE_INVALID"}) from None
 
     @app.post("/api/v1/simc-updates/check-compatible")
     def simc_update_check_compatible():
