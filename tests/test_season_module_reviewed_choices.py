@@ -267,6 +267,22 @@ const savedLocal={user:{schema:"v098_target_ilevel_user_scenario_v1",season_modu
 setSeasonModuleDraft([]);
 applySelectiveDraft(planSelectiveDraft(savedLocal,["modules"],fixture.spec));
 assert.deepEqual(seasonModuleDraft().find(r=>r.definition_id===localDoc.definition_id),localRef);
+let directCalls=0;
+setFields({"season-local-key":"manual_future","season-local-source":"engine/player/player.cpp"});
+api=async(path,opt)=>{
+  if(path.endsWith("register-local")){
+    directCalls++;
+    assert.deepEqual(JSON.parse(JSON.stringify(opt.payload.fields)),[
+      {key:"manual_future",label:"manual_future",separator:"",source_path:"engine/player/player.cpp"}]);
+    return {status:"LOCAL_INPUT_DEFINITION_AVAILABLE",definition:localDoc};
+  }
+  assert(path.startsWith("/api/v1/season-content/modules?"));
+  return {...catalog,status:"SOURCE_REVIEWED_MODULE_CATALOG",modules:[...catalog.modules,localDoc]};
+};
+const beforeDirect=JSON.stringify(seasonModuleDraft());
+await createManualSeasonInputModel();
+assert.equal(directCalls,1);
+assert.equal(JSON.stringify(seasonModuleDraft()),beforeDirect);
 console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
 """
         result=subprocess.run([node,str(root/"tests/webui_behavior_harness.js"),str(root/"runner/webui/app.js")],
