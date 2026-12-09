@@ -5319,36 +5319,35 @@ function renderSourceChoiceStructure(field,input,row,refresh){
     }else if(token)state.tokens.push(token);
     input.value=state.tokens.join(structure.separator);sync();refresh();
   };
-  const independentList=document.createElement("div");independentList.className="season-source-independent";
-  let choiceNumber=0;
+  const guide=document.createElement("p");guide.className="hint season-source-guide";
+  guide.textContent="각 항목은 선택 사항입니다.";wrap.append(guide);
+  // The model is already ordered by source row, column and selection_index.
+  // Render every group in that order; selection type is not priority.
   groups.forEach((g,i)=>{
     const line=document.createElement("div");line.className="field";
-    const label=document.createElement("label");
+    const id="source-choice-"+field.key+"-"+i+"-"+row.dataset.definitionId;
+    const label=document.createElement("label");label.textContent="항목 "+(i+1);label.htmlFor=id;
     const independent=g.mode==="OPTIONAL_INDEPENDENT";
-    let control;
+    line.dataset.sourceGroupIndex=String(i);
+    line.dataset.sourceGroupMode=g.mode;
+    let control,value;
     if(independent){
       control=document.createElement("input");control.type="checkbox";
-      label.className="season-source-check";
+      const check=document.createElement("label");check.className="season-source-check";check.htmlFor=id;
       const name=document.createElement("span");name.textContent=g.choices[0].label;
-      label.append(control,name);independentList.append(label);
-      control.setAttribute("aria-label",g.choices[0].label);
+      check.append(control,name);value=check;
+      control.setAttribute("aria-label","항목 "+(i+1)+" "+g.choices[0].label);
       control.addEventListener("change",()=>change(i,control.checked?g.choices[0].token:""));
     }else{
-      control=document.createElement("select");choiceNumber+=1;label.textContent="선택 "+choiceNumber;
-      control.id="source-choice-"+field.key+"-"+i+"-"+row.dataset.definitionId;
-      label.htmlFor=control.id;
-      control.setAttribute("aria-label",field.key+" 선택 "+choiceNumber);
+      control=document.createElement("select");value=control;
+      control.setAttribute("aria-label",field.key+" 항목 "+(i+1));
       control.appendChild(option("","선택 안 함"));
       g.choices.forEach(c=>control.appendChild(option(c.token,c.label)));
       control.addEventListener("change",()=>change(i,control.value));
     }
-    if(!independent){line.append(label,control);wrap.append(line);}
+    control.id=id;line.append(label,value);wrap.append(line);
     controls.push({i,control,independent});
   });
-  if(independentList.childElementCount){
-    const title=document.createElement("div");title.className="season-source-subtitle";title.textContent="추가 선택 (복수 가능)";
-    wrap.append(title,independentList);
-  }
   wrap.append(note);row.append(wrap);sync();return sync;
 }
 

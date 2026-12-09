@@ -83,15 +83,22 @@ def main():
                 g=driver.execute_script("""
                     const card=document.querySelector('[data-definition-id="'+arguments[0]+'"]');
                     const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,w:r.width,h:r.height};};
-                    const fields=[...card.querySelectorAll(".season-source-choices>.field")].map(e=>({row:rect(e),label:rect(e.querySelector("label")),control:rect(e.querySelector("select"))}));
+                    const rows=[...card.querySelectorAll(".season-source-choices>.field")];
+                    const fields=rows.filter(e=>e.querySelector("select")).map(e=>({row:rect(e),label:rect(e.querySelector("label")),control:rect(e.querySelector("select"))}));
+                    const ordered=rows.map(e=>({row:rect(e),index:Number(e.dataset.sourceGroupIndex),mode:e.dataset.sourceGroupMode,label:e.firstElementChild.textContent,choices:e.querySelector("select")?[...e.querySelector("select").options].slice(1).map(o=>o.value):[e.querySelector(".season-source-check span").textContent]}));
                     const checks=[...card.querySelectorAll(".season-source-check")].map(e=>({row:rect(e),input:rect(e.querySelector("input")),label:rect(e.querySelector("span"))}));
-                    return {card:rect(card),fields,checks,viewport:innerWidth};
+                    return {card:rect(card),fields,checks,ordered,guide:card.querySelector(".season-source-guide").textContent,viewport:innerWidth};
                 """,new["definition_id"])
                 need(len(g["fields"])==4 and len(g["checks"])==3 and all(x["control"]["w"]>=110 and x["control"]["right"]<=g["card"]["right"]+1 and
                     (x["label"]["right"]<=x["control"]["x"]+1 or x["label"]["bottom"]<=x["control"]["y"]+1) for x in g["fields"]), "FIELD_LAYOUT:"+str(g))
                 need(all(x["input"]["right"]<=x["label"]["x"]+1 and x["label"]["right"]<=g["card"]["right"]+1 for x in g["checks"]), "CHECK_LAYOUT:"+str(g))
-                need(all(a["row"]["bottom"]<=b["row"]["y"]+1 for a,b in zip(g["fields"],g["fields"][1:])), "ROW_OVERLAP")
-                geometry.append({"width":width,"select_min":min(x["control"]["w"] for x in g["fields"]),"checkboxes":len(g["checks"])})
+                expected=field["structure"]["groups"]
+                need(len(g["ordered"])==len(expected) and g["guide"]=="각 항목은 선택 사항입니다.","EQUAL_OPTIONAL_ROWS")
+                for i,(actual,group) in enumerate(zip(g["ordered"],expected)):
+                    choices=[c["token"] for c in group["choices"]] if group["mode"]=="OPTIONAL_SINGLE" else [group["choices"][0]["label"]]
+                    need(actual["index"]==i and actual["label"]==f"항목 {i+1}" and actual["mode"]==group["mode"] and actual["choices"]==choices,"SOURCE_GROUP_ORDER:"+str(actual))
+                need(all(a["row"]["bottom"]<=b["row"]["y"]+1 for a,b in zip(g["ordered"],g["ordered"][1:])), "ROW_OVERLAP")
+                geometry.append({"width":width,"select_min":min(x["control"]["w"] for x in g["fields"]),"checkboxes":len(g["checks"]),"source_order":[x["mode"] for x in g["ordered"]]})
                 driver.save_screenshot(str(out/f"structured-{width}.png"))
             report["geometry"]=geometry
             behavior=driver.execute_script("""
