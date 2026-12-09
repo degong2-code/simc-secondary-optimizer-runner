@@ -11,6 +11,7 @@ No Native, no arbitrary executable import, no runtime registry mutation.
 Unsupported content needs a suitable adapter/review; absence is optional.
 """
 from __future__ import annotations
+from collections import Counter
 import json
 import os
 import pathlib
@@ -89,7 +90,9 @@ def generate(manager, review, *, actor_keys, opener=None):
     paths = review["registration_paths"]
     profiles = review["profile_sources"]
     capacity = research.MAX_PATHS-len(paths)
-    cache, by_path = {}, {}
+    cache, by_path, attempted = {}, {}, set()
+    registration_blobs = {entries[p].split()[-1] for p in paths}
+    remaining = Counter(entries[p["path"]].split()[-1] for p in profiles)
     for start in range(0, len(profiles), capacity):
         batch = [p["path"] for p in profiles[start:start+capacity]]
         report = research.investigate(manager, revision=revision, game_build=build,
@@ -106,6 +109,13 @@ def generate(manager, review, *, actor_keys, opener=None):
                 need(witness["path"] in batch and witness["path"] not in by_path,
                      "MODULE_REVIEW_WITNESS_AMBIGUOUS")
                 by_path[witness["path"]] = (witness["blob_sha"],variant["assignments"])
+        attempted.update(cache)
+        for path in batch:
+            remaining[entries[path].split()[-1]] -= 1
+        # Keep only objects needed by later batches, not every large profile.
+        for sha in list(cache):
+            if sha not in registration_blobs and not remaining[sha]:
+                del cache[sha]
     variants, seen = [], set()
     for row in profiles:
         found = by_path.get(row["path"])
@@ -125,7 +135,7 @@ def generate(manager, review, *, actor_keys, opener=None):
         "off_state","static_CHMV_policy","source_evidence")}, "variants":variants}
     modules._validate(doc, doc["definition_id"])
     return doc, {"status":"REVIEWED_DEFINITION_GENERATED","profile_count":len(profiles),
-                 "variant_count":len(variants),"unique_blob_attempts":len(cache),
+                 "variant_count":len(variants),"unique_blob_attempts":len(attempted),
                  "native_calls_now":0}
 
 
@@ -139,6 +149,7 @@ def register(doc, *, root=modules.ROOT):
     modules.need(modules._slug(definition_id), "SEASON_MODULE_DEFINITION_ID_INVALID")
     modules._validate(doc, definition_id)
     raw = (json.dumps(doc,ensure_ascii=False,indent=2)+"\n").encode("utf8")
+    modules.need(len(raw)<=1_048_576, "SEASON_MODULE_DEFINITION_SIZE")
     root = pathlib.Path(root)
     path = root / (definition_id+".json")
     modules.need(not root.is_symlink() and not path.is_symlink(),

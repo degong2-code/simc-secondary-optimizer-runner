@@ -64,6 +64,19 @@ class RegistrationTests(unittest.TestCase):
             with self.assertRaisesRegex(modules.ModuleBlocked,"VERSION_CONFLICT"):
                 reg.register(changed,root=root)
 
+    def test_oversized_definition_is_not_published(self):
+        doc,_=reg.generate(self.fx.manager,self.review,actor_keys={"mage"},opener=self.fx.opener())
+        example=doc["variants"][0]
+        doc["variants"]=[{"id":"variant"+str(i),"label":"Observed",
+            "source":example["source"],"assignments":{f"new_{j}":str(i)+("x"*4090)
+                                                       for j in range(16)}}
+                         for i in range(20)]
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            with self.assertRaisesRegex(modules.ModuleBlocked,"DEFINITION_SIZE"):
+                reg.register(doc,root=root)
+            self.assertEqual(list(root.iterdir()),[])
+
     def test_review_drift_and_unresolved_input_are_not_admitted(self):
         get=mock.Mock(side_effect=AssertionError("unexpected fetch"))
         changed=copy.deepcopy(self.review)

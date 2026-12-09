@@ -47,7 +47,6 @@ jobs:
           python - <<'PY'
           import json, os, pathlib, tempfile, urllib.request
           import season_source_inventory as inv
-          import season_source_research as research
           import season_module_inputs as modules
           import v106_user_session_controller as sessions
           import v193_simc_local_updater as updater
@@ -57,8 +56,6 @@ jobs:
           rev=expected["simc_revision"]
           build=expected["game_build"]
           profiles=[v["source"]["path"] for v in expected["variants"]]
-          engine=expected["source_evidence"][0]["path"]
-          keys=sorted(expected["variants"][0]["assignments"])
           calls=[]
           def official(req,timeout):
               assert req.full_url.startswith(inv.API)
@@ -69,16 +66,6 @@ jobs:
               manager=updater.SimCManager(pathlib.Path(td)/"managed")
               receipt=inv.investigate(manager,revision=rev,game_build=build,opener=official)
               assert receipt["status"]=="SOURCE_INVENTORY_AVAILABLE",receipt
-              result=research.investigate(manager,revision=rev,game_build=build,
-                  paths=[engine],profile_paths=profiles,module_option_groups=[keys],
-                  actor_keys={cl for cl,_ in sessions.SUPPORTED},opener=official)
-              draft=result["module_drafts"][0]
-              sig=lambda row:json.dumps(row["assignments"],sort_keys=True)
-              assert {sig(v) for v in draft["variants"]}=={sig(v) for v in expected["variants"]},draft
-              assert {w["path"]:w["blob_sha"] for v in draft["variants"] for w in v["witnesses"]}=={
-                  v["source"]["path"]:v["source"]["blob_sha"] for v in expected["variants"]}
-              assert draft["definition_draft"] is not None and not draft["module_admitted"]
-              assert result["unique_blob_attempts"]==6 and result["native_dps_calls_now"]==0
               import season_module_registration as registration
               review=json.loads(pathlib.Path("integration_probes/season_module_reviews",
                   expected["definition_id"]+".json").read_text(encoding="utf8"))
@@ -92,10 +79,8 @@ jobs:
               assert modules.catalog(build,rev,root=registry)["modules"][0]["definition_sha256"]==published["definition_sha256"]
               print("SEASON_MODULE_REGISTRATION_RECEIPT",json.dumps({
                   **registration_receipt,**published,"original_bytes_identical":True},sort_keys=True))
-              print("SEASON_MODULE_REAL_SOURCE_RECEIPT",json.dumps({
+              assert registration_receipt["unique_blob_attempts"]==len(profiles)+1
+              print("SEASON_MODULE_SOURCE_REGISTRATION_EFFICIENCY",json.dumps({
                   "revision":rev,"game_build":build,"inventory_entries":receipt["entry_count"],
-                  "profile_count":len(profiles),"variant_count":len(draft["variants"]),
-                  "unique_blob_attempts":result["unique_blob_attempts"],
-                  "source_api_calls":len(calls),"module_admitted":False,"native_calls":0},
-                  sort_keys=True))
+                  "source_api_calls":len(calls),"native_calls":0},sort_keys=True))
           PY
