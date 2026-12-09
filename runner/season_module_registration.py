@@ -224,3 +224,65 @@ def register_local(report, *, revision, game_build, label, fields, root=None):
     return {"status":"LOCAL_INPUT_DEFINITION_AVAILABLE","definition":{
         **doc,"definition_sha256":receipt["definition_sha256"]},
         "registration_status":receipt["status"],"native_calls_now":0}
+
+
+def prepare_source_inputs(manager, *, revision, game_build, supported_specs, root=None, opener=None):
+    """Build editable source-only models, not selected inputs or gameplay rules.
+
+    The preparation does not read packaged module definitions or previous
+    content reviews. Exact source observation and local model bytes suffice.
+    One bounded survey per successful exact scope; unavailable source can retry.
+    """
+    root=modules.LOCAL_ROOT if root is None else pathlib.Path(root)
+    modules.need(modules._hex(revision,modules.REV) and modules._hex(game_build,modules.BUILD),
+                 "SEASON_AUTO_SCOPE_INVALID")
+    scope={"revision":revision,"game_build":game_build,"specs":sorted([list(x) for x in supported_specs])}
+    directory=inventory._directory(manager)
+    path=directory/("input-models-"+revision+".json")
+    inventory.need(inventory.ordinary(path) and (not path.exists() or path.is_file()),
+                   "SOURCE_INVENTORY_PATH_UNSAFE")
+    try:
+        if path.exists():
+            with path.open("rb") as stream:
+                old=json.loads(stream.read(262145))
+            if old.get("schema")=="simc_source_input_preparation_v1" and old.get("scope")==scope:
+                for ref in old["models"]:
+                    modules.load(ref["definition_id"],root=root,expected_sha=ref["definition_sha256"])
+                return {**old,"reused":True,"native_calls_now":0}
+    except (OSError,ValueError,TypeError,KeyError,modules.ModuleBlocked):
+        pass
+    report=research.discover(manager,revision=revision,game_build=game_build,
+                             supported_specs=supported_specs,opener=opener)
+    refs=[]; unresolved=[]
+    for row in report.get("candidates",[]):
+        candidate=row.get("local_input",{})
+        if not candidate.get("available"):
+            unresolved.append(row["option_key"])
+            continue
+        # Display candidate input without enabling any value. No season-specific
+        # label translations, trait tables, required groups or unlock assumptions.
+        key=row["option_key"]
+        try:
+            got=register_local(report,revision=revision,game_build=game_build,label=key,
+                fields=[{"key":key,"label":key,"separator":candidate["separator"]}],root=root)
+            doc=got["definition"]
+            refs.append({k:doc[k] for k in ("definition_id","definition_sha256")})
+        except (modules.ModuleBlocked,OSError):
+            unresolved.append(key)
+    result={"schema":"simc_source_input_preparation_v1","scope":scope,
+        "status":report["status"],"models":refs,"unresolved_options":unresolved,
+        "examined_profiles":report.get("examined_profiles",0),
+        "profile_count":report.get("plan",{}).get("profile_count",0),
+        "source_scope_complete":False,"reused":False,"native_calls_now":0}
+    # Cache a successful bounded observation, not failed fetch/unknown layout.
+    if report["status"] in ("OPTION_INPUT_CANDIDATES","NO_CANDIDATES_IN_EXAMINED_SCOPE") and not any(
+        "reason" in x for x in report.get("unresolved",[])):
+        directory.mkdir(parents=True,exist_ok=True)
+        fd,name=tempfile.mkstemp(dir=directory)
+        try:
+            with os.fdopen(fd,"wb") as stream:
+                stream.write(json.dumps(result,ensure_ascii=False,separators=(",",":")).encode("utf8"))
+            os.replace(name,path)
+        finally:
+            if os.path.exists(name):os.unlink(name)
+    return result
