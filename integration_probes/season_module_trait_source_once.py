@@ -55,12 +55,19 @@ def idval(row, key):
 def ids(rows, key="ID"):
     return {idval(r, key) for r in rows}
 
-def header_ok(raw, table):
+def header_fields(raw):
     try:
-        header = next(csv.reader(io.StringIO(raw.decode("utf-8-sig"))))
-        return len(header) == len(set(header)) and set(COLUMNS[table]) <= set(header)
+        # CSV field names cannot span lines in this verified schema.
+        line = raw.split(b"\n", 1)[0]
+        if len(line) > 8192:
+            return []
+        return next(csv.reader(io.StringIO(line.decode("utf-8-sig")), strict=True))
     except (UnicodeError, csv.Error, StopIteration):
-        return False
+        return []
+
+def header_ok(raw, table):
+    header = header_fields(raw)
+    return len(header) == len(set(header)) and set(COLUMNS[table]) <= set(header)
 
 def parse(raw, table):
     need(header_ok(raw, table), "TRAIT_SOURCE_SCHEMA_MISMATCH:" + table)
@@ -179,6 +186,7 @@ def main():
             req = Request(url, headers={"User-Agent":"SIMC-Secondary-DB2-Research/1.0", "Accept":"text/csv"})
             with urlopen(req, timeout=75) as response:
                 need(response.status == 200 and response.geturl() == url, "TRAIT_SOURCE_HTTP_IDENTITY")
+                content_type = response.headers.get("Content-Type", "")[:120]
                 while True:
                     chunk = response.read(262144)
                     if not chunk:
@@ -186,7 +194,21 @@ def main():
                     data.extend(chunk)
                     need(len(data) <= MAX_TABLE and receipt["total_bytes"]+len(data) <= MAX_TOTAL,
                          "TRAIT_SOURCE_SIZE_LIMIT")
-            return bytes(data)
+            raw = bytes(data)
+            if not header_ok(raw, table):
+                # Failed source bytes are evidence only, never a sealed input.
+                # Retain this bounded response to avoid blind repeated downloads.
+                directory = a.out / "unverified"
+                directory.mkdir(exist_ok=True)
+                (directory/(table+".response")).write_bytes(raw)
+                fields = header_fields(raw)
+                receipt["unverified_response"] = {"table":table, "source_url":url,
+                    "bytes":len(raw), "sha256":hashlib.sha256(raw).hexdigest(),
+                    "content_type":content_type, "header": [x[:160] for x in fields[:80]],
+                    "missing_columns": sorted(set(COLUMNS[table])-set(fields)),
+                    "first_bytes_preview":raw[:240].decode("utf8",errors="replace")}
+                save()
+            return raw
         _, raw, stamp = coordinator._sealed_season_raw_source(root=root,
             source_id="season-trait-raw-"+table, build=build, url=url,
             relative="source/raw_"+table+".csv", obtain=obtain,
