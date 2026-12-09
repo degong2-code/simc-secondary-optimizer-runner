@@ -5,6 +5,8 @@ import json
 import pathlib
 import sys
 import tempfile
+import shutil
+import subprocess
 import unittest
 
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"runner"))
@@ -72,6 +74,67 @@ class ReviewedChoices(unittest.TestCase):
             doc=fixture();doc["choice_model"]["groups"][1]["choices"][0]["token"]=value
             with self.assertRaises(modules.ModuleBlocked):
                 modules._validate(doc,doc["definition_id"])
+
+    def test_actual_ui_keeps_old_ref_until_apply_and_off(self):
+        node=shutil.which("node")
+        if not node:
+            self.skipTest("Node required")
+        root=pathlib.Path(__file__).resolve().parents[1]
+        catalog=modules.catalog(BUILD,REV)
+        old=next(d for d in catalog["modules"] if d["definition_id"]=="midnight_folio_71319_04e8e41")
+        new=next((d for d in catalog["modules"] if d.get("choice_model") and
+                  old["definition_id"] in d["choice_model"]["supersedes"]),None)
+        if new is None:
+            self.skipTest("source-generated definition not yet packaged")
+        oldref={"definition_id":old["definition_id"],"definition_sha256":old["definition_sha256"],
+                "variant_id":"mage_fire"}
+        script="const catalog="+json.dumps(catalog,ensure_ascii=True)+";const oldref="+json.dumps(oldref)+";\n"+r"""
+setFields({"season-game-build":catalog.game_build,revision:catalog.simc_revision,
+  "season-module-intent":"[]",omnium:""});
+updateBudgetPreview=()=>{};designRefreshOptimizer=()=>{};
+state.lastUserBlocker=null;
+seasonModuleCatalog=catalog;
+const doc=catalog.modules.find(m=>m.choice_model);
+const flatten=e=>[e,...e.children.flatMap(x=>x&&typeof x==="object"?flatten(x):[])];
+function controls(){
+  const rows=node("season-module-list").children;
+  assert.equal(rows.length,1,"superseded legacy doc must not render duplicate module");
+  const all=flatten(rows[0]);
+  return {selects:all.filter(e=>e.tagName==="SELECT"),
+    apply:all.find(e=>e.tagName==="BUTTON"&&e.textContent==="선택 적용"),
+    off:all.find(e=>e.tagName==="BUTTON"&&e.textContent==="미사용")};
+}
+setSeasonModuleDraft([oldref]);
+let c=controls();
+assert.equal(c.selects.length,7);
+assert.deepEqual(seasonModuleDraft(),[oldref]);
+assert.equal(c.selects[0].value,"2");
+assert.equal(c.selects[3].value,"4");
+c.selects[0].value="0";c.selects[0].listeners.change[0]();
+assert.equal(c.apply.disabled,true);
+assert.deepEqual(seasonModuleDraft(),[oldref]);
+c.selects[0].value="1";c.selects[5].value="1";
+c.selects[0].listeners.change[0]();
+assert.equal(c.apply.disabled,false);
+c.apply.listeners.click[0]();
+const ref=seasonModuleDraft()[0];
+assert.equal(seasonModuleDraft().length,1);
+assert.equal(ref.definition_id,doc.definition_id);
+assert.equal(ref.variant_id,"pick_1_2_1_4_1_1_0");
+assert.equal(requireSeasonModuleChoices([ref]).length,1);
+assert.equal(seasonModuleVariant(doc,ref.variant_id).assignments.omnium_talents,
+  "136825:1/136816:1/136817:1/136820:1/141201:1/141294:1");
+c=controls();assert.equal(c.selects[5].value,"1");assert.equal(c.apply.disabled,true);
+c.off.listeners.click[0]();assert.deepEqual(seasonModuleDraft(),[]);
+assert.equal(controls().off.disabled,true);
+setSeasonModuleDraft([ref]);
+assert.equal(controls().selects[5].value,"1");
+console.log("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS");
+"""
+        result=subprocess.run([node,str(root/"tests/webui_behavior_harness.js"),str(root/"runner/webui/app.js")],
+            input=script,cwd=root,text=True,capture_output=True,timeout=30,encoding="utf8")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("REVIEWED_MODULE_UI_APPLY_RESTORE_OFF_PASS",result.stdout)
 
     def test_published_choice_model_if_present(self):
         # Run against actual registry only after source-derived publication.
