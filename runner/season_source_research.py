@@ -352,3 +352,57 @@ def discover(manager, *, revision, game_build, supported_specs, baseline_revisio
                   examined_profiles=examined,unresolved=unresolved,
                   unique_blob_attempts=len(cache))
     return result
+
+
+def resolve_manual_scopes(manager, *, revision, game_build, fields, report=None, opener=None):
+    """Resolve an explicitly supplied option name/path, even without profile examples.
+
+    The path is a Git inventory key, never a local filesystem path. Reuse the
+    preceding server observation where possible and fetch at most two new
+    source blobs in this request.
+    """
+    fields = [dict(f) for f in fields]
+    current = report if (report and report.get("source_revision")==revision
+                          and report.get("game_build")==game_build) else {}
+    rows = {r["option_key"]:r for r in current.get("candidates",[])}
+    manual = []
+    for f in fields:
+        path=f.pop("source_path",None)
+        key=f["key"]
+        if path:
+            modules.need(modules.local_key(key) and type(path) is str and 0<len(path)<=512,
+                         "SEASON_LOCAL_FIELD_INVALID")
+            manual.append((key,path))
+        else:
+            modules.need(rows.get(key,{}).get("local_input",{}).get("available"),
+                         "SEASON_LOCAL_DISCOVERY_REQUIRED")
+    if manual:
+        paths={p for _,p in manual}
+        modules.need(len(paths)<=2,"SEASON_LOCAL_SOURCE_SCOPE_LIMIT")
+        cached=inventory.read_cached(manager,revision,game_build)
+        if cached is None:
+            got=inventory.investigate(manager,revision=revision,game_build=game_build,opener=opener)
+            modules.need(got["status"]=="SOURCE_INVENTORY_AVAILABLE","SEASON_LOCAL_SOURCE_INVENTORY_UNAVAILABLE")
+            cached=inventory.read_cached(manager,revision,game_build)
+        modules.need(cached is not None,"SEASON_LOCAL_SOURCE_INVENTORY_UNAVAILABLE")
+        entries=cached[0]["entries"]; cache={}; parsed={}
+        get=lambda relative:inventory._get_json(relative,opener=opener)
+        for key,path in manual:
+            modules.need(path in entries,"SEASON_LOCAL_SOURCE_PATH_NOT_IN_INVENTORY")
+            previous=rows.get(key,{})
+            observed=previous.get("local_input",{})
+            if observed.get("available") and any(h["path"]==path for h in observed.get("registrations",[])):
+                continue
+            if path not in parsed:
+                raw,status=_blob(entries[path],get,cache)
+                modules.need(raw is not None,"SEASON_LOCAL_SOURCE_BLOB_UNAVAILABLE")
+                parsed[path]=raw,core.inspect_option_source(raw)["records"]
+            raw,registrations=parsed[path]
+            hits=[{**h,"path":path,"blob_sha":entries[path].split()[-1]} for h in registrations
+                  if h["literal"]==key and actor_input_scope(raw,h)]
+            modules.need(bool(hits),"SEASON_LOCAL_ACTOR_SCOPE_UNRESOLVED")
+            rows[key]={"option_key":key,"witnesses":[],
+                       "local_input":{"available":True,"registrations":hits,
+                                      "examples":[],"separator":""}}
+    return {"source_revision":revision,"game_build":game_build,
+            "candidates":list(rows.values())},fields
