@@ -88,3 +88,40 @@ jobs:
                   "revision":rev,"game_build":build,"inventory_entries":receipt["entry_count"],
                   "source_api_calls":len(calls),"native_calls":0},sort_keys=True))
           PY
+
+      - name: Automatic exact SimC source discovery (opt-in, no Native)
+        if: runner.os == 'Linux' && contains(github.event.head_commit.message, '[season-module-autodiscover-once]')
+        env:
+          SOURCE_API_TOKEN: ${{ github.token }}
+          PYTHONPATH: runner
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, tempfile, urllib.request
+          import season_source_inventory as inv
+          import season_source_research as research
+          import v106_user_session_controller as sessions
+          import v193_simc_local_updater as updater
+          revision="04e8e41dba7876cf9853224bf74fb7f7c60a8cab"
+          build="12.1.7.71319"
+          calls=[]
+          def official(req,timeout):
+              assert req.full_url.startswith(inv.API)
+              req.add_header("Authorization","Bearer "+os.environ["SOURCE_API_TOKEN"])
+              calls.append(req.full_url)
+              return urllib.request.urlopen(req,timeout=timeout)
+          with tempfile.TemporaryDirectory() as td:
+              manager=updater.SimCManager(pathlib.Path(td)/"managed")
+              report=research.discover(manager,revision=revision,game_build=build,
+                  supported_specs=sessions.SUPPORTED,opener=official)
+              print("AUTOMATIC_DISCOVERY_RECEIPT",json.dumps(report,ensure_ascii=True,sort_keys=True))
+              # Known witness for this exact revision; never an engine rule.
+              candidates={r["option_key"]:r for r in report["candidates"]}
+              assert report["status"]=="OPTION_INPUT_CANDIDATES",report
+              assert "omnium_talents" in candidates,report
+              witness=candidates["omnium_talents"]
+              assert witness["registration_evidence"] and witness["observed_values"] and witness["consumer_hints"]
+              assert report["unique_blob_attempts"]<=6
+              assert report["native_dps_calls_now"]==0 and not report["module_admitted"]
+              print("AUTOMATIC_DISCOVERY_API_CALLS",len(calls))
+          PY
