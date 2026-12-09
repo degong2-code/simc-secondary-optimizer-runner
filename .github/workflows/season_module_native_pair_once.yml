@@ -8,6 +8,7 @@ on:
       - .github/workflows/season_module_native_pair_once.yml
 permissions:
   contents: read
+  actions: read
 jobs:
   exact-source-pair:
     if: contains(github.event.head_commit.message, '[season-module-native-pair-once]')
@@ -53,7 +54,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   exact-windows-pair:
-    if: contains(github.event.head_commit.message, '[season-module-windows-pair-once]')
+    if: contains(github.event.head_commit.message, '[season-module-windows-pair-once]') || contains(github.event.head_commit.message, '[season-module-github-pair-once]')
     runs-on: windows-2022
     timeout-minutes: 10
     steps:
@@ -65,8 +66,15 @@ jobs:
           python-version: '3.12'
       - name: Reuse only exact official Windows nightly
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACQUISITION_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          python integration_probes/season_module_windows_exact_acquisition_once.py --definition midnight_folio_71319_04e8e41 --variant mage_fire --out out/acquisition
+          $extra=@()
+          if ($env:ACQUISITION_MESSAGE.Contains('[season-module-github-pair-once]')) {
+            $extra=@('--github-date-range','2026-12-07..2026-12-09')
+          }
+          python integration_probes/season_module_windows_exact_acquisition_once.py --definition midnight_folio_71319_04e8e41 --variant mage_fire --out out/acquisition @extra
           if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_EXACT_ACQUISITION_FAILED' }
           if (Test-Path out/acquisition/binary_path.txt) {
             $exe=Get-Content -Raw out/acquisition/binary_path.txt
