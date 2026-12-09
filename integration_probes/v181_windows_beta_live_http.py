@@ -23,7 +23,7 @@ import zipfile
 def need(ok,why):
     if not ok:raise RuntimeError("V181_"+why)
 
-def http(base,path,*,token=None,payload=None,extra=None):
+def http(base,path,*,token=None,payload=None,extra=None,timeout=7):
     headers={"Accept":"application/json"}
     if token:headers["x-simc-local-token"]=token
     if payload is not None:
@@ -34,7 +34,7 @@ def http(base,path,*,token=None,payload=None,extra=None):
     request=urllib.request.Request(base+path,data=body,headers=headers,
                                    method="POST" if payload is not None else "GET")
     try:
-        with urllib.request.urlopen(request,timeout=7) as response:
+        with urllib.request.urlopen(request,timeout=timeout) as response:
             raw=response.read()
             return response.status,(json.loads(raw) if path.startswith("/api/") else raw)
     except urllib.error.HTTPError as exc:
@@ -104,7 +104,86 @@ def check_existing_user_runtime(root,work):
           "preserved_files",len(before),"native 0","pip 0",flush=True)
 
 
-def run(archive_path):
+def check_local_input_model(base,token,origin,root,work):
+    """Opt-in real source -> extracted HTTP registry, no CLI or game DB2.
+
+    Exact previously investigated source is the witness; no survey repetition.
+    New local definition is distinct from existing packaged presets.
+    """
+    from urllib.parse import urlencode
+    scope={"revision":"04e8e41dba7876cf9853224bf74fb7f7c60a8cab",
+           "game_build":"12.1.7.71319"}
+    path="/api/v1/season-content/register-local"
+    key="omnium_talents"
+    query="/api/v1/season-content/modules?"+urlencode(scope)
+    st,catalog=http(base,query,token=token)
+    need(st==200,"LOCAL_INPUT_PACKAGED_CATALOG:"+str(catalog)[:400])
+    original={d["definition_id"]:d["definition_sha256"] for d in catalog["modules"]}
+    need(len(original)>=2 and not any(k.startswith("local_input_") for k in original),
+         "LOCAL_INPUT_COLD_REGISTRY")
+    payload={**scope,"label":"Local exact input smoke",
+             "fields":[{"key":key,"label":"Exact input","separator":"/",
+                        "source_path":"engine/player/player.cpp"}]}
+    st,_=http(base,path,payload=payload,extra=origin)
+    need(st==403,"LOCAL_INPUT_AUTH_REQUIRED")
+    st,got=http(base,path,token=token,payload=payload,extra=origin,timeout=150)
+    need(st==200 and got.get("registration_status")=="REGISTERED",
+         "LOCAL_INPUT_REAL_SOURCE_REGISTRATION:"+str(got)[:800])
+    doc=got["definition"]
+    need(doc["schema"]=="season_content_module_v3" and
+         doc["static_CHMV_policy"]=="NO_STATIC_DELTA_USER_ASSUMPTION" and
+         doc["input_model"]["fields"][0]["examples"]==[] and
+         doc["source_evidence"]==[{"path":"engine/player/player.cpp",
+            "blob_sha":"dc9604b6d3849d011ebc2e18deed08b8cecb3691"}],
+         "LOCAL_INPUT_SOURCE_OR_MODEL_DRIFT")
+    home=work/"empty-home"
+    saved=home/"SIMC_Secondary_Optimizer_control"/"season-module-definitions"/(doc["definition_id"]+".json")
+    raw=saved.read_bytes()
+    need(hashlib.sha256(raw).hexdigest()==doc["definition_sha256"],"LOCAL_INPUT_DISK_IDENTITY")
+    value="141198:1/136822:1"
+    import_payload={**scope,"definition_id":doc["definition_id"],
+        "definition_sha256":doc["definition_sha256"],"profile_text":"mage=x\n"+key+"="+value}
+    expected={k:doc[k] for k in ("definition_id","definition_sha256")}
+    expected.update(variant_id="manual",manual_assignments={key:value})
+    def recheck(current_token):
+        st,current=http(base,query,token=current_token)
+        need(st==200 and doc in current["modules"],"LOCAL_INPUT_RESTART_CATALOG")
+        actual={d["definition_id"]:d["definition_sha256"] for d in current["modules"]
+                if not d["definition_id"].startswith("local_input_")}
+        need(actual==original and saved.read_bytes()==raw,"LOCAL_INPUT_RESTART_BYTES")
+        st,imported=http(base,"/api/v1/season-content/import-module",
+                          token=current_token,payload=import_payload,extra=origin)
+        need(st==200 and imported.get("choice")==expected,
+             "LOCAL_INPUT_RESTART_EXACT_IMPORT:"+str(imported)[:400])
+    recheck(token)
+    # Use extracted runtime modules, not checkout modules, to check how the
+    # same HTTP choice enters the real session contract and profile serializer.
+    script="""import json,sys
+sys.path.insert(0,'runner')
+import v106_user_session_controller as sessions
+import season_module_inputs as modules
+ref=json.loads(sys.stdin.read())
+controls=sessions.standard_controls(("mage","frost"))
+controls.update(final_T=3400,oil_hands=[],season_modules=[ref])
+user=sessions.user_scenario(controls)
+verified=modules.verify_scope(user['season_modules'],'12.1.7.71319','04e8e41dba7876cf9853224bf74fb7f7c60a8cab')
+assert modules.apply_profile('mage=x\\n',verified)=='mage=x\\nomnium_talents=141198:1/136822:1\\n'
+assert modules.apply_profile('mage=x\\n',[])=='mage=x\\n'
+print('EXTRACTED_LOCAL_MODEL_SESSION_INPUT_PASS')
+"""
+    checked=subprocess.run([sys.executable,"-c",script],cwd=root,
+        env={**os.environ,"HOME":str(home),"USERPROFILE":str(home),
+             "PYTHONIOENCODING":"utf-8","PYTHONDONTWRITEBYTECODE":"1"},
+        input=json.dumps(expected),text=True,encoding="utf8",
+        capture_output=True,timeout=30)
+    need(checked.returncode==0 and "EXTRACTED_LOCAL_MODEL_SESSION_INPUT_PASS" in checked.stdout,
+         "LOCAL_INPUT_EXTRACTED_SESSION_CONTRACT:"+checked.stderr[-1000:])
+    print("LOCAL_INPUT_EXTRACTED_REAL_SOURCE_AND_SESSION_CONTRACT_PASS",
+          doc["definition_sha256"],"native 0",flush=True)
+    return recheck
+
+
+def run(archive_path, *, local_input_smoke=False):
     with tempfile.TemporaryDirectory(prefix="v181_windows_beta_") as tmp:
         work=pathlib.Path(tmp)
         with zipfile.ZipFile(archive_path) as archive:
@@ -313,6 +392,7 @@ def run(archive_path):
                     # v997: actual restart of the extracted production server.
                     # A SHA-bound fake managed executable and saved settings
                     # exercise storage/selection only; no CLI or DPS is run.
+                    recheck_local=check_local_input_model(base,token,origin,root,work) if local_input_smoke else None
                     home=work/"empty-home"
                     old_name=auth["environment_workspace"]["name"]
                     old_root=home/old_name
@@ -380,11 +460,15 @@ def run(archive_path):
                              "V997_EXISTING_FILES_CHANGED")
                         return new_token,selected
                     token,fresh_name=change_and_reconnect("reset",token,old_name)
+                    if recheck_local:recheck_local(token)
                     fresh=home/fresh_name
                     need(fresh.is_dir() and not (fresh/"simc-managed").exists()
                          and not (fresh/"runs"/old_data.name).exists(),
                          "V997_FRESH_WORKSPACE_NOT_ISOLATED")
                     token,restored=change_and_reconnect("restore",token,fresh_name)
+                    if recheck_local:
+                        recheck_local(token)
+                        print("LOCAL_INPUT_EXTRACTED_RESET_RESTORE_PERSISTENCE_PASS","native 0",flush=True)
                     need(restored==old_name and fresh.is_dir(),"V997_RESTORE_NOT_PRESERVED")
                     print("V997_REAL_EXTRACTED_WINDOWS_RESET_RESTORE_AUTO_RECONNECT_PASS",
                           "managed and connection preserved","native 0",flush=True)
@@ -502,9 +586,10 @@ def run(archive_path):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--zip",type=pathlib.Path,required=True)
+    parser.add_argument("--local-input-smoke",action="store_true")
     args=parser.parse_args()
     need(os.name=="nt","WINDOWS_ONLY_REAL_PLATFORM_SMOKE")
-    code=run(args.zip)
+    code=run(args.zip,local_input_smoke=args.local_input_smoke)
     print("V181_WINDOWS_BETA_LIVE_HTTP_ZERO_NATIVE_PASS",flush=True)
     return code
 
