@@ -3,11 +3,10 @@
 The caller supplies core ownership and source evidence. This is not a full
 SimC or Lua parser, a game legality validator, or an effect engine.
 """
-from collections import defaultdict
 import re
+from season_input_investigation import _inventory
 
 _KEY = r"[A-Za-z_][A-Za-z0-9_.]*"
-_ASSIGNMENT = re.compile(r"^\s*(" + _KEY + r")\s*(\+=|=)\s*(.*)$")
 _REGISTRY_START = re.compile(r"^\s*local\s+TRAIT_SYSTEMS\s*=\s*\{\s*(?:--.*)?$")
 _REGISTRY_END = re.compile(r"^\s*\}\s*(?:--.*)?$")
 _REGISTRY_ENTRY = re.compile(
@@ -47,33 +46,30 @@ def discover(profiles, *, owned_keys, excluded_prefixes=(), trait_systems=None):
     Results are observations, not valid input, legal loadouts or approvals.
     Unknown values are not returned. Trait-system values are evidence only;
     repeated/append assignments retain their order, not a guessed final value.
-    Unparsed non-comment lines are counted, never interpreted or executed.
+    Unparsed non-comment lines retain count and locations, never execute.
     """
     owned = frozenset(owned_keys)
     prefixes = tuple(excluded_prefixes)
     evidence = {} if trait_systems is None else dict(trait_systems)
     if any(not p.endswith(".") for p in prefixes):
         raise ValueError("NAMESPACE_PREFIX_MUST_END_IN_DOT")
-    observations = defaultdict(list)
-    unparsed = {}
+    observations = {}
+    unparsed, locations, excluded = {}, {}, {}
     for source, profile in profiles.items():
-        count = 0
-        for number, line in enumerate(profile.splitlines(), 1):
-            if not line.strip() or line.lstrip().startswith("#"):
+        rows, unresolved, skipped = _inventory(profile, prefixes)
+        for key, values in rows.items():
+            if key in owned:
                 continue
-            match = _ASSIGNMENT.fullmatch(line)
-            if not match:
-                count += 1
-                continue
-            key, operator, value = match.groups()
-            if key in owned or key.startswith(prefixes):
-                continue
-            row = {"source": source, "line": number, "operator": operator}
-            if key in evidence:
-                row["observed_value"] = value
-            observations[key].append(row)
-        if count:
-            unparsed[source] = count
+            for number, operator, value in values:
+                row = {"source": source, "line": number, "operator": operator}
+                if key in evidence:
+                    row["observed_value"] = value
+                observations.setdefault(key, []).append(row)
+        if unresolved:
+            unparsed[source] = len(unresolved)
+            locations[source] = unresolved
+        if skipped:
+            excluded[source] = skipped
     # Registry-only entries may be supported but absent from these profiles.
     keys = set(observations) | {k for k in evidence if k not in owned
                                and not k.startswith(prefixes)}
@@ -83,4 +79,5 @@ def discover(profiles, *, owned_keys, excluded_prefixes=(), trait_systems=None):
                             else "UNCLASSIFIED"),
          "system_id": evidence.get(key),
          "observations": observations.get(key, [])}
-        for key in sorted(keys)], "unparsed_lines": unparsed}
+        for key in sorted(keys)], "unparsed_lines": unparsed,
+        "unparsed_locations": locations, "excluded_counts": excluded}
