@@ -55,6 +55,43 @@ class LocalLongRunWorkerOffline(unittest.TestCase):
                 self.assertEqual(service.durable.read_json(
                     service.worker_state_path(folder)),state)
 
+    def test_worker_logs_original_failure_if_failure_state_write_fails(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=pathlib.Path(tmp)/("a"*20)
+            folder.mkdir()
+            budget=12
+            manifest=folder/"generated"/"manifest.json"
+            manifest.parent.mkdir()
+            manifest.write_text("{}")
+            service.durable.atomic(service.config_path(folder),{
+                "schema":service.SCHEMA,"native_budget":budget,
+                "manifest_sha256":hashlib.sha256(manifest.read_bytes()).hexdigest()})
+            stage=service.stage_path(folder,budget)
+            prepared={"context":{},"flask":{},"paths":{
+                "output_dir":stage/"simc_results","cancel_file":stage/"CANCEL",
+                "native_binary":folder/"dummy"}}
+            original=service.state
+            def state(folder,status,**kwargs):
+                if status=="BLOCKED_OR_PARTIAL":
+                    raise OSError("synthetic worker-state write failure")
+                return original(folder,status,**kwargs)
+            log=io.StringIO()
+            with mock.patch.object(service,"prepare",return_value=prepared), \
+                 mock.patch.object(service,"state",side_effect=state), \
+                 mock.patch.object(service.durable,"run",
+                    side_effect=service.durable.LongRunBlocked("PARTIAL_NATIVE_NEEDS_EXPLICIT_RECOVERY")) as executor, \
+                 contextlib.redirect_stderr(log):
+                self.assertEqual(service.run_worker(folder,budget,2),3)
+                self.assertEqual(executor.call_count,1)
+            self.assertIn("V293_LONGRUN_BLOCKED: LongRunBlocked PARTIAL_NATIVE_NEEDS_EXPLICIT_RECOVERY",log.getvalue())
+            self.assertIn("V293_FAILURE_STATE_WRITE_BLOCKED: OSError",log.getvalue())
+            self.assertEqual(service.durable.read_json(service.worker_state_path(folder))["status"],"RUNNING")
+            # The failed invocation releases the existing lock; no extra worker.
+            with service.sessions.worker_lock(folder):
+                pass
+
     def test_result_adapter_never_claims_global_optimum(self):
         base={"crit_rating":1,"haste_rating":1552,
               "mastery_rating":1553,"versatility_rating":1}
