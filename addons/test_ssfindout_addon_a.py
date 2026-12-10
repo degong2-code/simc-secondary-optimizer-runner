@@ -194,4 +194,87 @@ class AddonAControlPlan(unittest.TestCase):
                 self.assertEqual(missing[0]["source_check"]["status"],"EXACT_INSTALL_NOT_FOUND")
 
 
+    def test_three_modes_keep_fixed_dimensions_exact_and_counts(self):
+        from itertools import combinations
+        from ssfindout_addon_a import iter_start_requests
+        base=ux.standard_controls()
+        base["trinket_ids"]=[55,11]  # Deliberately not sorted.
+        base["embellishments"]=list(reversed(craft_pair()))
+        base["final_T"]=3150
+        base["power_infusion"]=True
+        before=copy.deepcopy(base)
+        rows=craft_pair()+[
+            {"slot":"back","item_id":103,"ilevel":331,
+             "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}]
+        ids=[11,22,33,44,55]
+        request=dict(controls=base,binary="fixture/simc",revision="a"*40,
+                     installed_season_game_build="12.1.7.71319",
+                     installed_manifest_sha256="b"*64,max_native_calls=64)
+        modes=[("trinkets",ids,None,10),("embellishments",None,rows,3),
+               ("joint",ids,rows,30)]
+        for mode,tpool,epool,count in modes:
+            with self.subTest(mode=mode):
+                plans=list(iter_start_requests(request,tpool,epool,mode=mode))
+                self.assertEqual(len(plans),count)
+                self.assertEqual([p["ordinal"] for p in plans],list(range(1,count+1)))
+                self.assertTrue(all(p["mode"]==mode for p in plans))
+                self.assertTrue(all(p["status"]=="PENDING_CORE_SOURCE_VALIDATION"
+                                    for p in plans))
+                pairs=set()
+                for p in plans:
+                    c=p["controls"]
+                    self.assertEqual(c,p["start_request"]["controls"])
+                    self.assertEqual(len(c["embellishments"]),2)
+                    self.assertEqual(c["final_T"],3150)
+                    self.assertTrue(c["power_infusion"])
+                    if mode=="trinkets":
+                        self.assertEqual(c["embellishments"],before["embellishments"])
+                    if mode=="embellishments":
+                        self.assertEqual(c["trinket_ids"],[55,11])
+                    pairs.add((tuple(c["trinket_ids"]),ux.canonical(c["embellishments"])))
+                self.assertEqual(len(pairs),count)
+                plans[0]["controls"]["embellishments"][0]["options"]["embellishment"]="changed"
+                self.assertEqual(base,before)
+        plan=self.planner()
+        for mode,tpool,epool in (("trinkets",ids,rows),
+                                 ("embellishments",ids,rows),
+                                 ("unknown",ids,rows)):
+            with self.assertRaises(ux.SessionBlocked):
+                list(plan(base,tpool,epool,mode=mode))
+        for fixed in ([],craft_pair()[:1]):
+            with self.assertRaisesRegex(ux.SessionBlocked,"TWO_FIXED_CRAFT_ROWS_REQUIRED"):
+                list(plan({**base,"embellishments":fixed},ids,mode="trinkets"))
+        with self.assertRaisesRegex(ux.SessionBlocked,"TWO_FIXED_DISTINCT_TRINKETS_REQUIRED"):
+            list(plan({**base,"trinket_ids":[55,55]},None,rows,mode="embellishments"))
+
+    def test_fixed_trinket_mode_reuses_exact_source_limit_pool(self):
+        from ssfindout_addon_a import iter_start_requests
+        import v216_environment_build_coordinator as owner
+        base=ux.standard_controls()
+        base["trinket_ids"]=[55,11]
+        request=dict(controls=base,binary="fixture/simc",revision="a"*40,
+                     installed_season_game_build="12.1.7.71319",
+                     installed_manifest_sha256="b"*64,max_native_calls=64)
+        catalog={"catalog":{"gear":{"slot_groups":{"trinket":[
+            {"item_id":55,"category":"trinket"},
+            {"item_id":11,"category":"trinket"}]}}}}
+        limits={i:{"kind":"unique","limit_category_id":1,"equipment_quantity":1}
+                for i in (55,11)}
+        rows=craft_pair()+[{"slot":"back","item_id":103,"ilevel":334,
+             "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}]
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=({},catalog)) as installed, \
+             mock.patch.object(owner,"read_trinket_equipment_limits",
+                               return_value=limits) as reader:
+            plans=list(iter_start_requests(request,embellishment_candidates=rows,
+                                           mode="embellishments",sessions_root="fixture"))
+            installed.assert_called_once()
+            reader.assert_called_once()
+            self.assertEqual(reader.call_args.kwargs["item_ids"],{55,11})
+        self.assertEqual(len(plans),3)
+        self.assertTrue(all(p["controls"]["trinket_ids"]==[55,11] and
+                            p["status"]=="OBSERVED_SOURCE_CONFLICT" and
+                            "start_request" not in p for p in plans))
+
+
 if __name__=="__main__":unittest.main()
