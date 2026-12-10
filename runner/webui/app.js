@@ -6410,16 +6410,22 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
   const check=safeCode(err?.safeCheck);
   const slot=Object.hasOwn(slotNames,err?.localInputSlot)?err.localInputSlot:null;
   const httpStatus=Number.isInteger(err?.httpStatus)&&err.httpStatus>=100&&err.httpStatus<=599?err.httpStatus:null;
-  const technical=[code,check,safeKind,httpStatus!==null?"HTTP "+httpStatus:null]
+  const serverPhases={OPTIMIZER_INPUT:"실행 입력",OPTIMIZER_STATIC:"정적 스탯",
+    OPTIMIZER_PROFILE:"실행 프로필",OPTIMIZER_SESSION:"세션 준비",OPTIMIZER_LAUNCH:"실행 요청"};
+  const serverPhase=Object.hasOwn(serverPhases,err?.safeStartPhase)?err.safeStartPhase:null;
+  const technical=[code,check,safeKind,serverPhase,httpStatus!==null?"HTTP "+httpStatus:null]
     .filter(Boolean).join(" · ")||"기술 코드 미관측";
   return {context,technical,
     noticePresentation:Object.hasOwn(localChecks,code)?"inline":"important",
     receipt:{phase,error_code:code,check,error_kind:safeKind,slot,input_field:inputField,http_status:httpStatus,
+      ...(serverPhase?{server_last_phase:serverPhase}:{}),
       ...(code==="USER_CRAFT_ITEM_NOT_IN_SOURCE"&&Number.isSafeInteger(err.localCraftItemId)&&
           err.localCraftItemId>0&&err.localCraftItemId<=999999999?{craft_item_id:err.localCraftItemId}:{}),
       ...(code==="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"&&err.socketCapacity?
         {socket_capacity:err.socketCapacity}:{})},
-    message:"차단 단계: "+step+" · 확인된 문제: "+problem+" · 다음 조치: "+next};
+    message:"차단 단계: "+step+" · 확인된 문제: "+problem+
+      (serverPhase?" · 이전 요청의 마지막 서버 보고 단계: "+serverPhases[serverPhase]:"")+
+      " · 다음 조치: "+next};
 }
 function clearUserBlocker(){
   const copy=$("optimizer-diagnostic-copy-btn");
@@ -11816,6 +11822,20 @@ function startRequestId(){
   return window.crypto?.getRandomValues?
     Array.from(window.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join(""):null;
 }
+function recoveredStartError(receipt){
+  const safeCode=value=>typeof value==="string"&&/^[A-Z][A-Z0-9_]{0,119}$/.test(value);
+  const error=Error(safeCode(receipt?.code)?receipt.code:"START_REJECTED");
+  const d=receipt?.diagnostic;
+  if(Number.isInteger(d?.http_status)&&d.http_status>=400&&d.http_status<500)
+    error.httpStatus=d.http_status;
+  if(typeof d?.check==="string"&&/^[A-Z][A-Z0-9_]{2,60}$/.test(d.check))
+    error.safeCheck=d.check;
+  if(typeof d?.kind==="string"&&/^[A-Za-z][A-Za-z0-9_]{1,90}$/.test(d.kind))
+    error.safeKind=d.kind;
+  if(["OPTIMIZER_INPUT","OPTIMIZER_STATIC","OPTIMIZER_PROFILE","OPTIMIZER_SESSION",
+      "OPTIMIZER_LAUNCH"].includes(d?.last_phase))error.safeStartPhase=d.last_phase;
+  return error;
+}
 async function recoverPendingStart(){
   const id=state.pendingStartId;
   if(!id||state.startRecoveryBusy)return null;
@@ -11834,7 +11854,11 @@ async function recoverPendingStart(){
     }
     if(receipt?.state==="REJECTED"){
       rememberPendingStart(null);
-      setNotice("이전 실행 요청 거절 확인 · "+receipt.code,true);
+      const error=recoveredStartError(receipt);
+      const technical=[error.message,error.safeCheck,error.safeKind,error.safeStartPhase,
+        error.httpStatus?"HTTP "+error.httpStatus:null].filter(Boolean).join(" · ");
+      setNotice("이전 실행 요청 거절 확인 · "+technical+
+        " · 현재 편집 조건과 별개인 이전 요청 기록입니다. 기존 환경은 유지하고 거절 원인을 확인하세요.",true);
       return receipt;
     }
     setNotice(receipt?.state==="PENDING"?"이전 실행 요청 처리 중 · 새 실행 요청을 보내지 않습니다.":
@@ -11860,7 +11884,13 @@ async function submitTrackedStart(payload,progressId=null){
     if(error.httpStatus>=400&&error.httpStatus<500&&error.message!=="START_REQUEST_ALREADY_RECORDED"){
       rememberPendingStart(null);throw error;
     }
-    if(id){await recoverPendingStart();return null;}
+    if(id){
+      const receipt=await recoverPendingStart();
+      // An explicitly rejected original POST must reach the normal optimizer
+      // failure handler, not be mistaken for a successful null return.
+      if(receipt?.state==="REJECTED")throw recoveredStartError(receipt);
+      return null;
+    }
     // Older environments without secure request IDs cannot correlate a lost response.
     state.executionStatusUncertain=true;
     setNotice("실행 응답 미확인 · 계산 기록 및 서버 상태 확인 필요",true);

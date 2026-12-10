@@ -7316,6 +7316,44 @@ assert.equal(state.executionStatusUncertain,true);assert.equal(node("start-btn")
 assert.equal(state.session,B);assert.match(node("notice").textContent,/접수 확인/);
 """)
 
+    def test_recovered_start_rejection_reaches_optimizer_diagnostic_without_retry(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+setupOptimizerRequestFixture();state.token="fixture";
+const id="ab".repeat(16),old="a".repeat(20);
+markSession(old);setFields({talents:"draft"});
+let posts=0,reads=0;
+const receipt={state:"REJECTED",code:"B8_SELECTED_G_L_PREFLIGHT_BLOCKED",
+ diagnostic:{http_status:422,last_phase:"OPTIMIZER_PROFILE",
+   check:"B8_STATIC_CACHE_SEASON_NOT_SOURCE_BOUND",raw:"C:/private"}};
+api=async(path,opt)=>{
+ if(path==="/api/v1/longrun/start"){posts++;throw Error("NETWORK");}
+ if(path.endsWith("request_id="+id)){reads++;return receipt;}
+ throw Error("UNEXPECTED");
+};
+await withBusy(async mark=>{mark("SESSION_START");await submitTrackedStart({},id);},"optimizer");
+assert.equal(posts,1);assert.equal(reads,1);
+assert.equal(state.pendingStartId,null);assert.equal(state.session,old);
+assert.equal(field("talents"),"draft");
+const issue=state.lastUserBlocker;
+assert.equal(issue.receipt.error_code,receipt.code);
+assert.equal(issue.receipt.check,receipt.diagnostic.check);
+assert.equal(issue.receipt.server_last_phase,"OPTIMIZER_PROFILE");
+assert.equal(issue.receipt.http_status,422);
+assert(!JSON.stringify(issue).includes("private"));
+assert.equal(node("optimizer-diagnostic-copy-btn").hidden,false);
+// Manual receipt recovery is historical, not authority over the edited draft.
+clearUserBlocker();rememberPendingStart(id);
+await recoverPendingStart();
+assert.equal(posts,1);assert.equal(reads,2);assert.equal(state.lastUserBlocker,null);
+assert.match(node("notice").textContent,/이전 요청 기록/);
+assert.match(node("notice").textContent,/B8_STATIC_CACHE_SEASON_NOT_SOURCE_BOUND/);
+assert.equal(state.session,old);assert.equal(field("talents"),"draft");
+const legacy=recoveredStartError({state:"REJECTED",code:"START_REJECTED"});
+assert.equal(legacy.message,"START_REJECTED");
+assert.equal(legacy.safeStartPhase,undefined);
+""")
+
     def test_v1081_saved_result_is_not_current_invocation_success(self):
         """Actual result/status routing: historical reads, count mismatch and result-only failure."""
         from tests.webui_behavior import run_web_behavior

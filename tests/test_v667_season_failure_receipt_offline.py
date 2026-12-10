@@ -1,7 +1,5 @@
 """v667: exact first failed season stage, safe public error type; no Native."""
 import pathlib
-import subprocess
-import shutil
 import sys
 import tempfile
 import unittest
@@ -32,7 +30,8 @@ class SeasonFailureReceipt(unittest.TestCase):
             self.assertEqual(detail,{
                 "code":"LOCAL_SESSION_PRECHECK_BLOCKED",
                 "kind":"RuntimeError",
-                "stage":"SEASON_ENVIRONMENT_BUILD"})
+                "stage":"SEASON_ENVIRONMENT_BUILD",
+                "season_request_observation":{"last_phase":"CHECK_REQUEST","evidence":{}}})
             self.assertNotIn("Secret",resp.text)
             self.assertNotIn("Private",resp.text)
             runner.assert_called_once()
@@ -54,7 +53,9 @@ class SeasonFailureReceipt(unittest.TestCase):
                         headers=headers)
             self.assertEqual(response.status_code,422)
             self.assertEqual(response.json()["detail"],{
-                "code":"V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA"})
+                "code":"V216_UNQUALIFIED_MULTIPLE_INSTALLED_FJ_VARIANTS_SELECT_EXACT_SHA",
+                "stage":"SEASON_ENVIRONMENT_BUILD",
+                "season_request_observation":{"last_phase":"CHECK_REQUEST","evidence":{}}})
 
     def test_js_safe_error_kind_stale_pending_cleared_and_copy_enabled(self):
         """Exercise actual API rejection, failure UI, copied diagnostic and selection vs internal collision recovery."""
@@ -168,40 +169,36 @@ assert(calls.every(c=>c[1]==="GET"));
 """)
 
     def test_actual_browser_api_rejects_no_raw_exception_body(self):
-        node=shutil.which("node")
-        if node is None:self.skipTest("Node not installed")
-        js=r"""
-const fs=require('fs'),assert=require('assert');
-const src=fs.readFileSync(process.argv[1],'utf8');
-const start=src.indexOf('async function api(path,');
-const end=src.indexOf('function markSession',start);
-assert(start>=0&&end>start);
-const state={token:'local-only'};
-const fetch=async()=>({ok:false,status:409,json:async()=>({
-  detail:{code:'LOCAL_SESSION_PRECHECK_BLOCKED',
-    kind:'RuntimeError',stage:'SEASON_ENVIRONMENT_BUILD',
-    private_path:'C:/Secret'}})});
-const api=Function('state','fetch',src.slice(start,end)+'\nreturn api;')(
-  state,fetch);
-(async()=>{
- try{
-  await api('/api/v1/environment/season-build',{method:'POST',payload:{}});
-  assert.fail('must reject');
- }catch(e){
-  assert.strictEqual(e.message,'LOCAL_SESSION_PRECHECK_BLOCKED');
-  assert.strictEqual(e.safeKind,'RuntimeError');
-  assert.strictEqual(e.safeStage,'SEASON_ENVIRONMENT_BUILD');
-  assert.strictEqual(e.httpStatus,409);
-  assert(!JSON.stringify(e).includes('Secret'));
- }
- console.log('V667_SAFE_SEASON_HTTP_ERROR_PASS');
-})().catch(e=>{console.error(e);process.exitCode=1});
-"""
-        result=subprocess.run([node,"-e",js,
-                str(ROOT/"runner/webui/app.js")],
-                cwd=ROOT,capture_output=True,text=True,timeout=20)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("V667_SAFE_SEASON_HTTP_ERROR_PASS",result.stdout)
+        # Load the entire production script rather than extracting a function
+        # body without its actual dependencies.
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+state.token="local-only";
+fetch=async()=>({ok:false,status:409,json:async()=>({
+  detail:{code:"LOCAL_SESSION_PRECHECK_BLOCKED",
+    kind:"RuntimeError",stage:"SEASON_ENVIRONMENT_BUILD",
+    private_path:"C:/Secret",
+    season_request_observation:{last_phase:"SIMC_SOURCE",
+      evidence:{CHECK_BUILD:"VERIFIED",SECRET_PATH:"C:/Secret"}}}})});
+let err;
+try{await api("/api/v1/environment/season-build",{method:"POST",payload:{}});}
+catch(e){err=e;}
+assert(err instanceof Error);
+assert.equal(err.message,"LOCAL_SESSION_PRECHECK_BLOCKED");
+assert.equal(err.safeKind,"RuntimeError");
+assert.equal(err.safeStage,"SEASON_ENVIRONMENT_BUILD");
+assert.equal(err.httpStatus,409);
+assert.deepEqual(JSON.parse(JSON.stringify(err.seasonRequestObservation)),
+  {last_phase:"SIMC_SOURCE",evidence:{CHECK_BUILD:"VERIFIED"}});
+assert(!JSON.stringify(err).includes("Secret"));
+// A legacy response without the new observation stays a valid rejection.
+fetch=async()=>({ok:false,status:409,json:async()=>({
+  detail:{code:"LOCAL_SESSION_PRECHECK_BLOCKED",kind:"RuntimeError",
+    stage:"SEASON_ENVIRONMENT_BUILD",private_path:"C:/Secret"}})});
+await assert.rejects(api("/api/v1/environment/season-build",{method:"POST",payload:{}}),
+  e=>e.message==="LOCAL_SESSION_PRECHECK_BLOCKED"&&e.safeStage==="SEASON_ENVIRONMENT_BUILD"&&
+     e.seasonRequestObservation===null&&!JSON.stringify(e).includes("Secret"));
+""")
 
 
 if __name__=="__main__":unittest.main()

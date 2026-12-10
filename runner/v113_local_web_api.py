@@ -7046,6 +7046,18 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             if 400<=exc.status_code<500:
                 outcome={"state":"REJECTED","code":code if isinstance(code,str) and
                          re.fullmatch(r"[A-Z][A-Z0-9_]{0,119}",code) else "START_REJECTED"}
+                if tracked_id is not None:
+                    with season_progress_lock:
+                        entry=season_progress.get(tracked_id)
+                        phase=entry["phase"] if entry is not None else None
+                    diagnostic={"http_status":exc.status_code,"last_phase":phase}
+                    if isinstance(exc.detail,dict):
+                        for key,pattern in (("check",r"[A-Z][A-Z0-9_]{2,60}"),
+                                            ("kind",r"[A-Za-z][A-Za-z0-9_]{1,90}")):
+                            value=exc.detail.get(key)
+                            if isinstance(value,str) and re.fullmatch(pattern,value):
+                                diagnostic[key]=value
+                    outcome["diagnostic"]=diagnostic
             raise
         finally:
             if tracked_id is not None:

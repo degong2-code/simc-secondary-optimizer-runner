@@ -473,7 +473,10 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertNotIn("private",response.text)
         self.assertEqual(read(),{"phase":None})
         receipt=self.client.get("/api/v1/longrun/start-receipt",params={"request_id":request_id},headers=self.headers)
-        self.assertEqual(receipt.json(),{"state":"REJECTED","code":"B8_SELECTED_G_L_PREFLIGHT_BLOCKED"})
+        self.assertEqual(receipt.json(),{"state":"REJECTED","code":"B8_SELECTED_G_L_PREFLIGHT_BLOCKED",
+            "diagnostic":{"http_status":422,"last_phase":"OPTIMIZER_PROFILE",
+                          "check":"B8_STATIC_CACHE_SEASON_NOT_SOURCE_BOUND"}})
+        self.assertNotIn("private",receipt.text)
 
     def test_v1082_start_receipt_correlates_lost_response_without_reexecution(self):
         """Actual authenticated routes, no worker or Native: a duplicate ID cannot rerun Start."""
@@ -505,6 +508,24 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(self.client.post("/api/v1/longrun/start",json=payload,headers=header).status_code,409)
             run.assert_called_once()
         self.assertEqual(self.client.get(endpoint,params={"request_id":key}).status_code,403)
+
+    def test_rejected_start_receipt_omits_raw_details_and_keeps_old_state_contract(self):
+        request_id="bc"*16
+        header=self.postheaders|{"x-simc-season-progress":request_id}
+        payload={**self.payload,"max_native_calls":12}
+        def reject(*args,**kwargs):
+            kwargs["progress"]("OPTIMIZER_SESSION")
+            raise web.HTTPException(409,detail={"code":"LOCAL_SESSION_PRECHECK_BLOCKED",
+                "kind":"RuntimeError","check":"C:/private","raw":"private input"})
+        with mock.patch.object(self.app.state.jobs,"longrun_start",side_effect=reject) as start:
+            response=self.client.post("/api/v1/longrun/start",json=payload,headers=header)
+        self.assertEqual(response.status_code,409)
+        receipt=self.client.get("/api/v1/longrun/start-receipt",
+            params={"request_id":request_id},headers=self.headers)
+        self.assertEqual(receipt.json(),{"state":"REJECTED","code":"LOCAL_SESSION_PRECHECK_BLOCKED",
+            "diagnostic":{"http_status":409,"last_phase":"OPTIMIZER_SESSION","kind":"RuntimeError"}})
+        self.assertNotIn("private",receipt.text)
+        start.assert_called_once()
 
     def test_season_failure_retains_request_observation_without_polling_id(self):
         endpoint="/api/v1/environment/season-build"
