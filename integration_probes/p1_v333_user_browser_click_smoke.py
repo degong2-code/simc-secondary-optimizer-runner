@@ -210,17 +210,23 @@ def export_only():
             identity=json.loads((folder/"V106_SESSION_IDENTITY.json").read_text("utf8"))
             user=identity["user"];ratings=dict(zip(lr.durable.scenario.STATS,(769,933,1141,317)))
             rows=[]
-            for i,n,dps in ((0,56,190000),(1,320,185303.2)):
+            # Same leader as original export test, three additional actual
+            # stored fixture rows, two close to each other with mixed verdicts.
+            points=[(56,190000,ratings,287.14),(320,185303.2,ratings,287.14),
+                (56,185200,dict(zip(ratings,(1125,577,1141,317))),287.14),
+                (56,184500,dict(zip(ratings,(1124,578,1141,317))),100),
+                (56,185100,dict(zip(ratings,(769,1290,784,317))),287.14)]
+            for i,(n,dps,point,sem) in enumerate(points):
                 case=lr.durable.case_folder(output,i);case.mkdir(parents=True)
                 raw=("talents="+user["character"]["talents"]+"\niterations="+str(n)+"\n").encode()
                 native=json.dumps({"synthetic_test":True,"iterations":n}).encode()
                 key=str(i+1)*64
                 row={"index":i,"iterations":n,"phase":"scout" if i==0 else "precision",
-                     "final_T":ratings,"case_key":key,"input_sha256":digest(raw),
-                     "native_sha256":digest(native),"dps_mean":dps,"dps_sem":287.14,"samples":n}
+                     "final_T":point,"case_key":key,"input_sha256":digest(raw),
+                     "native_sha256":digest(native),"dps_mean":dps,"dps_sem":sem,"samples":n}
                 receipt={"status":"PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT",
-                    "target":ratings,"case_key":key,"iterations":n,"input_sha256":digest(raw),
-                    "native_json_sha256":digest(native),"dps_mean":dps,"dps_sem":287.14,
+                    "target":point,"case_key":key,"iterations":n,"input_sha256":digest(raw),
+                    "native_json_sha256":digest(native),"dps_mean":dps,"dps_sem":sem,
                     "dps_samples":n,"simc_binary_sha256":identity["simc_binary_sha256"],
                     "native_revision":"7bc1071"}
                 (case/"input.simc").write_bytes(raw);(case/"result.json").write_bytes(native)
@@ -228,18 +234,23 @@ def export_only():
                 rows.append(row)
             (output/"V291_JOURNAL.jsonl").write_text(
                 "".join(json.dumps(r)+"\n" for r in rows),encoding="utf8")
-            # Paused two-case history: do not falsely claim a full 64-case run.
+            # Build the real summary from synthetic fixture observations.
+            import v094_durable_inclusive_adaptive_runner as bounded
+            summary=bounded._candidate_summary([
+                dict(v092_base_target=r["final_T"],target=r["final_T"],
+                     iterations=r["iterations"],case_key=r["case_key"],
+                     dps_mean=r["dps_mean"],dps_sem=r["dps_sem"]) for r in rows],
+                3160,dict.fromkeys(ratings,0))
+            need(len(summary["material_alternatives"])==3,"FIXTURE_ALT_COUNT")
+            # Paused history: do not falsely claim a full 64-case run.
             status="PAUSED_INVOCATION_NATIVE_BUDGET"
             (output/"V291_RESULT.json").write_text(json.dumps({"status":status,
-                "completed_cases":2,"native_attempts_cumulative":2,
+                "completed_cases":len(rows),"native_attempts_cumulative":len(rows),
                 "verified_cache_cases_this_invocation":0,"confidence_for_display":0.95,
-                "no_global_optimum_proof":True,"summary":{"final_T":3160,"underlying_B":3160,
-                "fixed_O":dict.fromkeys(ratings,0),"observed_best_T":ratings,
-                "observed_best_dps":185303.2,"observed_best_sem":287.14,
-                "observed_unique_targets":1,"material_alternatives":[]}}),encoding="utf8")
+                "no_global_optimum_proof":True,"summary":summary}),encoding="utf8")
             (output/"V291_PROGRESS.json").write_text(json.dumps({"status":status,
-                "completed_cases":2,"native_attempts_cumulative":2}),encoding="utf8")
-            lr.state(folder,status,native_calls=2)
+                "completed_cases":len(rows),"native_attempts_cumulative":len(rows)}),encoding="utf8")
+            lr.state(folder,status,native_calls=len(rows))
             # Isolate backend readiness/context from the actual browser path.
             prefix="/api/v1/sessions/"+sid+"/longrun/"
             with mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE")):
@@ -250,6 +261,10 @@ def export_only():
                     doc=response.json()
                     if route=="status":
                         need(doc["result_ready"] and not doc["active"],"EXPORT_FIXTURE_NOT_READY")
+                    if route=="result":
+                        saved_payload=doc
+                        need(doc["user_result"]["material_threshold_B_fraction"]==.1,
+                             "ALT_THRESHOLD_METADATA")
                     if route=="result-context":
                         need(doc["candidate"]["case_key"]==rows[1]["case_key"],"EXPORT_CONTEXT_WRONG_CASE")
             before={str(p.relative_to(folder)):digest(p.read_bytes()) for p in folder.rglob("*") if p.is_file()}
@@ -281,6 +296,47 @@ def export_only():
                 report["browser_stage"]="HISTORY_CLICKED"
                 wait.until(lambda d:d.execute_script("return currentView==='results' && state.viewedSession===arguments[0] && !$('filled-result').hidden",sid))
                 report["browser_stage"]="RESULT_RENDERED"
+                # Actual rendered DOM and real button clicks, no mock API.
+                row_selector="#alternative-comparison-table .comparison-row:not(.comparison-header)"
+                shown=lambda:driver.find_elements(By.CSS_SELECTOR,row_selector)
+                need(len(shown())==3,"GROUPED_ROW_COUNT")
+                toggle=driver.find_element(By.ID,"alternative-view-toggle")
+                need(toggle.is_displayed() and "전체 3개" in toggle.text,"GROUPED_TOGGLE")
+                need("유사 분포 1개" in shown()[1].text,"GROUPED_MEMBER_COUNT")
+                toggle.click()
+                need(len(shown())==4,"ALL_ROW_COUNT")
+                need("95% 기준 낮음" in shown()[-1].text and
+                     "95% 우열 미확정" in shown()[1].text,"MIXED_VERDICT_PRESERVATION")
+                need("1,124" in shown()[-1].text and "184,500" in shown()[-1].text,
+                     "ORIGINAL_MEMBER_VALUES")
+                # A regular rerender keeps selection; legacy metadata and
+                # inconsistent vectors fail open to the ungrouped list.
+                driver.execute_script("renderResult(arguments[0]);",saved_payload)
+                need(len(shown())==4,"RERENDER_DISPLAY_CHOICE")
+                driver.find_element(By.ID,"alternative-view-toggle").click()
+                need(len(shown())==3,"REGROUP_ROW_COUNT")
+                result=driver.execute_script("""
+                    const r=arguments[0], clone=()=>JSON.parse(JSON.stringify(r));
+                    const baseline=JSON.stringify(r), original=materialAlternativeGroups(r);
+                    const legacy=clone();delete legacy.material_threshold_B_fraction;
+                    const bad=clone();bad.material_near_alternatives[0].absolute_rating_T.crit_rating++;
+                    const fixed=clone();fixed.fixed_O.haste_rating=32;fixed.final_T+=32;
+                    fixed.observed_first_choice.absolute_rating_T.haste_rating+=32;
+                    for(const a of fixed.material_near_alternatives)a.absolute_rating_T.haste_rating+=32;
+                    const tie=clone();tie.material_near_alternatives[1].observed_dps_mean=tie.material_near_alternatives[0].observed_dps_mean;
+                    const tiny={base_B:2,final_T:2,fixed_O:Object.fromEntries(statOrder.map(([k])=>[k,0])),material_threshold_B_fraction:.1,
+                      material_near_alternatives:r.material_near_alternatives.slice(0,2)};
+                    return {groups:original.length,legacy:materialAlternativeGroups(legacy)===null,
+                      invalid:materialAlternativeGroups(bad)===null,
+                      oil:JSON.stringify(materialAlternativeGroups(fixed))===JSON.stringify(original),
+                      tie:materialAlternativeGroups(tie)?.[0]?.representative===0,
+                      tiny:materialAlternativeGroups(tiny)===null,
+                      unchanged:JSON.stringify(r)===baseline};
+                    """,saved_payload["user_result"])
+                need(result==dict(groups=2,legacy=True,invalid=True,oil=True,tie=True,tiny=True,unchanged=True),
+                     "GROUPING_EDGE_CASES:"+str(result))
+                report["alternative_grouping"]={"representatives":2,"all":3,"mixed_95":True,
+                    "edge_cases":result,"real_toggle":True}
                 try:
                     wait.until(lambda d:d.find_element(By.ID,"result-best-export").is_displayed())
                 except Exception:
@@ -303,7 +359,7 @@ def export_only():
                     need(z.testzip() is None and set(z.namelist())=={"input.simc","result.json","observation.json"},
                          "EXPORT_ZIP_ENTRIES")
                     for name in ("input.simc","result.json"):
-                        need(z.read(name)==(case/name).read_bytes(),"EXPORT_BYTES_"+name)
+                        need(z.read(name)==(lr.durable.case_folder(output,1)/name).read_bytes(),"EXPORT_BYTES_"+name)
                     meta=json.loads(z.read("observation.json"))
                     need(meta["case_index"]==1 and meta["case_key"]==rows[1]["case_key"] and
                         meta["iterations"]==320 and meta["native_calls_now"]==0 and
