@@ -43,7 +43,7 @@ def effective_candidate(base,accounting):
          "FINAL_CHMV_SUM_MISMATCH")
     return out
 
-def adjust_native_request(request,accounting,base):
+def adjust_native_request(request,accounting,base,*,external_trinkets=None):
     """Rebuild a v090 static-c Native proposal with exact oil-inclusive gear_*.
 
     v090 first enforces locked special L / max fractions on B and creates the
@@ -80,6 +80,14 @@ def adjust_native_request(request,accounting,base):
     need(all(raw[s]>=0 and raw[s]+declared_F[s]==final[s]
              for s in scenario.STATS),
          "OIL_INCLUSION_NUMERIC_DUPLICATION_OR_MISSING")
+    # Known exact trinket rating is outside T and never redistributed.
+    native_target=dict(final)
+    if external_trinkets is not None:
+        external=scenario.vector(external_trinkets["known_vector"],"EXTERNAL_TRINKET_CHMV")
+        raw={s:raw[s]+external[s] for s in scenario.STATS}
+        native_target={s:final[s]+external[s] for s in scenario.STATS}
+    need(all(raw[s]+declared_F[s]==native_target[s] for s in scenario.STATS),
+         "EXTERNAL_TRINKET_STATIC_INPUT_DRIFT")
     lines=request["input"].splitlines()
     seen={s:0 for s in scenario.STATS}
     updated=[]
@@ -106,6 +114,7 @@ def adjust_native_request(request,accounting,base):
             "static_base_B":accounting["base_B"],
             "fixed_O":accounting["fixed_O"],"final_T":accounting["final_T"],
             "final_target":final,
+            **({"external_trinkets":external_trinkets} if external_trinkets is not None else {}),
             "full_stable_profile_sha256":parts["stable_sha256"],
             "native_binary_sha256":request["simc_binary_sha256"],
             "native_revision":request["native_revision"],
@@ -119,6 +128,9 @@ def adjust_native_request(request,accounting,base):
         "v092_budget_policy":"USER_APPROVED_INCLUDING_OIL",
         "oil_fungible":False,
         "bufstats_equals_static_rating_not_universally_required":True})
+    if external_trinkets is not None:
+        new["external_trinkets"]=copy.deepcopy(external_trinkets)
+        new["native_static_target_including_known_trinkets"]=native_target
     return new
 
 def approved_manual_total_to_legacy_B(doc,manual_final_T,oil):
