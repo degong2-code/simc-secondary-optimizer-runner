@@ -411,6 +411,95 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
                                                     final_layout=witness)
         self.assert_four(rows,groups)
 
+    def test_historical_exact_a7_and_effect_pin_rechecks_original_compact_bytes(self):
+        import hashlib,json
+        import v216_environment_build_coordinator as owner
+        import v217_stage_execution_engine as stages
+        import v167_product_season_gear_adapter as product
+        import v405_a7_selected_source_contract as a7
+        from tests.test_v405_a7_selected_source_contract import case,BUILD
+        source,base=case()
+        # A previously plain item promoted by the older effect-only compiler.
+        original=next(r for r in base["items"] if r["item_id"]==103)
+        effect={**original,"category":"special_effect_gear_candidate",
+                "season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION",
+                "required_options":{"bonus_id":"987654"}}
+        expected=product.merge_effect_option_rows(base,[effect])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            def seal(sid,version,inputs,docs):
+                outputs={k:rel for k,(rel,_) in docs.items()}
+                def write():
+                    for rel,doc in docs.values():
+                        p=root/rel;p.parent.mkdir(parents=True,exist_ok=True)
+                        p.write_text(owner.canonical(doc)+"\n",encoding="utf8")
+                return stages.execute_stage(root=root,stage_id=sid,stage_version=version,
+                    inputs=inputs,outputs=outputs,execute=write)
+            parent_path="source/v163_unapproved_candidates_token_provenance.json"
+            parent=seal("fresh-v163-token-provenance","fixture",{"game_build":BUILD},
+                        {"candidate":(parent_path,source)})
+            source={**source,"parent_v163_sha256":hashlib.sha256(
+                (root/parent_path).read_bytes()).hexdigest()}
+            sid="season-gear-catalog-"+("a"*24)
+            rel="source/"+sid+"/"
+            gear=seal(sid,"derived-gear-catalog-v1",{"game_build":BUILD},
+                {"candidate":(rel+"v167_candidates.json",base),
+                 "expanded_source":(rel+"v163_selectable_extension.json",source),
+                 "delve":(rel+"v162_delve.json",{"status":"SUPPLEMENTARY_SOURCE_PENDING"})})
+            audit_inputs={"game_build":BUILD,
+                "v163_sha256":hashlib.sha256((root/(rel+"v163_selectable_extension.json")).read_bytes()).hexdigest(),
+                "v167_sha256":hashlib.sha256((root/(rel+"v167_candidates.json")).read_bytes()).hexdigest(),
+                "v254_receipt_sha256":gear["receipt_sha256"],"code_sha256":"1"*64}
+            aid=owner._derived_source_generation("season-gear-provenance",audit_inputs)
+            audit_doc=a7.assess(source=source,catalog=base,expected_game_build=BUILD,
+                source_report_sha256=audit_inputs["v163_sha256"],
+                candidate_sha256=audit_inputs["v167_sha256"])
+            audit=seal(aid,"v405-source-choice-proof-v1",audit_inputs,
+                       {"a7_provenance":("source/"+aid+".json",audit_doc)})
+            inputs={"game_build":BUILD,"gear_receipt_sha256":gear["receipt_sha256"],
+                    "code_sha256":"2"*64}
+            eid=owner._derived_source_generation("season-bonus-effect-review",inputs)
+            effect_doc={"schema":owner.bonus_effect_review.SCHEMA,"game_build":BUILD,
+                        "source_identity":inputs,"selected_effect_option_rows":[effect]}
+            review=seal(eid,"bonus-effect-source-only-v1",inputs,
+                        {"review":("source/"+eid+".json",effect_doc)})
+            pin=owner.digest(owner.canonical({"gear":gear["receipt_sha256"],
+                "effect_review":review["receipt_sha256"]}).encode("utf8"))
+            def read(pin=None):
+                return owner.read_sealed_selectable_gear_generation(stage_root=root,
+                    build=BUILD,generation_sha256=pin)
+            def snapshot():
+                return {str(p.relative_to(root)):p.read_bytes()
+                        for p in root.rglob("*") if p.is_file()}
+            before=snapshot()
+            # A different compiler is not current admission authority.
+            self.assertIsNone(read())
+            self.assertIsNone(read("f"*64))
+            old=read(gear["receipt_sha256"])
+            self.assertEqual(old["candidate"],base)
+            self.assertTrue(old["a7_historical_compact_semantics_rechecked"])
+            self.assertFalse(old["a7_historical_input_fingerprint_rederived"])
+            self.assertEqual(old["a7_source_receipt_sha256"],audit["receipt_sha256"])
+            restored=read(pin)
+            self.assertEqual(restored["candidate"],expected)
+            self.assertEqual(restored["source_generation_sha256"],pin)
+            self.assertEqual((restored["network_calls"],restored["native_calls"]),(0,0))
+            self.assertEqual(snapshot(),before)
+            # Corruption and replacement are rejected, not repaired in place.
+            for path in ("source/"+aid+".json","source/"+eid+".json",
+                         rel+"v163_selectable_extension.json",rel+"v167_candidates.json"):
+                p=root/path;raw=p.read_bytes();p.write_bytes(raw+b" ")
+                self.assertIsNone(read(pin),path)
+                p.write_bytes(raw)
+            # A newly sealed but semantically wrong A7 report cannot authorize
+            # historical replay even though its output digest verifies.
+            (root/("source/"+aid+".json")).unlink()
+            (root/".stage_receipts"/(aid+".json")).unlink()
+            seal(aid,"v405-source-choice-proof-v1",audit_inputs,
+                 {"a7_provenance":("source/"+aid+".json",
+                    {**audit_doc,"public_candidate_count":999})})
+            self.assertIsNone(read(pin))
+
     def test_fixed_special_primary_consistency_in_base_and_refresh(self):
         import v167_product_season_gear_adapter as product_gear
         base=product_gear.read()

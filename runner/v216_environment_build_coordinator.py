@@ -6001,22 +6001,25 @@ def _read_sealed_effect_option_overlay(root,build,stage,candidate,*,diagnostics=
             if (review.get("schema")!=bonus_effect_review.SCHEMA or
                     review.get("game_build")!=build or inputs.get("game_build")!=build or
                     inputs.get("gear_receipt_sha256")!=stage["receipt_sha256"] or
-                    inputs.get("code_sha256")!=code or
+                    not re.fullmatch(r"[0-9a-f]{64}",str(inputs.get("code_sha256",""))) or
+                    (generation_sha256 is None and inputs.get("code_sha256")!=code) or
                     sid!=_derived_source_generation("season-bonus-effect-review",inputs)):
                 report(sid,"REVIEW_IDENTITY_MISMATCH");continue
             receipt=stage_engine.verify_stage(root=root,stage_id=sid,
                 stage_version="bonus-effect-source-only-v1",inputs=inputs,outputs={"review":rel})
+            identity=digest(canonical({"gear":stage["receipt_sha256"],
+                "effect_review":receipt["receipt_sha256"]}).encode("utf8"))
+            # An older compiler is only acceptable for the exact pinned
+            # receipt lineage, never for a fresh/default option projection.
+            if generation_sha256 is not None and identity!=generation_sha256:continue
             rows=review.get("selected_effect_option_rows",[])
             if not rows:
                 report(sid,"NO_SELECTED_EFFECT_OPTION_ROWS");continue
             merged=product_gear_db.merge_effect_option_rows(candidate,rows)
-            identity=digest(canonical({"gear":stage["receipt_sha256"],
-                "effect_review":receipt["receipt_sha256"]}).encode("utf8"))
             if generation_sha256 is not None:
-                if identity==generation_sha256:
-                    report(sid,"MERGED_PINNED")
-                    return merged,identity
-                continue
+                report(sid,"MERGED_PINNED" if inputs["code_sha256"]==code
+                       else "MERGED_PINNED_HISTORICAL_COMPILER")
+                return merged,identity
             # Different receipt lineage can produce the exact same public
             # catalogue (e.g. legacy tier raw vs shared raw). Equivalent
             # results are not ambiguous; actual differing rows still are.
@@ -6675,15 +6678,62 @@ def _read_verified_compact_gear_json(stage, name, entry):
     return json.loads(raw.decode("utf8"))
 
 
+def _recheck_pinned_a7_original(*,root,build,stage,source,candidate,delve,parent_sha):
+    """Recheck compact source semantics for a historical pinned generation.
+
+    Legacy A7 receipts store a one-way input fingerprint, not the original
+    compiler hash. Do not pretend to reconstruct it. Require an intact old
+    sealed report AND exact equality with a new independent A7 assessment
+    of the same authenticated original bytes. This is read-only replay, not
+    permission to publish a new/default catalogue.
+    """
+    source_sha=stage["outputs"]["expanded_source"]["sha256"]
+    candidate_sha=stage["outputs"]["candidate"]["sha256"]
+    expected=a7_source_contract.assess(
+        source=source,catalog=candidate,expected_game_build=build,
+        source_report_sha256=source_sha,candidate_sha256=candidate_sha,
+        delve=delve.get("report"))
+    need(expected.get("parent_v163_sha256")==parent_sha,
+         "PINNED_A7_ORIGINAL_PARENT_DRIFT")
+    receipts=sorted((root/".stage_receipts").glob("season-gear-provenance-*.json"))
+    need(len(receipts)<=64,"PINNED_A7_ORIGINAL_RECEIPTS_LIMIT")
+    for path in receipts:
+        try:
+            sid=path.stem
+            if not re.fullmatch(r"season-gear-provenance-[0-9a-f]{24}",sid):continue
+            rel="source/"+sid+".json"
+            files,stamp_path=stage_engine._safe_paths(root,sid,{"a7_provenance":rel})
+            stamp=stage_engine._read_receipt(stamp_path)
+            if (stamp.get("status")!="COMPLETE" or stamp.get("stage_id")!=sid or
+                    stamp.get("stage_version")!="v405-source-choice-proof-v1" or
+                    stamp.get("output_paths")!={"a7_provenance":rel} or
+                    not re.fullmatch(r"[0-9a-f]{64}",str(stamp.get("input_fingerprint","")))):
+                continue
+            report=_read_verified_compact_gear_json(stamp,"a7_provenance",files["a7_provenance"])
+            if report==expected:
+                # The old opaque input fingerprint is not re-derived.
+                # Both compact input hashes and every semantic report field
+                # have instead been independently checked by current A7.
+                return {"receipt_sha256":stamp["receipt_sha256"],
+                        "historical_input_fingerprint_rederived":False}
+        except (stage_engine.StageExecutionBlocked,OSError,ValueError,TypeError,KeyError):
+            continue
+    return None
+
+
 def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=None,
                                            _allow_crafted_sets=True):
     """Read an existing derived source plus its A7 proof; no HTTP or writes.
 
     Never choose among conflicting generations; a verified recovery of a
     previously pending optional source can supersede its unchanged rows.
-    Current compiler identity is checked against the sealed A7 stage. Original numeric installation is
-    authenticated separately by the caller. Return None for optional gaps.
+    Fresh choices require the current compiler identity. Historical exact
+    pins can recheck original compact A7 evidence without rewriting receipts.
+    Original numeric installation is authenticated separately by the caller.
+    Return None for optional gaps.
     """
+    if generation_sha256 is not None and (type(generation_sha256) is not str or
+            not re.fullmatch(r"[0-9a-f]{64}",generation_sha256)):return None
     root=pathlib.Path(stage_root)
     receipts=root/".stage_receipts"
     if not receipts.is_dir() or receipts.is_symlink():return None
@@ -6731,21 +6781,33 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                     "code_sha256":a7_code}
                 audit_id=_derived_source_generation("season-gear-provenance",audit_inputs)
                 audit_rel="source/"+audit_id+".json"
-                audit=stage_engine.verify_stage(root=root,stage_id=audit_id,
-                    stage_version="v405-source-choice-proof-v1",inputs=audit_inputs,
-                    outputs={"a7_provenance":audit_rel})
-                proof=json.loads((root/audit_rel).read_text("utf8"))
-                if (proof.get("schema")!=a7_source_contract.SCHEMA or
-                    proof.get("status")!="A7_PUBLIC_CANDIDATE_ORIGINS_AUTO_RECONCILED_SOURCE_ONLY" or
-                    proof.get("game_build")!=build or
-                    proof.get("parent_v163_sha256")!=parent_sha or
-                    proof.get("original_v163_sha256")!=source_sha or
-                    proof.get("v167_candidate_sha256")!=candidate_sha):continue
+                historical_a7=False
+                delve=None
+                try:
+                    audit=stage_engine.verify_stage(root=root,stage_id=audit_id,
+                        stage_version="v405-source-choice-proof-v1",inputs=audit_inputs,
+                        outputs={"a7_provenance":audit_rel})
+                    proof=json.loads((root/audit_rel).read_text("utf8"))
+                    if (proof.get("schema")!=a7_source_contract.SCHEMA or
+                        proof.get("status")!="A7_PUBLIC_CANDIDATE_ORIGINS_AUTO_RECONCILED_SOURCE_ONLY" or
+                        proof.get("game_build")!=build or
+                        proof.get("parent_v163_sha256")!=parent_sha or
+                        proof.get("original_v163_sha256")!=source_sha or
+                        proof.get("v167_candidate_sha256")!=candidate_sha):continue
+                except stage_engine.StageExecutionBlocked:
+                    if generation_sha256 is None:continue
+                    audit=None
                 source=_read_verified_compact_gear_json(stage,"expanded_source",files["expanded_source"])
                 if source.get("parent_v163_sha256")!=parent_sha or source.get("build")!=build:continue
                 candidate=_read_verified_compact_gear_json(stage,"candidate",files["candidate"])
                 if candidate.get("season_build")!=build:continue
                 product_gear_db.validate(candidate)
+                if audit is None:
+                    delve=_read_verified_compact_gear_json(stage,"delve",files["delve"])
+                    audit=_recheck_pinned_a7_original(root=root,build=build,stage=stage,
+                        source=source,candidate=candidate,delve=delve,parent_sha=parent_sha)
+                    if audit is None:continue
+                    historical_a7=True
                 original_candidate=candidate
                 generation=stage["receipt_sha256"]
                 # Explicit old pinned sessions retain their original generation.
@@ -6785,9 +6847,13 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                         generation_sha256=generation_sha256)
                     if sets is not None:candidate,generation=sets
                 if generation_sha256 is not None and generation_sha256!=generation:continue
-                delve=_read_verified_compact_gear_json(stage,"delve",files["delve"])
+                if delve is None:
+                    delve=_read_verified_compact_gear_json(stage,"delve",files["delve"])
                 report=delve.get("report") or {}
                 record={"candidate":candidate,
+                    **({"a7_historical_compact_semantics_rechecked":True,
+                        "a7_historical_input_fingerprint_rederived":False}
+                       if historical_a7 else {}),
                     "source_generation_sha256":generation,
                     "a7_source_receipt_sha256":audit["receipt_sha256"],
                     "supplementary_delve_status":delve.get("status"),
