@@ -17,5 +17,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Install existing core HTTP schema dependencies
+        run: python -m pip install -r requirements-web.txt
       - name: Independent Addon A planning tests (no Native)
         run: python -u addons/test_ssfindout_addon_a.py -v
