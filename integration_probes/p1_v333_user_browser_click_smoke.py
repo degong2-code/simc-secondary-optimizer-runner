@@ -173,4 +173,130 @@ def main():
                 encoding="utf8")
             print("V333_BROWSER "+json.dumps(report,ensure_ascii=False),flush=True)
 
-if __name__=="__main__":main()
+def export_only():
+    """Focused real Chrome download on existing loopback server; fake saved observations, not DPS."""
+    import hashlib
+    import threading
+    import zipfile
+    from unittest import mock
+    import uvicorn
+    from fastapi.testclient import TestClient
+    import v113_local_web_api as web
+    import v106_user_session_controller as sessions
+    lr=web.longrun_sessions
+    digest=lambda b:hashlib.sha256(b).hexdigest()
+    out=ROOT/"out";out.mkdir(exist_ok=True)
+    report={"schema":"v333_best_export_browser_v1","status":"NOT_STARTED",
+            "synthetic_observations":True,"new_native_calls":0}
+    driver=None;server=None;thread=None
+    try:
+        with tempfile.TemporaryDirectory(prefix="v333-export-") as tmp:
+            root=pathlib.Path(tmp);download=root/"downloads";download.mkdir()
+            binary=root/"fake_simc.exe";binary.write_bytes(b"FAKE_SIMC_BINARY_ZERO_NATIVE")
+            token="offline-only-token"
+            app=web.create_app(root=root/"runs",token=token,update_root=root/"updates",
+                               batch_root=root/"batch",simc_root=root)
+            client=TestClient(app,base_url=URL.rstrip("/"))
+            headers={"x-simc-local-token":token,"origin":URL.rstrip("/")}
+            with mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE")):
+                plan=client.post("/api/v1/sessions/plan",headers=headers,json={
+                    "controls":sessions.standard_controls(),"binary":str(binary),
+                    "revision":"7bc1071","static_cache":None})
+            need(plan.status_code==200,"EXPORT_PLAN_"+str(plan.status_code))
+            sid=plan.json()["session_id"];folder=root/"runs"/sid
+            lr.config_path(folder).write_text(json.dumps({"schema":lr.SCHEMA,
+                "native_budget":64,"manifest_sha256":lr.source_identity(folder)}),encoding="utf8")
+            output=lr.stage_path(folder,64)/"simc_results"
+            identity=json.loads((folder/"V106_SESSION_IDENTITY.json").read_text("utf8"))
+            user=identity["user"];ratings=dict(zip(lr.durable.scenario.STATS,(769,933,1141,317)))
+            rows=[]
+            for i,n,dps in ((0,56,190000),(1,320,185303.2)):
+                case=lr.durable.case_folder(output,i);case.mkdir(parents=True)
+                raw=("talents="+user["character"]["talents"]+"\niterations="+str(n)+"\n").encode()
+                native=json.dumps({"synthetic_test":True,"iterations":n}).encode()
+                key=str(i+1)*64
+                row={"index":i,"iterations":n,"phase":"scout" if i==0 else "precision",
+                     "final_T":ratings,"case_key":key,"input_sha256":digest(raw),
+                     "native_sha256":digest(native),"dps_mean":dps,"dps_sem":287.14,"samples":n}
+                receipt={"status":"PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT",
+                    "target":ratings,"case_key":key,"iterations":n,"input_sha256":digest(raw),
+                    "native_json_sha256":digest(native),"dps_mean":dps,"dps_sem":287.14,
+                    "dps_samples":n,"simc_binary_sha256":identity["simc_binary_sha256"],
+                    "native_revision":"7bc1071"}
+                (case/"input.simc").write_bytes(raw);(case/"result.json").write_bytes(native)
+                (case/"native_receipt.json").write_text(json.dumps(receipt),encoding="utf8")
+                rows.append(row)
+            (output/"V291_JOURNAL.jsonl").write_text(
+                "".join(json.dumps(r)+"\n" for r in rows),encoding="utf8")
+            # Paused two-case history: do not falsely claim a full 64-case run.
+            status="PAUSED_INVOCATION_NATIVE_BUDGET"
+            (output/"V291_RESULT.json").write_text(json.dumps({"status":status,
+                "completed_cases":2,"native_attempts_cumulative":2,
+                "verified_cache_cases_this_invocation":0,"confidence_for_display":0.95,
+                "no_global_optimum_proof":True,"summary":{"final_T":3160,"underlying_B":3160,
+                "fixed_O":dict.fromkeys(ratings,0),"observed_best_T":ratings,
+                "observed_best_dps":185303.2,"observed_best_sem":287.14,
+                "observed_unique_targets":1,"material_alternatives":[]}}),encoding="utf8")
+            (output/"V291_PROGRESS.json").write_text(json.dumps({"status":status,
+                "completed_cases":2,"native_attempts_cumulative":2}),encoding="utf8")
+            lr.state(folder,status,native_calls=2)
+            before={str(p.relative_to(folder)):digest(p.read_bytes()) for p in folder.rglob("*") if p.is_file()}
+            server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=8765,log_level="error"))
+            thread=threading.Thread(target=server.run,daemon=True);thread.start()
+            for _ in range(100):
+                if server.started:break
+                time.sleep(.05)
+            need(server.started,"EXPORT_SERVER_NOT_READY")
+            options=Options()
+            for arg in ("--headless=new","--no-sandbox","--disable-dev-shm-usage","--window-size=1440,1000"):
+                options.add_argument(arg)
+            options.add_experimental_option("prefs",{"download.default_directory":str(download),
+                "download.prompt_for_download":False,"download.directory_upgrade":True})
+            options.set_capability("goog:loggingPrefs",{"browser":"ALL","performance":"ALL"})
+            driver=webdriver.Chrome(options=options)
+            driver.execute_cdp_cmd("Browser.setDownloadBehavior",{"behavior":"allow","downloadPath":str(download)})
+            # Worker launch would fail the test, rather than silently start Native.
+            with mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE")):
+                driver.get(URL);wait=WebDriverWait(driver,25)
+                wait.until(lambda d:d.execute_script("return state.token==='offline-only-token' && state.defaults.length>0"))
+                # Invoke existing history read route, then click the real rendered export button.
+                driver.execute_async_script("const id=arguments[0],done=arguments[1];openHistoryResult(id).then(()=>done(true)).catch(e=>done(String(e)));",sid)
+                wait.until(lambda d:d.find_element(By.ID,"result-best-export").is_displayed())
+                need(driver.execute_script("return state.viewedSession")==sid,"EXPORT_WRONG_SESSION")
+                need(driver.execute_script("return state.resultExportSelection.caseKey")==rows[1]["case_key"],
+                     "EXPORT_WRONG_CASE")
+                driver.find_element(By.ID,"result-best-export").click()
+                target=download/("SSfindout-"+sid+"-best.zip")
+                wait.until(lambda d:target.is_file() and not list(download.glob("*.crdownload")))
+                with zipfile.ZipFile(target) as z:
+                    need(z.testzip() is None and set(z.namelist())=={"input.simc","result.json","observation.json"},
+                         "EXPORT_ZIP_ENTRIES")
+                    for name in ("input.simc","result.json"):
+                        need(z.read(name)==(case/name).read_bytes(),"EXPORT_BYTES_"+name)
+                    meta=json.loads(z.read("observation.json"))
+                    need(meta["case_index"]==1 and meta["case_key"]==rows[1]["case_key"] and
+                        meta["iterations"]==320 and meta["native_calls_now"]==0 and
+                        meta["sha256"]=={"input.simc":rows[1]["input_sha256"],
+                                         "result.json":rows[1]["native_sha256"]},"EXPORT_META")
+                after={str(p.relative_to(folder)):digest(p.read_bytes()) for p in folder.rglob("*") if p.is_file()}
+                need(before==after,"EXPORT_SESSION_CHANGED")
+                requests=[json.loads(x["message"])["message"] for x in driver.get_log("performance")]
+                urls=[x["params"]["request"] for x in requests if x["method"]=="Network.requestWillBeSent"]
+                exports=[r for r in urls if "/longrun/export-best?" in r["url"]]
+                need(len(exports)==1 and exports[0]["method"]=="GET","EXPORT_REQUEST_COUNT")
+                need(not any(r["method"]=="POST" and "/longrun/start" in r["url"] for r in urls),"EXPORT_START_POST")
+                report.update(status="PASS",browser=driver.capabilities.get("browserVersion"),
+                    filename=target.name,zip_bytes=target.stat().st_size,zip_sha256=digest(target.read_bytes()),
+                    case_index=1,iterations=320,zip_entries=3,session_files_unchanged=len(before),
+                    export_get_requests=1,optimizer_start_requests=0)
+    finally:
+        if driver is not None:driver.quit()
+        if server is not None:server.should_exit=True
+        if thread is not None:thread.join(timeout=5)
+        (out/"v333_best_export_receipt.json").write_text(
+            json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
+        print("V333_BEST_EXPORT_BROWSER "+json.dumps(report,ensure_ascii=False),flush=True)
+
+if __name__=="__main__":
+    if sys.argv[1:]==["--export-only"]:export_only()
+    else:main()
