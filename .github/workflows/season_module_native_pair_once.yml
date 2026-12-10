@@ -416,3 +416,132 @@ jobs:
           path: out/quality-first-native/
           retention-days: 30
           if-no-files-found: warn
+
+  r08-observed-alternative-diversity:
+    # Read-only analysis of two retained public research campaigns, not Native.
+    if: contains(github.event.head_commit.message, '[r08-diversity-once]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        with:
+          name: quality-first-historical-deferral-native
+          run-id: 48543308915
+          github-token: ${{ github.token }}
+          path: out/r08-round7
+      - uses: actions/download-artifact@v5
+        with:
+          name: quality-first-historical-deferral-native
+          run-id: 48547796270
+          github-token: ${{ github.token }}
+          path: out/r08-round8
+      - name: Reuse actual summary and compare presentation-only grouping
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, itertools, json, math, pathlib, sys
+          sys.path.insert(0, "runner")
+          import v094_durable_inclusive_adaptive_runner as summary
+          STATS=tuple(summary.scenario.STATS)
+          def need(ok, reason):
+              if not ok:
+                  raise ValueError(reason)
+          def sha(p):
+              return hashlib.sha256(p.read_bytes()).hexdigest()
+          def vector(row):
+              return tuple(row["B"][k] for k in STATS)
+          def dist(a,b):
+              return sum(abs(x-y) for x,y in zip(vector(a),vector(b)))//2
+          def compact(row):
+              return dict(B=vector(row), dps=row["dps_mean"],
+                          sem=row["dps_sem"], loss_pct=100*row["observed_relative_dps_loss"],
+                          leader_moved=row["base_rating_moved"], label=row["label"])
+          def grouping(alts, threshold):
+              # First-fit nearest representative in existing descending DPS order.
+              # No transitive chain-merging; every hidden member is close to its rep.
+              groups=[]
+              for row in alts:
+                  close=[(dist(row,g[0]),i) for i,g in enumerate(groups)
+                         if dist(row,g[0])<threshold]
+                  if close:
+                      groups[min(close)[1]].append(row)
+                  else:
+                      groups.append([row])
+              reps=[g[0] for g in groups]
+              need(all(dist(x,y)>=threshold for x,y in itertools.combinations(reps,2)),
+                   "REP_SPACING")
+              need(sum(map(len,groups))==len(alts),"LOSS_OF_GROUP_MEMBER")
+              need(all(dist(g[0],r)<threshold and
+                       g[0]["dps_mean"]>=r["dps_mean"] for g in groups for r in g),
+                   "GROUP_REP_ORDER")
+              return dict(reps=len(reps),groups=[
+                  dict(representative=compact(g[0]),members=[
+                      dict(**compact(r),distance_to_rep=dist(g[0],r))
+                      for r in g[1:]]) for g in groups])
+          report=[]
+          for rnd,count in ((7,69),(8,67)):
+              root=pathlib.Path("out/r08-round"+str(rnd))
+              doc=json.loads((root/"receipt.json").read_text())
+              need(doc["status"]=="PASS_HISTORICAL_NATIVE_COMPARISON","CAMPAIGN_STATUS")
+              need(doc["game_build"]=="12.1.7.71319" and doc["B"]==2965,
+                   "CAMPAIGN_SCOPE")
+              need(doc["physical_native_attempts"]==len(doc["native_records"])==count,
+                   "NATIVE_COUNT")
+              need(len({r["seed"] for r in doc["native_records"]})==count,"SEEDS")
+              records={}
+              for r in doc["native_records"]:
+                  case=root/r["case"]
+                  need(sha(case/"input.simc")==r["input_sha256"] and
+                       sha(case/"result.json")==r["json2_sha256"],"RAW_SHA")
+                  need(sum(r["target"].values())==doc["B"],"TOTAL")
+                  records[r["case"]]=r
+              for arm in ("base","defer"):
+                  rows=doc["arms"][arm]["rows"]
+                  need(len(rows)==64 and sum(r["iterations"] for r in rows)==5696,"ARM_COST")
+                  for r in rows:
+                      need(all(r[k]==records[r["case"]][k] for k in
+                               ("target","iterations","dps_mean","dps_sem","seed",
+                                "input_sha256","json2_sha256")),"ROW_BINDING")
+                  obs=[dict(v092_base_target=r["target"],target=r["target"],
+                            iterations=r["iterations"],case_key=r["input_sha256"],
+                            dps_mean=r["dps_mean"],dps_sem=r["dps_sem"]) for r in rows]
+                  # Research receipts do not store production case_key. Hash is
+                  # a surrogate tie-break; reject ties among representative means.
+                  latest={}
+                  for r in obs:
+                      k=tuple(r["target"][s] for s in STATS)
+                      if k not in latest or r["iterations"]>latest[k]["iterations"]:
+                          latest[k]=r
+                  need(len({r["dps_mean"] for r in latest.values()})==len(latest),"MEAN_TIE")
+                  result=summary._candidate_summary(obs,doc["B"],dict.fromkeys(STATS,0))
+                  need(result["observed_best_T"]==doc["prefrozen_finalists"][arm],
+                       "LEADER_DRIFT")
+                  alts=result["material_alternatives"]
+                  threshold=math.ceil(doc["B"]*result["material_threshold_B_fraction"])
+                  pairs=[dist(a,b) for a,b in itertools.combinations(alts,2)]
+                  rec=dict(round=rnd,arm=arm,raw_pairs_sha_verified=count,
+                           leader=result["observed_best_T"],best_dps=result["observed_best_dps"],
+                           alternatives=len(alts),min_pair_distance=min(pairs,default=None),
+                           pairs_one_rating=sum(d==1 for d in pairs),
+                           pairs_below_material=sum(d<threshold for d in pairs),
+                           material_rating_threshold=threshold,
+                           original=[compact(r) for r in alts],
+                           adjacent_only=grouping(alts,2),
+                           material=grouping(alts,threshold))
+                  report.append(rec)
+                  print("R08_RESULT "+json.dumps(rec,separators=(",",":")),flush=True)
+          out=pathlib.Path("out/r08-summary.json")
+          out.write_text(json.dumps(dict(status="PASS",native_calls_now=0,arms=report),indent=2))
+          print("R08_DONE arms=4 Native=0",flush=True)
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: r08-public-observed-alternative-diversity
+          path: out/r08-summary.json
+          retention-days: 30
