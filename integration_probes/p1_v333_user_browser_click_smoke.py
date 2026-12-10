@@ -240,6 +240,18 @@ def export_only():
             (output/"V291_PROGRESS.json").write_text(json.dumps({"status":status,
                 "completed_cases":2,"native_attempts_cumulative":2}),encoding="utf8")
             lr.state(folder,status,native_calls=2)
+            # Isolate backend readiness/context from the actual browser path.
+            prefix="/api/v1/sessions/"+sid+"/longrun/"
+            with mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE")):
+                for route in ("status","result","result-context"):
+                    response=client.get(prefix+route,headers=headers)
+                    report["preflight_"+route]={"http":response.status_code}
+                    need(response.status_code==200,"EXPORT_PREFLIGHT_"+route+":"+response.text[:400])
+                    doc=response.json()
+                    if route=="status":
+                        need(doc["result_ready"] and not doc["active"],"EXPORT_FIXTURE_NOT_READY")
+                    if route=="result-context":
+                        need(doc["candidate"]["case_key"]==rows[1]["case_key"],"EXPORT_CONTEXT_WRONG_CASE")
             before={str(p.relative_to(folder)):digest(p.read_bytes()) for p in folder.rglob("*") if p.is_file()}
             server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=8765,log_level="error"))
             thread=threading.Thread(target=server.run,daemon=True);thread.start()
@@ -258,10 +270,29 @@ def export_only():
             # Worker launch would fail the test, rather than silently start Native.
             with mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE")):
                 driver.get(URL);wait=WebDriverWait(driver,25)
-                wait.until(lambda d:d.execute_script("return state.token==='offline-only-token' && state.defaults.length>0"))
-                # Invoke existing history read route, then click the real rendered export button.
-                driver.execute_async_script("const id=arguments[0],done=arguments[1];openHistoryResult(id).then(()=>done(true)).catch(e=>done(String(e)));",sid)
-                wait.until(lambda d:d.find_element(By.ID,"result-best-export").is_displayed())
+                # defaults are populated mid-initialize, before fillDefault and
+                # the final view switch. Wait for actual startup completion.
+                wait.until(lambda d:d.execute_script("return state.token==='offline-only-token' && state.defaults.length>0 && state.pollTimer!==null && currentView==='optimizer' && !state.busy"))
+                report["browser_stage"]="STARTUP_READY"
+                driver.find_element(By.CSS_SELECTOR,"[data-view='history']").click()
+                selector="[data-record-id='"+sid+"'] .history-open-action"
+                wait.until(lambda d: any(e.is_displayed() and e.is_enabled() for e in d.find_elements(By.CSS_SELECTOR,selector)))
+                driver.find_element(By.CSS_SELECTOR,selector).click()
+                report["browser_stage"]="HISTORY_CLICKED"
+                wait.until(lambda d:d.execute_script("return currentView==='results' && state.viewedSession===arguments[0] && !$('filled-result').hidden",sid))
+                report["browser_stage"]="RESULT_RENDERED"
+                try:
+                    wait.until(lambda d:d.find_element(By.ID,"result-best-export").is_displayed())
+                except Exception:
+                    report["browser_state"]=driver.execute_script("""
+                        return {view:currentView,filled:!$('filled-result').hidden,
+                          contextKey:!!state.resultContextKey,selection:!!state.resultExportSelection,
+                          contextStatus:$('result-context-status').textContent,
+                          exportHidden:$('result-best-export').hidden,
+                          retryHidden:$('result-context-load').hidden};
+                    """)
+                    raise
+                report["browser_stage"]="EXPORT_VISIBLE"
                 need(driver.execute_script("return state.viewedSession")==sid,"EXPORT_WRONG_SESSION")
                 need(driver.execute_script("return state.resultExportSelection.caseKey")==rows[1]["case_key"],
                      "EXPORT_WRONG_CASE")
@@ -285,7 +316,7 @@ def export_only():
                 exports=[r for r in urls if "/longrun/export-best?" in r["url"]]
                 need(len(exports)==1 and exports[0]["method"]=="GET","EXPORT_REQUEST_COUNT")
                 need(not any(r["method"]=="POST" and "/longrun/start" in r["url"] for r in urls),"EXPORT_START_POST")
-                report.update(status="PASS",browser=driver.capabilities.get("browserVersion"),
+                report.update(status="PASS",browser_stage="ZIP_VERIFIED",browser=driver.capabilities.get("browserVersion"),
                     filename=target.name,zip_bytes=target.stat().st_size,zip_sha256=digest(target.read_bytes()),
                     case_index=1,iterations=320,zip_entries=3,session_files_unchanged=len(before),
                     export_get_requests=1,optimizer_start_requests=0)
