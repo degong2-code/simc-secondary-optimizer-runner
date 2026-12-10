@@ -303,7 +303,28 @@ def export_only():
                 toggle=driver.find_element(By.ID,"alternative-view-toggle")
                 need(toggle.is_displayed() and "전체 3개" in toggle.text,"GROUPED_TOGGLE")
                 need("유사 분포 1개" in shown()[1].text,"GROUPED_MEMBER_COUNT")
-                toggle.click()
+                # CSS smooth scroll may still be in flight when WebDriver's
+                # implicit scroll/click occurs. Center and verify actual hit
+                # target first; keep genuine browser clicks, never JS click.
+                def click_visible(element_id):
+                    el=driver.find_element(By.ID,element_id)
+                    driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'});",el)
+                    def hit(d):
+                        return d.execute_script("""
+                            const e=arguments[0],r=e.getBoundingClientRect(),
+                              x=r.left+r.width/2,y=r.top+r.height/2;
+                            return x>=0&&x<innerWidth&&y>=0&&y<innerHeight&&
+                              e.contains(document.elementFromPoint(x,y));
+                            """,el)
+                    try:wait.until(hit)
+                    except Exception:
+                        report["click_geometry"]=driver.execute_script("""
+                            const e=arguments[0],r=e.getBoundingClientRect(),p=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+                            return {id:e.id,rect:r.toJSON(),viewport:[innerWidth,innerHeight],hit:p?.id||p?.tagName||null};
+                            """,el)
+                        raise
+                    el.click()
+                click_visible("alternative-view-toggle")
                 need(len(shown())==4,"ALL_ROW_COUNT")
                 need("95% 기준 낮음" in shown()[-1].text and
                      "95% 우열 미확정" in shown()[1].text,"MIXED_VERDICT_PRESERVATION")
@@ -313,7 +334,7 @@ def export_only():
                 # inconsistent vectors fail open to the ungrouped list.
                 driver.execute_script("renderResult(arguments[0]);",saved_payload)
                 need(len(shown())==4,"RERENDER_DISPLAY_CHOICE")
-                driver.find_element(By.ID,"alternative-view-toggle").click()
+                click_visible("alternative-view-toggle")
                 need(len(shown())==3,"REGROUP_ROW_COUNT")
                 result=driver.execute_script("""
                     const r=arguments[0], clone=()=>JSON.parse(JSON.stringify(r));
@@ -352,7 +373,7 @@ def export_only():
                 need(driver.execute_script("return state.viewedSession")==sid,"EXPORT_WRONG_SESSION")
                 need(driver.execute_script("return state.resultExportSelection.caseKey")==rows[1]["case_key"],
                      "EXPORT_WRONG_CASE")
-                driver.find_element(By.ID,"result-best-export").click()
+                click_visible("result-best-export")
                 target=download/("SSfindout-"+sid+"-best.zip")
                 wait.until(lambda d:target.is_file() and not list(download.glob("*.crdownload")))
                 with zipfile.ZipFile(target) as z:
