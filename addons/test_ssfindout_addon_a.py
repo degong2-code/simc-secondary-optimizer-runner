@@ -140,4 +140,58 @@ class AddonAControlPlan(unittest.TestCase):
         self.assertNotIn("start_request",result[0])
 
 
+    def test_read_only_source_limit_subset_reused_and_not_admission(self):
+        import tempfile
+        import v216_environment_build_coordinator as owner
+        from ssfindout_addon_a import iter_start_requests
+        request=dict(controls=ux.standard_controls(),binary="fixture/simc",
+                     revision="a"*40,installed_season_game_build="12.1.7.71319",
+                     installed_manifest_sha256="b"*64,max_native_calls=64,
+                     continuous=True)
+        # Synthetic installed-catalog reader results. Run the real v101
+        # combined-limit validator, not a reimplemented count.
+        catalog={"catalog":{"gear":{"slot_groups":{"trinket":[
+            {"item_id":11,"category":"trinket"},
+            {"item_id":22,"category":"trinket"},
+            {"item_id":33,"category":"trinket","source_kinds":["crafted_fixed_gear"]}]}}}}
+        limits={11:{"kind":"unique","limit_category_id":1,"equipment_quantity":1},
+                22:{"kind":"unique","limit_category_id":1,"equipment_quantity":1},
+                33:{"kind":"embellishment","limit_category_id":2,"equipment_quantity":2}}
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(owner,"find_verified_installed_season_environment",
+                                   return_value=({},catalog)) as installed, \
+                 mock.patch.object(owner,"read_trinket_equipment_limits",
+                                   return_value=limits) as reader, \
+                 mock.patch.object(ux.bootstrap,"build",side_effect=AssertionError("NO_BUILD")), \
+                 mock.patch.object(ux,"store_session",side_effect=AssertionError("NO_SESSION")):
+                plans=list(iter_start_requests(request,[11,22,33,44],craft_pair(),
+                                               sessions_root=root))
+                installed.assert_called_once_with(root,334,
+                    expected_game_build="12.1.7.71319",
+                    expected_installed_manifest_sha256="b"*64,
+                    exact_catalog_documents=True)
+                reader.assert_called_once_with(stage_root=pathlib.Path(root).resolve()/
+                    "_fresh_season_sources"/"wago_12.1.7.71319",
+                    build="12.1.7.71319",item_ids={11,22,33},crafted_ids={33})
+            self.assertEqual(len(plans),6)
+            blocked=[p for p in plans if p["status"]=="OBSERVED_SOURCE_CONFLICT"]
+            pending=[p for p in plans if p["status"]=="PENDING_CORE_SOURCE_VALIDATION"]
+            self.assertEqual((len(blocked),len(pending)),(4,2))
+            self.assertEqual({p["reason"] for p in blocked},{
+                "V106_TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",
+                "V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"})
+            self.assertTrue(all("start_request" not in p for p in blocked))
+            self.assertTrue(all(p["controls"]["trinket_ids"][-1]==44 for p in pending))
+            self.assertTrue(all(len(p["controls"]["embellishments"])==2 for p in plans))
+            self.assertTrue(all(44 not in p["source_check"]["observed_limit_item_ids"]
+                                for p in pending))
+            with mock.patch.object(owner,"find_verified_installed_season_environment",
+                                   return_value=None), \
+                 mock.patch.object(owner,"read_trinket_equipment_limits") as reader:
+                missing=list(iter_start_requests(request,[11,22],craft_pair(),sessions_root=root))
+                reader.assert_not_called()
+                self.assertEqual(missing[0]["status"],"PENDING_CORE_SOURCE_VALIDATION")
+                self.assertEqual(missing[0]["source_check"]["status"],"EXACT_INSTALL_NOT_FOUND")
+
+
 if __name__=="__main__":unittest.main()
