@@ -53,12 +53,16 @@ def checked_options(options):
         out[name]=value
     return out
 
-def equipment_line(slot,item_id,ilevel,options=None):
+def equipment_line(slot,item_id,ilevel,options=None,*,resolve_name=False):
     require(slot in SLOTS,"EQUIPMENT_SLOT_UNKNOWN")
     checked_id(item_id);checked_level(ilevel)
     kv=checked_options(options or {})
     # Only exactly the user-selected ID, ilvl and options. No synthetic proc value.
-    segments=[f"{slot}=selected_{item_id}",f"id={item_id}",
+    # Keep historical producer bytes by default; active product opts into
+    # SimC ID-based name resolution (APL refers to canonical item names).
+    require(type(resolve_name) is bool,"ITEM_NAME_RESOLUTION_MODE_INVALID")
+    name="" if resolve_name else f"selected_{item_id}"
+    segments=[f"{slot}={name}",f"id={item_id}",
               f"ilevel={ilevel}","source=local"]
     segments.extend(f"{k}={v}" for k,v in kv.items())
     return ",".join(segments)
