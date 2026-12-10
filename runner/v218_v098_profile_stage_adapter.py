@@ -194,9 +194,18 @@ def build_or_reuse(*,user,session_folder,binary,revision,static_cache,
     paths={name:generated/relative for name,relative in OUTPUTS.items()}
     def execute():
         if verified_fresh_environment_result is not None:
-            if not current_season_product or static_cache is not None:
+            if not current_season_product:
                 raise engine.StageExecutionBlocked(
                     "V218_FRESH_INSTALLED_PROFILE_MODE_MISMATCH")
+            # The ordinary installed route may consume the exact immutable
+            # static snapshot already bound by v106, but not a changed path.
+            if static_cache is not None:
+                with pathlib.Path(static_cache).open("rb") as source:
+                    observed=hashlib.file_digest(source,"sha256").hexdigest()
+                if observed!=identity.get("static_cache_sha256"):
+                    raise engine.StageExecutionBlocked("V218_FRESH_STATIC_CACHE_IDENTITY_DRIFT")
+            elif identity.get("static_cache_sha256") is not None:
+                raise engine.StageExecutionBlocked("V218_FRESH_STATIC_CACHE_IDENTITY_DRIFT")
             # No extra manifest I/O or new admission gate for a BASE run.
             # An actual selected optional effect must match the exact
             # installed source, also checked by v113 before costly Native.
@@ -221,7 +230,8 @@ def build_or_reuse(*,user,session_folder,binary,revision,static_cache,
                 environment_result=verified_fresh_environment_result,
                 season_controls=_verified_fresh_season_consumables(
                     user,installed_environment=installed_doc,installed_path=installed_path),
-                execute=False)
+                execute=False,
+                **({"plain_static_cache_path":static_cache} if static_cache is not None else {}))
         else:
             result=bootstrap.build(user,generated,binary,revision,static_cache,
                 independent_334=independent_334,
