@@ -602,6 +602,10 @@ def result_context(folder):
         "equipment":{k:assignments[k] for k in sorted(slots) if k in assignments},
         "configured_tier_pieces":tiers,
         "raw_gear_override":{k:assignments.get("gear_"+k) for k in durable.scenario.STATS},
+        **({"external_trinkets":native["external_trinkets"],
+            "native_static_rating_including_known_trinkets":
+                native["native_static_rating_including_known_trinkets"]}
+           if "external_trinkets" in native else {}),
         "native_calls_now":0,"network_calls_now":0,
         "saved_receipt_only":True,"independent_effect_verification":False}
 
