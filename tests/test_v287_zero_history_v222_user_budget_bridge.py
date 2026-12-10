@@ -71,9 +71,31 @@ class SelectedTrinketHydrationRegression(unittest.TestCase):
                 self.assertEqual(run.call_count,2)
                 self.assertEqual(partial[0]["identity"]["item_id"],270169)
                 again,calls,_=hydrate._native_batch(root,binary,rev,5,profile,[],[],
-                                   optional_trinkets=rows[1:],optional_outcome={})
-                self.assertEqual((len(again),calls),(1,0))
+                                   optional_trinkets=rows[2:],optional_outcome={})
+                self.assertEqual((len(again),calls),(0,0))
                 self.assertEqual(run.call_count,2)
+                # Required L/G cache and optional receipt are bound to the
+                # actual snapshot; reuse the original completed physical JSON.
+                staged={"schema":"v208_exact_current_special_static_source_v1",
+                        "native_calls":0,"profile":profile,"special_rows":rows[:1],
+                        "trinket_rows":rows[1:],
+                        "changed_G_rows":{"before":[],"after":[]}}
+                user={"special_items":rows[:1],"target":{"final_T":None}}
+                with mock.patch.object(hydrate.bootstrap,"preview_from_environment_build",
+                                       return_value=staged):
+                    result=hydrate.hydrate(user,root,binary,rev,environment_result={},
+                                           discover_existing=True)
+                    self.assertEqual(result["native_new_calls"],0)
+                    self.assertEqual(result["selected_trinket_static"]["unknown_slots"],[])
+                    self.assertEqual(result["selected_static_native_calls"],0)
+                    self.assertTrue(result["selected_trinket_static"]["reused_required_physical_query"])
+                    saved=cache.load(pathlib.Path(result["static_cache_path"]))
+                    self.assertEqual(hydrate.budget.get_native_secondary(saved,rows[1])["haste_rating"],143)
+                    repeated=hydrate.hydrate(user,root,binary,rev,environment_result={},
+                                             discover_existing=True)
+                    self.assertEqual(repeated["selected_static_native_calls"],0)
+                    self.assertEqual(repeated["selected_trinket_static"]["initial_missing_slots"],[])
+                    self.assertEqual(run.call_count,2)
 
 class ZeroHistoryPreprofileUserBudget(unittest.TestCase):
     def setUp(self):
