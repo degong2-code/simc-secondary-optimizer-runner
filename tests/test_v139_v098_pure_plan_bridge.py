@@ -25,6 +25,19 @@ class PurePlanBridge(unittest.TestCase):
           "combat":{"targets":1,"duration_seconds":300,"raid_buffs":True}}
         return root,binary,user
 
+    def test_current_profile_item_name_resolution_preserves_exact_options(self):
+        settings={k:"value" for k in ("spec","race","talents","role",
+                  "fight_style","desired_targets","max_time","optimal_raid")}
+        template="\n".join(k+"=old" for k in settings)+"\ntrinket2=old,id=270169\n"
+        rows={"trinket2":{"item_id":270169,"ilevel":334,
+                          "options":{"bonus_id":"12854/13662"}}}
+        old=boot.replace_assignments(template,settings,rows)
+        new=boot.replace_assignments(template,settings,rows,resolve_item_names=True)
+        self.assertIn("trinket2=,id=270169,ilevel=334,source=local,bonus_id=12854/13662",new)
+        self.assertEqual(new,old.replace("trinket2=selected_270169,","trinket2=,"))
+        self.assertEqual(boot.cache_mod.parse_encoded(new.splitlines()[-1].split("=",1)[1])[1],
+                         boot.cache_mod.parse_encoded(old.splitlines()[-1].split("=",1)[1])[1])
+
     def test_v1105_external_pi_is_runtime_profile_not_CHMV_budget(self):
         import hashlib
         root,binary,user=self.fixture()
