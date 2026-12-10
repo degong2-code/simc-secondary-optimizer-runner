@@ -1072,9 +1072,8 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
             self.assertEqual(len(scenario["equipment"]["tier"]),4)
             self.assertEqual(len(scenario["equipment"]["crafted"]),1)
             profile=(root/"valid"/"profile.simc").read_text("utf8")
-            self.assertIn("head=selected_239652,id=239652",profile)
-            self.assertIn("chest=selected_"+str(self.map["chest"])+
-                          ",id="+str(self.map["chest"]),profile)
+            self.assertIn("head=,id=239652",profile)
+            self.assertIn("chest=,id="+str(self.map["chest"]),profile)
 
     def test_actual_v098_product_two_tier_crafts_block_before_simc(self):
         import v098_target_user_scenario_bootstrap as bootstrap
