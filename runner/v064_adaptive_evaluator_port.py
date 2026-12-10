@@ -259,7 +259,9 @@ def _ingest_parsed_native(request,native_doc,calibration,native_sha):
     if request.get("rating_semantics")=="STATIC_CHMV_C_V1":
         external=request.get("external_trinkets")
         native_target=request.get("native_static_target_including_known_trinkets",request["target"])
-        if external is not None:
+        if external is None:
+            need(native_target==request["target"],"EXTERNAL_TRINKET_PROVENANCE_REQUIRED")
+        else:
             fixed=scenario.vector(external["known_vector"],"EXTERNAL_TRINKET_CHMV")
             need(native_target=={s:request["target"][s]+fixed[s] for s in STATS},
                  "EXTERNAL_TRINKET_STATIC_TARGET_DRIFT")
