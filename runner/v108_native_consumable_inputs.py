@@ -238,13 +238,49 @@ def season_static_consumables_source_only(profile,cfg,*,gem_budget_J,
 
 
 def set_head_gem(profile,head):
-    """Replace ONLY existing head equipment line, preserving other options."""
+    """Apply only gem_id to the already assembled physical head item.
+
+    The earlier equipment producer owns its name, ID, level, source and
+    all other options. Preserve those bytes; do not re-select a naming
+    mode or let a diamond update become a physical equipment replacement.
+    Canonical generated profiles keep the historical sorted option order.
+    """
     import v055_simc_item_selection as items
-    slots=[line for line in profile.splitlines() if line.startswith("head=")]
+    import v046_static_item_cache as cache
+    lines=profile.splitlines(keepends=True)
+    slots=[i for i,line in enumerate(lines) if line.startswith("head=")]
     need(len(slots)==1,"SINGLE_HEAD_REQUIRED")
-    new_line=items.equipment_line(
-        "head",head["item_id"],head["ilevel"],head["options"],
-        resolve_name=slots[0].startswith("head=,"))
-    out=[new_line if line.startswith("head=") else line
-         for line in profile.splitlines()]
-    return "\n".join(out).rstrip()+"\n"
+    i=slots[0]
+    line=lines[i]
+    body=line.rstrip("\r\n")
+    ending=line[len(body):]
+    _,existing=cache.parse_encoded(body.partition("=")[2])
+    target=items.checked_options(head["options"])
+    need(int(existing["id"])==items.checked_id(head["item_id"]) and
+         int(existing["ilevel"])==items.checked_level(head["ilevel"]),
+         "HEAD_GEM_PHYSICAL_ITEM_DRIFT")
+    # No unrelated option may be lost or changed at this late boundary.
+    reserved={"id","ilevel","source","gem_id"}
+    need({k:v for k,v in existing.items() if k not in reserved}==
+         {k:v for k,v in target.items() if k!="gem_id"},
+         "HEAD_GEM_NON_GEM_OPTION_DRIFT")
+    gem=target.get("gem_id")
+    if existing.get("gem_id")==gem:
+        return profile
+    tokens=body.split(",")
+    if "gem_id" in existing:
+        pos=next(j for j,token in enumerate(tokens[1:],1)
+                 if token.startswith("gem_id="))
+        if gem is None:
+            del tokens[pos]
+        else:
+            tokens[pos]="gem_id="+gem
+    else:
+        # Generated v055 lines use id/ilevel/source, then sorted options.
+        # Insertion preserves that layout without sorting unrelated tokens.
+        pos=next((j for j,token in enumerate(tokens[1:],1)
+                  if token.partition("=")[0] not in reserved and
+                     token.partition("=")[0]>"gem_id"),len(tokens))
+        tokens.insert(pos,"gem_id="+gem)
+    lines[i]=",".join(tokens)+ending
+    return "".join(lines)

@@ -482,6 +482,59 @@ class UserTargetBootstrap(unittest.TestCase):
             self.assertEqual((folder/"profile.simc").read_bytes(),raw)
             self.assertFalse((folder/"simc_results").exists())
 
+    def test_head_gem_patch_preserves_unrelated_physical_input_bytes(self):
+        import copy
+        import v108_native_consumable_inputs as consumables
+        import v055_simc_item_selection as items
+        # Source-style explicit name, ID-only and legacy alias are distinct
+        # input identities. A gem-only edit must not choose between them.
+        before="mage=Fixture\n# retained comment\n"
+        after="neck=other,id=123,ilevel=334,source=local\n\n"
+        opts={"bonus_id":"13668/13987","enchant_id":"7999",
+              "gem_id":"240983","redirected_base_stats":"123456"}
+        old=items.equipment_line("head",268265,334,opts,resolve_name=True)
+        row={"slot":"head","item_id":268265,"ilevel":334,"options":opts}
+        for name in ("","selected_268265","exact_source_name"):
+            line=old.replace("head=,","head="+name+",",1)
+            profile=before+line+"\n"+after
+            self.assertEqual(consumables.set_head_gem(profile,row),profile)
+            for gem in ("240967/240916",None):
+                with self.subTest(name=name,gem=gem):
+                    changed=copy.deepcopy(row)
+                    if gem is None:
+                        changed["options"].pop("gem_id")
+                        expected=profile.replace(",gem_id=240983","",1)
+                    else:
+                        changed["options"]["gem_id"]=gem
+                        expected=profile.replace(",gem_id=240983",",gem_id="+gem,1)
+                    self.assertEqual(consumables.set_head_gem(profile,changed),expected)
+                    if gem is None:
+                        self.assertEqual(consumables.set_head_gem(expected,row),profile)
+            for field,value in (("item_id",999999),("ilevel",335)):
+                with self.assertRaisesRegex(ValueError,"HEAD_GEM_PHYSICAL_ITEM_DRIFT"):
+                    consumables.set_head_gem(profile,{**row,field:value})
+            for field,value in (("enchant_id","8000"),("bonus_id","13668"),
+                                ("redirected_base_stats","123457")):
+                bad=copy.deepcopy(row);bad["options"][field]=value
+                with self.assertRaisesRegex(ValueError,"HEAD_GEM_NON_GEM_OPTION_DRIFT"):
+                    consumables.set_head_gem(profile,bad)
+        # Preserve original noncanonical field order, source spelling,
+        # untouched rows and CRLF even when adding a gem.
+        bare="head=real_name,source=local,ilevel=334,id=268265,enchant_id=7999"
+        special=bare+"\r\n"+after.replace("\n","\r\n")
+        head={"item_id":268265,"ilevel":334,"options":{"enchant_id":"7999","gem_id":"240967"}}
+        self.assertEqual(consumables.set_head_gem(special,head),
+                         bare+",gem_id=240967\r\n"+after.replace("\n","\r\n"))
+        # Both original producer formats must still produce byte-identical
+        # canonical output for legitimate add/replace/remove changes.
+        for resolve in (True,False):
+            for gem in (None,"240983","240967"):
+                source_opts={k:v for k,v in opts.items() if k!="gem_id"}
+                if gem is not None:source_opts["gem_id"]=gem
+                line=items.equipment_line("head",268265,334,source_opts,resolve_name=resolve)
+                expected=items.equipment_line("head",268265,334,opts,resolve_name=resolve)
+                self.assertEqual(consumables.set_head_gem(line+"\n",row),expected+"\n")
+
     def test_explicit_combat_defaults_reach_profile_scenario_and_exact_replay(self):
         import copy
         import v064_adaptive_evaluator_port as port
