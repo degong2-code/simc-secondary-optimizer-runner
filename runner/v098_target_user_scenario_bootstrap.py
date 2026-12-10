@@ -931,7 +931,9 @@ def _materialize_admitted_season_v096(*, source_only,season_profile_inputs,
          source_only.get("status")==(
              "SEASON_PROFILE_COMPOSED_NOT_ADMITTED_NO_NATIVE")
          and type(source_only.get("v096_typed_input_unadmitted")) is dict
-         and static_cache_path is None,
+         and (static_cache_path is None or
+              (fresh_installed_environment_path is not None and
+               not user["special_items"] and not user["embellishments"])),
          "SEASON_WRITER_PLAIN_SOURCE_ONLY_PROFILE_REQUIRED")
     draft=source_only["v096_typed_input_unadmitted"]
     seed=draft.get("adaptive_seed_plan_unadmitted")
@@ -1032,7 +1034,8 @@ def _materialize_admitted_season_v096(*, source_only,season_profile_inputs,
               "profile_simc":"profile.simc",
               "scenario_json":"scenario.json",
               "fillers_json":"fillers.json",
-              "static_cache_json":None,
+              "static_cache_json":(str(pathlib.Path(static_cache_path).resolve())
+                                   if static_cache_path is not None else None),
               "weapon_layout":weapon_layout,
               "oil_hands":user["oil_hands"],
               "flask_F":draft["flask_F"],
@@ -1481,6 +1484,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
           independent_334=False,independent_target_level=False,
           source_first_stage=False,current_season_product=False,
           static_special_probe_only=False,source_catalog_path=None,
+          plain_trinket_probe_only=False,
           season_profile_inputs=None,season_environment_receipt_path=None,
           season_source_bundle=None,season_original_source_paths=None,
           season_socket_plan=None,fresh_installed_environment_path=None,
@@ -1564,7 +1568,9 @@ def build(user,folder,binary,revision,static_cache_path=None,
          season_original_source_paths is not None and
          season_profile_inputs is not None and
          season_environment_receipt_path is None and
-         current_season_product and static_cache_path is None),
+         current_season_product and (static_cache_path is None or
+             (not user["special_items"] and not user["embellishments"] and
+              not static_special_probe_only))),
          "FRESH_SEASON_INSTALLED_REQUIRES_ORIGINAL_SOURCE_LINKS")
     # Explicit DK runes in a newly constructed season must be selected from
     # the exact installed, SimC-pinned v212 rune registry. The historical
@@ -1615,6 +1621,10 @@ def build(user,folder,binary,revision,static_cache_path=None,
           and static_cache_path is None),
          "SEASON_WRITER_INTERNAL_SOURCE_AND_NO_STATIC_CACHE_REQUIRED")
     selected_season_items=bool(user["special_items"] or user["embellishments"])
+    need(type(plain_trinket_probe_only) is bool and
+         (not plain_trinket_probe_only or (static_special_probe_only and
+          fresh_installed_environment_path is not None and not selected_season_items)),
+         "PLAIN_TRINKET_PROBE_REQUIRES_INSTALLED_PLAIN_PROFILE")
     # Mixed physical levels need the installed G baseline + exact selected
     # delta owner. The legacy target-level reference must not silently absorb
     # an explicit different item level without that reconciliation.
@@ -1645,7 +1655,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
           and not source_first_stage and not pure_stage
           and (not static_special_probe_only or
                (fresh_installed_environment_path is not None and
-                selected_season_items and
+                (selected_season_items or plain_trinket_probe_only) and
                 season_selected_static_cache_path is None))
           and ENCHANT_FIELD not in user
           and (SEASON_ENCHANT_FIELD not in user or
@@ -2191,7 +2201,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
         need(current_season_product and
              (bool(user["special_items"]) or
               (fresh_installed_environment_path is not None and
-               bool(user["embellishments"]))) and static_cache_path is None,
+               (bool(user["embellishments"]) or plain_trinket_probe_only))) and static_cache_path is None,
              "STATIC_SPECIAL_PROBE_ONLY_EXACT_CURRENT_USER")
         if season_profile_inputs is None:
             probe_profile=oil_mod.configure(
@@ -2204,8 +2214,13 @@ def build(user,folder,binary,revision,static_cache_path=None,
                 season_profile_inputs=season_profile_inputs,
                 season_build=actual_season_build,simc_revision=revision,
                 fillers=None,
-                **({"signed_installed_E":joint_enchant_budget["fixed_E"]}
-                   if joint_enchant_budget is not None else {}))["profile_simc"]
+                signed_installed_E=(joint_enchant_budget["fixed_E"]
+                    if joint_enchant_budget is not None else
+                    dict(selected_installed_E0["fixed_E"])
+                    if type(selected_installed_E0) is dict else
+                    {k:sum(x["fixed_E"][k] for x in selected_installed_E0)
+                     for k in scenario.STATS}
+                    if type(selected_installed_E0) is list else None))["profile_simc"]
         if changed_oiled_hands:
             # This probe measures bare G/L, never O. The actual DPS profile
             # is independently composed with the original verified oil.
@@ -3033,7 +3048,9 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                                    season_controls=None,
                                    selected_static_cache_path=None,
                                    exploration_policy=None,
-                                   static_special_probe_only=False):
+                                   static_special_probe_only=False,
+                                   plain_trinket_probe_only=False,
+                                   plain_static_cache_path=None):
     """Normal v216 source → v098 preview without manual gear/tier/J/F bundling.
 
     The v216 zero-history Build already compiles v191/v213 gear/tier and
@@ -3062,8 +3079,19 @@ def preview_from_environment_build(user,folder,binary,revision,*,
              "SEASON_V216_READY_WITHOUT_ORIGINAL_FRESH_INSTALL")
         installed_path=installed["stage_output_path"]
     selected_items=bool(user.get("special_items") or user.get("embellishments"))
+    need(type(plain_trinket_probe_only) is bool and
+         (not plain_trinket_probe_only or (installed_path is not None and
+          not selected_items and not static_special_probe_only and
+          plain_static_cache_path is None)),
+         "PLAIN_TRINKET_PROBE_REQUIRES_INSTALLED_PLAIN_PROFILE")
+    need(plain_static_cache_path is None or (installed_path is not None and
+         not selected_items and not static_special_probe_only and
+         not plain_trinket_probe_only and selected_static_cache_path is None),
+         "PLAIN_STATIC_CACHE_REQUIRES_INSTALLED_PLAIN_PROFILE")
+    if plain_trinket_probe_only:
+        static_special_probe_only=True
     if static_special_probe_only:
-        need(installed_path is not None and selected_items
+        need(installed_path is not None and (selected_items or plain_trinket_probe_only)
              and selected_static_cache_path is None,
              "STATIC_SPECIAL_PROBE_REQUIRES_VERIFIED_INSTALL")
     if selected_items and (installed_path is None or
@@ -3273,6 +3301,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             diagnostic=diagnostic)
         return recovered,diagnostic
     result=build(user,folder,binary,revision,
+                 **({"static_cache_path":plain_static_cache_path} if plain_static_cache_path is not None else {}),
+                 **({"plain_trinket_probe_only":True} if plain_trinket_probe_only else {}),
                  **({"final_socket_source_consumer":final_socket_source,
                      "final_socket_source_recovery_consumer":recover_final_socket_source}
                     if installed_path is not None and selected_items else {}),
@@ -3480,7 +3510,7 @@ def run_from_verified_environment_build(user,folder,binary,revision,*,
                                         season_controls=None,
                                         exploration_policy=None,
                                         execute=False,cache_only=False,
-                                        open_folder=False):
+                                        open_folder=False,plain_static_cache_path=None):
     """One already-built season -> original v098/v096/v094, no extra G/F Native.
 
     The original v216/v217/v212 install is checked by v096 before the
@@ -3490,7 +3520,9 @@ def run_from_verified_environment_build(user,folder,binary,revision,*,
     result=preview_from_environment_build(
         user,folder,binary,revision,environment_result=environment_result,
         season_controls=season_controls,
-        exploration_policy=exploration_policy)
+        exploration_policy=exploration_policy,
+        **({"plain_static_cache_path":plain_static_cache_path}
+           if plain_static_cache_path is not None else {}))
     if not execute:
         return result
     need(result.get("status")=="READY_SOURCE_BOUND_SEASON_MANIFEST_ZERO_NATIVE"
