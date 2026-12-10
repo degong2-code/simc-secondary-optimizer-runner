@@ -209,6 +209,35 @@ def prepare(profile,doc,fillers,static_cache,weapon_layout,applied_hands,
            if season_oil_by_hand is not None else {}),
         "native_calls":0,"original_v015_v016_integrated":False}
 
+def external_trinket_accounting(prepared,profile):
+    """Known exact cached gear vectors only; missing is not measured zero.
+
+    New ID-resolved product profiles opt in; sealed historical aliases retain
+    their former input/cache contract. No item effect certification.
+    """
+    lines=profile.splitlines()
+    if not all(any(line.startswith(slot+"=,id=") for line in lines)
+               for slot in ("trinket1","trinket2")):
+        return None
+    rows=prepared["static_budget"]["selected_trinkets"]
+    need(len(rows)==2 and {r["slot"] for r in rows}=={"trinket1","trinket2"},
+         "EXTERNAL_TRINKET_SLOT_DRIFT")
+    known=dict.fromkeys(scenario.STATS,0)
+    evidence=[]
+    for row in rows:
+        observed=row["native_static_if_reported"]
+        if observed is not None:
+            scenario.vector(observed,"EXTERNAL_TRINKET_OBSERVED")
+            for s in scenario.STATS:known[s]+=observed[s]
+        evidence.append({"slot":row["slot"],"item_id":row["item_id"],
+                         "observed_vector":copy.deepcopy(observed),
+                         "status":("UNREPORTED_UNKNOWN_NOT_ZERO" if observed is None
+                                   else "CACHED_CLASSIFIED_VECTOR")})
+    return {"known_vector":known,"slots":evidence,
+            "unknown_slots":[r["slot"] for r in evidence if r["observed_vector"] is None],
+            "outside_T":True}
+
+
 def propose(bundle,target,flask_vector,binary_sha,revision,iterations,path):
     need(bundle.get("schema")==SCHEMA and
          bundle.get("status")=="READY_V091_STATIC_C_CANDIDATE",
@@ -233,11 +262,13 @@ def propose(bundle,target,flask_vector,binary_sha,revision,iterations,path):
     # Authoritative user-approved final total. SimC gear_* overrides the
     # oil's rating contribution; add its fixed vector exactly once to that
     # override, not to the scheduler's freely distributed B.
+    external=external_trinket_accounting(bundle["prepared"],oil["profile"])
     out=total_policy.adjust_native_request(
-        out,bundle["approved_total"],target)
+        out,bundle["approved_total"],target,external_trinkets=external)
     need(out["official_total"]==bundle["approved_total"]["final_T"] and
          all(out["raw_gear_override"][s]+flask_vector[s]==
-             out["target"][s] for s in scenario.STATS),
+             out.get("native_static_target_including_known_trinkets",out["target"])[s]
+             for s in scenario.STATS),
          "FINAL_OIL_INCLUSIVE_STATIC_C_DRIFT")
     out["v091_oil_hands"]=oil["applied_hands"]
     out["v091_expected_temporary_enchant"]=(oil["expected_simc_temporary_enchant"])
