@@ -243,7 +243,8 @@ def set_head_gem(profile,head):
     slots=[line for line in profile.splitlines() if line.startswith("head=")]
     need(len(slots)==1,"SINGLE_HEAD_REQUIRED")
     new_line=items.equipment_line(
-        "head",head["item_id"],head["ilevel"],head["options"])
+        "head",head["item_id"],head["ilevel"],head["options"],
+        resolve_name=slots[0].startswith("head=,"))
     out=[new_line if line.startswith("head=") else line
          for line in profile.splitlines()]
     return "\n".join(out).rstrip()+"\n"
