@@ -149,6 +149,69 @@ class V291LongRun(unittest.TestCase):
                 self.assertEqual(again["new_native_this_invocation"],0)
                 self.assertEqual(again["completed_cases"],6)
 
+    def test_primary_native_failure_survives_corrupt_attempt_recount(self):
+        # A real malformed marker on disk, after a synthetic executor failure.
+        # Keep the previous checkpoint and exact pending case; never invent
+        # a count or automatically repeat the unsuccessful invocation.
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as folder:
+            ctx,binary,out=self.fixture(folder)
+            calls=[]
+            def fail_after_first(req,calibration,binary,case,progress,**kwargs):
+                calls.append(req["case_key"])
+                if len(calls)==1:
+                    return fake_native(req,calibration,binary,case,progress,**kwargs)
+                case.mkdir(parents=True,exist_ok=True)
+                (case.parent/"V065_PROGRESS.json").write_bytes(b'{"native_attempts":')
+                raise runner.engine.PipelineBlocked("SIMC_NATIVE_EXIT_7_SEE_UNMODIFIED_STDERR")
+            log=io.StringIO()
+            with mock.patch.object(runner.engine,"execute_one",side_effect=fail_after_first), \
+                 mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes), \
+                 contextlib.redirect_stderr(log):
+                with self.assertRaisesRegex(runner.engine.PipelineBlocked,
+                    "SIMC_NATIVE_EXIT_7_SEE_UNMODIFIED_STDERR"):
+                    runner.run(ctx,F,binary,out,max_native_calls=6)
+                self.assertEqual(len(calls),2)
+                progress=runner.read_json(out/"V291_PROGRESS.json")
+                self.assertEqual(progress["status"],"CHECKPOINTED")
+                self.assertEqual(progress["completed_cases"],1)
+                self.assertEqual(progress["native_attempts_cumulative"],1)
+                self.assertEqual(runner.read_json(out/"V291_PENDING.json")["index"],1)
+                self.assertEqual(len(runner._load_journal(out/"V291_JOURNAL.jsonl")),1)
+                self.assertIn("V291_FAILURE_PROGRESS_WRITE_BLOCKED: JSONDecodeError",log.getvalue())
+                self.assertEqual((runner.case_folder(out,1).parent/"V065_PROGRESS.json").read_bytes(),
+                                 b'{"native_attempts":')
+                # Normal resume still fails closed before any new attempt.
+                # Revalidation calls the original cache-only executor.
+            with mock.patch.object(runner.engine,"execute_one",side_effect=fake_native) as executor, \
+                 mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes):
+                with self.assertRaises(json.JSONDecodeError):
+                    runner.run(ctx,F,binary,out,max_native_calls=6)
+                self.assertEqual(executor.call_count,1)
+                self.assertTrue(executor.call_args.kwargs["cache_only"])
+    def test_primary_native_failure_survives_failure_checkpoint_io(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as folder:
+            ctx,binary,out=self.fixture(folder)
+            original=runner.atomic
+            def atomic(path,doc):
+                if path.name=="V291_PROGRESS.json" and doc.get("status")=="PARTIAL_OR_BLOCKED":
+                    raise OSError("synthetic disk write failure")
+                return original(path,doc)
+            log=io.StringIO()
+            with mock.patch.object(runner,"atomic",side_effect=atomic), \
+                 mock.patch.object(runner.engine,"execute_one",
+                    side_effect=runner.engine.PipelineBlocked("SIMC_NATIVE_EXIT_7_SEE_UNMODIFIED_STDERR")) as executor, \
+                 contextlib.redirect_stderr(log):
+                with self.assertRaisesRegex(runner.engine.PipelineBlocked,"SIMC_NATIVE_EXIT_7"):
+                    runner.run(ctx,F,binary,out,max_native_calls=6)
+                self.assertEqual(executor.call_count,1)
+                self.assertIn("V291_FAILURE_PROGRESS_WRITE_BLOCKED: OSError",log.getvalue())
+                self.assertTrue((out/"V291_PENDING.json").is_file())
+                self.assertFalse((out/"V291_RESULT.json").exists())
+
     def test_experimental_percent_grid_opt_in_seal_and_resume(self):
         # Pure fake executor only; NO real SimC or new DPS evidence.
         with tempfile.TemporaryDirectory() as folder:
