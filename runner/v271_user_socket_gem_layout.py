@@ -346,11 +346,43 @@ def source_supported_socket_candidate(*,intrinsic_counts,selected_rows,
             SOCKET_BONUS_FIELD:bonuses,"game_socket_legal_verified":False}
 
 
-def apply_source_socket_bonuses(rows,plan,need,*,verify_only=False):
-    """Apply only exact item-bound options; preserve other modifiers."""
+def source_effect_bonus_token(proof,*,item_id,ilevel,need):
+    """Serialize one effect-only list from an authenticated selected source."""
+    need(type(proof) is dict and set(proof)=={"item_id","ilevel","bonus_id"}
+         and all(type(proof[k]) is int and proof[k]>0 for k in proof)
+         and proof["item_id"]==item_id and proof["ilevel"]==ilevel,
+         "SOCKET_EFFECT_BONUS_PHYSICAL_SCOPE_DRIFT")
+    return str(proof["bonus_id"])
+
+
+def compose_source_bonus_token(socket_token,effect_token,need):
+    """Keep separately owned effect and socket lists; never union arbitrary options."""
+    if effect_token is None:return socket_token
+    if socket_token is None:return effect_token
+    need(effect_token!=socket_token,"SOCKET_EFFECT_BONUS_DUPLICATE")
+    return effect_token+"/"+socket_token
+
+
+def apply_source_socket_bonuses(rows,plan,need,*,verify_only=False,
+                                effect_bonus_by_slot=None):
+    """Apply exact item-bound options; effect proof is supplied only by the source owner."""
     bonuses=plan.get(SOCKET_BONUS_FIELD,{})
     need(type(bonuses) is dict and set(bonuses)<=set(plan["socket_counts"]),
          "SOCKET_BONUS_PLAN_SCOPE_DRIFT")
+    effects={} if effect_bonus_by_slot is None else effect_bonus_by_slot
+    need(type(effects) is dict and set(effects)<=set(rows),
+         "SOCKET_EFFECT_BONUS_SCOPE_DRIFT")
+    effect_tokens={}
+    for slot,proof in effects.items():
+        row=rows[slot]
+        need("redirected_base_stats" not in row["options"],
+             "SOCKET_EFFECT_BONUS_REDIRECT_CONFLICT")
+        token=source_effect_bonus_token(proof,item_id=row["item_id"],
+                                        ilevel=row["ilevel"],need=need)
+        effect_tokens[slot]=token
+        if slot not in bonuses:
+            need(row["options"].get("bonus_id")==token,
+                 "SOCKET_EFFECT_BONUS_OPTION_CHANGED_OR_CONFLICT")
     for slot,proof in bonuses.items():
         need(type(proof) is dict and set(proof)=={
                 "item_id","bonus_id","added_socket_count"}
@@ -359,9 +391,10 @@ def apply_source_socket_bonuses(rows,plan,need,*,verify_only=False):
              and proof["added_socket_count"]<=plan["socket_counts"][slot],
              "SOCKET_BONUS_PHYSICAL_ITEM_OR_COUNT_DRIFT")
         options=rows[slot]["options"]
-        token=str(proof["bonus_id"])
+        effect=effect_tokens.get(slot)
+        token=compose_source_bonus_token(str(proof["bonus_id"]),effect,need)
         existing=options.get("bonus_id")
-        need(existing==token if verify_only else existing in (None,token),
+        need(existing==token if verify_only else existing in (effect,token),
              "SOCKET_BONUS_OPTION_CHANGED_OR_CONFLICT")
         if not verify_only:options["bonus_id"]=token
 
@@ -408,7 +441,8 @@ def intrinsic_source_plan(*, intrinsic_socket_counts, special_gem_id,
             SOURCE_IDS_FIELD:list(ids)}
 
 
-def arrange(rows, plan, need, *, observed_rating_per_ordinary=None):
+def arrange(rows, plan, need, *, observed_rating_per_ordinary=None,
+            effect_bonus_by_slot=None):
     """Return independent physical rows and an explicitly UNADMITTED J preview.
 
     socket_counts maps chosen physical slots to final gem counts (zero allowed).
@@ -467,7 +501,8 @@ def arrange(rows, plan, need, *, observed_rating_per_ordinary=None):
          "SOCKET_OBSERVED_GEM_RATING_INVALID")
 
     staged = copy.deepcopy(rows)
-    apply_source_socket_bonuses(staged,plan,need)
+    apply_source_socket_bonuses(staged,plan,need,
+                                effect_bonus_by_slot=effect_bonus_by_slot)
     for slot in physical:
         staged[slot]["options"].pop("gem_id", None)
     cursor = iter(ordinary)
@@ -544,7 +579,8 @@ def arrange(rows, plan, need, *, observed_rating_per_ordinary=None):
 
 
 def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
-                           selected_slots,need,diagnostic=None):
+                           selected_slots,need,diagnostic=None,
+                           effect_bonus_by_slot=None):
     """Rebuild exact final layout, not the installed representative J receipt.
 
     Caller authenticates installed scope and same-build metadata/review.
@@ -552,8 +588,9 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
     candidates use the SAME direct-list contract as environment planning
     (socket type 6, optionally type 26). They are not Native proof. The
     existing selected G delta consumes exact final bare variants, including
-    their new bonus_id. Never overwrite competing/redirected options or
-    infer nested lists or unrelated bonus types.
+    their new bonus_id. A separately authenticated effect-only option can
+    coexist with a direct pure socket list, not mixed/nested/unknown options.
+    Never overwrite competing/redirected options.
     """
     counts={s:n for s,n in plan["socket_counts"].items() if n}
     need(counts==scope["socket_counts"] and
@@ -566,6 +603,9 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
     staged=copy.deepcopy(rows)
     ids=scope["physical_item_ids_by_slot"]
     prior=scope["source_socket_bonus_by_slot"]
+    effects={} if effect_bonus_by_slot is None else effect_bonus_by_slot
+    need(type(effects) is dict and set(effects)<=set(selected_slots)
+         and set(effects)<=set(staged),"SOCKET_EFFECT_BONUS_SCOPE_DRIFT")
     for s,n in counts.items():
         old=baseline[s]
         need(old["item_id"]==ids[s] and old["ilevel"]==scope["target_ilevel"],
@@ -590,15 +630,26 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
             opts.pop("bonus_id")
             reusable[s]=proof
         item=metadata.get(row["item_id"])
-        # No evidence for a conflicting or redirected physical variant.
-        safe=(item is not None and
-              not set(opts).intersection({"bonus_id","redirected_base_stats"}))
+        effect=(source_effect_bonus_token(effects[s],item_id=row["item_id"],
+                    ilevel=row["ilevel"],need=need) if s in effects else None)
+        if effect is not None:
+            need(opts.get("bonus_id")==effect and "redirected_base_stats" not in opts,
+                 "SOCKET_EFFECT_BONUS_OPTION_CHANGED_OR_CONFLICT")
+        # An authenticated, effect-only list does not consume socket capacity.
+        # All unknown, mixed, scaling and redirected variants keep the old exclusion.
+        safe=(item is not None and "redirected_base_stats" not in opts and
+              ("bonus_id" not in opts or effect is not None))
         n=item["intrinsic_socket_count_from_simc_source"] if safe else 0
         if not safe:
             reusable.pop(s,None)
         intrinsic[s]=n
         raw=bonus_rows.get(row["item_id"],[]) if safe else []
-        # Do not introduce a second, narrower eligibility filter here:
+        if effect is not None:
+            # Coexistence is narrower than ordinary single-list placement:
+            # no list that also changes another item option.
+            raw=[b for b in raw if b.get("bonus_types")==[6] and
+                 str(b.get("bonus_id"))!=effect]
+        # For ordinary rows retain the common single-list solver:
         # the common solver already rejects nested/unknown bonus types and
         # validates exact direct socket rows. Changed variants remain in
         # the existing selected G-delta/Native path, not the old witness.
@@ -636,7 +687,8 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
     new_plan.pop(SOCKET_BONUS_FIELD,None)
     if proposed[SOCKET_BONUS_FIELD]:
         new_plan[SOCKET_BONUS_FIELD]=proposed[SOCKET_BONUS_FIELD]
-    final,receipt=arrange(staged,new_plan,need)
+    final,receipt=arrange(staged,new_plan,need,
+                          effect_bonus_by_slot=effects)
     need(receipt["ordinary_gem_ids"]==plan["ordinary_gem_ids"] and
          receipt["special_gem_id"]==plan["special_gem_id"] and
          receipt["socket_total"]==scope["socket_total"],

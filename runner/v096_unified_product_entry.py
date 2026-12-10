@@ -263,6 +263,13 @@ def _assert_installed_J_socket_profile(*,doc,profile,final_layout=None):
                "source_socket_bonus_by_slot":final_layout.get("source_socket_bonus_by_slot",{})}
     if scope is None:return
     counts=scope["socket_counts"]
+    effects=(scope.get("source_effect_bonus_by_slot",{}) if final_layout is not None else {})
+    need(type(effects) is dict and set(effects)<=set(counts) and
+         (not effects or (type(scope.get("effect_socket_composition_version")) is int
+                          and scope["effect_socket_composition_version"]==1)),
+         "FRESH_J_SOCKET_EFFECT_PROOF_SCOPE_DRIFT")
+    if effects:
+        import v271_user_socket_gem_layout as socket_layout
     ordinary=iter(scope["ordinary_gem_ids"])
     expected={}
     for slot,n in sorted(counts.items()):
@@ -285,11 +292,20 @@ def _assert_installed_J_socket_profile(*,doc,profile,final_layout=None):
                  scope.get("ilevel_by_slot",{}).get(slot,scope["target_ilevel"])))==1,
              "FRESH_J_SOCKET_FINAL_PHYSICAL_GEM_DRIFT:"+slot)
         bonus=scope["source_socket_bonus_by_slot"].get(slot)
-        if bonus is not None:
-            need([x for x in fields if x.startswith("bonus_id=")]==
-                 ["bonus_id="+str(bonus["bonus_id"])],
+        effect=(socket_layout.source_effect_bonus_token(effects[slot],
+                    item_id=scope["physical_item_ids_by_slot"][slot],
+                    ilevel=scope["ilevel_by_slot"][slot],need=need)
+                if slot in effects else None)
+        if bonus is not None or effect is not None:
+            token=(str(bonus["bonus_id"]) if bonus is not None else None)
+            if effect is not None:
+                token=socket_layout.compose_source_bonus_token(token,effect,need)
+            need([x for x in fields if x.startswith("bonus_id=")]==["bonus_id="+token],
                  "FRESH_J_SOCKET_FINAL_BONUS_DRIFT:"+slot)
-        if (scope.get("intrinsic_socket_source_only") is True or
+            if effect is not None:
+                need(not any(x.startswith("redirected_base_stats=") for x in fields),
+                     "FRESH_J_SOCKET_EFFECT_REDIRECT_CONFLICT:"+slot)
+        if effect is None and (scope.get("intrinsic_socket_source_only") is True or
                 (final_layout is not None and bonus is None)):
             need(not any(x.startswith("bonus_id=") for x in fields),
                  "FRESH_J_INTRINSIC_UNEXPECTED_BONUS:"+slot)

@@ -300,12 +300,94 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
             self.assertEqual(replay,(selected,binding))
             self.assertEqual(load.call_args.kwargs["generation_sha256"],"a"*64)
         require=lambda valid,why:self.fail(why) if not valid else None
+        import v271_user_socket_gem_layout as gems
+        import v212_environment_manifest as installed
+        import v096_unified_product_entry as entry
+        import v432_selected_4pc_budget_bridge as bridge
+        import v055_simc_item_selection as items
+        from tests.test_v432_selected_4pc_budget_bridge import B8BudgetPreflight
+        counts={s:1 for s in ("finger1","neck","head","wrists")}
+        ordinary=[311100,311101,311102,311103]
+        plan={"socket_counts":counts,"special_slot":None,"special_gem_id":None,
+              "ordinary_gem_ids":ordinary,"source_observed_gem_item_ids":ordinary,
+              "source_socket_bonus_by_slot":{"finger1":{
+                    "item_id":rows["finger1"]["item_id"],"bonus_id":900,"added_socket_count":1}}}
+        baseline,_=gems.arrange(rows,plan,require)
+        rows=copy.deepcopy(baseline)
         common.apply_user_equipment(("mage","frost"),rows,groups,u,334,require,
             tier_override=self.map,fifth_override=("chest",self.map["chest"],159257),
             flexible_current_tier=True,season_source_gear=base,season_source_tier=tier,
             selected_refresh_rows=selected)
         self.assertEqual(rows["finger1"]["options"]["bonus_id"],"987654")
         self.assertEqual(base,original)
+        self.assert_four(rows,groups)
+        effects=boot._selected_context_free_effect_socket_proofs(
+            user=u,rows=rows,gear=base,refresh_rows=selected)
+        self.assertEqual(effects,{"finger1":{"item_id":iid,"ilevel":334,"bonus_id":987654}})
+        # The same user token without a source-owned effect is not proof.
+        self.assertEqual(boot._selected_context_free_effect_socket_proofs(
+            user=u,rows=rows,gear=base,refresh_rows=[]),{})
+        owners={s:baseline[s]["item_id"] for s in counts}
+        scope={**plan,"target_ilevel":334,"socket_total":4,
+               "physical_item_ids_by_slot":owners}
+        fx=B8BudgetPreflight();fx.setUp()
+        fx.doc["official_J_physical_socket_source"]=scope
+        tokens={s:r["options"].get("gem_id","") for s,r in baseline.items()
+                if not s.startswith("trinket")}
+        meta={r["item_id"]:{"intrinsic_socket_count_from_simc_source":
+                    int(s in ("neck","head","wrists"))}
+              for s,r in rows.items() if not s.startswith("trinket")}
+        socket={"bonus_id":12345,"source_bonus_ids":[12345],"bonus_types":[6],
+                "socket_rows":[{"source_bonus_id":12345,"Type":"6","Value_0":"1"}]}
+        mixed={**socket,"bonus_types":[6,26]}
+        args=dict(rows=rows,baseline=baseline,plan=plan,owners=owners,
+                  gem_tokens=tokens,user=u,installed_path="synthetic")
+        def profile(equipment):
+            return "\n".join(items.equipment_line(s,r["item_id"],r["ilevel"],
+                            r["options"],resolve_name=True) for s,r in equipment.items())
+        with mock.patch.object(installed,"read_json",return_value=(fx.doc,None)), \
+             mock.patch.object(installed,"verify_fresh_installed_environment",return_value=True):
+            # The legacy algorithm remains available; unknown/mixed options cannot
+            # acquire new socket capacity. Both evidence owners are needed.
+            for proof,candidate in ((None,socket),(effects,mixed)):
+                with self.assertRaisesRegex(boot.UserScenarioBlocked,
+                                            "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"):
+                    boot._replan_selected_J_socket_layout(**args,
+                        source_consumer=lambda r,s:(meta,{iid:[candidate]}),
+                        effect_bonus_by_slot=proof)
+            recovery=mock.Mock(return_value={iid:[socket]})
+            final,layout,witness=boot._replan_selected_J_socket_layout(**args,
+                source_consumer=lambda r,s:(meta,{}),
+                source_recovery_consumer=recovery,effect_bonus_by_slot=effects)
+            recovery.assert_called_once_with(rows,scope)
+            self.assertEqual(layout["socket_counts"],counts)
+            self.assertEqual(layout["ordinary_gem_ids"],ordinary)
+            self.assertEqual(witness["J"],92)
+            self.assertEqual(witness["source_effect_bonus_by_slot"],effects)
+            self.assertEqual(witness["effect_socket_composition_version"],1)
+            self.assertEqual(final["finger1"]["options"]["bonus_id"],"987654/12345")
+            self.assertEqual(rows["finger1"]["options"]["bonus_id"],"987654")
+            self.assertEqual(bridge._bare(final["finger1"],fx.cache["season"])["options"]["bonus_id"],
+                             "987654/12345")
+            self.assertNotEqual(bridge._bare(final["finger1"],fx.cache["season"]),
+                                bridge._bare(rows["finger1"],fx.cache["season"]))
+            gems.apply_source_socket_bonuses(final,layout,require,verify_only=True,
+                                             effect_bonus_by_slot=effects)
+            entry._assert_installed_J_socket_profile(doc=fx.doc,profile=profile(final),
+                                                    final_layout=witness)
+            for wrong in ("987654","12345","12345/987654","987654/12345/12345"):
+                bad=profile(final).replace("bonus_id=987654/12345","bonus_id="+wrong)
+                with self.assertRaisesRegex(entry.EntryBlocked,"FRESH_J_SOCKET_FINAL_BONUS_DRIFT"):
+                    entry._assert_installed_J_socket_profile(doc=fx.doc,profile=bad,
+                                                            final_layout=witness)
+            # Effect-only intrinsic capacity also survives the final v096 verifier.
+            intrinsic={**meta,iid:{"intrinsic_socket_count_from_simc_source":1}}
+            final,layout,witness=boot._replan_selected_J_socket_layout(**args,
+                source_consumer=lambda r,s:(intrinsic,{}),effect_bonus_by_slot=effects)
+            self.assertEqual(layout.get("source_socket_bonus_by_slot",{}),{})
+            self.assertEqual(final["finger1"]["options"]["bonus_id"],"987654")
+            entry._assert_installed_J_socket_profile(doc=fx.doc,profile=profile(final),
+                                                    final_layout=witness)
         self.assert_four(rows,groups)
 
     def test_fixed_special_primary_consistency_in_base_and_refresh(self):

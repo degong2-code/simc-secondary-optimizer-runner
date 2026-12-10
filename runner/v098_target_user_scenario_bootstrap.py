@@ -1137,9 +1137,29 @@ def _assert_season_extra_socket_items_unchanged_by_selected_equipment(
          "SEASON_V271_USER_EQUIPMENT_SOCKET_ITEM_CHANGED_AFTER_J")
 
 
+def _selected_context_free_effect_socket_proofs(*,user,rows,gear,refresh_rows):
+    """Project only authenticated v167 selected effect-only rows, not arbitrary user bonus IDs."""
+    if gear is None or not user["special_items"]:return {}
+    import v167_product_season_gear_adapter as product_gear
+    ids={r["item_id"] for r in user["special_items"]}
+    indexed={r["item_id"]:r for r in gear["items"] if r["item_id"] in ids}
+    indexed.update({r["item_id"]:r for r in (refresh_rows or []) if r["item_id"] in ids})
+    proofs={}
+    for raw in user["special_items"]:
+        slot,iid=raw["slot"],raw["item_id"]
+        row=rows[slot]
+        if row["item_id"]!=iid or "redirected_base_stats" in row["options"]:continue
+        required=product_gear.required_effect_options(indexed.get(iid,{}))
+        if required and row["options"].get("bonus_id")==required["bonus_id"]:
+            proofs[slot]={"item_id":iid,"ilevel":row["ilevel"],
+                          "bonus_id":int(required["bonus_id"])}
+    return proofs
+
+
 def _replan_selected_J_socket_layout(*,rows,baseline,plan,owners,gem_tokens,
                                      user,installed_path,source_consumer,
-                                     source_recovery_consumer=None):
+                                     source_recovery_consumer=None,
+                                     effect_bonus_by_slot=None):
     """One production boundary between selected gear and final J/SimC input.
 
     No source lookup on unchanged owners. The original installed J and
@@ -1168,7 +1188,8 @@ def _replan_selected_J_socket_layout(*,rows,baseline,plan,owners,gem_tokens,
             final,layout=socket_layout.replan_final_equipment(
                 rows=rows,baseline=baseline,plan=plan,scope=scope,metadata=metadata,
                 bonus_rows=candidates,selected_slots=selected_slots,need=need,
-                diagnostic=diagnostic)
+                diagnostic=diagnostic,
+                effect_bonus_by_slot=effect_bonus_by_slot)
             break
         except UserScenarioBlocked as exc:
             if str(exc)!="FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING":
@@ -1191,6 +1212,10 @@ def _replan_selected_J_socket_layout(*,rows,baseline,plan,owners,gem_tokens,
             raise
     counts=layout["socket_counts"]
     return final,layout,{**layout,
+        **({"effect_socket_composition_version":1,
+            "source_effect_bonus_by_slot":{s:p for s,p in effect_bonus_by_slot.items()
+                                          if s in counts}}
+           if effect_bonus_by_slot else {}),
         "physical_item_ids_by_slot":{s:final[s]["item_id"] for s in counts},
         "ilevel_by_slot":{s:final[s]["ilevel"] for s in counts},
         "J":install["official_J"],
@@ -1494,7 +1519,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
           selected_user_enchant_source_consumer=None,
           selected_refresh_rows=None,selected_refresh_binding=None,
           final_socket_source_consumer=None,
-          final_socket_source_recovery_consumer=None):
+          final_socket_source_recovery_consumer=None,
+          allow_effect_socket_composition=False):
     """Return an already validated internal manifest and v096 plan; no Native."""
     base_accepted=(FIELDS,FIELDS|{IMPORT_FIELD},FIELDS|{CONSUME_FIELD},
                    FIELDS|{IMPORT_FIELD,CONSUME_FIELD})
@@ -1944,13 +1970,21 @@ def build(user,folder,binary,revision,static_cache_path=None,
     else:
         restored_tier_slots,catalyst_origin_rows=common.apply_user_equipment(
             key,rows,groups,user,ilvl,need)
+    # v101 already validated the selected rows and their source binding.
+    # Only the installed current-request path opts into the new compositor.
+    effect_socket_proofs=(_selected_context_free_effect_socket_proofs(
+        user=user,rows=rows,gear=season_source_bundle["gear"],
+        refresh_rows=selected_refresh_rows)
+        if allow_effect_socket_composition and season_source_bundle is not None
+        and final_socket_source_consumer is not None else {})
     rows,season_socket_plan,final_J_socket_layout=_replan_selected_J_socket_layout(
         rows=rows,baseline=original_selected_baseline_rows,
         plan=season_socket_plan,owners=season_extra_socket_item_ids,
         gem_tokens=season_source_gem_tokens,user=user,
         installed_path=fresh_installed_environment_path,
         source_consumer=final_socket_source_consumer,
-        source_recovery_consumer=final_socket_source_recovery_consumer)
+        source_recovery_consumer=final_socket_source_recovery_consumer,
+        effect_bonus_by_slot=effect_socket_proofs)
     if final_J_socket_layout is not None:
         # The final verified source layout, not the stale pre-overlay map.
         season_source_gem_tokens={
@@ -1980,10 +2014,14 @@ def build(user,folder,binary,revision,static_cache_path=None,
     if season_extra_socket_item_ids is not None:
         _assert_season_extra_socket_items_unchanged_by_selected_equipment(
             season_extra_socket_item_ids,rows,need)
-    if season_socket_plan is not None and season_socket_plan.get("source_socket_bonus_by_slot"):
+    final_effect_socket_proofs=(final_J_socket_layout or {}).get(
+        "source_effect_bonus_by_slot")
+    if season_socket_plan is not None and (
+            season_socket_plan.get("source_socket_bonus_by_slot") or final_effect_socket_proofs):
         import v271_user_socket_gem_layout as socket_layout
         socket_layout.apply_source_socket_bonuses(
-            rows,season_socket_plan,need,verify_only=True)
+            rows,season_socket_plan,need,verify_only=True,
+            effect_bonus_by_slot=final_effect_socket_proofs)
     season_socket_origin=(
         _v232_final_socket_item_source_comparison(
             candidate=season_physical_one_spec_candidate,
@@ -3300,12 +3338,23 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             for row in projection["selected_rows"]:
                 bonus_rows[row["item_id"]]=row["candidate_bonus_lists"]
         return {r["item_id"]:r for r in observed["items"]},bonus_rows
+    # Unmarked historical v436 replays retain their old layout algorithm.
+    # New selected manifests pin the composition version if actually used.
+    composition_version=environment_result.get("selected_effect_socket_composition_version")
+    need(composition_version is None or
+         (type(composition_version) is int and composition_version==1),
+         "SELECTED_EFFECT_SOCKET_COMPOSITION_VERSION_INVALID")
+    allow_effect_socket_composition=(allow_existing_effect_refresh or
+                                     composition_version==1)
     def recover_final_socket_source(rows,scope):
         import v216_environment_build_coordinator as owner
-        # Existing bonus/redirect options are not newly composed here.
+        effects=(_selected_context_free_effect_socket_proofs(
+            user=user,rows=rows,gear=docs["gear"],refresh_rows=refresh_rows)
+            if allow_effect_socket_composition else {})
         ids={r["item_id"] for slot,r in rows.items()
-             if not slot.startswith("trinket") and not
-             set(r["options"]).intersection({"bonus_id","redirected_base_stats"})}
+             if not slot.startswith("trinket") and
+             "redirected_base_stats" not in r["options"] and
+             ("bonus_id" not in r["options"] or slot in effects)}
         diagnostic={}
         recovered=owner.recover_final_socket_bonus_rows(
             stage_root=compilation["stage_root"],build=scope["game_build"],item_ids=ids,
@@ -3315,7 +3364,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                  **({"static_cache_path":plain_static_cache_path} if plain_static_cache_path is not None else {}),
                  **({"plain_trinket_probe_only":True} if plain_trinket_probe_only else {}),
                  **({"final_socket_source_consumer":final_socket_source,
-                     "final_socket_source_recovery_consumer":recover_final_socket_source}
+                     "final_socket_source_recovery_consumer":recover_final_socket_source,
+                     "allow_effect_socket_composition":allow_effect_socket_composition}
                     if installed_path is not None and selected_items else {}),
                  **({"selected_refresh_rows":refresh_rows,
                      "selected_refresh_binding":refresh_binding} if refresh_rows else {}),
@@ -3436,6 +3486,9 @@ def materialize_selected_verified_environment(*,user,folder,binary,revision,
     if result.get("selected_refresh_binding") is not None:
         replay_environment={**environment_result,
             "selected_refresh_binding":copy.deepcopy(result["selected_refresh_binding"])}
+    if (result.get("final_J_socket_layout") or {}).get("effect_socket_composition_version")==1:
+        replay_environment={**replay_environment,
+            "selected_effect_socket_composition_version":1}
     raw_replay={
         "schema":"v436_selected_fresh_v098_replay_v1",
         "user":user,
