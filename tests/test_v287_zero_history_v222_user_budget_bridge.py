@@ -24,6 +24,57 @@ class ExternalTrinketBudgetRegression(unittest.TestCase):
         V092Inclusive("test_id_resolved_profile_preserves_known_trinket_outside_T").test_id_resolved_profile_preserves_known_trinket_outside_T()
 
 
+class SelectedTrinketHydrationRegression(unittest.TestCase):
+    def test_reuse_required_probe_and_one_optional_batch(self):
+        import v208_internal_exact_special_L_hydrator as hydrate
+        import v046_static_item_cache as cache
+        from types import SimpleNamespace
+        rev="04e8e41"
+        rows=[{"slot":"head","item_id":271564,"ilevel":334,"options":{}},
+              {"slot":"trinket1","item_id":270169,"ilevel":334,"options":{}},
+              {"slot":"trinket2","item_id":270164,"ilevel":334,"options":{}}]
+        lines=["default_actions=1","iterations=40","max_time=300",
+               "json2="+hydrate.profile_format.JSON2_PLACEHOLDER]
+        lines+=["gear_"+s+"=0" for s in cache.STATS]
+        lines += [hydrate.selector.equipment_line(r["slot"],r["item_id"],334,
+                                                  resolve_name=True) for r in rows]
+        profile="\n".join(lines)+"\n"
+        gear={r["slot"]:{"ilevel":334,"encoded_item":"native_name,id="+str(r["item_id"])+",ilevel=334"}
+              for r in rows}
+        gear["head"]["mastery_rating"]=100
+        gear["trinket1"]["haste_rating"]=143
+        gear["trinket2"]["stragiint"]=179
+        payload={"report_version":"2.0.0","git_revision":rev,"sim":{"players":[{"gear":gear}]}}
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)/"runs"
+            binary=root.parent/"simc.exe"
+            binary.write_bytes(b"fixture binary")
+            def execute(args,**kwargs):
+                (kwargs["cwd"]/"native.json").write_text(json.dumps(payload))
+                return SimpleNamespace(returncode=0)
+            with mock.patch.object(hydrate.subprocess,"run",side_effect=execute) as run:
+                mandatory,calls,digest=hydrate._native_batch(root,binary,rev,5,profile,rows[:1],rows[:1])
+                self.assertEqual((len(mandatory),calls),(1,1))
+                records,calls,again=hydrate._native_batch(root,binary,rev,5,profile,rows[:1],rows[:1],
+                                                           optional_trinkets=rows[1:])
+                self.assertEqual((len(records),calls,again),(3,0,digest))
+                self.assertEqual(run.call_count,1)
+                c=cache.empty_cache()
+                cache.merge_native(c,records)
+                self.assertEqual(hydrate.budget.get_native_secondary(c,rows[1])["haste_rating"],143)
+                self.assertEqual(sum(hydrate.budget.get_native_secondary(c,rows[2]).values()),0)
+                del gear["trinket2"]["stragiint"]
+                gear["trinket2"]["unknown"]=179
+                partial,calls,_=hydrate._native_batch(root,binary,rev,5,profile,[],[],
+                                   optional_trinkets=rows[1:],optional_outcome={})
+                self.assertEqual((len(partial),calls),(1,1))
+                self.assertEqual(run.call_count,2)
+                self.assertEqual(partial[0]["identity"]["item_id"],270169)
+                again,calls,_=hydrate._native_batch(root,binary,rev,5,profile,[],[],
+                                   optional_trinkets=rows[1:],optional_outcome={})
+                self.assertEqual((len(again),calls),(1,0))
+                self.assertEqual(run.call_count,2)
+
 class ZeroHistoryPreprofileUserBudget(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory()
