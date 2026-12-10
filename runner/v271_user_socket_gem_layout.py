@@ -360,7 +360,9 @@ def compose_source_bonus_token(socket_token,effect_token,need):
     if effect_token is None:return socket_token
     if socket_token is None:return effect_token
     need(effect_token!=socket_token,"SOCKET_EFFECT_BONUS_DUPLICATE")
-    return effect_token+"/"+socket_token
+    # SimC sorts the two non-scaling list IDs numerically before applying
+    # them and serializing the resolved item. Match that exact variant key.
+    return "/".join(sorted((effect_token,socket_token),key=int))
 
 
 def apply_source_socket_bonuses(rows,plan,need,*,verify_only=False,
@@ -589,7 +591,8 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
     (socket type 6, optionally type 26). They are not Native proof. The
     existing selected G delta consumes exact final bare variants, including
     their new bonus_id. A separately authenticated effect-only option can
-    coexist with a direct pure socket list, not mixed/nested/unknown options.
+    coexist with the common direct socket list contract (6 or 6+26),
+    not nested, scaling or other competing options.
     Never overwrite competing/redirected options.
     """
     counts={s:n for s,n in plan["socket_counts"].items() if n}
@@ -645,11 +648,10 @@ def replan_final_equipment(*,rows,baseline,plan,scope,metadata,bonus_rows,
         intrinsic[s]=n
         raw=bonus_rows.get(row["item_id"],[]) if safe else []
         if effect is not None:
-            # Coexistence is narrower than ordinary single-list placement:
-            # no list that also changes another item option.
-            raw=[b for b in raw if b.get("bonus_types")==[6] and
-                 str(b.get("bonus_id"))!=effect]
-        # For ordinary rows retain the common single-list solver:
+            # Keep the common solver's already bounded direct socket list
+            # contract, including 6+26; do not allow the same effect list twice.
+            raw=[b for b in raw if str(b.get("bonus_id"))!=effect]
+        # Retain the common single-list solver for every physical row:
         # the common solver already rejects nested/unknown bonus types and
         # validates exact direct socket rows. Changed variants remain in
         # the existing selected G-delta/Native path, not the old witness.

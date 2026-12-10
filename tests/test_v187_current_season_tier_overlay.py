@@ -340,6 +340,10 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
         socket={"bonus_id":12345,"source_bonus_ids":[12345],"bonus_types":[6],
                 "socket_rows":[{"source_bonus_id":12345,"Type":"6","Value_0":"1"}]}
         mixed={**socket,"bonus_types":[6,26]}
+        scaling={**socket,"bonus_types":[6,14]}
+        nested={**socket,"source_bonus_ids":[12345,12346]}
+        duplicate={**socket,"bonus_id":987654,"source_bonus_ids":[987654],
+                   "socket_rows":[{"source_bonus_id":987654,"Type":"6","Value_0":"1"}]}
         args=dict(rows=rows,baseline=baseline,plan=plan,owners=owners,
                   gem_tokens=tokens,user=u,installed_path="synthetic")
         def profile(equipment):
@@ -347,15 +351,20 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
                             r["options"],resolve_name=True) for s,r in equipment.items())
         with mock.patch.object(installed,"read_json",return_value=(fx.doc,None)), \
              mock.patch.object(installed,"verify_fresh_installed_environment",return_value=True):
-            # The legacy algorithm remains available; unknown/mixed options cannot
-            # acquire new socket capacity. Both evidence owners are needed.
-            for proof,candidate in ((None,socket),(effects,mixed)):
+            # Legacy, scaling, nested and duplicate options cannot acquire
+            # new socket capacity. Both source owners are needed.
+            for proof,candidate in ((None,socket),(effects,scaling),
+                                    (effects,nested),(effects,duplicate)):
                 with self.assertRaisesRegex(boot.UserScenarioBlocked,
                                             "FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING"):
                     boot._replan_selected_J_socket_layout(**args,
                         source_consumer=lambda r,s:(meta,{iid:[candidate]}),
                         effect_bonus_by_slot=proof)
-            recovery=mock.Mock(return_value={iid:[socket]})
+            pure_final,pure_layout,_=boot._replan_selected_J_socket_layout(**args,
+                source_consumer=lambda r,s:(meta,{iid:[socket]}),effect_bonus_by_slot=effects)
+            self.assertEqual(pure_layout["socket_counts"],counts)
+            self.assertEqual(pure_final["finger1"]["options"]["bonus_id"],"12345/987654")
+            recovery=mock.Mock(return_value={iid:[mixed]})
             final,layout,witness=boot._replan_selected_J_socket_layout(**args,
                 source_consumer=lambda r,s:(meta,{}),
                 source_recovery_consumer=recovery,effect_bonus_by_slot=effects)
@@ -365,18 +374,30 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
             self.assertEqual(witness["J"],92)
             self.assertEqual(witness["source_effect_bonus_by_slot"],effects)
             self.assertEqual(witness["effect_socket_composition_version"],1)
-            self.assertEqual(final["finger1"]["options"]["bonus_id"],"987654/12345")
+            self.assertEqual(final["finger1"]["options"]["bonus_id"],"12345/987654")
             self.assertEqual(rows["finger1"]["options"]["bonus_id"],"987654")
             self.assertEqual(bridge._bare(final["finger1"],fx.cache["season"])["options"]["bonus_id"],
-                             "987654/12345")
+                             "12345/987654")
+            # SimC's resolved non-scaling order is numeric, not option-owner order.
+            # Synthetic JSON2 checks exact static variant identity, not an actual Native result.
+            import json
+            import v046_static_item_cache as cache
+            doc={"report_version":"2.0.0","git_revision":"a"*12,
+                 "sim":{"players":[{"gear":{"finger1":{
+                     "encoded_item":"synthetic_ring,id="+str(iid)+
+                         ",ilevel=334,source=local,bonus_id=12345/987654",
+                     "ilevel":334,"crit_rating":100}}}]}}
+            record=cache.native_records(json.dumps(doc).encode("utf8"),
+                                         season=fx.cache["season"])[0]
+            self.assertEqual(record["identity"],bridge._bare(final["finger1"],fx.cache["season"]))
             self.assertNotEqual(bridge._bare(final["finger1"],fx.cache["season"]),
                                 bridge._bare(rows["finger1"],fx.cache["season"]))
             gems.apply_source_socket_bonuses(final,layout,require,verify_only=True,
                                              effect_bonus_by_slot=effects)
             entry._assert_installed_J_socket_profile(doc=fx.doc,profile=profile(final),
                                                     final_layout=witness)
-            for wrong in ("987654","12345","12345/987654","987654/12345/12345"):
-                bad=profile(final).replace("bonus_id=987654/12345","bonus_id="+wrong)
+            for wrong in ("987654","12345","987654/12345","12345/987654/12345"):
+                bad=profile(final).replace("bonus_id=12345/987654","bonus_id="+wrong)
                 with self.assertRaisesRegex(entry.EntryBlocked,"FRESH_J_SOCKET_FINAL_BONUS_DRIFT"):
                     entry._assert_installed_J_socket_profile(doc=fx.doc,profile=bad,
                                                             final_layout=witness)
