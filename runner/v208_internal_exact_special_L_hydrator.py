@@ -348,7 +348,9 @@ def write_start_receipt(session_folder,receipt):
             "native_calls_this_start":receipt["native_calls_this_start"],
             "selected_special_count":receipt["selected_special_count"],
             **({"selected_G_delta":receipt["selected_G_delta"]}
-               if "selected_G_delta" in receipt else {})}
+               if "selected_G_delta" in receipt else {}),
+            **({"selected_trinket_static":receipt["selected_trinket_static"]}
+               if "selected_trinket_static" in receipt else {})}
 
 def _same_generated_lf_or_legacy_crlf(actual,expected_lf):
     """Only these local v208 generated files used the old text-mode writer.
@@ -418,14 +420,47 @@ def _baseline_profile(profile,before):
     return "\n".join(out)+"\n"
 
 
-def _native_batch(root,binary,revision,timeout,profile,source_rows,missing):
+def optional_trinket_records(raw,rows,revision):
+    """Keep exact classified trinket rows; missing/unclassified is unknown.
+
+    Optional evidence cannot invalidate a successful mandatory G/L query.
+    Never infer a zero vector from an absent gear row or unknown stat field.
+    """
+    if not rows:
+        return []
+    try:
+        gear=json.loads(raw)["sim"]["players"][0]["gear"]
+    except (ValueError,TypeError,KeyError,IndexError):
+        return []
+    found={}
+    for row in rows:
+        try:
+            observed=gear[row["slot"]]
+            if (type(observed) is not dict or
+                observed.get("unknown",0)!=0 or
+                not any(k in observed for k in (*item_cache.STATS,*item_cache.PRIMARY))):
+                continue
+            record=selected_records(raw,[row],revision)[0]
+            key=item_cache.digest(record["identity"])
+            if key in found and found[key]["static_digest"]!=record["static_digest"]:
+                return []
+            found[key]=record
+        except (ValueError,TypeError,KeyError,IndexError):
+            continue
+    return list(found.values())
+
+
+def _native_batch(root,binary,revision,timeout,profile,source_rows,missing,*,
+                  optional_trinkets=(),optional_outcome=None):
     """Existing exact v208 physical query, one batch for all missing slots."""
-    if not missing:
+    if not missing and not optional_trinkets:
         return [],0,None
     ident={"schema":SCHEMA,
            "source_profile_sha256":sha(profile.encode("utf8")),
            "binary_sha256":sha_file(binary),"revision":revision,
            "missing":[budget.exact_identity(r) for r in missing]}
+    if not missing:
+        ident["optional_trinkets"]=[budget.exact_identity(r) for r in optional_trinkets]
     probe_dir=root.parent/"static-item-probes"/sha(canonical(ident))[:24]
     probe_dir.mkdir(parents=True,exist_ok=True)
     case=probe_dir/"native.json"
@@ -448,15 +483,27 @@ def _native_batch(root,binary,revision,timeout,profile,source_rows,missing):
                        cwd=probe_dir,stdin=subprocess.DEVNULL,
                        stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
             except subprocess.TimeoutExpired as exc:
+                if not missing and optional_outcome is not None:
+                    optional_outcome["diagnostic"]="ONE_NATIVE_STATIC_L_TIMEOUT"
+                    return [],1,None
                 raise StaticLBlocked("ONE_NATIVE_STATIC_L_TIMEOUT") from exc
+        calls=1
+        if not missing and optional_outcome is not None and (
+                completed.returncode!=0 or not case.is_file()):
+            optional_outcome["diagnostic"]="ONE_NATIVE_STATIC_L_SIMC_FAILED"
+            optional_outcome["returncode"]=completed.returncode
+            return [],calls,None
         need(completed.returncode==0 and case.is_file(),
              "ONE_NATIVE_STATIC_L_SIMC_FAILED")
-        calls=1
     raw=case.read_bytes()
+    if not missing and optional_outcome is not None and not 0<len(raw)<=item_cache.MAX_NATIVE_BYTES:
+        optional_outcome["diagnostic"]="ONE_NATIVE_STATIC_L_JSON_SIZE"
+        return [],calls,None
     need(0<len(raw)<=item_cache.MAX_NATIVE_BYTES,
          "ONE_NATIVE_STATIC_L_JSON_SIZE")
-    records=selected_records(raw,missing,revision)
-    return records,calls,records[0]["metadata"]["native_json_sha256"]
+    records=selected_records(raw,missing,revision) if missing else []
+    records.extend(optional_trinket_records(raw,optional_trinkets,revision))
+    return records,calls,sha(raw)
 
 def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             source_catalog_path=None,environment_result=None,
@@ -514,6 +561,14 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
         need(prior is None or prior==row,"SELECTED_G_FINAL_SPECIAL_DRIFT")
         final_by_slot[row["slot"]]=row
     final_rows=list(final_by_slot.values())
+    trinkets=staged.get("trinket_rows",[])
+    need(not trinkets or (len(trinkets)==2 and
+         {r["slot"] for r in trinkets}=={"trinket1","trinket2"}),
+         "SELECTED_TRINKET_SOURCE_SLOT_DRIFT")
+    def missing_trinkets(cache):
+        return [r for r in trinkets if budget.get_native_secondary(cache,r) is None]
+    initial_trinket_misses=missing_trinkets(initial)
+    optional_outcome={}
     measured_oil_calls=0
     if "selected_oil_measurement_request" in staged:
         _,measured_oil_calls=bootstrap.resolve_selected_oil_measurements(
@@ -524,7 +579,8 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
     final_hash=before_hash=None
     if final_missing:
         records,final_calls,final_hash=_native_batch(
-            root,binary,revision,timeout,staged["profile"],final_rows,final_missing)
+            root,binary,revision,timeout,staged["profile"],final_rows,final_missing,
+            **({"optional_trinkets":initial_trinket_misses} if initial_trinket_misses else {}))
         # v046 merge_native builds a new variants mapping and replaces
         # only that top-level field. Existing nested records remain read-only.
         merged=dict(initial)
@@ -535,9 +591,20 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
     if before_missing:
         baseline=_baseline_profile(staged["profile"],before)
         records,before_calls,before_hash=_native_batch(
-            root,binary,revision,timeout,baseline,before,before_missing)
+            root,binary,revision,timeout,baseline,before,before_missing,
+            **({"optional_trinkets":missing_trinkets(merged)} if missing_trinkets(merged) else {}))
         if merged is initial:merged=dict(initial)
         item_cache.merge_native(merged,records)
+    trinket_only_calls=0
+    if not final_missing and not before_missing and initial_trinket_misses:
+        # No required physical query was needed. Both optional records share
+        # one bounded physical probe, without stripping unrelated gear.
+        records,trinket_only_calls,_=_native_batch(
+            root,binary,revision,timeout,staged["profile"],[],[],
+            optional_trinkets=initial_trinket_misses,optional_outcome=optional_outcome)
+        if records:
+            merged=dict(initial)
+            item_cache.merge_native(merged,records)
     if merged is initial and existing is not None:
         target=pathlib.Path(existing).resolve()
     else:
@@ -569,6 +636,23 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             "total_static_native_calls_this_start":result["selected_static_native_calls"],
             "changed_slots":sorted(row["slot"] for row in before),
             "native_json2_sha256s":sorted({x for x in (final_hash,before_hash) if x})}
+        receipt["receipt_sha256"]=sha(canonical({
+            k:v for k,v in receipt.items() if k!="receipt_sha256"}))
+    if trinkets:
+        remaining=missing_trinkets(merged)
+        trinket_receipt={
+            "native_calls_this_start":trinket_only_calls,
+            "reused_required_physical_query":bool(initial_trinket_misses and
+                                                   (final_missing or before_missing)),
+            "initial_missing_slots":[r["slot"] for r in initial_trinket_misses],
+            "unknown_slots":[r["slot"] for r in remaining],
+            "observed_slots":[r["slot"] for r in trinkets if r not in remaining],
+            **optional_outcome}
+        result["selected_trinket_static"]=trinket_receipt
+        if "selected_static_native_calls" in result:
+            result["selected_static_native_calls"]+=trinket_only_calls
+            receipt["selected_G_delta"]["total_static_native_calls_this_start"]+=trinket_only_calls
+        receipt["selected_trinket_static"]=trinket_receipt
         receipt["receipt_sha256"]=sha(canonical({
             k:v for k,v in receipt.items() if k!="receipt_sha256"}))
     if "selected_oil_measurement_request" in staged:
