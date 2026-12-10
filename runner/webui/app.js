@@ -9295,6 +9295,50 @@ function selectedPair95Presentation(payload) {
     ?"선택된 두 후보의 방향 지지":"우열 미확정",
     detail:detail+" · 선택 쌍만 95% 근사 비교 (다중선택 보정 없음)"};
 }
+// Presentation only: exact existing material fraction, never a new optimizer
+// or a confidence decision. Return null for legacy or incomplete evidence.
+function materialAlternativeGroups(r){
+  const rows=r.material_near_alternatives, B=r.base_B, T=r.final_T,
+    fraction=r.material_threshold_B_fraction, keys=statOrder.map(([k])=>k);
+  if(!Array.isArray(rows)||rows.length<2||!Number.isSafeInteger(B)||B<=0||
+     !Number.isSafeInteger(T)||T<B||typeof fraction!=="number"||
+     !Number.isFinite(fraction)||fraction<=0||fraction>1)return null;
+  const vector=v=>v&&keys.every(k=>Number.isSafeInteger(v[k])&&v[k]>=0);
+  const sum=v=>keys.reduce((n,k)=>n+v[k],0);
+  const O=r.fixed_O,best=r.observed_first_choice?.absolute_rating_T;
+  if(!vector(O)||!vector(best)||sum(O)!==T-B||sum(best)!==T||
+     keys.some(k=>best[k]<O[k]))return null;
+  // The same O is fixed for every candidate, so T-vector differences equal
+  // B-vector differences. The denominator is always B, never T.
+  const distance=(a,b)=>keys.reduce((n,k)=>n+Math.abs(a[k]-b[k]),0)/2;
+  const threshold=Math.ceil(B*fraction), seen=new Set([keys.map(k=>best[k]).join("/")]);
+  if(threshold<=1)return null;
+  let previous=Infinity;
+  for(const row of rows){
+    const v=row?.absolute_rating_T;
+    if(!vector(v)||sum(v)!==T||keys.some(k=>v[k]<O[k])||
+       !Number.isFinite(row.observed_dps_mean)||row.observed_dps_mean<=0||
+       row.observed_dps_mean>previous||distance(v,best)<threshold||
+       !["OBSERVED_NEAR_BUT_LOWER_AT_95","OBSERVED_NEAR_UNRESOLVED_AT_95"].includes(row.pairwise_95_label))
+      return null;
+    const key=keys.map(k=>v[k]).join("/");
+    if(seen.has(key))return null;
+    seen.add(key);previous=row.observed_dps_mean;
+  }
+  const groups=[];
+  for(const [index,row] of rows.entries()){
+    let nearest=null,minimum=threshold;
+    for(const group of groups){
+      const d=distance(row.absolute_rating_T,rows[group.representative].absolute_rating_T);
+      if(d<minimum){nearest=group;minimum=d;}
+    }
+    if(nearest)nearest.members.push({index,distance:minimum});
+    else groups.push({representative:index,members:[]});
+  }
+  return groups;
+}
+let alternativePresentationSession=null,alternativePresentationAll=false;
+
 function renderResult(payload,scope="") {
   const r=payload.user_result;
   if(r.confidence_level!==0.95||r.global_optimum_proven!==false)
@@ -9354,6 +9398,12 @@ function renderResult(payload,scope="") {
   const alts=r.material_near_alternatives||[];
   $("alt-count").textContent=alts.length+"개 / 관측 "+number(r.observed_unique_candidates)+"분배";
   const list=$("alt-list");list.replaceChildren();
+  // Keep the user's display choice through ordinary polling, but reset it
+  // on another session. This state is never stored or sent to the server.
+  const altSession=typeof payload.session_id==="string"?payload.session_id:null;
+  if(altSession===null||alternativePresentationSession!==altSession){
+    alternativePresentationSession=altSession;alternativePresentationAll=false;
+  }
   if(!alts.length) {
     const row=document.createElement("div");row.className="alt-row";
     row.textContent="관측된 분배 중 조건에 맞는 근접 대안이 없습니다. 미탐색 분배의 성능은 알 수 없습니다.";
@@ -9362,7 +9412,21 @@ function renderResult(payload,scope="") {
   // 53E: display the same observed candidates in shared comparison columns.
   // Rating deltas are arithmetic only, not a statistical decision or new candidate.
   if(alts.length){
-    const table=designNode("div","comparison-table");table.setAttribute("role","table");
+    const groups=materialAlternativeGroups(r);
+    const grouped=groups&&groups.length<alts.length;
+    const representativeIndices=new Set(grouped?groups.map(g=>g.representative):[]);
+    let toggle=null,viewNote=null;
+    if(grouped){
+      const controls=designNode("div","actions");
+      viewNote=designNode("span","hint");
+      toggle=designNode("button","btn secondary");toggle.type="button";
+      toggle.id="alternative-view-toggle";
+      toggle.setAttribute("aria-controls","alternative-comparison-table");
+      controls.append(viewNote,toggle);list.append(controls);
+      const explanation=designNode("p","hint","대표는 관측 DPS 순으로 분배 이동 "+number(100*r.material_threshold_B_fraction,1)+"% B 미만인 유사 후보를 묶은 표시입니다. 95% 판정은 각 후보와 관측 1순위의 비교이며, 그룹 내 동등성을 뜻하지 않습니다.");
+      list.append(explanation);
+    }
+    const table=designNode("div","comparison-table");table.id="alternative-comparison-table";table.setAttribute("role","table");
     table.setAttribute("aria-label","관측 1순위와 근접 대안 비교");
     const header=designNode("div","comparison-row comparison-header");header.setAttribute("role","row");
     const columns=["후보",...statOrder.map(([,label])=>label),"관측 DPS","DPS 차이","SEM","분배 이동 (B)","95% 비교"];
@@ -9380,6 +9444,10 @@ function renderResult(payload,scope="") {
         el.append(designNode("span","comparison-mobile-label",label));row.append(el);return el;};
       const name=cell("comparison-name","후보");name.setAttribute("role","rowheader");
       name.append(designNode("strong","",reference?"관측 1순위":"대안 "+(index+1)));
+      if(!reference&&grouped&&representativeIndices.has(index)){
+        const count=groups.find(g=>g.representative===index).members.length;
+        if(count)name.append(designNode("small","hint","유사 분포 "+count+"개"));
+      }
       for(const [i,[key,label,color]] of statOrder.entries()){
         const el=cell("comparison-stat comparison-stat-"+i,label);
         el.firstChild.style.color=color;
@@ -9406,9 +9474,26 @@ function renderResult(payload,scope="") {
         ?"95% 우열 미확정":"95% 비교 미확인";
       cell("comparison-verdict","95% 비교").append(designNode("span",reference?"":"alt-verdict",verdict));
       table.append(row);
+      return row;
     };
-    addRow(best,0,true);
-    for(const [index,alt] of alts.entries())addRow(alt,index);
+    const renderAlternativeRows=()=>{
+      table.replaceChildren(header);
+      addRow(best,0,true);
+      for(const [index,alt] of alts.entries()){
+        if(!grouped||alternativePresentationAll||representativeIndices.has(index))
+          addRow(alt,index);
+      }
+      if(grouped){
+        viewNote.textContent="대표 "+groups.length+"개 · 전체 "+alts.length+"개";
+        toggle.textContent=alternativePresentationAll?"대표 후보 보기":"전체 "+alts.length+"개 보기";
+        toggle.setAttribute("aria-expanded",String(alternativePresentationAll));
+      }
+    };
+    if(toggle)toggle.addEventListener("click",()=>{
+      alternativePresentationAll=!alternativePresentationAll;
+      renderAlternativeRows();
+    });
+    renderAlternativeRows();
     list.append(table);
   }
   $("empty-result").hidden=true;$("filled-result").hidden=false;
