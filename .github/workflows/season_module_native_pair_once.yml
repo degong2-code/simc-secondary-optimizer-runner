@@ -5,6 +5,7 @@ on:
     paths:
       - integration_probes/season_module_native_pair_once.py
       - integration_probes/p0_e_native_factor_once.py
+      - integration_probes/p2_quality_first_deferral_native_once.py
       - tests/test_p0_e_native_factor_once.py
       - integration_probes/season_module_windows_exact_acquisition_once.py
       - integration_probes/season_module_trait_source_once.py
@@ -370,4 +371,48 @@ jobs:
           name: season-module-reviewed-choices
           path: out/choice-model/
           retention-days: 7
+          if-no-files-found: warn
+
+  quality-first-historical-optimizer:
+    # Reuse exact retained public QA artifacts; never compile or install SimC.
+    if: contains(github.event.head_commit.message, '[quality-first-historical-once]')
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Preserve exact source bytes
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Pure policy and budget smoke
+        run: python integration_probes/p2_quality_first_deferral_native_once.py --selfcheck
+      - name: Recover previously retained exact QA CLI
+        uses: actions/download-artifact@v5
+        with:
+          name: p0-e-04e8e41-reusable-qa-cli
+          run-id: 48496582362
+          github-token: ${{ github.token }}
+          path: out/quality-first-cli
+      - name: Recover previously retained public QA profile and receipts
+        uses: actions/download-artifact@v5
+        with:
+          name: p0-e-04e8e41-matched-native-factors
+          run-id: 48496582362
+          github-token: ${{ github.token }}
+          path: out/quality-first-prior
+      - name: Same-resource historical Native comparison and independent finalists
+        run: python -u integration_probes/p2_quality_first_deferral_native_once.py --cli out/quality-first-cli/simc.exe --prior out/quality-first-prior --out out/quality-first-native
+      - name: Retain public research inputs and raw observations
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: quality-first-historical-deferral-native
+          path: out/quality-first-native/
+          retention-days: 30
           if-no-files-found: warn
