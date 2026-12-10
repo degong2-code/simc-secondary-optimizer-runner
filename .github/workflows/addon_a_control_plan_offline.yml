@@ -1,0 +1,21 @@
+name: Addon A independent control planning (offline)
+on:
+  push:
+    branches: [probe/chat-cache-v035-20261024]
+    paths:
+      - 'addons/**'
+      - '.github/workflows/addon_a_control_plan_offline.yml'
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Independent Addon A planning tests (no Native)
+        run: python -u addons/test_ssfindout_addon_a.py -v
