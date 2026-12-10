@@ -203,7 +203,7 @@ def put_once(path,content):
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(data)
 
-def replace_assignments(profile,settings,slots):
+def replace_assignments(profile,settings,slots,*,resolve_item_names=False):
     result=[];seen=set();gear=set()
     for line in profile.splitlines():
         key,sep,_=line.partition("=")
@@ -222,7 +222,7 @@ def replace_assignments(profile,settings,slots):
           "max_time","optimal_raid"}<=seen,"TEMPLATE_REQUIRED_SETTINGS_MISSING")
     for slot,row in slots.items():
         result.append(item_mod.equipment_line(slot,row["item_id"],
-                      row["ilevel"],row["options"]))
+                      row["ilevel"],row["options"],resolve_name=resolve_item_names))
     return "\n".join(result).rstrip()+"\n"
 
 def preserve_existing_v104_gear_order(key,rows,folder):
@@ -2128,7 +2128,18 @@ def build(user,folder,binary,revision,static_cache_path=None,
               "desired_targets":str(combat["targets"]),
               "max_time":str(combat["duration_seconds"]),
               "optimal_raid":"1" if combat["raid_buffs"] else "0"}
-    profile=replace_assignments(base_profile,settings,rows)
+    # Current product: let SimC resolve real names from the exact IDs.
+    # A sealed historical profile must retain its original naming mode;
+    # put_once still enforces the complete original bytes on replay.
+    resolve_item_names=current_season_product
+    prior_profile=folder/"profile.simc"
+    if resolve_item_names and prior_profile.is_file():
+        resolve_item_names=not any(
+            line.partition("=")[0] in item_mod.SLOTS and
+            line.partition("=")[2].startswith("selected_")
+            for line in prior_profile.read_text(encoding="utf8").splitlines())
+    profile=replace_assignments(base_profile,settings,rows,
+                                resolve_item_names=resolve_item_names)
     # Profile-native consumables and primary-only diamond are applied to
     # existing full source-backed gear BEFORE oil recalculates SHA and B/O.
     if season_profile_inputs is None:
