@@ -13,46 +13,73 @@ import itertools
 import v106_user_session_controller as core
 
 
-def iter_control_candidates(base_controls, trinket_ids, embellishment_candidates):
-    """Yield syntactically valid plans and explicit structural conflicts.
+MODES=("trinkets","embellishments","joint")
 
-    The supplied trinket pool represents distinct item IDs, not variants.
-    Unordered distinct pairs are emitted in stable first-seen input order
-    (slot order is fixed for this enumeration; swapped-slot performance has
-    NOT been established equivalent). Each craft is an exact core gear row.
-    User-approved Addon A scope: exactly TWO selected craft rows. No 0/1
-    comparison mode. Existing base embellishments are replaced, not pinned.
-    Inherent effects in fixed special gear/trinkets still count in the core;
-    two selected rows are not a claim of actual legal total equipment effects.
-    Unchanged controls are deep-copied, including manual T, modules and PI.
-    Source-dependent legality, actual G/J/F/O/L/E/R and session/cache keys
-    remain exclusively the core's responsibility. Results are lazy.
+
+def _trinket_pool(base_controls,trinket_ids,mode):
+    core.need(mode in MODES,"ADDON_A_UNKNOWN_MODE")
+    if mode=="embellishments":
+        core.need(trinket_ids is None,"ADDON_A_FIXED_TRINKETS_NO_POOL")
+        ids=base_controls.get("trinket_ids")
+    else:
+        ids=trinket_ids
+    core.need(type(ids) is list and all(type(i) is int and i>0 for i in ids),
+              "ADDON_A_EXACT_TRINKET_IDS_REQUIRED")
+    if mode=="embellishments":
+        core.need(len(ids)==2 and len(set(ids))==2,
+                  "ADDON_A_TWO_FIXED_DISTINCT_TRINKETS_REQUIRED")
+        return list(ids)
+    ids=list(dict.fromkeys(ids))
+    core.need(len(ids)>=2,"ADDON_A_TWO_DISTINCT_TRINKETS_REQUIRED")
+    return ids
+
+
+def iter_control_candidates(base_controls, trinket_ids=None,
+                            embellishment_candidates=None, *, mode="joint"):
+    """Yield plans for one explicit independent comparison mode.
+
+    trinkets: enumerate pairs, preserve the exact two fixed craft rows.
+    embellishments: preserve the ordered fixed trinkets, enumerate craft pairs.
+    joint: enumerate both. Default joint preserves the earlier internal API.
+    A pool for a fixed dimension is an error, never silently ignored.
+    All emitted plans have two selected craft rows; source-dependent inherent
+    effects and actual legal total count still require core verification.
+    Unordered distinct pairs use stable first-seen slot order; reversed
+    trinket-slot performance is not established equivalent. Fixed selections
+    are copied without normalization, reordering, or implicit substitutions.
     """
-    core.need(type(base_controls) is dict, "ADDON_A_CONTROL_OBJECT_REQUIRED")
-    core.need(type(trinket_ids) is list and all(type(i) is int and i>0
-              for i in trinket_ids), "ADDON_A_EXACT_TRINKET_IDS_REQUIRED")
-    ids=list(dict.fromkeys(trinket_ids))
-    core.need(len(ids)>=2, "ADDON_A_TWO_DISTINCT_TRINKETS_REQUIRED")
-    core.need(type(embellishment_candidates) is list,
-              "ADDON_A_EXACT_CRAFT_ROWS_REQUIRED")
-    # Validate fixed fields and candidate syntax once, with the real current
-    # control parser. Exact source verification is intentionally deferred.
+    core.need(type(base_controls) is dict,"ADDON_A_CONTROL_OBJECT_REQUIRED")
+    ids=_trinket_pool(base_controls,trinket_ids,mode)
     fixed=copy.deepcopy(base_controls)
-    fixed["trinket_ids"]=ids[:2]
-    fixed["embellishments"]=[]
+    if mode=="trinkets":
+        core.need(embellishment_candidates is None,"ADDON_A_FIXED_CRAFTS_NO_POOL")
+        rows=fixed.get("embellishments")
+        core.need(type(rows) is list and len(rows)==2,
+                  "ADDON_A_TWO_FIXED_CRAFT_ROWS_REQUIRED")
+        core.validated_selected_gear(rows,"crafted",2,allow_inherent_variable=True)
+    else:
+        core.need(type(embellishment_candidates) is list,
+                  "ADDON_A_EXACT_CRAFT_ROWS_REQUIRED")
+        rows=[];seen=set()
+        for raw in embellishment_candidates:
+            row=core.validated_selected_gear([copy.deepcopy(raw)],"crafted",2,
+                                             allow_inherent_variable=True)[0]
+            key=core.canonical(row)
+            if key not in seen:
+                seen.add(key);rows.append(row)
+        core.need(len(rows)>=2,"ADDON_A_TWO_DISTINCT_CRAFT_ROWS_REQUIRED")
+        fixed["embellishments"]=[]
+    if mode!="embellishments":
+        fixed["trinket_ids"]=ids[:2]
     core.user_scenario(fixed,allow_inherent_variable=True,
                        default_ordinary_combat=True)
-    rows=[];seen=set()
-    for raw in embellishment_candidates:
-        row=core.validated_selected_gear([copy.deepcopy(raw)],"crafted",2,
-                                         allow_inherent_variable=True)[0]
-        key=core.canonical(row)
-        if key not in seen:
-            seen.add(key);rows.append(row)
-    core.need(len(rows)>=2,"ADDON_A_TWO_DISTINCT_CRAFT_ROWS_REQUIRED")
     ordinal=0
-    for pair in itertools.combinations(ids,2):
-        for selected in itertools.combinations(rows,2):
+    pairs=(iter((tuple(ids),)) if mode=="embellishments"
+           else itertools.combinations(ids,2))
+    for pair in pairs:
+        selections=(iter((tuple(rows),)) if mode=="trinkets"
+                    else itertools.combinations(rows,2))
+        for selected in selections:
             ordinal+=1
             controls=copy.deepcopy(fixed)
             controls["trinket_ids"]=list(pair)
@@ -61,16 +88,14 @@ def iter_control_candidates(base_controls, trinket_ids, embellishment_candidates
                 core.user_scenario(controls,allow_inherent_variable=True,
                                    default_ordinary_combat=True)
             except core.SessionBlocked as exc:
-                # Only existing combination-dependent structural errors
-                # are ordinary exclusions. Unexpected parser errors stop.
                 reason=str(exc)
                 if reason not in ("V106_DUPLICATE_SELECTED_GEAR_SLOT",
                                   "V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"):
                     raise
-                yield {"ordinal":ordinal,"status":"STRUCTURAL_CONFLICT",
+                yield {"ordinal":ordinal,"mode":mode,"status":"STRUCTURAL_CONFLICT",
                        "reason":reason,"controls":controls}
             else:
-                yield {"ordinal":ordinal,
+                yield {"ordinal":ordinal,"mode":mode,
                        "status":"PENDING_CORE_SOURCE_VALIDATION",
                        "controls":controls}
 
@@ -106,8 +131,8 @@ def _observed_trinket_limits(sessions_root, request, trinket_ids):
         build=build,item_ids=set(known),crafted_ids=crafted)
 
 
-def iter_start_requests(base_request, trinket_ids, embellishment_candidates,
-                        *, sessions_root=None):
+def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
+                        *, mode="joint", sessions_root=None):
     """Build exact existing v113 request payloads; no HTTP or worker launch.
 
     Base request is an ordinary current-season LongRunStartRequest. Only
@@ -129,14 +154,15 @@ def iter_start_requests(base_request, trinket_ids, embellishment_candidates,
     limits=None
     source_loaded=False
     for candidate in iter_control_candidates(fixed["controls"],trinket_ids,
-                                              embellishment_candidates):
+                                              embellishment_candidates,mode=mode):
         if candidate["status"]!="PENDING_CORE_SOURCE_VALIDATION":
             yield candidate
             continue
         payload=LongRunStartRequest.model_validate(
             {**fixed,"controls":candidate["controls"]}).model_dump(mode="json")
         if sessions_root is not None and not source_loaded:
-            limits=_observed_trinket_limits(sessions_root,request,trinket_ids)
+            limits=_observed_trinket_limits(sessions_root,request,
+                                            _trinket_pool(fixed['controls'],trinket_ids,mode))
             source_loaded=True
         if source_loaded:
             pair=payload["controls"]["trinket_ids"]
