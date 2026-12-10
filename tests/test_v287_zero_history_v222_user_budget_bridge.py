@@ -97,6 +97,65 @@ class SelectedTrinketHydrationRegression(unittest.TestCase):
                     self.assertEqual(repeated["selected_trinket_static"]["initial_missing_slots"],[])
                     self.assertEqual(run.call_count,2)
 
+class PlainTrinketHydrationRegression(unittest.TestCase):
+    def test_plain_probe_cache_reuse_missing_row_and_failed_native(self):
+        import v208_internal_exact_special_L_hydrator as hydrate
+        import v046_static_item_cache as cache
+        from types import SimpleNamespace
+        rev="04e8e41"
+        rows=[{"slot":"trinket1","item_id":270169,"ilevel":334,"options":{}},
+              {"slot":"trinket2","item_id":270164,"ilevel":334,"options":{}}]
+        profile="\n".join(
+            ["default_actions=1","iterations=40","max_time=300",
+             "json2="+hydrate.profile_format.JSON2_PLACEHOLDER]+
+            ["gear_"+s+"=0" for s in cache.STATS]+
+            [hydrate.selector.equipment_line(r["slot"],r["item_id"],334,
+                                              resolve_name=True) for r in rows])+"\n"
+        gear={"trinket1":{"ilevel":334,"encoded_item":"native_name,id=270169,ilevel=334",
+                          "haste_rating":143}}
+        payload={"report_version":"2.0.0","git_revision":rev,"sim":{"players":[{"gear":gear}]}}
+        staged={"schema":"v208_exact_current_special_static_source_v1",
+                "native_calls":0,"profile":profile,"special_rows":[],"trinket_rows":rows}
+        user={"special_items":[],"embellishments":[]}
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)/"runs"
+            binary=root.parent/"simc.exe"
+            binary.write_bytes(b"fixture binary")
+            def execute(args,**kwargs):
+                (kwargs["cwd"]/"native.json").write_text(json.dumps(payload))
+                return SimpleNamespace(returncode=0)
+            with (mock.patch.object(hydrate.bootstrap,"preview_from_environment_build",
+                                    return_value=staged) as preview,
+                  mock.patch.object(hydrate.subprocess,"run",side_effect=execute) as run):
+                a=hydrate.hydrate_plain_trinkets(user,root,binary,rev,environment_result={})
+                self.assertEqual(a["selected_trinket_static"]["native_calls_this_start"],1)
+                self.assertEqual(a["selected_trinket_static"]["unknown_slots"],["trinket2"])
+                self.assertNotIn("start_receipt",a)
+                self.assertEqual(a["native_new_calls"],0)
+                saved=cache.load(pathlib.Path(a["static_cache_path"]))
+                self.assertEqual(hydrate.budget.get_native_secondary(saved,rows[0])["haste_rating"],143)
+                self.assertIsNone(hydrate.budget.get_native_secondary(saved,rows[1]))
+                b=hydrate.hydrate_plain_trinkets(user,root,binary,rev,environment_result={})
+                self.assertEqual(a["static_cache_path"],b["static_cache_path"])
+                self.assertEqual(b["selected_trinket_static"]["native_calls_this_start"],0)
+                self.assertEqual(run.call_count,1)
+                self.assertTrue(preview.call_args.kwargs["plain_trinket_probe_only"])
+            # A different exact profile, one remaining missing row: optional
+            # query failure cannot promote a partial file to completed data.
+            staged["profile"]=profile+"race=dwarf\n"
+            def failed(args,**kwargs):
+                (kwargs["cwd"]/"native.json").write_text(json.dumps(payload))
+                return SimpleNamespace(returncode=1)
+            with (mock.patch.object(hydrate.bootstrap,"preview_from_environment_build",
+                                    return_value=staged),
+                  mock.patch.object(hydrate.subprocess,"run",side_effect=failed) as run):
+                c=hydrate.hydrate_plain_trinkets(user,root,binary,rev,environment_result={})
+                self.assertEqual(c["static_cache_path"],a["static_cache_path"])
+                self.assertEqual(c["selected_trinket_static"]["unknown_slots"],["trinket2"])
+                self.assertEqual(c["selected_trinket_static"]["returncode"],1)
+                self.assertEqual(c["selected_trinket_static"]["native_calls_this_start"],1)
+                self.assertEqual(run.call_count,1)
+
 class ZeroHistoryPreprofileUserBudget(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory()
