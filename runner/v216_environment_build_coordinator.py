@@ -5926,7 +5926,8 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
             base=json.loads((root/out["candidate"]).read_text("utf8"))
             pending_options=[]
             result["selected_effect_option_rows"]=product_gear_db.effect_option_rows(
-                base,result,extension.get("effect_review_rows",[]),pending=pending_options)
+                base,result,extension.get("effect_review_rows",[]),pending=pending_options,
+                direct_source_items=pool["items"])
             result["selected_effect_option_pending"]=pending_options
             stage_engine._atomic_write(root/relative,
                 (canonical(result)+"\n").encode("utf8"))
