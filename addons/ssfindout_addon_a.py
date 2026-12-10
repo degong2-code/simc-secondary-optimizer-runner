@@ -69,8 +69,8 @@ def iter_control_candidates(base_controls, trinket_ids, embellishment_candidates
                     # Only existing combination-dependent structural errors
                     # are ordinary exclusions. Unexpected parser errors stop.
                     reason=str(exc)
-                    if reason not in ("DUPLICATE_SELECTED_GEAR_SLOT",
-                                      "SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"):
+                    if reason not in ("V106_DUPLICATE_SELECTED_GEAR_SLOT",
+                                      "V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"):
                         raise
                     yield {"ordinal":ordinal,"status":"STRUCTURAL_CONFLICT",
                            "reason":reason,"controls":controls}
