@@ -257,10 +257,16 @@ def _ingest_parsed_native(request,native_doc,calibration,native_sha):
     # public document+bytes parity check may call this with a byte digest.
     need(request.get("schema")==SCHEMA,"PORT_REQUEST_SCHEMA")
     if request.get("rating_semantics")=="STATIC_CHMV_C_V1":
+        external=request.get("external_trinkets")
+        native_target=request.get("native_static_target_including_known_trinkets",request["target"])
+        if external is not None:
+            fixed=scenario.vector(external["known_vector"],"EXTERNAL_TRINKET_CHMV")
+            need(native_target=={s:request["target"][s]+fixed[s] for s in STATS},
+                 "EXTERNAL_TRINKET_STATIC_TARGET_DRIFT")
         output=numerical.validate_static_native(native_doc,{
           "raw_gear_override":request["raw_gear_override"],
           "flask_component_in_T":request["static_flask_F_vector"],
-          "expected_static_rating":request["target"]},
+          "expected_static_rating":native_target},
           request["native_revision"])
         return {"schema":SCHEMA,"status":"PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT",
           "rating_semantics":"STATIC_CHMV_C_V1",
@@ -271,7 +277,10 @@ def _ingest_parsed_native(request,native_doc,calibration,native_sha):
           "scenario_digest":request["scenario_digest"],
           "native_json_sha256":native_sha,
           "native_revision":output["native_revision"],
-          "static_rating_verified":output["verified_static_CHMV_c"],
+          "static_rating_verified":dict(request["target"]),
+          **({"external_trinkets":external,
+              "native_static_rating_including_known_trinkets":output["verified_static_CHMV_c"]}
+             if external is not None else {}),
           "rating_actual":output["actual_buffed_stats_rating"],
           "flask_F_component":output["flask_F_component"],
           "raw_gear_override":output["raw_gear_override"],
