@@ -506,6 +506,39 @@ class LocalWebAPIOffline(unittest.TestCase):
             run.assert_called_once()
         self.assertEqual(self.client.get(endpoint,params={"request_id":key}).status_code,403)
 
+    def test_season_failure_retains_request_observation_without_polling_id(self):
+        endpoint="/api/v1/environment/season-build"
+        def fail(*args,**kwargs):
+            observe=kwargs["progress"]
+            observe("CHECK_BUILD")
+            observe.evidence("CHECK_BUILD","VERIFIED")
+            observe("WAGO_SOURCE")
+            observe.evidence("WAGO_SOURCE","REUSED")
+            observe.evidence("SECRET_PATH","VERIFIED")
+            observe("SIMC_SOURCE")
+            raise web.environment_manifest.EnvironmentBlocked("V216_SOURCE_REVISION_HINT_INVALID")
+        for header in ({},{"x-simc-season-progress":"ab"*16}):
+            with mock.patch.object(self.app.state.jobs,"build_season_environment",side_effect=fail):
+                response=self.client.post(endpoint,json={"target_ilevel":334},headers=self.postheaders|header)
+            self.assertEqual(response.status_code,422,response.text)
+            detail=response.json()["detail"]
+            self.assertEqual(detail["code"],"V216_SOURCE_REVISION_HINT_INVALID")
+            self.assertEqual(detail["stage"],"SEASON_ENVIRONMENT_BUILD")
+            self.assertEqual(detail["season_request_observation"],{"last_phase":"SIMC_SOURCE",
+                "evidence":{"CHECK_BUILD":"VERIFIED","WAGO_SOURCE":"REUSED"}})
+            self.assertNotIn("SECRET_PATH",response.text)
+        self.assertEqual(self.client.get("/api/v1/environment/season-build-progress",
+            params={"request_id":"ab"*16},headers=self.headers).json(),{"phase":None})
+        def unknown(*args,**kwargs):
+            kwargs["progress"]("C:/private/secret")
+            raise OSError("private path")
+        with mock.patch.object(self.app.state.jobs,"build_season_environment",side_effect=unknown):
+            response=self.post(endpoint,{"target_ilevel":334})
+        self.assertEqual(response.status_code,409)
+        self.assertEqual(response.json()["detail"]["season_request_observation"],
+            {"last_phase":None,"evidence":{}})
+        self.assertNotIn("private",response.text)
+
     def test_v965_compiler_diagnostic_keeps_safe_cause_and_phase(self):
         def fail(*args,**kwargs):
             try:

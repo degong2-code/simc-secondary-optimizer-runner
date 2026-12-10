@@ -74,6 +74,26 @@ assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls)),JSON.parse(
 assert.deepEqual(planSelectiveDraft({user:{schema:saved.user.schema}},["modules"],f.spec).modules,[]);
 """)
 
+    def test_season_http_failure_preserves_reported_phase_not_root_cause(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const detail={code:"LOCAL_SESSION_PRECHECK_BLOCKED",stage:"SEASON_ENVIRONMENT_BUILD",
+  season_request_observation:{last_phase:"SIMC_SOURCE",evidence:{CHECK_BUILD:"VERIFIED",WAGO_SOURCE:"REUSED",VERIFY_G:"private",SECRET_PATH:"VERIFIED"}}};
+fetch=async()=>({ok:false,status:409,json:async()=>({detail})});
+let err;
+try{await api("/api/v1/environment/season-build",{method:"POST",payload:{}});}
+catch(e){err=e;}
+assert.deepEqual(JSON.parse(JSON.stringify(err.seasonRequestObservation)),
+  {last_phase:"SIMC_SOURCE",evidence:{CHECK_BUILD:"VERIFIED",WAGO_SOURCE:"REUSED"}});
+const plan=seasonBuildFailureRecovery(err);
+assert(plan.detail.includes("마지막으로 보고된 처리 단계")&&plan.detail.includes("세부 실패 원인"));
+assert.equal(plan.action,"diagnostic");
+assert.equal(seasonBuildFailureRecovery(Object.assign(Error("SIMC_CURRENT_GAME_BUILD_MISMATCH"),
+  {observed_simc_build:"12.1.7.71263",current_game_build:"12.1.7.71264"})).action,"simc");
+assert.equal(seasonBuildFailureRecovery(Error("RETAIL_VERSION_LIVE_SOURCE_UNAVAILABLE")).action,"retry");
+assert.equal(safeSeasonRequestObservation({last_phase:"C:/private",evidence:{}}).last_phase,null);
+""")
+
     def test_local_build_http_failure_projects_actual_stage_and_current_log(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

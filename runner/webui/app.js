@@ -6101,7 +6101,10 @@ async function api(path,{method="GET",payload=null,publicRoute=false,progressId=
     const kind=data?.detail?.kind,stage=data?.detail?.stage;
     if(typeof kind==="string"&&/^[A-Za-z][A-Za-z0-9_]{1,90}$/.test(kind))
       error.safeKind=kind;
-    if(stage==="SEASON_ENVIRONMENT_BUILD")error.safeStage=stage;
+    if(stage==="SEASON_ENVIRONMENT_BUILD"){
+      error.safeStage=stage;
+      error.seasonRequestObservation=safeSeasonRequestObservation(data.detail.season_request_observation);
+    }
     if(stage==="SIMC_LOCAL_BUILD"){
       error.safeStage=stage;
       const phase=data.detail.build_phase;
@@ -7756,15 +7759,8 @@ function beginOptimizerStartActivity(deferServer=false){
   stop.progressId=progressId;
   return stop;
 }
-function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
-  state.seasonVariantActivity=selectedVariant===true;
-  const section=$("season-build-running");
-  const elapsed=$("season-build-elapsed");
-  const started=Date.now();
-  // Older browsers/clients retain the ordinary elapsed-only display.
-  const progressId=window.crypto?.getRandomValues?
-    Array.from(window.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join(""):null;
-  const labels={
+function seasonBuildPhaseLabels(){
+  return {
     CHECK_MYTH_TARGET:"현재 게임 빌드·목표 ilvl 원본 확인",
     CHECK_REQUEST:"요청 조건 확인",
     CHECK_BUILD:"현재 게임 빌드 확인",
@@ -7789,6 +7785,51 @@ function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
     LOCALIZE_ENVIRONMENT:"공식 한국어 명칭·상세정보 갱신",
     FINALIZE_ENVIRONMENT:"환경 결과 및 사용자 목록 정리"
   };
+}
+function safeSeasonRequestObservation(raw){
+  if(!raw||typeof raw!=="object")return null;
+  const labels=seasonBuildPhaseLabels();
+  const phase=Object.hasOwn(labels,raw.last_phase)&&raw.last_phase!=="CHECK_MYTH_TARGET"?raw.last_phase:null;
+  const evidence={};
+  for(const key of ["CHECK_BUILD","CHECK_EXISTING","WAGO_SOURCE","VERIFY_G","RECONCILE_BUDGET"]){
+    const status=raw.evidence?.[key];
+    if(["VERIFIED","REUSED","OBSERVED","PENDING"].includes(status))evidence[key]=status;
+  }
+  return {last_phase:phase,evidence};
+}
+function seasonBuildFailureRecovery(err){
+  const code=err.message;
+  if(code==="SIMC_CURRENT_GAME_BUILD_MISMATCH")return {
+    kind:"simc",title:"현재 게임과 연결된 SimC 빌드 불일치",
+    detail:"현재 게임 "+(err.current_game_build||"미확인")+" / SimC "+(err.observed_simc_build||"미확인")+
+      ". SimC 자동 확보·설치에서 호환 소스 또는 실행파일을 확인하세요. 기존 환경과 계산 기록은 삭제하지 마세요.",
+    action:"simc",button:"SimC 자동 확보 위치 보기"
+  };
+  const known=seasonBuildRecoveryPlan(null,code);
+  if(known&&["network","source-cache","simc","simc-source","credentials"].includes(known.kind))return known;
+  const compilerLabels={SOURCE_COMPILER:"장비·원본 컴파일",DEFAULT_CONSUMABLES:"기본 소모품 확인",
+    SOCKET_SOURCE:"소켓 원본 연결",GEM_SOURCE:"보석 원본 및 수치",
+    SOURCE_PREFLIGHT:"시즌 환경 사전 검증",PREFLIGHT_RESULT:"사전 검증 결과 처리"};
+  const compiler=Object.hasOwn(compilerLabels,err.safeCompilerPhase)?compilerLabels[err.safeCompilerPhase]:null;
+  const phase=err.seasonRequestObservation?.last_phase;
+  const labels=seasonBuildPhaseLabels();
+  const last=Object.hasOwn(labels,phase)?labels[phase]:null;
+  return {kind:"diagnostic",title:"시즌 환경 요청이 실패했습니다.",
+    detail:(compiler?"확인된 원본 처리 실패 단계: "+compiler+". ":
+      last?"마지막으로 보고된 처리 단계: "+last+". 세부 실패 원인은 별도 확인이 필요합니다. ":
+      "서버의 처리 단계는 확인되지 않았습니다. ")+
+      "기존 자료를 삭제하지 말고 진단 영수증을 확인하세요.",
+    action:"diagnostic",button:"진단 영수증 복사"};
+}
+function beginSeasonBuildActivity(initialPhase=null,selectedVariant=false) {
+  state.seasonVariantActivity=selectedVariant===true;
+  const section=$("season-build-running");
+  const elapsed=$("season-build-elapsed");
+  const started=Date.now();
+  // Older browsers/clients retain the ordinary elapsed-only display.
+  const progressId=window.crypto?.getRandomValues?
+    Array.from(window.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join(""):null;
+  const labels=seasonBuildPhaseLabels();
   // These stages belong to awaited client-side work after the season POST.
   // They are not server progress phases and carry no completion percentage.
   const localLabels={
@@ -8605,6 +8646,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       cause_codes:err.safeCompilerCauses||[],
       failure_stage:err.safeStage==="SEASON_ENVIRONMENT_BUILD"?
         err.safeStage:null,
+      season_request_observation:err.seasonRequestObservation||null,
       http_status:Number.isInteger(err.httpStatus)?err.httpStatus:null,
       compiler_missing:null,core_numeric_owner_present:null,
       environment_ready:false,
@@ -8629,6 +8671,8 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       (err.safeStage?" · 단계: 시즌 환경 구축":"")+
       (err.safeKind?" · 유형: "+err.safeKind:"")+
       (err.safeCompilerPhase?" · 최초 확인 단계: "+err.safeCompilerPhase:"")+
+      (err.seasonRequestObservation?.last_phase?
+        " · 마지막 보고 단계: "+seasonBuildPhaseLabels()[err.seasonRequestObservation.last_phase]:"")+
       (err.safeCompilerCauses?.length?" · 원인: "+err.safeCompilerCauses.join(" → "):"")+
       " · 진단 영수증 복사 가능";
     if(forUserVariant)$("user-variant-status").textContent=
@@ -8641,13 +8685,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       detail:"기존 자료를 보존하고, 정확한 영약·보석·기름 조건을 구분해야 합니다. "+
         "하나를 임의로 선택하거나 G/J/F/O를 재측정하지 않습니다.",
       action:"optimizer",button:"영약 선택 화면 열기"
-    }:{
-      kind:"diagnostic",
-      title:"시즌 환경 요청이 실패했습니다.",
-      detail:err.safeCompilerPhase?("시즌 원본 처리 중 "+({SOURCE_COMPILER:"장비·원본 컴파일",DEFAULT_CONSUMABLES:"기본 소모품 확인",SOCKET_SOURCE:"소켓 원본 연결",GEM_SOURCE:"보석 원본 및 수치",SOURCE_PREFLIGHT:"시즌 환경 사전 검증",PREFLIGHT_RESULT:"사전 검증 결과 처리"}[err.safeCompilerPhase])+" 단계에서 중단되었습니다. 진단 영수증을 복사해 주세요. 기존 자료를 삭제하지 마세요."):
-        "첫 실패의 오류 종류는 진단 영수증에 있습니다. 이 기록만으로 근본 원인을 확정하거나 시즌 원본을 수정하지 않습니다.",
-      action:"diagnostic",button:"진단 영수증 복사"
-    });
+    }:seasonBuildFailureRecovery(err));
     if(actualFlaskChoice && requestedInputScope!==null &&
        await recoverVerifiedFjSelection(
          err,target_ilevel,requestedInputScope,forUserVariant,optimizerEntry)){

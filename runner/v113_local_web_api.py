@@ -6866,18 +6866,27 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     def season_environment_build(request: SeasonEnvironmentBuildRequest, http_request: Request):
         """Web-app Environment Build only: no DPS inputs or optimizer."""
         tracked_id=http_request.headers.get("x-simc-season-progress","")
+        # The POST owns its evidence even without a polling ID. The polling
+        # table only references it while the request is active.
+        request_progress={"phase":"CHECK_REQUEST","evidence":{}}
+        phases={"CHECK_REQUEST","CHECK_BUILD","CHECK_EXISTING","WAIT_SOURCE_LOCK",
+                "UPDATE_EXISTING_OPTIONS","BUILD_ENVIRONMENT","DISCOVER_SEASON",
+                "WAGO_SOURCE","JOIN_SEASON_SOURCE","TIER_SOURCE","SIMC_SOURCE",
+                "CONSUMABLE_SOURCE","ENCHANT_EMBELLISHMENT_SOURCE","REPRESENTATIVE_GEAR",
+                "VERIFY_G","COMPILE_ENVIRONMENT","REGISTER_CONSUMABLES","VERIFY_J",
+                "VERIFY_F_O","RECONCILE_BUDGET","LOCALIZE_ENVIRONMENT","FINALIZE_ENVIRONMENT"}
         with season_progress_lock:
             if (re.fullmatch(r"[a-f0-9]{32}",tracked_id) and
                     tracked_id not in season_progress):
-                season_progress[tracked_id]={"phase":"CHECK_REQUEST","evidence":{}}
+                season_progress[tracked_id]=request_progress
             else:
                 tracked_id=None
 
         def observe(phase):
             with season_progress_lock:
-                entry=season_progress.get(tracked_id)
-                if entry is not None:
-                    entry["phase"]=phase
+                # Unknown future producer phases must not be mistaken for the
+                # earlier known phase or expose arbitrary exception text.
+                request_progress["phase"]=phase if isinstance(phase,str) and phase in phases else None
         def observe_evidence(phase,status):
             # Only fixed phase/status observations; never raw receipts,
             # paths, exception text or invented completion from ordering.
@@ -6886,8 +6895,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                                  "VERIFIED","REUSED","OBSERVED","PENDING"):
                 return
             with season_progress_lock:
-                entry=season_progress.get(tracked_id)
-                if entry is not None:entry["evidence"][phase]=status
+                request_progress["evidence"][phase]=status
         observe.evidence=observe_evidence
 
         try:
@@ -6921,7 +6929,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                    if request.auto_myth_target_source_sha256 is not None else {}),
                 **({"observed_simc_build":request.observed_simc_build}
                    if request.observed_simc_build is not None else {}),
-                **({"progress":observe} if tracked_id is not None else {}))
+                progress=observe)
             # An audit field only: the M1 currency cap is NOT evidence for
             # G/J/F/O, B/T or v212. Leave source owner admission unchanged.
             if request.auto_myth_target_source_sha256 is not None:
@@ -6938,6 +6946,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             build=scope.get("game_build")
             if type(build) is str and result.get("environment_ready") is True:
                 with jobs.season_source_lock:
+                    observe("FINALIZE_ENVIRONMENT")
                     craft=myth_target_source.installed_crafting_default(
                         jobs.root,build,allow_collect=True)
                 if craft is not None:result={**result,"season_crafting_default":craft}
@@ -6949,7 +6958,15 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             dict(season_progress[tracked_id]["evidence"])}
             return result
         except Exception as exc:
-            raise blocked(exc,stage="SEASON_ENVIRONMENT_BUILD") from None
+            error=blocked(exc,stage="SEASON_ENVIRONMENT_BUILD")
+            with season_progress_lock:
+                snapshot={"last_phase":request_progress["phase"],
+                          "evidence":dict(request_progress["evidence"])}
+            # Diagnostic only: a last reported phase is not proof of the
+            # underlying cause, and no failed POST grants READY authority.
+            detail={**error.detail,"stage":"SEASON_ENVIRONMENT_BUILD",
+                    "season_request_observation":snapshot}
+            raise HTTPException(error.status_code,detail=detail) from None
         finally:
             if tracked_id is not None:
                 with season_progress_lock:
