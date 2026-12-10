@@ -460,7 +460,9 @@ def _native_batch(root,binary,revision,timeout,profile,source_rows,missing,*,
            "binary_sha256":sha_file(binary),"revision":revision,
            "missing":[budget.exact_identity(r) for r in missing]}
     if not missing:
-        ident["optional_trinkets"]=[budget.exact_identity(r) for r in optional_trinkets]
+        # Full physical profile already binds both selected variants. Do not
+        # re-run merely because one of two missing records was recovered.
+        ident["optional_trinket_probe"]=True
     probe_dir=root.parent/"static-item-probes"/sha(canonical(ident))[:24]
     probe_dir.mkdir(parents=True,exist_ok=True)
     case=probe_dir/"native.json"
@@ -473,6 +475,16 @@ def _native_batch(root,binary,revision,timeout,profile,source_rows,missing,*,
              "EXISTING_STATIC_INPUT_BYTES_DRIFT")
     else:source_file.write_bytes(native_input)
     calls=0
+    def optional_failure(code,returncode=None):
+        optional_outcome["diagnostic"]=code
+        if returncode is not None:
+            optional_outcome["returncode"]=returncode
+        # Preserve failed partial output for diagnosis, but never admit it
+        # as a completed physical JSON on the next Start.
+        if case.is_file():
+            failed=case.with_name("native.failed-"+sha_file(case)+".json")
+            os.replace(case,failed)
+        return [],1,None
     if not case.is_file():
         # One physical Native resolves every missing special in the SAME
         # current user equipment, rather than 1 run per item or spec.
@@ -484,15 +496,12 @@ def _native_batch(root,binary,revision,timeout,profile,source_rows,missing,*,
                        stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
             except subprocess.TimeoutExpired as exc:
                 if not missing and optional_outcome is not None:
-                    optional_outcome["diagnostic"]="ONE_NATIVE_STATIC_L_TIMEOUT"
-                    return [],1,None
+                    return optional_failure("ONE_NATIVE_STATIC_L_TIMEOUT")
                 raise StaticLBlocked("ONE_NATIVE_STATIC_L_TIMEOUT") from exc
         calls=1
         if not missing and optional_outcome is not None and (
                 completed.returncode!=0 or not case.is_file()):
-            optional_outcome["diagnostic"]="ONE_NATIVE_STATIC_L_SIMC_FAILED"
-            optional_outcome["returncode"]=completed.returncode
-            return [],calls,None
+            return optional_failure("ONE_NATIVE_STATIC_L_SIMC_FAILED",completed.returncode)
         need(completed.returncode==0 and case.is_file(),
              "ONE_NATIVE_STATIC_L_SIMC_FAILED")
     raw=case.read_bytes()
