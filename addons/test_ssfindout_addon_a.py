@@ -9,6 +9,14 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"runner"))
 import v106_user_session_controller as ux
 
+def craft_pair():
+    return [
+        {"slot":"wrists","item_id":101,"ilevel":334,
+         "options":{"crafted_stats":"49/36","embellishment":"test_effect"}},
+        {"slot":"feet","item_id":102,"ilevel":334,
+         "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}]
+
+
 class AddonAControlPlan(unittest.TestCase):
     def planner(self):
         # Independent add-on is not on the core runtime import path.
@@ -26,13 +34,14 @@ class AddonAControlPlan(unittest.TestCase):
                     vary_combat_length_pct=20,fixed_time=True)
         before=copy.deepcopy(base)
         ids=[11,22,33,44,55,22]
-        candidates=list(self.planner()(base,ids,[],embellishment_counts=[0]))
+        candidates=list(self.planner()(base,ids,craft_pair()))
         self.assertEqual(len(candidates),10)
         self.assertEqual([tuple(c["controls"]["trinket_ids"]) for c in candidates],
                          list(combinations(ids[:5],2)))
         self.assertEqual([c["ordinal"] for c in candidates],list(range(1,11)))
         for c in candidates:
             self.assertEqual(c["status"],"PENDING_CORE_SOURCE_VALIDATION")
+            self.assertEqual(len(c["controls"]["embellishments"]),2)
             self.assertEqual({k:v for k,v in c["controls"].items()
                               if k not in ("trinket_ids","embellishments")},
                              {k:v for k,v in base.items()
@@ -58,36 +67,77 @@ class AddonAControlPlan(unittest.TestCase):
             {"slot":"back","item_id":103,"ilevel":334,
              "options":{"crafted_stats":"49/36"}}]
         before=copy.deepcopy(rows)
-        all_plans=list(self.planner()(base,[11,22],rows+[copy.deepcopy(rows[0])],
-                                     embellishment_counts=[2,0,1,2]))
-        self.assertEqual(len(all_plans),11)
+        all_plans=list(self.planner()(base,[11,22],rows+[copy.deepcopy(rows[0])]))
+        self.assertEqual(len(all_plans),6)
+        self.assertTrue(all(len(p["controls"]["embellishments"])==2 for p in all_plans))
         survivors=[p for p in all_plans if p["status"]=="PENDING_CORE_SOURCE_VALIDATION"]
         conflicts=[p for p in all_plans if p["status"]=="STRUCTURAL_CONFLICT"]
-        self.assertEqual((len(survivors),len(conflicts)),(6,5))
+        self.assertEqual((len(survivors),len(conflicts)),(2,4))
         self.assertEqual({p["reason"] for p in conflicts},
                          {"V106_DUPLICATE_SELECTED_GEAR_SLOT","V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"})
         self.assertEqual(rows,before)
         self.assertTrue(any(len(p["controls"]["embellishments"])==2 for p in survivors))
-        self.assertEqual({p["controls"]["embellishments"][0]["ilevel"] for p in survivors
-                          if len(p["controls"]["embellishments"])==1 and
-                          p["controls"]["embellishments"][0]["slot"]=="wrists"},
-                         {331,334})
+        self.assertEqual({row["ilevel"] for p in survivors
+                          for row in p["controls"]["embellishments"]
+                          if row["slot"]=="wrists"},{331,334})
 
     def test_invalid_pool_and_lazy_no_native_or_environment(self):
         plan=self.planner()
         base=ux.standard_controls()
-        for ids,rows,counts in [([11,11],[],[0]),([11,True],[],[0]),
-                                ([11,22],[],[3]),([11,22],[],[1]),
-                                ([11,22],[{"slot":"feet"}],[1])]:
+        for ids,rows in [([11,11],craft_pair()),([11,True],craft_pair()),
+                         ([11,22],[]),([11,22],craft_pair()[:1]),
+                         ([11,22],[craft_pair()[0]]*2),
+                         ([11,22],[{"slot":"feet"}])]:
             with self.assertRaises((ux.SessionBlocked,ValueError,KeyError,TypeError)):
-                list(plan(base,ids,rows,embellishment_counts=counts))
+                list(plan(base,ids,rows))
+        # Old 0/1 count selection no longer exists in the Addon A interface.
+        for count in (0,1):
+            with self.assertRaises(TypeError):
+                plan(base,[11,22],craft_pair(),embellishment_counts=[count])
         with mock.patch.object(ux.bootstrap,"build",side_effect=AssertionError("NO_BUILD")), \
              mock.patch.object(ux,"store_session",side_effect=AssertionError("NO_SESSION")):
-            iterator=plan(base,list(range(1,1001)),[],embellishment_counts=[0])
+            iterator=plan(base,list(range(1,1001)),craft_pair())
             self.assertEqual(next(iterator)["controls"]["trinket_ids"],[1,2])
             self.assertEqual(next(iterator)["controls"]["trinket_ids"],[1,3])
             iterator.close()
 
+
+
+    def test_existing_core_start_request_preserves_outer_contract(self):
+        from ssfindout_addon_a import iter_start_requests
+        from v113_local_web_api import LongRunStartRequest
+        base=ux.standard_controls()
+        base.update(final_T=3150,power_infusion=True)
+        request=dict(controls=base,binary="fixture/simc",revision="a"*40,
+                     installed_season_game_build="12.1.7.71319",
+                     installed_manifest_sha256="b"*64,
+                     selected_oil_item_ids_by_hand={"main_hand":123},
+                     user_socket_total=5,user_special_gem_id=456,
+                     selected_flask_item_id=789,max_native_calls=64,
+                     continuous=True,max_elapsed_seconds=1800)
+        original=copy.deepcopy(request)
+        expected=LongRunStartRequest.model_validate(request).model_dump(mode="json")
+        with mock.patch.object(ux.bootstrap,"build",side_effect=AssertionError("NO_BUILD")), \
+             mock.patch.object(ux,"store_session",side_effect=AssertionError("NO_SESSION")):
+            plans=list(iter_start_requests(request,[11,22,33],craft_pair()))
+        self.assertEqual(len(plans),3)
+        for plan in plans:
+            actual=LongRunStartRequest.model_validate(plan["start_request"]).model_dump(mode="json")
+            self.assertEqual({k:v for k,v in actual.items() if k!="controls"},
+                             {k:v for k,v in expected.items() if k!="controls"})
+            self.assertEqual(actual["controls"],plan["controls"])
+            self.assertEqual(len(actual["controls"]["embellishments"]),2)
+            self.assertEqual(plan["status"],"PENDING_CORE_SOURCE_VALIDATION")
+        self.assertEqual(request,original)
+        bad=copy.deepcopy(request)
+        bad["installed_manifest_sha256"]=None
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_EXACT_INSTALLED_SEASON_REQUIRED"):
+            list(iter_start_requests(bad,[11,22],craft_pair()))
+        conflicting=craft_pair()
+        conflicting[1]["slot"]=conflicting[0]["slot"]
+        result=list(iter_start_requests(request,[11,22],conflicting))
+        self.assertEqual(result[0]["status"],"STRUCTURAL_CONFLICT")
+        self.assertNotIn("start_request",result[0])
 
 
 if __name__=="__main__":unittest.main()
