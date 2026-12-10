@@ -920,7 +920,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
         replay["user"],replay_owner,binary,revision,
         environment_result=replay["environment_result"],
         season_controls=replay["season_controls"],
-        selected_static_cache_path=cache_path)
+        selected_static_cache_path=cache_path,
+        allow_existing_effect_refresh=False)
     need(computed.get("status")==
              "B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED"
          and computed.get("fresh_installed_v212_source_reused") is True
