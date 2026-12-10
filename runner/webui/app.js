@@ -9016,6 +9016,38 @@ function renderResultContext(doc){
         "수동 T에서 O를 한 번 제외한 B · G 실측 또는 추가 가산 아님"]
     ]);
   }
+  // This is saved receipt evidence, not the current draft or a new
+  // browser-side budget. Keep policy T and actual static input distinct.
+  const external=doc.external_trinkets,combined=doc.native_static_rating_including_known_trinkets;
+  if(external?.outside_T===true&&Array.isArray(external.slots)&&external.slots.length===2&&
+     ["trinket1","trinket2"].every(slot=>external.slots.filter(x=>x?.slot===slot).length===1)&&
+     external.slots.every(x=>Number.isSafeInteger(x.item_id)&&x.item_id>0&&
+       (x.observed_vector===null||statOrder.every(([k])=>
+         Number.isSafeInteger(x.observed_vector?.[k])&&x.observed_vector[k]>=0)))&&
+     Array.isArray(external.unknown_slots)&&
+     ["trinket1","trinket2"].every(slot=>external.unknown_slots.includes(slot)===
+       (external.slots.find(x=>x.slot===slot).observed_vector===null))&&
+     external.unknown_slots.length===external.slots.filter(x=>x.observed_vector===null).length&&
+     statOrder.every(([k])=>Number.isSafeInteger(external.known_vector?.[k])&&
+       external.known_vector[k]>=0&&external.known_vector[k]===
+         external.slots.reduce((sum,x)=>sum+(x.observed_vector?.[k]??0),0)&&
+       Number.isSafeInteger(combined?.[k])&&combined[k]===
+         best.absolute_rating_T[k]+external.known_vector[k])){
+    const formatVector=v=>statOrder.filter(([k])=>v[k]>0).map(([k,label])=>
+      label+" "+number(v[k])).join(" · ")||"분류된 CHMV 0";
+    section("장신구 고정 스탯 · T 외부",[
+      ...["trinket1","trinket2"].map((slot,i)=>{
+        const row=external.slots.find(x=>x.slot===slot);
+        return ["장신구 "+(i+1)+" · #"+row.item_id,row.observed_vector===null?
+          "정적 스탯 미확정 · 추가 반영 없음":formatVector(row.observed_vector)];
+      }),
+      ["확인된 외부 고정치",formatVector(external.known_vector)],
+      ["정적 입력 합계 (확인분 포함)",number(statOrder.reduce((sum,[k])=>sum+combined[k],0))],
+      ["근거 범위",external.unknown_slots.length?
+        "미확정 항목은 실제 0을 의미하지 않음 · 사용자 T는 그대로":
+        "캐시에 분류된 정적 rating만 포함 · 사용자 T 및 효과 계산과 별개"]
+    ]);
+  }
   section("관측 1순위 실행 기록",[
     ["최종 CHMV",number(r.final_T)],["기본 B",number(r.base_B)],
     ...statOrder.map(([k,label])=>[label,number(best.absolute_rating_T[k])+
