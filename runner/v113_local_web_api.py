@@ -6040,9 +6040,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     old_ids={r["item_id"] for rows in groups.values() for r in rows}
                     additions={r["item_id"] for r in candidate["items"]
                         if r["category"]=="trinket" and r["item_id"] not in old_ids}
-                    old_special_ids={r["item_id"] for r in base["choices"]["special_effect_gear_candidate"]}
+                    old_special_rows={r["item_id"]:r for r in base["choices"]["special_effect_gear_candidate"]}
                     special_ids=_refreshed_special_ids(refreshed,old_ids,
-                        existing_special_ids=old_special_ids)
+                        existing_special_ids=set(old_special_rows),
+                        existing_special_rows=old_special_rows)
                     new_display=official_ko_env.read_display(jobs.root,game_build,
                                                          additions|special_ids)
                     new_names={i:r["official_name_ko"] for i,r in new_display.items()}
@@ -6056,12 +6057,21 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         for row in new:
                             preview=new_display.get(row["item_id"],{}).get(official_ko_env.PREVIEW_FIELD)
                             if preview is not None:row[official_ko_env.PREVIEW_FIELD]=preview
+                        prior={r["item_id"]:r for r in base["choices"][role]}
+                        added=[r for r in new if r["item_id"] not in prior]
+                        if role=="special_effect_gear_candidate":
+                            for row in new:
+                                old=prior.get(row["item_id"])
+                                if _public_effect_option_extension(old,row):
+                                    prior[row["item_id"]]={**old,
+                                        "required_options":dict(row["required_options"]),
+                                        "season_list_basis":row["season_list_basis"]}
                         base["choices"][role]=sorted(
-                            base["choices"][role]+new,
+                            list(prior.values())+added,
                             key=lambda r:(r["name"].casefold(),r["item_id"]))
-                        base["count"]+=len(new)
-                        base[count_key]=len(new)
-                        base["verified_ko_item_names"]+=sum("name_ko" in r for r in new)
+                        base["count"]+=len(added)
+                        base[count_key]=len(added)
+                        base["verified_ko_item_names"]+=sum("name_ko" in r for r in added)
                     variable=_merge_verified_variable_craft_choices(base,candidate,rows)
                     if variable:
                         by_id={r["item_id"]:r for r in variable}
@@ -6095,7 +6105,21 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                     "full_season_completeness_confirmed":False,
                     "native_calls_now":0}
 
-    def _refreshed_special_ids(refreshed,old_ids,*,existing_special_ids=None):
+    def _public_effect_option_extension(old,new):
+        # Presentation only; v098/v101 independently check the exact
+        # selected physical row and sealed generation before profile use.
+        if (type(old) is not dict or old.get("required_options") is not None or
+                new.get("season_list_basis")!="SEALED_CONTEXT_FREE_EFFECT_OPTION" or
+                not all(old.get(k)==new.get(k) for k in
+                        ("item_id","inventory_type","class_id","subclass_id"))):
+            return False
+        required=new.get("required_options")
+        return (type(required) is dict and set(required)=={"bonus_id"} and
+                type(required["bonus_id"]) is str and
+                re.fullmatch(r"[1-9][0-9]{0,9}",required["bonus_id"]) is not None)
+
+    def _refreshed_special_ids(refreshed,old_ids,*,existing_special_ids=None,
+                               existing_special_rows=None):
         if not refreshed.get("special_generation_verified"):return set()
         candidate=refreshed["candidate"]
         import v101_common_representative_equipment as common
@@ -6106,7 +6130,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 if (r["item_id"] not in old_ids or
                     (existing_special_ids is not None and r["item_id"] not in existing_special_ids and
                      (r.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION" or
-                      common.inherent_crafted_input(r) is not None))) and
+                      common.inherent_crafted_input(r) is not None)) or
+                    _public_effect_option_extension((existing_special_rows or {}).get(r["item_id"]),r)) and
                 bootstrap.refreshed_special_source_eligible(
                     r,candidate.get("db2_display_season_id"))}
 
@@ -6282,8 +6307,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             prior_ids={r["item_id"] for rows in base["choices"].values() for r in rows}
             new_ids={r["item_id"] for r in source["items"]
                      if r["category"]=="trinket" and r["item_id"] not in prior_ids}
+            old_special_rows={r["item_id"]:r for r in base["choices"]["special_effect_gear_candidate"]}
             special_ids=_refreshed_special_ids(refreshed,prior_ids,
-                existing_special_ids={r["item_id"] for r in base["choices"]["special_effect_gear_candidate"]})
+                existing_special_ids=set(old_special_rows),existing_special_rows=old_special_rows)
             names=official_ko_env.read_names(jobs.root,game_build,new_ids|special_ids)
             rows=_project_user_equipment_compatibility(
                 season_gear.public_options(source,official_names=names),
