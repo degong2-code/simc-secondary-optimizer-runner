@@ -38,6 +38,15 @@ class PurePlanBridge(unittest.TestCase):
         self.assertEqual(boot.cache_mod.parse_encoded(new.splitlines()[-1].split("=",1)[1])[1],
                          boot.cache_mod.parse_encoded(old.splitlines()[-1].split("=",1)[1])[1])
 
+    def test_head_gem_rewrite_preserves_name_resolution_mode(self):
+        head={"item_id":271564,"ilevel":334,"options":{"gem_id":"240967"}}
+        for mode in (False,True):
+            with self.subTest(resolve_name=mode):
+                line=boot.item_mod.equipment_line("head",271564,334,{},resolve_name=mode)
+                updated=boot.consumer.set_head_gem(line+"\n",head)
+                self.assertEqual(updated,boot.item_mod.equipment_line(
+                    "head",271564,334,head["options"],resolve_name=mode)+"\n")
+
     def test_v1105_external_pi_is_runtime_profile_not_CHMV_budget(self):
         import hashlib
         root,binary,user=self.fixture()
