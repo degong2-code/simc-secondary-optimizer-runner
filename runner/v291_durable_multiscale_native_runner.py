@@ -1192,9 +1192,12 @@ def run(context, flask_vector, binary, output, *,
                 "completed_cases": len(observations),
                 "native_attempts_cumulative": _count_attempts(output),
                 "global_optimum_proven": False})
-        except OSError as persist_error:
-            # A second checkpoint failure must not replace the original
-            # exception. v293 owns the separate worker-state report.
+        except Exception as persist_error:
+            # Failure reporting is best-effort. Even recounting the original
+            # attempt markers can fail (malformed JSON or integrity error),
+            # not just atomic I/O. Never replace the primary execution
+            # exception or manufacture a trustworthy attempt count.
+            # v293 owns the separate worker-state report.
             print("V291_FAILURE_PROGRESS_WRITE_BLOCKED:",
                   type(persist_error).__name__, str(persist_error), file=sys.stderr, flush=True)
         raise
