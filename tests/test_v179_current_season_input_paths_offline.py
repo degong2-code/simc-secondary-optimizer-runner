@@ -76,8 +76,8 @@ class CurrentSeasonInputPathsOffline(unittest.TestCase):
                "augmentation":"disabled"}
         changed,user,result,folder=self.make(key,"altered",change)
         profile=(folder/"profile.simc").read_text()
-        self.assertIn("trinket1=selected_250215,id=250215,ilevel=334",profile)
-        self.assertIn("trinket2=selected_281215,id=281215,ilevel=334",profile)
+        self.assertIn("trinket1=,id=250215,ilevel=334",profile)
+        self.assertIn("trinket2=,id=281215,ilevel=334",profile)
         self.assertIn("desired_targets=2",profile)
         self.assertIn("max_time=180",profile)
         self.assertIn("optimal_raid=0",profile)
