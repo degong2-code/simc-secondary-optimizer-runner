@@ -60,6 +60,22 @@ function element(tag="div") {
   };
 }
 const node = id => {if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+// Model the two new native HTML control defaults, rather than treating
+// browser-parsed input/select values as empty fake divs. Read the actual
+// page attributes; a missing/changed declaration is visible to the tests.
+const html=fs.readFileSync(require("node:path").join(require("node:path").dirname(process.argv[2]),"index.html"),"utf8");
+const variationTag=html.match(/<input\b[^>]*\bid="combat-variation"[^>]*>/);
+if(variationTag){
+  node("combat-variation").tagName="INPUT";
+  node("combat-variation").value=variationTag[0].match(/\bvalue="([^"]*)"/)?.[1]??"";
+}
+const fixedTag=html.match(/<select\b[^>]*\bid="combat-fixed-time"[^>]*>([\s\S]*?)<\/select>/);
+if(fixedTag){
+  node("combat-fixed-time").tagName="SELECT";
+  const selected=[...fixedTag[1].matchAll(/<option\b[^>]*>/g)]
+    .find(m=>/\bselected\b/.test(m[0]));
+  node("combat-fixed-time").value=selected?.[0].match(/\bvalue="([^"]*)"/)?.[1]??"";
+}
 const document = {
   activeElement:null,getElementById:node, querySelector:()=>null, querySelectorAll:()=>[], createElement:element,
   createTextNode:text=>({textContent:String(text)}),

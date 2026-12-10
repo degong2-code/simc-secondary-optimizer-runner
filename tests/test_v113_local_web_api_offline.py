@@ -40,6 +40,24 @@ class LocalWebAPIOffline(unittest.TestCase):
         return self.client.post(path,json=data if data is not None else {},
                                 headers=self.postheaders)
 
+    def test_active_installed_request_explicit_combat_policy(self):
+        # Exercise the real effective-user boundary, not an environment
+        # rebuild or a fake Native result. Other selection fields unchanged.
+        base=web.UserRequest(**self.payload)
+        legacy,_=self.app.state.jobs._effective_user(base)
+        self.assertNotIn("vary_combat_length_pct",legacy["combat"])
+        fresh=base.model_copy(update={"current_season_product":True,
+            "installed_manifest_sha256":"a"*64,
+            "installed_season_game_build":"12.1.7.71319"})
+        current,_=self.app.state.jobs._effective_user(fresh)
+        self.assertEqual(current["combat"]["vary_combat_length_pct"],20)
+        self.assertIs(current["combat"]["fixed_time"],True)
+        explicit=fresh.model_copy(update={"controls":{**fresh.controls,
+            "vary_combat_length_pct":0,"fixed_time":False}})
+        override,_=self.app.state.jobs._effective_user(explicit)
+        self.assertEqual(override["combat"]["vary_combat_length_pct"],0)
+        self.assertIs(override["combat"]["fixed_time"],False)
+
     def test_optional_season_source_investigation_explicit_route(self):
         payload={"revision":"a"*40,"game_build":"12.1.7.71319"}
         endpoint="/api/v1/season-content/investigate-source"

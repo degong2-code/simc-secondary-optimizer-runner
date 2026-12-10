@@ -74,6 +74,36 @@ assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls)),JSON.parse(
 assert.deepEqual(planSelectiveDraft({user:{schema:saved.user.schema}},["modules"],f.spec).modules,[]);
 """)
 
+    def test_ordinary_combat_html_defaults_and_explicit_choice_restore(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();
+assert.equal(buildRequest().controls.vary_combat_length_pct,20);
+assert.equal(buildRequest().controls.fixed_time,true);
+node("combat-variation").value="0";node("combat-fixed-time").value="0";
+assert.equal(buildRequest().controls.vary_combat_length_pct,0);
+assert.equal(buildRequest().controls.fixed_time,false);
+node("combat-variation").value="";
+assert.throws(()=>buildRequest(),/COMBAT_VARIATION_INVALID/);
+node("combat-variation").value="101";
+assert.throws(()=>buildRequest(),/COMBAT_VARIATION_INVALID/);
+const old={user:{schema:"v098_target_ilevel_user_scenario_v1",combat:{targets:1,duration_seconds:300,raid_buffs:true}}};
+const restored=planSelectiveDraft(old,["combat"],f.spec);
+assert.equal(restored.vary_combat_length_pct,0);assert.equal(restored.fixed_time,true);
+setCombatExecutionControls(old.user.combat,0);
+assert.equal(buildRequest().controls.vary_combat_length_pct,0);
+assert.equal(buildRequest().controls.fixed_time,true);
+old.user.combat.vary_combat_length_pct=12.5;old.user.combat.fixed_time=false;
+const explicit=planSelectiveDraft(old,["combat"],f.spec);
+assert.equal(explicit.vary_combat_length_pct,12.5);assert.equal(explicit.fixed_time,false);
+setCombatExecutionControls(old.user.combat,0);
+assert.equal(buildRequest().controls.vary_combat_length_pct,12.5);
+assert.equal(buildRequest().controls.fixed_time,false);
+assert(!Object.hasOwn(planSelectiveDraft(old,[],f.spec),"vary_combat_length_pct"));
+old.user.combat.vary_combat_length_pct=101;
+assert.throws(()=>planSelectiveDraft(old,["combat"],f.spec),/변동률/);
+""")
+
     def test_v1105_power_infusion_checkbox_request_and_combat_restore(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

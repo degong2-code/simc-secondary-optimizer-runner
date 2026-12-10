@@ -9818,7 +9818,9 @@ function selectiveSavedMap(raw,slots,kind){
 }
 function renderSelectiveCurrent(){
   const v=id=>field(id)||"미입력";
-  const values={combat:v('targets')+' 대상 · '+v('duration')+'초 · 공대 버프 '+($('raid_buffs').checked?'사용':'미사용')+' · 마력 주입 '+($('design-pi-preview').checked?'사용':'미사용'),
+  const execution=$("combat-variation")&&$("combat-fixed-time")?
+    ' · 시간 변동 '+v('combat-variation')+'% · '+(field('combat-fixed-time')==="0"?'생명력 기준':'시간 기준'):"";
+  const values={combat:v('targets')+' 대상 · '+v('duration')+'초'+execution+' · 공대 버프 '+($('raid_buffs').checked?'사용':'미사용')+' · 마력 주입 '+($('design-pi-preview').checked?'사용':'미사용'),
     talents:field('talents')?'코드 입력됨 · '+specLabel(field('spec')):'미입력',level:v('ilevel'),
     total:$('manual-t-mode').checked?'수동 '+v('final_T'):'자동',cap:v('max-single-stat-percent')+'%',
     trinkets:['trinket1','trinket2'].map(selectiveChoiceText).join('\n'),
@@ -9836,7 +9838,10 @@ function renderSelectiveSaved(inputs){
   const has=(o,k)=>o!=null&&Object.hasOwn(o,k);
   const present=(o,k,fmt=String)=>has(o,k)?fmt(o[k]):"기록 없음";
   const combat=u.combat,ch=u.character,t=u.target;
-  const values={combat:[present(combat,'targets',v=>v+' 대상'),present(combat,'duration_seconds',v=>v+'초'),present(combat,'raid_buffs',v=>typeof v==='boolean'?'공대 버프 '+(v?'사용':'미사용'):'버프 기록 확인 필요'),
+  const historical=u.schema==="v098_target_ilevel_user_scenario_v1"&&has(combat,"duration_seconds");
+  const execution=has(combat,"vary_combat_length_pct")?"시간 변동 "+combat.vary_combat_length_pct+"%":historical?"시간 변동 0%":"시간 변동 기록 없음";
+  const ending=has(combat,"fixed_time")?(combat.fixed_time===false?"생명력 기준":"시간 기준"):historical?"시간 기준":"종료 조건 기록 없음";
+  const values={combat:[present(combat,'targets',v=>v+' 대상'),present(combat,'duration_seconds',v=>v+'초'),execution,ending,present(combat,'raid_buffs',v=>typeof v==='boolean'?'공대 버프 '+(v?'사용':'미사용'):'버프 기록 확인 필요'),
     Object.hasOwn(combat||{},"power_infusion")?
       (typeof combat.power_infusion==="boolean"?"마력 주입 "+(combat.power_infusion?"사용":"미사용"):"마력 주입 기록 확인 필요"):
       u.schema==="v098_target_ilevel_user_scenario_v1"?"마력 주입 미사용":"마력 주입 기록 없음"].join(' · '),
