@@ -421,7 +421,26 @@ def validate(payload):
          "PRODUCT_EFFECT_OR_TIER_OVERCLAIM")
     return payload
 
-def effect_option_rows(base,review,source_rows,*,pending=None):
+def existing_effect_option_extension(old,new):
+    """Only augment an already admitted identical physical special item.
+
+    This is not a permission to replace a conflicting option or role.
+    Acquisition metadata can be refreshed independently by the sealed owner.
+    """
+    if (type(old) is not dict or type(new) is not dict or
+            old.get("category")!="special_effect_gear_candidate" or
+            new.get("category")!=old.get("category") or
+            old.get("required_options") is not None or
+            new.get("season_list_basis")!="SEALED_CONTEXT_FREE_EFFECT_OPTION"):
+        return False
+    if not all(old.get(k)==new.get(k) for k in (
+            "item_id","inventory_type","class_id","subclass_id",
+            "allowed_class_mask","stat_modifier_codes","item_set_id","slot_hint")):
+        return False
+    return bool(required_effect_options(new))
+
+
+def effect_option_rows(base,review,source_rows,*,pending=None,direct_source_items=()):
     """Derive selected-only rows from sealed source review, not ordinary G.
 
     Single unconditional effect-only list, physical source and exact journal
@@ -482,6 +501,51 @@ def effect_option_rows(base,review,source_rows,*,pending=None):
             "source_kinds":sorted({o["source"] for o in evidence}),
             "source_evidence":evidence,"required_options":dict(required),
             "season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION"})
+    # A direct base effect and a bonus-added effect are independent source
+    # relationships. The previous indirect-only join lost the second one.
+    # Reuse the already authenticated same-build pool and context-free proof;
+    # do not invent a bonus from a name, tooltip, or a different item.
+    direct={r["item_id"]:r for r in direct_source_items
+            if r.get("direct_item_effect_record") is True and
+               r.get("category")=="special_effect_gear_candidate" and
+               r.get("season_selection")=="CURRENT_CANDIDATE" and
+               r.get("user_selectable_candidate") is True}
+    existing_ids={r["item_id"] for r in result}
+    resolved={r["item_id"]:r for r in review.get("context_free_effect_bonus_candidates",[])}
+    for item in review.get("items",[]):
+        iid=item["item_id"]
+        source=direct.get(iid)
+        original=old.get(iid)
+        if (source is None or original is None or iid in existing_ids or
+                original.get("category")!="special_effect_gear_candidate" or
+                original.get("required_options") is not None):
+            continue
+        if (source.get("inventory_type")!=original.get("inventory_type") or
+                source.get("item_set_id")!=0 or original.get("item_set_id")!=0 or
+                original.get("inventory_type") not in pool.SPECIAL_INVENTORY_TYPES):
+            defer(iid,"DIRECT_EFFECT_PHYSICAL_VARIANT_UNRESOLVED");continue
+        sid=base["db2_display_season_id"]
+        if not any((pool._journal_origin_current(o,sid,raid=True) and
+                     source.get("expansion_id")==base["expansion_id"]) or
+                   pool._journal_origin_current(o,sid,raid=False) or
+                   pool._rotation_special_origin_current(o,sid)
+                   for o in original.get("source_evidence",[])):
+            defer(iid,"DIRECT_EFFECT_CURRENT_JOURNAL_MEMBERSHIP_UNRESOLVED");continue
+        proof=resolved.get(iid) or {}
+        bonuses=proof.get("bonus_ids",[])
+        witnesses=proof.get("bonus_effects",[])
+        if (proof.get("source_basis")!="DIRECT_ROOT_CONTEXT_FREE_EFFECT_ONLY_LISTS" or
+                proof.get("variant_source_conditions_resolved") is not True or
+                len(bonuses)!=1 or type(bonuses[0]) is not int or bonuses[0]<=0 or
+                len(witnesses)!=1 or witnesses[0].get("bonus_id")!=bonuses[0] or
+                not witnesses[0].get("item_effect_ids") or not witnesses[0].get("roots") or
+                item.get("bonus_effects")!=[{k:v for k,v in witnesses[0].items() if k!="roots"}]):
+            defer(iid,"DIRECT_EFFECT_OPTION_NOT_SINGLE_EXACT_LIST");continue
+        enriched={**original,"season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION",
+                  "required_options":{"bonus_id":str(bonuses[0])}}
+        need(existing_effect_option_extension(original,enriched),
+             "DIRECT_EFFECT_OPTION_PHYSICAL_IDENTITY_DRIFT")
+        result.append(enriched)
     return sorted(result,key=lambda r:r["item_id"])
 
 
@@ -495,7 +559,10 @@ def merge_effect_option_rows(base,rows):
         iid=row["item_id"]
         need(row.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION" and
              row.get("category")=="special_effect_gear_candidate" and
-             (iid not in indexed or indexed[iid]["category"]=="plain_representative_candidate"),
+             (iid not in indexed or indexed[iid]["category"]=="plain_representative_candidate" or
+              (existing_effect_option_extension(indexed[iid],row) and
+               {k:v for k,v in row.items() if k not in ("required_options","season_list_basis")}==
+               {k:v for k,v in indexed[iid].items() if k not in ("required_options","season_list_basis")})),
              "EFFECT_OPTION_OVERLAY_ROLE_CONFLICT")
         indexed[iid]=copy.deepcopy(row)
     merged["items"]=sorted(indexed.values(),key=lambda r:r["item_id"])
