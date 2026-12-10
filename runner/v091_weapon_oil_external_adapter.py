@@ -16,6 +16,7 @@ import v092_approved_inclusive_CHMV_policy as total_policy
 import v204_selected_enchant_reference_budget as selected_enchant
 
 SCHEMA="v091_oil_per_actual_weapon_external_v1"
+EXTERNAL_R_POLICY="preserve_known_R_v1"
 OIL="thalassian_phoenix_oil_2"
 HANDS=frozenset(("main_hand","off_hand"))
 SINGLE_LAYOUTS=frozenset(("single_one_hand","single_two_hand",
@@ -154,7 +155,8 @@ def configure(profile,doc,weapon_layout,applied_hands,*,
 
 def prepare(profile,doc,fillers,static_cache,weapon_layout,applied_hands,
             *,manual_final_T=None,verified_enchant_E=None,
-            season_oil_by_hand=None,season_base_B=None):
+            season_oil_by_hand=None,season_base_B=None,
+            external_rating_policy=None):
     # Source-locked oil is configured ONCE. A final-inclusive user T is
     # converted explicitly to legacy free B by the approved v092 policy.
     if manual_final_T is not None:
@@ -202,23 +204,33 @@ def prepare(profile,doc,fillers,static_cache,weapon_layout,applied_hands,
              "MANUAL_FINAL_T_B_O_MISMATCH")
     # A source-locked full exact ID/ilevel/option profile with all selected
     # fixed L and no ordinary G cache is required via existing v090.
+    # Freeze the classified two-slot evidence once for explicitly governed
+    # runs. An unmarked historical caller retains its original byte/identity
+    # interpretation. No added cache, Native, or stat-selection dimension.
+    external=external_trinket_accounting(prepared,oil["profile"],
+                                        policy=external_rating_policy)
     return {"schema":SCHEMA,"status":"READY_V091_STATIC_C_CANDIDATE",
         "oil":oil,"prepared":prepared,"approved_total":accounting,
+        "external_trinkets":external,
         **({"season_specific_fixed_O":True,
             "season_reference_table_not_used":True}
            if season_oil_by_hand is not None else {}),
         "native_calls":0,"original_v015_v016_integrated":False}
 
-def external_trinket_accounting(prepared,profile):
+def external_trinket_accounting(prepared,profile,*,policy=None):
     """Known exact cached gear vectors only; missing is not measured zero.
 
-    New ID-resolved product profiles opt in; sealed historical aliases retain
-    their former input/cache contract. No item effect certification.
+    Explicit current policy is independent of item-name serialization.
+    Only an unmarked historical manifest/caller uses the old lexical rule
+    to reconstruct its original input and cache identity.
     """
-    lines=profile.splitlines()
-    if not all(any(line.startswith(slot+"=,id=") for line in lines)
-               for slot in ("trinket1","trinket2")):
-        return None
+    need(policy is None or policy==EXTERNAL_R_POLICY,
+         "UNKNOWN_EXTERNAL_RATING_POLICY")
+    if policy is None:
+        lines=profile.splitlines()
+        if not all(any(line.startswith(slot+"=,id=") for line in lines)
+                   for slot in ("trinket1","trinket2")):
+            return None
     rows=prepared["static_budget"]["selected_trinkets"]
     need(len(rows)==2 and {r["slot"] for r in rows}=={"trinket1","trinket2"},
          "EXTERNAL_TRINKET_SLOT_DRIFT")
@@ -236,6 +248,14 @@ def external_trinket_accounting(prepared,profile):
     return {"known_vector":known,"slots":evidence,
             "unknown_slots":[r["slot"] for r in evidence if r["observed_vector"] is None],
             "outside_T":True}
+
+
+def bundle_external_trinkets(bundle):
+    # Historical developer callers may construct an in-memory bundle without
+    # prepare(). Preserve their old behavior; ordinary prepare binds once.
+    if "external_trinkets" in bundle:
+        return copy.deepcopy(bundle["external_trinkets"])
+    return external_trinket_accounting(bundle["prepared"],bundle["oil"]["profile"])
 
 
 def propose(bundle,target,flask_vector,binary_sha,revision,iterations,path):
@@ -262,7 +282,7 @@ def propose(bundle,target,flask_vector,binary_sha,revision,iterations,path):
     # Authoritative user-approved final total. SimC gear_* overrides the
     # oil's rating contribution; add its fixed vector exactly once to that
     # override, not to the scheduler's freely distributed B.
-    external=external_trinket_accounting(bundle["prepared"],oil["profile"])
+    external=bundle_external_trinkets(bundle)
     out=total_policy.adjust_native_request(
         out,bundle["approved_total"],target,external_trinkets=external)
     need(out["official_total"]==bundle["approved_total"]["final_T"] and

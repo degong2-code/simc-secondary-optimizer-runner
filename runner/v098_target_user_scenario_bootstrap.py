@@ -918,6 +918,26 @@ def season_profile_source_only(*, profile, cfg, weapon_layout, user,
 
 
 
+def _bind_external_rating_policy(manifest,folder,*,current_product):
+    """New current session policy is separate from profile name formatting.
+
+    Existing manifests, including unmarked V1112 canonical and older alias
+    inputs, are reconstructed unchanged. A partial old write without a
+    manifest retains the historical interpretation. The existing exact-byte
+    checks are still the authority for replay, not this marker.
+    """
+    if not current_product:
+        return
+    prior=folder/"manifest.json"
+    if prior.is_file():
+        old=json.loads(prior.read_text(encoding="utf8"))
+        if entry.EXTERNAL_R_FIELD not in old:
+            return
+    elif (folder/"profile.simc").is_file():
+        return
+    manifest[entry.EXTERNAL_R_FIELD]=oil_mod.EXTERNAL_R_POLICY
+
+
 def _materialize_admitted_season_v096(*, source_only,season_profile_inputs,
                                      season_environment_receipt_path,folder,
                                      binary,revision,static_cache_path,
@@ -925,7 +945,8 @@ def _materialize_admitted_season_v096(*, source_only,season_profile_inputs,
                                      fresh_installed_environment_path=None,
                                      original_v191_link=None,
                                      exploration_policy=None,
-                                     selected_installed_E0=None):
+                                     selected_installed_E0=None,
+                                     current_product=False):
     """Reuse the ORIGINAL v096 manifest+durable v094 route for an admitted season.
 
     A non-admitted v216 numeric draft can never reach this writer. The
@@ -1058,6 +1079,7 @@ def _materialize_admitted_season_v096(*, source_only,season_profile_inputs,
                     SEASON_ENCHANT_FIELD in user else {}),
               **({entry.EXPLORATION_FIELD:exploration_policy}
                  if exploration_policy is not None else {})}
+    _bind_external_rating_policy(manifest,folder,current_product=current_product)
     files={
         "profile.simc":source_only["profile_simc"],
         "scenario.json":canonical(draft["scenario"])+"\n",
@@ -2409,7 +2431,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
             fresh_installed_environment_path=fresh_installed_environment_path,
             original_v191_link=linked_originals,
             exploration_policy=exploration_policy,
-            selected_installed_E0=selected_installed_E0)
+            selected_installed_E0=selected_installed_E0,
+            current_product=current_season_product)
         return ({**materialized,
                  "final_user_enchant_source_mask_unadmitted":
                      actual_user_enchant_source}
@@ -2481,6 +2504,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
     if SEASON_ENCHANT_FIELD in user:
         manifest[entry.NONCHMV_ENCHANT_FIELD]=dict(user[SEASON_ENCHANT_FIELD])
     if pure_stage:manifest[entry.STAGE_FIELD]=True
+    _bind_external_rating_policy(manifest,folder,current_product=current_season_product)
     put_once(folder/"profile.simc",profile)
     put_once(folder/"scenario.json",canonical(cfg)+"\n")
     put_once(folder/"fillers.json",canonical(fillers)+"\n")
@@ -3547,6 +3571,7 @@ def materialize_selected_verified_environment(*,user,folder,binary,revision,
         **({entry.EXPLORATION_FIELD:exploration_policy}
            if exploration_policy is not None else {})
     }
+    _bind_external_rating_policy(manifest,folder,current_product=True)
     file_contents={
         "v436_selected_source_replay.json":replay_text,
         "profile.simc":result["profile_simc"],

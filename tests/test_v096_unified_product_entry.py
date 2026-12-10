@@ -424,6 +424,98 @@ class V096Unified(unittest.TestCase):
         manifest.write_text(json.dumps(document),encoding="utf8")
         return manifest,document
 
+    def test_explicit_external_R_policy_independent_of_item_name_and_legacy_replay(self):
+        import re
+        import v046_static_item_cache as cache
+        import v098_target_user_scenario_bootstrap as bootstrap
+        import v091_weapon_oil_external_adapter as oil
+        import v093_inclusive_adaptive_scheduler_bridge as adaptive
+        with tempfile.TemporaryDirectory() as td:
+            path,raw=self.fixture(td,"frost")
+            root=path.parent
+            profile_path=root/"profile.simc"
+            scenario_path=root/"scenario.json"
+            original=profile_path.read_text(encoding="utf8")
+            doc=json.loads(scenario_path.read_text(encoding="utf8"))
+            row=doc["equipment"]["trinkets"][0]
+            item="native_name,id="+str(row["item_id"])+",ilevel="+str(row["ilevel"])
+            item+="".join(","+k+"="+v for k,v in sorted(row["options"].items()))
+            # Independent synthetic exact physical row, not derived from the
+            # proposed candidate target. Actual 143 incident proof is P0-E.
+            native={"report_version":"2.0.0","git_revision":REV,"sim":{"players":[{
+                "gear":{row["slot"]:{"encoded_item":item,"ilevel":row["ilevel"],
+                                      "haste_rating":143}}}]}}
+            cached=cache.empty_cache()
+            cache.merge_native(cached,cache.native_records(json.dumps(native).encode()))
+            cache_path=root/"cache.json"
+            cache.write_atomic(cache_path,cached)
+            raw["static_cache_json"]=str(cache_path)
+            target=raw["seed_targets_B"][0]
+            def evaluate(profile,explicit):
+                cfg=copy.deepcopy(doc)
+                cfg["source"]["profile_sha256"]=hashlib.sha256(profile.encode("utf8")).hexdigest()
+                profile_path.write_text(profile,encoding="utf8")
+                scenario_path.write_text(json.dumps(cfg),encoding="utf8")
+                manifest=dict(raw)
+                if explicit:manifest[entry.EXTERNAL_R_FIELD]=oil.EXTERNAL_R_POLICY
+                path.write_text(json.dumps(manifest),encoding="utf8")
+                ready=entry.source(path)
+                # Exact source -> v093 candidate. No SimC/mocked DPS result.
+                q=adaptive.request(ready["context"],target,ready["flask"],
+                                   root/"native.json",phase="seed")
+                return ready,q
+            alias=re.sub(r"(?m)^(trinket[12]=)[^,\n]*,",r"\g<1>selected_qa,",original)
+            id_only=re.sub(r"(?m)^(trinket[12]=)[^,\n]*,",r"\g<1>,",original)
+            named=re.sub(r"(?m)^(trinket[12]=)[^,\n]*,",r"\g<1>native_name,",original)
+            old,old_q=evaluate(alias,False)
+            self.assertNotIn("external_trinkets",old_q)
+            old_replay,old_again=evaluate(alias,False)
+            self.assertEqual(old["context"]["identity"],old_replay["context"]["identity"])
+            self.assertEqual(old_q["case_key"],old_again["case_key"])
+            current,baseline=evaluate(id_only,False)
+            explicit,marked=evaluate(id_only,True)
+            self.assertEqual(current["context"]["identity"],explicit["context"]["identity"])
+            self.assertEqual(baseline["case_key"],marked["case_key"])
+            self.assertEqual(baseline["input"],marked["input"])
+            for text in (named,alias):
+                result,q=evaluate(text,True)
+                self.assertEqual(q["raw_gear_override"],marked["raw_gear_override"])
+                self.assertEqual(q["official_total"],old_q["official_total"])
+                self.assertEqual(q["target"],old_q["target"])
+                self.assertEqual(q["raw_gear_override"]["haste_rating"],
+                                 old_q["raw_gear_override"]["haste_rating"]+143)
+                self.assertEqual(q["external_trinkets"]["known_vector"]["haste_rating"],143)
+                self.assertEqual(len(q["external_trinkets"]["unknown_slots"]),1)
+                self.assertNotEqual(q["case_key"],old_q["case_key"])
+                self.assertEqual(q["external_trinkets"],
+                                 result["context"]["identity"]["external_trinkets"])
+            # Invalid explicit policy is not silently treated as legacy.
+            bad=json.loads(path.read_text(encoding="utf8"))
+            bad[entry.EXTERNAL_R_FIELD]="unknown"
+            path.write_text(json.dumps(bad),encoding="utf8")
+            with self.assertRaisesRegex(entry.EntryBlocked,"UNKNOWN_EXTERNAL_RATING_POLICY"):
+                entry.source(path)
+            # The same manifest writer helper is used by ordinary, installed
+            # BASE and selected v436 writers. Never retrofit a saved manifest.
+            fresh=root/"fresh";fresh.mkdir()
+            new={}
+            bootstrap._bind_external_rating_policy(new,fresh,current_product=True)
+            self.assertEqual(new,{entry.EXTERNAL_R_FIELD:oil.EXTERNAL_R_POLICY})
+            (fresh/"manifest.json").write_text("{}",encoding="utf8")
+            old={}
+            bootstrap._bind_external_rating_policy(old,fresh,current_product=True)
+            self.assertEqual(old,{})
+            (fresh/"manifest.json").write_text(json.dumps(new),encoding="utf8")
+            replay={}
+            bootstrap._bind_external_rating_policy(replay,fresh,current_product=True)
+            self.assertEqual(replay,new)
+            (fresh/"manifest.json").unlink()
+            (fresh/"profile.simc").write_text(alias,encoding="utf8")
+            partial={}
+            bootstrap._bind_external_rating_policy(partial,fresh,current_product=True)
+            self.assertEqual(partial,{})
+            self.assertFalse((root/"native.json").exists())
+
     def test_optional_search_policy_accepts_new_only_and_rejects_unknown(self):
         # Source and verified static budget remain identical; no SimC calls.
         with tempfile.TemporaryDirectory() as td:

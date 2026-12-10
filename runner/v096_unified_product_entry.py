@@ -29,6 +29,7 @@ FIELDS={"schema","profile_simc","scenario_json","fillers_json",
         "scouts","material_scouts","native_limit","step","cancel_file"}
 MANUAL_FIELD="manual_final_T"
 EXPLORATION_FIELD="exploration_policy"
+EXTERNAL_R_FIELD="external_rating_policy"
 NATIVE_ENCHANT_FIELD="v202_verified_enchant_choice"
 NONCHMV_ENCHANT_FIELD="v206_source_classified_nonchmv_enchant_choice"
 SEASON_FIELD="admitted_season_budget_source"
@@ -1049,8 +1050,12 @@ def source(manifest_path):
     # Opt-in exact search ordering is an additional immutable session input.
     # Existing manifests are unchanged and continue to accept old semantics.
     allowed+=tuple(x|{EXPLORATION_FIELD} for x in allowed)
+    allowed+=tuple(x|{EXTERNAL_R_FIELD} for x in allowed)
     need(type(user) is dict and set(user) in allowed
          and user.get("schema")==SCHEMA,"ENTRY_SCHEMA_OR_FIELDS")
+    if EXTERNAL_R_FIELD in user:
+        need(user[EXTERNAL_R_FIELD]==oil_adapter.EXTERNAL_R_POLICY,
+             "UNKNOWN_EXTERNAL_RATING_POLICY")
     if STAGE_FIELD in user:
         need(user[STAGE_FIELD] is True,"STAGED_PROFILE_SEAL_INVALID")
     need(user.get(EXPLORATION_FIELD,"legacy_v015") in
@@ -1139,7 +1144,8 @@ def source(manifest_path):
             season_source["oil_by_hand"] if season_source else None),
         season_base_B=(
             season_source["season_budget"]["base_B"]
-            if season_source else None))
+            if season_source else None),
+        external_rating_policy=user.get(EXTERNAL_R_FIELD))
     if season_source is not None:
         need(prepared["approved_total"]["base_B"]==
                  season_source["season_budget"]["base_B"]

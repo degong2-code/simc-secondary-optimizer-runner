@@ -57,7 +57,7 @@ def identity(bundle,binary_sha,revision,scout_iterations,confirm_iterations):
         "threads":runtime["threads"],
         "simc_mechanics_owner":"SimC",
         "policy_v065_original_v015_source_sha":policy.SOURCE_V015_SHA256}
-    external=oilpath.external_trinket_accounting(prepared,o["profile"])
+    external=oilpath.bundle_external_trinkets(bundle)
     if external is not None:
         result["external_trinkets"]=external
     if "admitted_season_environment_identity" in bundle:
