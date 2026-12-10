@@ -4,6 +4,8 @@ on:
     branches: [probe/chat-cache-v035-20261024]
     paths:
       - integration_probes/season_module_native_pair_once.py
+      - integration_probes/p0_e_native_factor_once.py
+      - tests/test_p0_e_native_factor_once.py
       - integration_probes/season_module_windows_exact_acquisition_once.py
       - integration_probes/season_module_trait_source_once.py
       - tests/test_season_module_trait_source_once.py
@@ -98,7 +100,7 @@ jobs:
 
   exact-pinned-build-pair:
     # Developer-only, explicit one-shot. Never a normal user/update prerequisite.
-    if: contains(github.event.head_commit.message, '[season-module-pinned-build-once]')
+    if: contains(github.event.head_commit.message, '[season-module-pinned-build-once]') || contains(github.event.head_commit.message, '[p0-e-native-factors-once]')
     runs-on: windows-2022
     timeout-minutes: 75
     steps:
@@ -108,13 +110,32 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Reuse existing 71319 source artifact (P0-E only)
+        if: contains(github.event.head_commit.message, '[p0-e-native-factors-once]')
+        uses: actions/download-artifact@v5
+        with:
+          name: p0-c2-71319-public-bonus-raw-and-projection
+          run-id: 48493431346
+          github-token: ${{ github.token }}
+          path: out/p0-e-prior-source
+      - name: Verify actual retained source and focused factor-isolation tests before build
+        if: contains(github.event.head_commit.message, '[p0-e-native-factors-once]')
+        shell: pwsh
+        env:
+          PYTHONPATH: runner;.
+        run: |
+          python -m unittest tests.test_p0_e_native_factor_once -v
+          if ($LASTEXITCODE -ne 0) { throw 'P0_E_OFFLINE_FAILURE' }
+          python integration_probes/p0_e_native_factor_once.py --source-root out/p0-e-prior-source --check-source-only
+          if ($LASTEXITCODE -ne 0) { throw 'P0_E_RAW_REUSE_FAILURE' }
       - name: Reuse exact project cache or build pinned source once with existing recipe
         shell: pwsh
         env:
           PYTHONPATH: runner
+          P0_E_NATIVE: ${{ contains(github.event.head_commit.message, '[p0-e-native-factors-once]') }}
         run: |
           @'
-          import hashlib, json, pathlib, subprocess, sys, tempfile, urllib.request
+          import hashlib, json, os, pathlib, shutil, subprocess, sys, tempfile, urllib.request
           import season_module_inputs as modules
           import v193_simc_local_updater as updater
           import v660_simc_one_click_provision as cache
@@ -125,7 +146,8 @@ jobs:
           doc, digest = modules.load(definition)
           rev, build = doc["simc_revision"], doc["game_build"]
           source = next(v["source"] for v in doc["variants"] if v["id"] == variant_id)
-          out = pathlib.Path("out/pinned-build-pair").resolve()
+          p0_e = os.environ.get("P0_E_NATIVE","").lower()=="true"
+          out = pathlib.Path("out/p0-e-native" if p0_e else "out/pinned-build-pair").resolve()
           out.mkdir(parents=True, exist_ok=True)
           receipt = {"status": "STARTED", "source_revision": rev, "game_build": build,
                      "definition_sha256": digest, "compile_attempts": 0,
@@ -195,28 +217,73 @@ jobs:
                   receipt["binary_sha256"] = updater.sha256(exe)
                   (out/"source.simc").write_bytes(raw)
                   save("EXACT_CLI_AVAILABLE")
-                  receipt["pair_invocations"] = 1
-                  save("PAIR_REQUESTED")
-                  subprocess.run([sys.executable, "integration_probes/season_module_native_pair_once.py",
-                      "--definition", definition, "--variant", variant_id,
-                      "--simc", str(exe), "--source-profile", str(out/"source.simc"),
-                      "--out", str(out/"pair")], check=True, timeout=360)
-                  pair = json.loads((out/"pair"/"receipt.json").read_text(encoding="utf8"))
-                  assert pair["status"] == "PASS_REAL_OFF_ON_SAME_STATIC_RATING"
-                  assert pair["binary_sha256"] == receipt["binary_sha256"]
-                  receipt["native_attempts"] = pair["native_attempts"]
-                  save("PAIR_PASS")
+                  if p0_e:
+                      # Reusable QA executable only, not a product release or user install.
+                      # Preserve the actual bytes before running Native so a later
+                      # failed diagnostic need not repeat this exact build.
+                      reusable = out/"reusable-cli"
+                      reusable.mkdir(exist_ok=True)
+                      saved_exe = reusable/"simc.exe"
+                      shutil.copy2(exe,saved_exe)
+                      assert updater.sha256(saved_exe)==receipt["binary_sha256"]
+                      (reusable/"identity.json").write_text(json.dumps({
+                          "source_revision":rev,"game_build":build,
+                          "binary_sha256":receipt["binary_sha256"],
+                          "origin":receipt["origin"]},indent=2)+"\n",encoding="utf8")
+                      receipt["factor_invocations"]=1
+                      save("P0_E_FACTORS_REQUESTED")
+                      subprocess.run([sys.executable,"integration_probes/p0_e_native_factor_once.py",
+                          "--simc",str(exe),"--source-profile",str(out/"source.simc"),
+                          "--source-root","out/p0-e-prior-source","--out",str(out/"factors")],
+                          check=True,timeout=900)
+                      factors=json.loads((out/"factors"/"receipt.json").read_text(encoding="utf8"))
+                      assert factors["status"]=="PASS_REAL_MATCHED_FACTOR_RUNS"
+                      assert factors["binary_sha256"]==receipt["binary_sha256"]
+                      receipt["native_attempts"]=factors["native_attempts"]
+                      save("P0_E_FACTORS_PASS")
+                  else:
+                      receipt["pair_invocations"] = 1
+                      save("PAIR_REQUESTED")
+                      subprocess.run([sys.executable, "integration_probes/season_module_native_pair_once.py",
+                          "--definition", definition, "--variant", variant_id,
+                          "--simc", str(exe), "--source-profile", str(out/"source.simc"),
+                          "--out", str(out/"pair")], check=True, timeout=360)
+                      pair = json.loads((out/"pair"/"receipt.json").read_text(encoding="utf8"))
+                      assert pair["status"] == "PASS_REAL_OFF_ON_SAME_STATIC_RATING"
+                      assert pair["binary_sha256"] == receipt["binary_sha256"]
+                      receipt["native_attempts"] = pair["native_attempts"]
+                      save("PAIR_PASS")
           except Exception as exc:
               receipt["problem"] = str(exc)[:500]
-              pair_path = out/"pair"/"receipt.json"
+              pair_path = out/("factors" if p0_e else "pair")/"receipt.json"
               if pair_path.is_file():
                   receipt["native_attempts"] = json.loads(pair_path.read_text(encoding="utf8")).get("native_attempts")
               save("BLOCKED")
               raise
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw 'PINNED_QA_FAILED' }
+      - name: Retain P0-E actual public-profile comparison receipt
+        if: always() && contains(github.event.head_commit.message, '[p0-e-native-factors-once]')
+        uses: actions/upload-artifact@v6
+        with:
+          name: p0-e-04e8e41-matched-native-factors
+          path: |
+            out/p0-e-native/acquisition.json
+            out/p0-e-native/build.log
+            out/p0-e-native/source.simc
+            out/p0-e-native/factors/
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Preserve exact reusable QA executable separately
+        if: always() && contains(github.event.head_commit.message, '[p0-e-native-factors-once]')
+        uses: actions/upload-artifact@v6
+        with:
+          name: p0-e-04e8e41-reusable-qa-cli
+          path: out/p0-e-native/reusable-cli/
+          retention-days: 30
+          if-no-files-found: warn
       - name: Retain bounded build log and actual public-profile proof
-        if: always()
+        if: always() && !contains(github.event.head_commit.message, '[p0-e-native-factors-once]')
         uses: actions/upload-artifact@v6
         with:
           name: season-module-pinned-build-native-pair
