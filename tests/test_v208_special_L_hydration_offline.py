@@ -23,6 +23,15 @@ def user_controls():
 class FakeNativeCompleted:
     returncode=0
 
+def _resolved_native_item(encoded):
+    # Fixture emulates SimC resolving the omitted name from the item ID.
+    # It must not pass the input's empty name off as actual Native output.
+    if encoded.startswith(","):
+        _,options=cache.parse_encoded(encoded)
+        return "fixture_item_"+options["id"]+encoded
+    return encoded
+
+
 class OneExactSpecialHydration(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
@@ -51,7 +60,7 @@ class OneExactSpecialHydration(unittest.TestCase):
         response={"report_version":"2.0.0","git_revision":"710c2408bf",
                   "sim":{"players":[{"gear":{"chest":{
                    "ilevel":331,
-                   "encoded_item":line.split("=",1)[1],
+                   "encoded_item":_resolved_native_item(line.split("=",1)[1]),
                    "crit_rating":0,"haste_rating":175,
                    "mastery_rating":0,"versatility_rating":0}}}]}}
         result.write_text(json.dumps(response),encoding="utf8")
@@ -180,7 +189,7 @@ class OneExactSpecialHydration(unittest.TestCase):
                 physical.splitlines() if x.startswith("json2=")))
             target.write_text(json.dumps({"report_version":"2.0.0",
                 "git_revision":"710c2408bf","sim":{"players":[{"gear":{
-                    "chest":{"ilevel":331,"encoded_item":encoded,
+                    "chest":{"ilevel":331,"encoded_item":_resolved_native_item(encoded),
                     "haste_rating":175 if iid==271486 else 130}}}]}}),encoding="utf8")
             return FakeNativeCompleted()
         env={"normal_build_entry":True,"zero_history_build":{"environment_ready":True}}
@@ -225,7 +234,7 @@ class OneExactSpecialHydration(unittest.TestCase):
                 physical.splitlines() if x.startswith("json2=")))
             target.write_text(json.dumps({"report_version":"2.0.0",
                 "git_revision":"710c2408bf","sim":{"players":[{"gear":{
-                    "chest":{"ilevel":331,"encoded_item":encoded,
+                    "chest":{"ilevel":331,"encoded_item":_resolved_native_item(encoded),
                     "haste_rating":175 if iid==271486 else 130}}}]}}),encoding="utf8")
             return FakeNativeCompleted()
         env={"normal_build_entry":True,"zero_history_build":{"environment_ready":True}}
@@ -434,7 +443,7 @@ class OneExactSpecialHydration(unittest.TestCase):
                                    if x.startswith("json2=")))
             response={"report_version":"2.0.0","git_revision":"710c2408bf",
                      "sim":{"players":[{"gear":{"neck":{
-                      "ilevel":331,"encoded_item":bare_neck.split("=",1)[1],
+                      "ilevel":331,"encoded_item":_resolved_native_item(bare_neck.split("=",1)[1]),
                       "crit_rating":0,"haste_rating":0,
                       "mastery_rating":110,"versatility_rating":20}}}]}}
             path.write_text(json.dumps(response),encoding="utf8")
