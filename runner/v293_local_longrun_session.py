@@ -272,12 +272,20 @@ def run_worker(folder, budget, batch, *, cache_only=False,
     except Exception as exc:
         # A competing worker owns the shared v106 lock. Never overwrite its
         # running status or cancel marker when this invocation is rejected.
-        if acquired:
-            state(folder, "BLOCKED_OR_PARTIAL",
-                  reason=type(exc).__name__+":"+str(exc),
-                  failure_stage=failure_stage)
+        # Log the original exception even if the worker-state file cannot
+        # be updated. Failure diagnostics must not authorize a retry or
+        # turn an unsuccessful worker into a successful invocation.
         print("V293_LONGRUN_BLOCKED:",type(exc).__name__,str(exc),
               file=sys.stderr,flush=True)
+        if acquired:
+            try:
+                state(folder, "BLOCKED_OR_PARTIAL",
+                      reason=type(exc).__name__+":"+str(exc),
+                      failure_stage=failure_stage)
+            except Exception as persist_error:
+                print("V293_FAILURE_STATE_WRITE_BLOCKED:",
+                      type(persist_error).__name__,str(persist_error),
+                      file=sys.stderr,flush=True)
         return 3
 
 
