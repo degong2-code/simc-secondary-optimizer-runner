@@ -637,6 +637,7 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
                  and (r["item_id"] not in indexed or
                       (indexed[r["item_id"]]["category"]=="plain_representative_candidate" and
                        r.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION") or
+                      product_gear.existing_effect_option_extension(indexed[r["item_id"]],r) or
                       (crafted_only_special_source(indexed[r["item_id"]]) and
                        inherent_crafted_input(r) is not None and
                        all(indexed[r["item_id"]].get(k)==r.get(k)
