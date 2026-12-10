@@ -1834,6 +1834,13 @@ async function refreshExistingSeasonTrinkets(gear,level,refreshEmbellishments=tr
         primary_source_observed:item.primary_source_observed,
         source_primary_codes:item.source_primary_codes,
         source_allowed_class_mask:item.source_allowed_class_mask};
+      if(group==="special_effect_gear_candidate"&&data.special_generation_verified===true&&
+         prior.required_options==null&&item.season_list_basis==="SEALED_CONTEXT_FREE_EFFECT_OPTION"&&
+         item.required_options&&Object.keys(item.required_options).length===1&&
+         typeof item.required_options.bonus_id==="string"&&/^[1-9][0-9]{0,9}$/.test(item.required_options.bonus_id)){
+        next.required_options={bonus_id:item.required_options.bonus_id};
+        next.season_list_basis=item.season_list_basis;
+      }
       if(group==="special_effect_gear_candidate"&&
          (prior.inherent_crafted_input||item.inherent_crafted_input))
         next.inherent_crafted_input=item.inherent_crafted_input??null;
