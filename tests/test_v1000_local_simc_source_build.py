@@ -91,3 +91,21 @@ class LocalBuild(unittest.TestCase):
         builder.assert_called_once_with(SOURCE,BUILD)
         self.assertEqual(got["status"],"LOCAL_BUILD_TOOLS_REQUIRED")
         self.assertFalse(got["server_build_trigger_available"])
+
+    def test_no_compatible_binary_preserves_actual_head_diagnostic(self):
+        live={"status":"LIVE_RETAIL_BUILD_SOURCE_OBSERVED","region":"KR","game_build":BUILD}
+        for observed in ({"status":"BUILD_MISMATCH","source_build":"12.1.7.71260"},
+                         {"status":"UNVERIFIED","problem":"SIMC_HEAD_SOURCE_CHECK_FAILED"}):
+            with self.subTest(observed=observed):
+                checked={"retail_compatibility":{"status":"SIMC_SOURCE_BUILD_MISMATCH",
+                    "head_source":observed},"official_index_problem":"OFFICIAL_NIGHTLY_CONNECTION_TIMEOUT"}
+                builder=mock.Mock(side_effect=AssertionError("NO_LOCAL_BUILD"))
+                got=one.prepare_one_click(self.manager,live_loader=lambda **kw:live,
+                    official_checker=lambda _live:checked,release_loader=lambda url:[],
+                    local_builder=builder)
+                self.assertEqual(got["status"],"NO_COMPATIBLE_BINARY_AVAILABLE")
+                self.assertEqual(got["source_diagnostics"]["head_source"],observed)
+                self.assertEqual(got["source_diagnostics"]["official_index_problem"],
+                    "OFFICIAL_NIGHTLY_CONNECTION_TIMEOUT")
+                builder.assert_not_called()
+                self.assertIsNone(self.manager.status()["installed"])

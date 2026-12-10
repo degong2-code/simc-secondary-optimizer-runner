@@ -402,6 +402,32 @@ class SimCUpdateUnit(unittest.TestCase):
                 self.assertIsNone(result["matching_download_url"])
                 self.assertIsNone(self.m.offer)
 
+    def test_head_source_observation_preserves_mismatch_and_lookup_failure(self):
+        live=lambda region: {"status":"LIVE_RETAIL_BUILD_SOURCE_OBSERVED",
+                            "region":region,"game_build":"12.1.5.70961"}
+        head="a"*40
+        def source(revision):
+            return {"source_revision":revision,"source_build":"12.1.5.70783",
+                    "source_headers_checked":0}
+        with mock.patch.object(mod,"fetch_index",return_value=INDEX):
+            result=self.m.check_for_retail_compatibility(
+                live_loader=live,source_loader=source,head_loader=lambda:head)
+            match=result["retail_compatibility"]
+            self.assertEqual(match["head_source"],{"status":"BUILD_MISMATCH",
+                "revision_full":head,"source_build":"12.1.5.70783","source_headers_checked":0})
+            self.assertIsNone(match["source_only_candidate"])
+            self.assertIsNone(self.m.offer)
+            def fail():
+                raise TimeoutError("private path")
+            result=self.m.check_for_retail_compatibility(
+                live_loader=live,source_loader=source,head_loader=fail)
+            obs=result["retail_compatibility"]["head_source"]
+            self.assertEqual(obs["status"],"UNVERIFIED")
+            self.assertIsNone(obs["source_build"])
+            self.assertEqual(obs["problem"],"SIMC_HEAD_SOURCE_CHECK_FAILED")
+            self.assertNotIn("private path",str(obs))
+            self.assertIsNone(self.m.offer)
+
     def test_v655_actual_source_header_validation_and_redirect_refusal(self):
         rev="9933ffb"
         known={"item_set_bonus.inc":"// Set bonus data, wow build ",

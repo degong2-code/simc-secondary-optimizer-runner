@@ -74,6 +74,24 @@ assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls)),JSON.parse(
 assert.deepEqual(planSelectiveDraft({user:{schema:saved.user.schema}},["modules"],f.spec).modules,[]);
 """)
 
+    def test_simc_provision_diagnostic_preserves_source_and_other_failure(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const base={status:"NO_COMPATIBLE_BINARY_AVAILABLE",game_build:"12.1.7.71264"};
+const mismatch=simcProvisionFailureMessage({...base,source_diagnostics:{
+    head_source:{status:"BUILD_MISMATCH",source_build:"12.1.7.71263"},
+    public_release_errors:1}});
+assert(mismatch.includes("12.1.7.71263")&&mismatch.includes("12.1.7.71264"));
+assert(mismatch.includes("컴파일해도 해결되지")&&mismatch.includes("공개 자체 빌드"));
+const unavailable=simcProvisionFailureMessage({...base,source_diagnostics:{
+    head_source:{status:"UNVERIFIED",problem:"SIMC_HEAD_SOURCE_CHECK_FAILED"}}});
+assert(unavailable.includes("미확정")&&!unavailable.includes("컴파일해도 해결되지"));
+assert(simcProvisionFailureMessage({...base,status:"LOCAL_BUILD_TOOLS_REQUIRED"}).includes("동의"));
+assert(simcProvisionFailureMessage({...base,status:"LOCAL_BUILD_RESTART_REQUIRED"}).includes("재시작"));
+assert(!simcProvisionFailureMessage({...base,source_diagnostics:{
+    head_source:{status:"BUILD_MISMATCH",source_build:"<private path>",problem:"C:/private"}}}).includes("private"));
+""")
+
     def test_ordinary_combat_html_defaults_and_explicit_choice_restore(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

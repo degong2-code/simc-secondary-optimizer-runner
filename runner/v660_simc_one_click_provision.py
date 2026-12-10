@@ -281,23 +281,27 @@ def prepare_one_click(manager,*,live_loader=None,
     # Do not pretend this schedules or executes a build.
     emit("CHECK_SOURCE_FALLBACK")
     source=comp.get("source_only_candidate")
+    diagnostic={"official_status":comp.get("status"),
+                "official_index_problem":checked.get("official_index_problem"),
+                "official_install_error":official_install_error,
+                "head_source":comp.get("head_source") or {"status":"NOT_CHECKED"},
+                "public_release_errors":errors}
     if local_builder is not None:
         if not source and official_install_error:
             # The official archive could not be installed; the official HEAD
             # may still match. Do not use the short archive label as a pin.
-            try:
-                head=updater.official_source_head_revision()
-                proof=manager._candidate_source_proof(head,current_build,source_loader=source_loader)
-                if proof.get("source_build")==current_build and proof.get("source_headers_checked")==3:
-                    source={"revision_full":head,"source_build":current_build,"source_headers_checked":3}
-            except (OSError,TimeoutError,ValueError,TypeError,KeyError):
-                pass
+            observed=manager.observe_head_source(current_build,source_loader=source_loader)
+            diagnostic["head_source"]=observed
+            if observed["status"]=="MATCHED":
+                source={"revision_full":observed["revision_full"],"source_build":current_build,
+                        "source_headers_checked":3}
         if isinstance(source,dict) and source.get("source_build")==current_build and source.get("source_headers_checked")==3 and re.fullmatch(r"[a-f0-9]{40}",str(source.get("revision_full",""))):
             emit("LOCAL_BUILD")
             result=local_builder(source,current_build)
             return {**result,"schema":SCHEMA,"game_build":current_build,
                     "previous_simc_game_build":previous_build,"native_dps_calls_now":0,
-                    "server_build_trigger_available":False}
+                    "server_build_trigger_available":False,
+                    "source_diagnostics":diagnostic}
     return {"schema":SCHEMA,
             "status":"SOURCE_BUILD_REQUIRES_REMOTE_BUILDER" if source else
                      "NO_COMPATIBLE_BINARY_AVAILABLE",
@@ -310,6 +314,7 @@ def prepare_one_click(manager,*,live_loader=None,
             "saved_connection_reuse_error":reuse_error,
             "public_release_candidates_checked":len(candidates),
             "public_release_errors":errors,
+            "source_diagnostics":diagnostic,
             "server_build_trigger_available":False,
             "reason":"NO_ANONYMOUS_GITHUB_ACTIONS_DISPATCH",
             "native_dps_calls_now":0,"new_compilation":False}

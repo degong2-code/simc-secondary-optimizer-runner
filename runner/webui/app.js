@@ -11384,6 +11384,31 @@ function beginSimcPrepareActivity(){
   stop.resume=()=>{paused=false;epoch++;phase="CHECK_LIVE";nextPoll=Date.now();render();};
   return stop;
 }
+function simcProvisionFailureMessage(result) {
+  const diag=result.source_diagnostics||{};
+  const head=diag.head_source||{};
+  const build=v=>typeof v==="string"&&/^\d+(?:\.\d+){3}$/.test(v)?v:null;
+  const code=v=>typeof v==="string"&&/^[A-Z][A-Z0-9_]{1,100}$/.test(v)?v:null;
+  let reason;
+  if(result.status==="LOCAL_BUILD_TOOLS_REQUIRED")
+    reason="호환 공식 소스를 확인했습니다. 로컬 빌드 도구 설치 동의가 필요합니다.";
+  else if(result.status==="LOCAL_BUILD_RESTART_REQUIRED")
+    reason="빌드 도구 설치 후 Windows를 재시작하고 SimC 자동 확보·설치를 실행하세요.";
+  else if(result.status==="SOURCE_BUILD_REQUIRES_REMOTE_BUILDER")
+    reason="현재 게임과 일치하는 공식 소스는 확인했지만 호환 실행파일을 확보하지 못했습니다. 자동 확보에서 로컬 빌드 가능 여부를 다시 확인하세요.";
+  else if(head.status==="BUILD_MISMATCH"&&build(head.source_build)&&build(result.game_build)&&head.source_build!==result.game_build)
+    reason="최신 공식 SimC 소스의 게임 빌드는 "+head.source_build+"입니다. 현재 KR Live "+result.game_build+"와 다르므로 이 소스를 컴파일해도 해결되지 않습니다. 공식 소스 갱신 후 자동 확보·설치를 다시 실행하세요.";
+  else if(head.status==="UNVERIFIED")
+    reason="최신 공식 SimC 소스의 게임 빌드를 확인하지 못했습니다. 소스 조회·검증 실패이며 실제 빌드 불일치 여부는 미확정입니다. 네트워크 연결을 확인하고 자동 확보·설치를 다시 실행하세요.";
+  else
+    reason="현재 Live 빌드에 일치하는 다운로드 가능한 실행파일을 확보하지 못했습니다. 공식 소스 호환 여부는 확인되지 않았습니다.";
+  const details=[];
+  if(code(head.problem))details.push("공식 소스: "+head.problem);
+  if(code(diag.official_index_problem))details.push("공식 배포 조회: "+diag.official_index_problem);
+  if(code(diag.official_install_error))details.push("공식 배포 설치: "+diag.official_install_error);
+  if((diag.public_release_errors??result.public_release_errors)>0)details.push("공개 자체 빌드 조회 또는 검증·설치 실패");
+  return reason+(details.length?" · "+details.join(" · ")+".":"");
+}
 async function autoPrepareSimc() {
   const status=$("simc-auto-prepare-status");
   const button=$("simc-auto-prepare-btn");
@@ -11445,17 +11470,12 @@ async function autoPrepareSimc() {
       setNotice(result.connection_preference_saved===false?
         "SimC 설치 성공 · 연결 선택 저장 실패":"SimC 확보·설치 및 연결 성공 · 기존 사용자 파일·세션은 유지됩니다.");
     }else{
-      const problem=result.status==="LOCAL_BUILD_TOOLS_REQUIRED"?"빌드 도구 설치 동의가 필요합니다.":
-        result.status==="LOCAL_BUILD_RESTART_REQUIRED"?"빌드 도구 설치 후 Windows 재시작이 필요합니다.":
-        result.status==="SOURCE_BUILD_REQUIRES_REMOTE_BUILDER"?
-        "현재 게임과 일치하는 공식 소스는 확인했습니다. 호환 실행파일이 아직 공개되지 않았습니다. 자동 확보를 다시 실행하면 새 배포본을 확인합니다.":
-        "현재 Live 빌드에 일치하는 다운로드 가능한 실행파일을 확보하지 못했습니다.";
+      const problem=simcProvisionFailureMessage(result);
       button.textContent="SimC 자동 확보·설치";
       state.simcConnectionObservation=null;
       const comparison=/^\d+(?:\.\d+){3}$/.test(result.game_build||"")?
         "현재 KR Live "+result.game_build+(old?" · 기존 SimC "+old+(old!==result.game_build?" (불일치)":" (저장된 빌드 일치)"):"")+" · ":"";
-      status.textContent=comparison+(result.public_release_errors>0?
-        "공개 호환 배포본 조회 또는 검증·설치 실패. ":problem)+
+      status.textContent=comparison+problem+
         (result.saved_connection_reuse_error?" 기존 연결 확인: "+result.saved_connection_reuse_error+".":"")+
         " 기존 SimC 경로를 변경하지 않았으며 계산 기록은 유지됩니다.";
     }
@@ -11519,7 +11539,7 @@ async function checkSimcUpdater() {
       match.status==="LIVE_BUILD_UNKNOWN"?
       "현재 KR Live 게임 빌드를 공인 원본에서 확인할 수 없어 일치 다운로드를 판정하지 않습니다. ":
       match.status==="MATCHING_SOURCE_REQUIRES_BUILD"?
-      "KR Live "+live+"에 맞는 공식 SimC 소스는 발견했으나, 해당 실행파일의 배포본은 확인되지 않았습니다. 별도 빌드가 필요하며 현재 자동 생성은 지원하지 않습니다. ":
+      "KR Live "+live+"에 맞는 공식 SimC 소스는 발견했으나, 해당 실행파일의 배포본은 확인되지 않았습니다. ‘SimC 자동 확보·설치’에서 로컬 빌드를 시도할 수 있습니다. ":
       "현재 KR Live "+live+"에 맞는 Windows 배포본은 아직 확인되지 않았습니다. ";
     line.replaceChildren(document.createTextNode(
       buildReason+observed+" · "+

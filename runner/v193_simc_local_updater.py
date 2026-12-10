@@ -577,6 +577,25 @@ class SimCManager:
                  "SIMC_SOURCE_HEADER_UNVERIFIED")
         return proof
 
+    def observe_head_source(self,target_build,*,head_loader=None,source_loader=None):
+        """Observe pinned official HEAD, not an install offer."""
+        observed={"status":"UNVERIFIED","revision_full":None,
+                  "source_build":None,"source_headers_checked":0}
+        try:
+            head=(head_loader or official_source_head_revision)()
+            need(type(head) is str and re.fullmatch(r"[a-f0-9]{40}",head) is not None,
+                 "SIMC_HEAD_SOURCE_UNVERIFIED")
+            observed["revision_full"]=head
+            proof=self._candidate_source_proof(head,target_build,source_loader=source_loader)
+            observed.update(source_build=proof["source_build"],
+                            source_headers_checked=proof["source_headers_checked"])
+            observed["status"]="MATCHED" if proof["source_build"]==target_build else "BUILD_MISMATCH"
+        except (OSError,TimeoutError,ValueError,TypeError,KeyError) as exc:
+            code=str(exc)
+            observed["problem"]=(code if isinstance(exc,UpdateBlocked) and
+                re.fullmatch(r"SIMC_[A-Z0-9_]{1,100}",code) else "SIMC_HEAD_SOURCE_CHECK_FAILED")
+        return observed
+
     def check_for_retail_compatibility(self,*,live_loader=None,
                                        source_loader=None,head_loader=None):
         """Generic official binary discovery, then *source-only* fallback.
@@ -626,6 +645,7 @@ class SimCManager:
             "official_candidate_check_limit":MAX_COMPATIBILITY_CANDIDATES,
             "selection_rule":"OFFICIAL_LIST_SERIES_THEN_LISTING_ORDER_NO_GIT_SHA_AGE",
             "source_only_candidate":None,
+            "head_source":{"status":"NOT_CHECKED"},
         }
         if candidates:
             compatibility["simc_revision"]=candidates[0]["revision_short"]
@@ -677,22 +697,17 @@ class SimCManager:
         if live and not matched and (
                 head_loader is not None or (
                     live_loader is None and source_loader is None)):
-            try:
-                head=(head_loader or official_source_head_revision)()
-                need(type(head) is str and
-                     re.fullmatch(r"[a-f0-9]{40}",head) is not None,
-                     "SIMC_HEAD_SOURCE_UNVERIFIED")
-                proof=self._candidate_source_proof(
-                    head,live["game_build"],source_loader=source_loader)
-                if proof["source_build"]==live["game_build"]:
-                    compatibility["source_only_candidate"]={
-                        "revision_full":head,"source_build":proof["source_build"],
-                        "source_headers_checked":3,
-                        "downloadable_binary_verified":False,
-                        "requires_separate_build":True}
-                    compatibility["status"]="MATCHING_SOURCE_REQUIRES_BUILD"
-            except (OSError,TimeoutError,ValueError,TypeError,KeyError):
-                pass
+            observed=self.observe_head_source(live["game_build"],
+                head_loader=head_loader,source_loader=source_loader)
+            compatibility["head_source"]=observed
+            if observed["status"]=="MATCHED":
+                compatibility["source_only_candidate"]={
+                    "revision_full":observed["revision_full"],
+                    "source_build":observed["source_build"],
+                    "source_headers_checked":3,
+                    "downloadable_binary_verified":False,
+                    "requires_separate_build":True}
+                compatibility["status"]="MATCHING_SOURCE_REQUIRES_BUILD"
 
         with self.lock:
             if generation!=self.discovery_generation:
