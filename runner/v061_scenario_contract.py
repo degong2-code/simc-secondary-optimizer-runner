@@ -207,9 +207,13 @@ def normalize(doc):
         need(sum(external_oil.values())==0,
              "TEMPORARY_STATS_REQUIRE_SELECTED_ENCHANT")
 
-    combat=keys_exact(doc["combat"],
-         ("fight_style","targets","duration_seconds","vary_combat_length_pct",
-          "raid_buffs","bloodlust","external_buffs","events"),"COMBAT")
+    combat=doc["combat"]
+    combat_required={"fight_style","targets","duration_seconds","vary_combat_length_pct",
+                     "raid_buffs","bloodlust","external_buffs","events"}
+    need(type(combat) is dict and combat_required<=set(combat)<=combat_required|{"fixed_time"},
+         "COMBAT_FIELDS")
+    if "fixed_time" in combat:
+        need(type(combat["fixed_time"]) is bool,"COMBAT_FIXED_TIME")
     text_token(combat["fight_style"],"FIGHT_STYLE")
     positive_int(combat["targets"],"TARGETS",1,40)
     positive_int(combat["duration_seconds"],"DURATION",1,3600)

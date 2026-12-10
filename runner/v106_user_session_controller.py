@@ -31,7 +31,8 @@ PURE_TRINKET_IDS=(250215,281215)
 # source-backed item/tier/native-L checks, not a second selector.
 OPTIONAL_CONTROLS=frozenset(("special_items","embellishments",
                              "consumable_choices","enchant_choices",
-                             "runeforge_by_hand","max_single_stat_percent","power_infusion",season_modules.FIELD))
+                             "runeforge_by_hand","max_single_stat_percent","power_infusion",
+                             "vary_combat_length_pct","fixed_time",season_modules.FIELD))
 DUAL_FORMS=frozenset(("dual_two_hand","dual_one_hand"))
 
 class SessionBlocked(ValueError):pass
@@ -208,7 +209,8 @@ def selected_rows_from_form(special_rows,crafted_rows):
         converted[group]=result
     return converted
 
-def user_scenario(controls,*,allow_inherent_variable=False):
+def user_scenario(controls,*,allow_inherent_variable=False,
+                  default_ordinary_combat=False):
     """Only approved v098 user fields; do not expose manifest/filler/seed."""
     required={"class","spec","ilevel","final_T",
               "trinket_ids","oil_hands","targets","duration_seconds",
@@ -271,6 +273,16 @@ def user_scenario(controls,*,allow_inherent_variable=False):
          type(controls["raid_buffs"]) is bool and
          type(controls.get("power_infusion",False)) is bool,
          "COMBAT_USER_SETTING_INVALID")
+    # Only the active new product request opts into ordinary SimC defaults.
+    # Unmarked saved v098 input remains the historic fixed 0% profile.
+    need(type(default_ordinary_combat) is bool,"COMBAT_DEFAULT_POLICY_INVALID")
+    combat_options={}
+    if default_ordinary_combat or "vary_combat_length_pct" in controls or "fixed_time" in controls:
+        variation=controls.get("vary_combat_length_pct",20 if default_ordinary_combat else 0)
+        fixed=controls.get("fixed_time",True)
+        need(type(variation) in (int,float) and 0<=variation<=100 and
+             type(fixed) is bool,"COMBAT_EXECUTION_SETTING_INVALID")
+        combat_options={"vary_combat_length_pct":variation,"fixed_time":fixed}
     specials=validated_selected_gear(
         controls.get("special_items",[]),"special",8)
     crafted=validated_selected_gear(
@@ -298,7 +310,7 @@ def user_scenario(controls,*,allow_inherent_variable=False):
             "special_items":specials,"embellishments":crafted,
             "oil_hands":list(hands),
             "combat":{"targets":targets,"duration_seconds":duration,
-                      "raid_buffs":controls["raid_buffs"]}}
+                      "raid_buffs":controls["raid_buffs"],**combat_options}}
     # Historical product sessions have no external PI setting. Canonical
     # OFF is absence, so a new unchecked control does not rekey them.
     if controls.get("power_infusion",False):

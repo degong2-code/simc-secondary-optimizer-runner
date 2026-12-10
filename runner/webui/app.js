@@ -1503,6 +1503,27 @@ function valueInt(id) {
   if (!/^[0-9]+$/.test(text)) throw Error(id.toUpperCase()+"_POSITIVE_INTEGER_REQUIRED");
   return Number(text);
 }
+// Only an actual execution option control owns these inputs; historical
+// saved v098 scenarios implicitly used 0% / fixed time.
+function readCombatExecutionControls(){
+  const variation=$("combat-variation"),fixed=$("combat-fixed-time");
+  const out={};
+  if(variation){
+    const raw=String(variation.value).trim(),v=Number(raw);
+    if(!raw||!Number.isFinite(v)||v<0||v>100)throw Error("COMBAT_VARIATION_INVALID");
+    out.vary_combat_length_pct=v;
+  }
+  if(fixed){
+    if(!["0","1"].includes(String(fixed.value)))throw Error("COMBAT_FIXED_TIME_INVALID");
+    out.fixed_time=String(fixed.value)==="1";
+  }
+  return out;
+}
+function setCombatExecutionControls(source,defaultVariation){
+  const variation=$("combat-variation"),fixed=$("combat-fixed-time");
+  if(variation)variation.value=String(source?.vary_combat_length_pct??defaultVariation);
+  if(fixed)fixed.value=source?.fixed_time===false?"0":"1";
+}
 // Import ONLY a single character's identity/talents. Never read worn gear,
 // gear_* totals, socket/rating values, APL, trinkets or consumable settings.
 // Parsing happens entirely in this browser; no upload, persistence or Native.
@@ -2522,6 +2543,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
     $("max-single-stat-percent").value=item.max_single_stat_percent??60;
     $("targets").value=item.targets;
     $("duration").value=item.duration_seconds;
+    setCombatExecutionControls(item,20);
     $("raid_buffs").checked=item.raid_buffs;
     $("design-pi-preview").checked=false;
     setSeasonModuleDraft([]);
@@ -4267,6 +4289,7 @@ function fillSessionInputs(payload) {
   syncTrinketSelectionOrder(true);
   $("targets").value=b.targets;
   $("duration").value=b.duration_seconds;
+  setCombatExecutionControls(b,0);
   $("raid_buffs").checked=b.raid_buffs;
   $("design-pi-preview").checked=b.power_infusion===true;
   oilUseIntent=u.oil_hands.length>0;
@@ -5894,6 +5917,7 @@ function buildRequest() {
     oil_hands:["main_hand","off_hand"].filter(
       hand=>$(hand==="main_hand"?"oil_main":"oil_off").checked),
     targets:valueInt("targets"),duration_seconds:valueInt("duration"),
+    ...readCombatExecutionControls(),
     raid_buffs:$("raid_buffs").checked,
     ...($("design-pi-preview").checked?{power_infusion:true}:{}),
     special_items:selectedGear("special-rows","special_items"),
@@ -9902,6 +9926,15 @@ function planSelectiveDraft(inputs,groups,currentSpec){
     const b=u.combat;
     if(has(b,"targets"))plan.targets=integer(b.targets,1,40,"대상 수");
     if(has(b,"duration_seconds"))plan.duration=integer(b.duration_seconds,1,3600,"전투 시간");
+    if(has(b,"vary_combat_length_pct")){
+      const v=b.vary_combat_length_pct;
+      if(typeof v!=="number"||!Number.isFinite(v)||v<0||v>100)throw Error("저장된 시간 변동률이 유효하지 않습니다.");
+      plan.vary_combat_length_pct=v;
+    }else if(u.schema==="v098_target_ilevel_user_scenario_v1"&&has(b,"duration_seconds"))plan.vary_combat_length_pct=0;
+    if(has(b,"fixed_time")){
+      if(typeof b.fixed_time!=="boolean")throw Error("저장된 전투 종료 조건이 유효하지 않습니다.");
+      plan.fixed_time=b.fixed_time;
+    }else if(u.schema==="v098_target_ilevel_user_scenario_v1"&&has(b,"duration_seconds"))plan.fixed_time=true;
     if(has(b,"raid_buffs")){
       if(typeof b.raid_buffs!=="boolean")throw Error("저장된 공대 버프 값이 유효하지 않습니다.");
       plan.raid_buffs=b.raid_buffs;
@@ -10278,6 +10311,8 @@ function applySelectiveDraft(plan){
     runeCompatibility();
   }
   if(has("modules"))setSeasonModuleDraft(plan.modules);
+  if(has("vary_combat_length_pct")&&$("combat-variation"))$("combat-variation").value=String(plan.vary_combat_length_pct);
+  if(has("fixed_time")&&$("combat-fixed-time"))$("combat-fixed-time").value=plan.fixed_time?"1":"0";
   if(has("raid_buffs"))$("raid_buffs").checked=plan.raid_buffs;
   if(has("power_infusion"))$("design-pi-preview").checked=plan.power_infusion;
   if(has("cap"))$("max-single-stat-percent").value=String(plan.cap);
@@ -11825,7 +11860,7 @@ function registerHandlers() {
   const resultBoundInputIds=new Set([
     "class-choice","spec","race","talents","ilevel","manual-t-mode","final_T",
     "max-single-stat-percent","trinket1","trinket2","targets","duration",
-    "raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
+    "combat-variation","combat-fixed-time","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
     "season-target-socket-count","season-existing-special-gem-id",
     "season-selected-flask-id","season-verified-flask",
     "optimizer-oil-enabled","optimizer-oil-use-mode","optimizer-oil-loadout",

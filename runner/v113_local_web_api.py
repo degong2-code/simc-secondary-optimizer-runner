@@ -3974,6 +3974,10 @@ class LocalJobs:
                         value=combat.get(name)
                         if type(value) is int and 1<=value<=maximum:
                             summary["combat_"+name]=value
+                    if type(combat.get("vary_combat_length_pct")) in (int,float) and 0<=combat["vary_combat_length_pct"]<=100:
+                        summary["combat_vary_combat_length_pct"]=combat["vary_combat_length_pct"]
+                    if type(combat.get("fixed_time")) is bool:
+                        summary["combat_fixed_time"]=combat["fixed_time"]
                 if include_summary:
                     summary["selection_preview"]=self.history_selection_preview(user)
                     summary["simc_revision"]=identity["simc_revision"]
@@ -4023,7 +4027,9 @@ class LocalJobs:
 
     def _effective_user(self,params):
         user=sessions.user_scenario(params.controls,
-            allow_inherent_variable=params.current_season_product)
+            allow_inherent_variable=params.current_season_product,
+            default_ordinary_combat=(params.current_season_product and
+                                     params.installed_manifest_sha256 is not None))
         if user.get(season_modules.FIELD):
             sessions.need(params.current_season_product and
                 params.installed_manifest_sha256 is not None and

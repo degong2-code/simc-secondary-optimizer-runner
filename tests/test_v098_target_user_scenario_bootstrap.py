@@ -482,6 +482,51 @@ class UserTargetBootstrap(unittest.TestCase):
             self.assertEqual((folder/"profile.simc").read_bytes(),raw)
             self.assertFalse((folder/"simc_results").exists())
 
+    def test_explicit_combat_defaults_reach_profile_scenario_and_exact_replay(self):
+        import copy
+        import v064_adaptive_evaluator_port as port
+        import v106_user_session_controller as sessions
+        for spec in ("frost","fury","subtlety"):
+            with self.subTest(spec=spec),tempfile.TemporaryDirectory() as td:
+                root=pathlib.Path(td)
+                binary=root/"dummy";binary.write_bytes(b"NO_NATIVE")
+                original=case(spec)
+                old_folder=root/"legacy"
+                old=boot.build(original,old_folder,binary,"7bc1071")
+                old_bytes=(old_folder/"profile.simc").read_bytes()
+                for pct,fixed,token in ((20,True,"0.2"),(0,True,"0"),(12.5,False,"0.125")):
+                    user=copy.deepcopy(original)
+                    user["combat"].update(vary_combat_length_pct=pct,fixed_time=fixed)
+                    folder=root/("new-"+str(pct))
+                    result=boot.build(user,folder,binary,"7bc1071")
+                    profile=(folder/"profile.simc").read_text(encoding="utf8")
+                    cfg=json.loads((folder/"scenario.json").read_text())
+                    self.assertEqual(cfg["combat"]["vary_combat_length_pct"],pct)
+                    self.assertIs(cfg["combat"]["fixed_time"],fixed)
+                    self.assertEqual([line for line in profile.splitlines() if line.startswith("vary_combat_length=")],
+                                     ["vary_combat_length="+token])
+                    self.assertEqual([line for line in profile.splitlines() if line.startswith("fixed_time=")],
+                                     ["fixed_time="+("1" if fixed else "0")])
+                    self.assertEqual(result["plan"]["base_B"],old["plan"]["base_B"])
+                    self.assertEqual(result["plan"]["final_T"],old["plan"]["final_T"])
+                    # Same sealed profile bytes upon replan; new input is not
+                    # an old session/cache key even if user explicitly chose 0.
+                    self.assertEqual(boot.build(user,folder,binary,"7bc1071")["plan"],result["plan"])
+                    self.assertEqual((folder/"profile.simc").read_text(encoding="utf8"),profile)
+                    self.assertNotEqual(sessions.session_key(user,binary,"7bc1071")[0],
+                                        sessions.session_key(original,binary,"7bc1071")[0])
+                    # Profile validation occurs before any actual DPS request.
+                    normalized=boot.scenario.normalize(cfg)
+                    for changed,reason in ((profile.replace("vary_combat_length="+token,"vary_combat_length=0.99"),
+                                          "PROFILE_COMBAT_VARIATION_DRIFT"),
+                                         (profile.replace("fixed_time="+("1" if fixed else "0"),
+                                                          "fixed_time="+("0" if fixed else "1")),
+                                          "PROFILE_FIXED_TIME_DRIFT")):
+                        with self.assertRaisesRegex(port.PortBlocked,reason):
+                            port.verify_profile_binding(normalized,{},changed)
+                boot.build(original,old_folder,binary,"7bc1071")
+                self.assertEqual((old_folder/"profile.simc").read_bytes(),old_bytes)
+
     def test_all_six_new_sessions_share_canonical_profile_and_runtime_format(self):
         import v122_common_profile_format as fmt
         import v063_numeric_injection as num

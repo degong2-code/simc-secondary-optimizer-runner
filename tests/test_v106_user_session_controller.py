@@ -61,6 +61,22 @@ class UserSessionControls(unittest.TestCase):
             self.mock_folder_open=patch.start()
             self.addCleanup(patch.stop)
 
+    def test_ordinary_combat_defaults_are_explicit_and_user_choices_win(self):
+        controls=ux.standard_controls()
+        old=ux.user_scenario(controls)
+        self.assertNotIn("vary_combat_length_pct",old["combat"])
+        new=ux.user_scenario(controls,default_ordinary_combat=True)
+        self.assertEqual(new["combat"]["vary_combat_length_pct"],20)
+        self.assertIs(new["combat"]["fixed_time"],True)
+        chosen=ux.user_scenario({**controls,"vary_combat_length_pct":0,"fixed_time":False},
+                                default_ordinary_combat=True)
+        self.assertEqual(chosen["combat"]["vary_combat_length_pct"],0)
+        self.assertIs(chosen["combat"]["fixed_time"],False)
+        for extra in ({"vary_combat_length_pct":-1},{"vary_combat_length_pct":101},
+                      {"vary_combat_length_pct":True},{"fixed_time":1},
+                      {"vary_combat_length_pct":float("nan")}):
+            with self.assertRaisesRegex(ux.SessionBlocked,"COMBAT_EXECUTION_SETTING_INVALID"):
+                ux.user_scenario({**controls,**extra},default_ordinary_combat=True)
     def fixture(self):
         td=tempfile.TemporaryDirectory();self.addCleanup(td.cleanup)
         root=pathlib.Path(td.name);binary=root/"simc.fake"

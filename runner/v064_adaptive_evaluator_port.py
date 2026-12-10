@@ -84,6 +84,16 @@ def verify_profile_binding(normalized,budget,reference):
          "PROFILE_TARGETS_DRIFT")
     need(parsed.get("max_time")==str(combat["duration_seconds"]),
          "PROFILE_DURATION_DRIFT")
+    # The optional fixed_time marker distinguishes the newly explicit
+    # execution contract from old sealed scenarios. Never reinterpret them.
+    if "fixed_time" in combat:
+        try:actual_variation=float(parsed.get("vary_combat_length",""))
+        except (ValueError,TypeError):actual_variation=None
+        need(actual_variation is not None and
+             math.isclose(actual_variation,combat["vary_combat_length_pct"]/100,
+                          rel_tol=1e-12,abs_tol=0.0),"PROFILE_COMBAT_VARIATION_DRIFT")
+        need(parsed.get("fixed_time")==("1" if combat["fixed_time"] else "0"),
+             "PROFILE_FIXED_TIME_DRIFT")
     need(parsed.get("optimal_raid")==("1" if combat["raid_buffs"] else "0"),
          "PROFILE_RAID_BUFFS_DRIFT")
     for name in ("flask","food"):

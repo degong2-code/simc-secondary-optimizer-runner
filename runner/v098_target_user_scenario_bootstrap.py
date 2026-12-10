@@ -220,6 +220,11 @@ def replace_assignments(profile,settings,slots,*,resolve_item_names=False):
     need(gear==set(slots),"TEMPLATE_GEAR_SLOT_DRIFT")
     need({"spec","race","talents","role","fight_style","desired_targets",
           "max_time","optimal_raid"}<=seen,"TEMPLATE_REQUIRED_SETTINGS_MISSING")
+    # Some historical source templates omit one of these SimC options.
+    # Only a new explicit combat contract supplies missing assignments.
+    for key in ("vary_combat_length","fixed_time"):
+        if key in settings and key not in seen:
+            result.append(key+"="+settings[key])
     for slot,row in slots.items():
         result.append(item_mod.equipment_line(slot,row["item_id"],
                       row["ilevel"],row["options"],resolve_name=resolve_item_names))
@@ -1759,15 +1764,23 @@ def build(user,folder,binary,revision,static_cache_path=None,
     combat=user["combat"]
     required_combat={"targets","duration_seconds","raid_buffs"}
     need(type(combat) is dict and required_combat<=set(combat)<=
-         required_combat|{"power_infusion"},"USER_COMBAT_FIELDS")
+         required_combat|{"power_infusion","vary_combat_length_pct","fixed_time"},
+         "USER_COMBAT_FIELDS")
     need(type(combat["targets"]) is int and 1<=combat["targets"]<=40
          and type(combat["duration_seconds"]) is int
          and 1<=combat["duration_seconds"]<=3600
          and type(combat["raid_buffs"]) is bool
          and type(combat.get("power_infusion",False)) is bool,"USER_COMBAT_INVALID")
     power_infusion=combat.get("power_infusion",False)
-    # The representative composer and v061 retain their existing combat
-    # contracts. The runtime external supply is serialized separately.
+    execution_combat={}
+    if "vary_combat_length_pct" in combat or "fixed_time" in combat:
+        variation=combat.get("vary_combat_length_pct",0)
+        fixed=combat.get("fixed_time",True)
+        need(type(variation) in (int,float) and 0<=variation<=100 and
+             type(fixed) is bool,"USER_COMBAT_EXECUTION_SETTING_INVALID")
+        execution_combat={"vary_combat_length_pct":variation,"fixed_time":fixed}
+    # Keep the representative composer source contract unchanged. Apply the
+    # explicit execution options to the final typed profile only.
     combat={k:combat[k] for k in required_combat}
     need(type(user["oil_hands"]) is list,"USER_OIL_HANDS_LIST")
     need(type(user["trinkets"]) is list and len(user["trinkets"])==2,
@@ -2170,6 +2183,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
     cfg["target"]={"mode":"derived_ilevel","ilevel":ilvl,
                    "manual_total":None,"manual_total_scope":None}
     cfg["combat"].update(combat)
+    cfg["combat"].update(execution_combat)
     cfg["runtime"]["max_native_calls"]=6
     settings={"race":ch["race"],"talents":ch["talents"],
               "spec":ch["spec"],"role":cfg["character"]["role"],
@@ -2177,6 +2191,9 @@ def build(user,folder,binary,revision,static_cache_path=None,
               "desired_targets":str(combat["targets"]),
               "max_time":str(combat["duration_seconds"]),
               "optimal_raid":"1" if combat["raid_buffs"] else "0"}
+    if execution_combat:
+        settings.update({"vary_combat_length":format(execution_combat["vary_combat_length_pct"]/100,".15g"),
+                         "fixed_time":"1" if execution_combat["fixed_time"] else "0"})
     # Current product: let SimC resolve real names from the exact IDs.
     # A sealed historical profile must retain its original naming mode;
     # put_once still enforces the complete original bytes on replay.
