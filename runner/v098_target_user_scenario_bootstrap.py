@@ -2845,24 +2845,30 @@ def refreshed_special_source_eligible(row,season_id):
                 for x in row.get("source_evidence",[])))
 
 
-def _selected_refresh_special_source(*,user,gear,stage_root,pinned=None):
-    """Resolve only missing explicitly selected special IDs from sealed A7.
+def _selected_refresh_special_source(*,user,gear,stage_root,pinned=None,
+                                     allow_existing_effect_refresh=True):
+    """Resolve selected special IDs and proven same-ID options from sealed A7.
 
     No ordinary, crafted or tier rows enter the representative source.
     The exact generation is pinned in v436; no discovery/HTTP on replay.
     """
+    from v167_product_season_gear_adapter import existing_effect_option_extension
     known={r["item_id"]:r for r in gear["items"]}
-    selected=set();plain_selected=set()
+    selected=set();plain_selected=set();existing_effect_selected=set()
     for row in user.get("special_items",[]):
         origin=row.get("options",{}).get("redirected_base_stats")
         iid=int(origin) if origin is not None and str(origin).isdigit() else row["item_id"]
         if iid not in known or common.crafted_only_special_source(known[iid]):selected.add(iid)
         elif known[iid]["category"]=="plain_representative_candidate":plain_selected.add(iid)
+        elif (known[iid]["category"]=="special_effect_gear_candidate" and
+                known[iid].get("required_options") is None and
+                (allow_existing_effect_refresh or pinned is not None)):
+            existing_effect_selected.add(iid)
     variable_selected={r["item_id"] for r in user.get("embellishments",[])
                        if "embellishment" not in r["options"]}
     added_selected={r["item_id"] for r in user.get("embellishments",[])
                     if "embellishment" in r["options"]}
-    if not selected and not plain_selected and not variable_selected and not added_selected:
+    if not selected and not plain_selected and not existing_effect_selected and not variable_selected and not added_selected:
         need(pinned is None,"SELECTED_REFRESH_SOURCE_UNEXPECTED")
         return [],None
     import v216_environment_build_coordinator as owner
@@ -2889,7 +2895,7 @@ def _selected_refresh_special_source(*,user,gear,stage_root,pinned=None):
         need(row["item_id"] not in added_selected or
              common.inherent_variable_crafted_input(row) is None,
              "INHERENT_VARIABLE_CRAFTED_ADDED_EFFECT_CONFLICT")
-    if not selected and not plain_selected and not variable_selected:
+    if not selected and not plain_selected and not existing_effect_selected and not variable_selected:
         need(pinned is None,"SELECTED_REFRESH_SOURCE_UNEXPECTED")
         return [],None
     # A newly discovered crafted-only physical ID is not by itself
@@ -2897,7 +2903,9 @@ def _selected_refresh_special_source(*,user,gear,stage_root,pinned=None):
     found=[r for r in candidate["items"]
            if (r["item_id"] in selected or
                (r["item_id"] in plain_selected and
-                r.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION"))
+                r.get("season_list_basis")=="SEALED_CONTEXT_FREE_EFFECT_OPTION") or
+               (r["item_id"] in existing_effect_selected and
+                existing_effect_option_extension(known[r["item_id"]],r)))
            and refreshed_special_source_eligible(r,gear["db2_display_season_id"])]
     found.extend(r for r in candidate["items"] if r["item_id"] in variable_selected and
                  r["item_id"] in known and
@@ -3051,7 +3059,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                                    exploration_policy=None,
                                    static_special_probe_only=False,
                                    plain_trinket_probe_only=False,
-                                   plain_static_cache_path=None):
+                                   plain_static_cache_path=None,
+                                   allow_existing_effect_refresh=True):
     """Normal v216 source → v098 preview without manual gear/tier/J/F bundling.
 
     The v216 zero-history Build already compiles v191/v213 gear/tier and
@@ -3228,7 +3237,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
         refresh_rows,refresh_binding=_selected_refresh_special_source(
             user=user,gear=docs["gear"],
             stage_root=pathlib.Path(originals["catalog"]).resolve().parent.parent,
-            pinned=environment_result.get("selected_refresh_binding"))
+            pinned=environment_result.get("selected_refresh_binding"),
+            allow_existing_effect_refresh=allow_existing_effect_refresh)
     if installed_path is not None and docs["gear"].get("items") and user.get("trinkets"):
         # Enforce exact observed trinket limits before selected profile or
         # DPS work. Do not mutate any installed receipt, gear input or key.
