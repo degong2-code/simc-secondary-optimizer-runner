@@ -57,6 +57,9 @@ def identity(bundle,binary_sha,revision,scout_iterations,confirm_iterations):
         "threads":runtime["threads"],
         "simc_mechanics_owner":"SimC",
         "policy_v065_original_v015_source_sha":policy.SOURCE_V015_SHA256}
+    external=oilpath.external_trinket_accounting(prepared,o["profile"])
+    if external is not None:
+        result["external_trinkets"]=external
     if "admitted_season_environment_identity" in bundle:
         env=bundle["admitted_season_environment_identity"]
         need(type(env) is dict
@@ -184,6 +187,8 @@ def request(context,base_target,flask_vector,json2_path,phase="scout"):
              context["bundle"]["oil"]["profile"],
              allow_missing_json2_template=True)["stable_sha256"],
          "ADAPTIVE_SOURCE_PROFILE_IDENTITY")
+    need(req.get("external_trinkets")==bound.get("external_trinkets"),
+         "ADAPTIVE_EXTERNAL_TRINKET_IDENTITY_DRIFT")
     req["v093_phase"]=phase
     req["v093_session_digest"]=itemcache.digest(bound)
     return req
@@ -213,6 +218,10 @@ def project_native_for_v065(req,native_observation):
     need(obs.get("oil_reported_by_native")==
          req["v091_expected_temporary_enchant"],
          "NATIVE_OIL_INPUT_NOT_VERIFIED")
+    need(obs.get("external_trinkets")==req.get("external_trinkets") and
+         obs.get("native_static_rating_including_known_trinkets")==
+         req.get("native_static_target_including_known_trinkets"),
+         "NATIVE_EXTERNAL_TRINKET_RECEIPT_DRIFT")
     base=req["v092_base_target"]
     need(sum(base.values())==req["v092_base_B"] and
          all(obs["target"][s]==base[s]+req["v092_fixed_O"][s]
