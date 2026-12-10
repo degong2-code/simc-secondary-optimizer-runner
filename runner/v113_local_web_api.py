@@ -4455,7 +4455,10 @@ class LocalJobs:
                 user["special_items"] or
                 (user["embellishments"] and
                  params.installed_season_game_build is not None)))
-            if needs_hydration:
+            needs_plain_trinkets=bool(params.current_season_product and
+                params.installed_season_game_build is not None and
+                not user["special_items"] and not user["embellishments"])
+            if needs_hydration or needs_plain_trinkets:
                 # Before possible static Native, approve the exact optional
                 # choices. A plain start has no work before plan(), which
                 # already performs this preflight itself.
@@ -4465,7 +4468,7 @@ class LocalJobs:
             raise blocked(exc) from None
         hydrated=None
         prepared_params=params
-        if needs_hydration:
+        if needs_hydration or needs_plain_trinkets:
             if progress is not None:progress("OPTIMIZER_STATIC")
             # v475 must apply BEFORE optional exact-L Native/cache hydration,
             # not only in the later plan() call. On a restarted server the
@@ -4489,14 +4492,20 @@ class LocalJobs:
                 try:
                     selected_catalog,verified=self._catalog_for_selected_special_L(
                         user,params,with_environment=True)
-                    hydrated=exact_L.hydrate(
-                        user,self.root,binary,params.revision,
-                        existing=params.static_cache,
-                        discover_existing=params.static_cache is None,
-                        source_catalog_path=selected_catalog,
-                        **({"environment_result":verified,
-                            "season_controls":season_controls}
-                           if verified is not None else {}))
+                    if needs_plain_trinkets:
+                        hydrated=exact_L.hydrate_plain_trinkets(
+                            user,self.root,binary,params.revision,
+                            existing=params.static_cache,environment_result=verified,
+                            season_controls=season_controls)
+                    else:
+                        hydrated=exact_L.hydrate(
+                            user,self.root,binary,params.revision,
+                            existing=params.static_cache,
+                            discover_existing=params.static_cache is None,
+                            source_catalog_path=selected_catalog,
+                            **({"environment_result":verified,
+                                "season_controls":season_controls}
+                               if verified is not None else {}))
                 except Exception as exc:
                     raise blocked(exc) from None
                 prepared_params=params.model_copy(update={
@@ -4504,7 +4513,8 @@ class LocalJobs:
         if progress is not None:progress("OPTIMIZER_PROFILE")
         prepared=self.plan(prepared_params)
         folder=self.folder(prepared["session_id"])
-        if hydrated:
+        receipt_info=None
+        if hydrated and "start_receipt" in hydrated:
             receipt_info=exact_L.write_start_receipt(
                 folder,hydrated["start_receipt"])
             self._record_v208_receipt(folder,receipt_info)
@@ -4526,7 +4536,7 @@ class LocalJobs:
         # The environment manifest is sealed before the optimizer worker is
         # launched, so Start never outruns its exact v213/v208 provenance.
         return folder,hydrated,environment,(
-            receipt_info if hydrated else None)
+            receipt_info)
 
     def start_with_internal_special_L(self, params):
         """Existing six-case start, unchanged execution and L contract."""
@@ -4534,7 +4544,10 @@ class LocalJobs:
             self.prepare_with_internal_special_L(params))
         response=self.launch(folder)
         if hydrated:
-            response["static_L_start_receipt"]=receipt_info
+            if receipt_info is not None:
+                response["static_L_start_receipt"]=receipt_info
+            if "selected_trinket_static" in hydrated:
+                response["selected_trinket_static"]=hydrated["selected_trinket_static"]
             if "selected_static_native_calls" in hydrated:
                 response["selected_static_native_calls_this_start"]=(
                     hydrated["selected_static_native_calls"])
@@ -4964,7 +4977,10 @@ class LocalJobs:
                   "static_L_reused_exact_variants":(
                       hydrated["cache_reused"] if hydrated else 0)}
         if hydrated:
-            response["static_L_start_receipt"]=receipt_info
+            if receipt_info is not None:
+                response["static_L_start_receipt"]=receipt_info
+            if "selected_trinket_static" in hydrated:
+                response["selected_trinket_static"]=hydrated["selected_trinket_static"]
             if "selected_static_native_calls" in hydrated:
                 response["selected_static_native_calls_this_start"]=(
                     hydrated["selected_static_native_calls"])
