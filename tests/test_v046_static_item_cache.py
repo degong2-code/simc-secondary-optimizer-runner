@@ -131,6 +131,13 @@ class V046CacheTest(unittest.TestCase):
         d=json.loads(make_doc());d["git_revision"]="not_a_sha"
         with self.assertRaisesRegex(v.CacheBlocked,"NATIVE_REVISION_MISSING"):
             v.native_records(json.dumps(d).encode())
+    def test_id_only_simc_input_and_native_name_boundary(self):
+        self.assertEqual(v.parse_encoded(",id=270169,ilevel=334,source=local"),
+                         ("",{"id":"270169","ilevel":"334","source":"local"}))
+        with self.assertRaises(v.CacheBlocked):
+            v.parse_encoded(",ilevel=334")
+        with self.assertRaises(v.CacheBlocked):
+            v.parse_encoded(",id=270169")
     def test_duplicate_option_refused(self):
         with self.assertRaisesRegex(v.CacheBlocked,"DUPLICATE_OR_BAD_ITEM_OPTION"):
             v.parse_encoded("x,id=1,id=2,ilevel=334")
