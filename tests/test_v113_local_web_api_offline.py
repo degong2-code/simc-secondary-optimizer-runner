@@ -5784,6 +5784,69 @@ class LocalWebAPIOffline(unittest.TestCase):
                          ["HIT","MISS_NEW_NATIVE_JSON2"])
         self.assertEqual(receipt["static_cache"]["sha256"],h.sha(target.read_bytes()))
 
+    def test_plain_installed_trinket_start_reuses_one_verified_environment(self):
+        jobs=self.app.state.jobs
+        controls=copy.deepcopy(self.controls)
+        controls["special_items"]=[]
+        controls["embellishments"]=[]
+        build="12.1.5.70961"
+        sha="a"*64
+        params=web.UserRequest(controls=controls,binary=str(self.binary),
+            revision="7bc1071",current_season_product=True,
+            installed_season_game_build=build,installed_manifest_sha256=sha)
+        fresh={"verified_target_ilevel":controls["ilevel"],
+               "verified_oil_item_ids_by_hand":{},
+               "source_compilation":{"source_catalog_path":str(self.root/"catalog.json"),
+                   "verified_environment_install":{"manifest_sha256":sha,
+                       "stage_output_path":str(self.root/"installed.json"),
+                       "installed_source_game_build":build}}}
+        snapshot=str(self.root/"snapshot.json")
+        approved={"food":"disabled","potion":"disabled","augmentation":"disabled"}
+        acquired={"static_cache_path":snapshot,"native_new_calls":0,"cache_reused":0,
+                  "selected_trinket_static":{"native_calls_this_start":1,
+                                             "unknown_slots":["trinket2"]}}
+        folder=self.root/"runs"/("a"*20)
+        env={"fresh_v212_installed_manifest_sha256":sha}
+        plan={"class":controls["class"],"spec":controls["spec"],"base_B":3100,
+              "fixed_O":dict.fromkeys(web.bootstrap.scenario.STATS,0),"final_T":3100,
+              "native_limit":6}
+        with (mock.patch.object(web,"_v680_preflight_optional_consumables",
+                                return_value=approved) as preflight,
+              mock.patch.object(jobs,"load_fresh_profile_for_user",
+                                return_value=fresh) as lookup,
+              mock.patch.object(web.exact_L,"hydrate_plain_trinkets",
+                                return_value=acquired) as hydrate,
+              mock.patch.object(web.exact_L,"hydrate",
+                                side_effect=AssertionError("NO_SPECIAL_L")),
+              mock.patch.object(web.exact_L,"write_start_receipt",
+                                side_effect=AssertionError("NO_SPECIAL_L_RECEIPT")),
+              mock.patch.object(web.sessions,"store_session",return_value=folder) as store,
+              mock.patch.object(web.profile_stage,"build_or_reuse",
+                                return_value=({"plan":plan},{"native_calls":0})) as stage,
+              mock.patch.object(jobs,"_fresh_environment_summary",return_value=env),
+              mock.patch.object(jobs,"_read_environment_build_summary",return_value=None),
+              mock.patch.object(jobs,"folder",return_value=folder)):
+            # Read-only planning must not initiate the new optional query.
+            jobs.plan(params)
+            hydrate.assert_not_called()
+            self.assertIsNone(store.call_args.args[4])
+            preflight.reset_mock()
+            lookup.reset_mock()
+            store.reset_mock()
+            stage.reset_mock()
+            actual_folder,actual,environment,receipt=jobs.prepare_with_internal_special_L(params)
+            self.assertEqual(actual_folder,folder)
+            self.assertEqual(actual,acquired)
+            self.assertEqual(environment,env)
+            self.assertIsNone(receipt)
+            preflight.assert_called_once()
+            lookup.assert_called_once()
+            hydrate.assert_called_once()
+            self.assertIs(hydrate.call_args.kwargs["environment_result"],fresh)
+            self.assertEqual(hydrate.call_args.kwargs["season_controls"],approved)
+            self.assertEqual(store.call_args.args[4],snapshot)
+            self.assertEqual(stage.call_args.kwargs["static_cache"],snapshot)
+
     def test_v893_plain_start_checks_optional_inputs_once_before_profile(self):
         jobs=self.app.state.jobs
         params=web.UserRequest(controls=copy.deepcopy(self.controls),
