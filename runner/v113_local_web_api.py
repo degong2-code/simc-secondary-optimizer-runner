@@ -5303,6 +5303,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             raise HTTPException(409,detail={"code":"ACTIVE_SIMC_JOB_UPDATE_BLOCKED"})
         try:
             return operation()
+        except simc_local_build.LocalBuildFailed as exc:
+            raise HTTPException(exc.http_status,detail=exc.detail) from None
         except (simc_updates.UpdateBlocked,
                 simc_one_click.ProvisionBlocked) as exc:
             raise HTTPException(422,detail={"code":str(exc)}) from None

@@ -74,6 +74,28 @@ assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls)),JSON.parse(
 assert.deepEqual(planSelectiveDraft({user:{schema:saved.user.schema}},["modules"],f.spec).modules,[]);
 """)
 
+    def test_local_build_http_failure_projects_actual_stage_and_current_log(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const detail={code:"SIMC_LOCAL_COMPILE_FAILED",stage:"SIMC_LOCAL_BUILD",
+  build_phase:"COMPILE",build_log_path:"C:/local/simc-managed/local-build/last-build.log"};
+fetch=async()=>({ok:false,status:422,json:async()=>({detail})});
+let err;
+try{await api("/api/v1/simc-updates/prepare-auto",{method:"POST",payload:{allow_local_build:true}});}
+catch(e){err=e;}
+assert.equal(err.safeBuildPhase,"COMPILE");
+assert.equal(err.localBuildLogPath,detail.build_log_path);
+const message=simcLocalBuildFailureMessage(err);
+assert(message.includes("SimC CLI 컴파일 실패")&&message.includes(detail.build_log_path));
+assert(message.includes("기존 설치")&&!message.includes("7z"));
+const noLog=simcLocalBuildFailureMessage(Object.assign(Error("SIMC_LOCAL_VS_DISCOVERY_FAILED"),
+  {safeStage:"SIMC_LOCAL_BUILD",safeBuildPhase:"TOOLS"}));
+assert(noLog.includes("빌드 도구 확인 실패")&&!noLog.includes("last-build.log"));
+assert.equal(simcLocalBuildFailureMessage(Error("OFFICIAL_SIMC_UPDATE_UNAVAILABLE")),null);
+assert(simcLocalBuildFailureMessage(Object.assign(Error("SIMC_LOCAL_LIVE_BUILD_CHANGED"),
+  {safeStage:"SIMC_LOCAL_BUILD",safeBuildPhase:"VERIFY"})).includes("게임 빌드가 변경"));
+""")
+
     def test_simc_provision_diagnostic_preserves_source_and_other_failure(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

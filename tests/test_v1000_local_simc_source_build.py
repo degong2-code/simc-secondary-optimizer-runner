@@ -56,6 +56,43 @@ class LocalBuild(unittest.TestCase):
             with self.assertRaisesRegex(updater.UpdateBlocked,"SIMC_LOCAL_LIVE_BUILD_CHANGED"):
                 self.builder.build(SOURCE,BUILD)
         self.assertIsNone(self.manager.status()["installed"])
+    def test_failure_stage_and_current_log_are_bound_to_attempt(self):
+        root=self.manager.root/"local-build"
+        root.mkdir(parents=True)
+        old_log=root/"last-build.log"
+        old_log.write_bytes(b"previous attempt")
+        with mock.patch.object(local,"discover_tools",side_effect=OSError("private path")):
+            with self.assertRaises(local.LocalBuildFailed) as error:
+                self.builder.build(SOURCE,BUILD)
+        self.assertEqual(error.exception.detail,{"code":"SIMC_LOCAL_BUILD_FAILED",
+            "stage":"SIMC_LOCAL_BUILD","build_phase":"TOOLS"})
+        self.assertEqual(error.exception.http_status,409)
+        self.assertEqual(old_log.read_bytes(),b"previous attempt")
+        self.assertFalse(self.builder.progress()["active"])
+        # Use the real compile_cli stage transitions, not a phase inferred
+        # from the error name. The mocked subprocess writes the actual log.
+        for failed_code,phase in (("SIMC_LOCAL_CMAKE_CONFIG_FAILED","CONFIGURE"),
+                                  ("SIMC_LOCAL_COMPILE_FAILED","COMPILE")):
+            def command(*args,code,log,**kw):
+                with log.open("ab") as stream:stream.write(code.encode())
+                if code==failed_code:raise updater.UpdateBlocked(code)
+                return b""
+            with mock.patch.object(local,"discover_tools",return_value={"cmake":"cmake","ninja":"ninja"}), \
+                 mock.patch.object(local.retail,"discover",return_value={"game_build":BUILD}), \
+                 mock.patch.object(local,"fetch_source",return_value={}), \
+                 mock.patch.object(local,"_command",side_effect=command), \
+                 mock.patch.object(self.manager,"activate_local_compiled",side_effect=AssertionError("NO_ACTIVATE")):
+                with self.assertRaises(local.LocalBuildFailed) as error:
+                    self.builder.build(SOURCE,BUILD)
+            self.assertEqual(error.exception.http_status,422)
+            self.assertEqual(error.exception.detail,{"code":failed_code,"stage":"SIMC_LOCAL_BUILD",
+                "build_phase":phase,"build_log_path":str(old_log)})
+            self.assertIn(failed_code.encode(),old_log.read_bytes())
+            self.assertNotIn(b"previous attempt",old_log.read_bytes())
+            self.assertFalse(self.builder.progress()["active"])
+            self.assertIsNone(self.manager.status()["installed"])
+            self.assertEqual(list(root.glob("src-*")),[])
+
     def test_activation_pe_and_failed_probe_preserve_pointer(self):
         root=pathlib.Path(self.temp.name)
         exe=root/"simc.exe"

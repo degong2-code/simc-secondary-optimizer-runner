@@ -243,6 +243,20 @@ def compile_cli(tools,source,build_dir,env,log,stage):
     return exe,parallel
 
 
+class LocalBuildFailed(updater.UpdateBlocked):
+    """Request-local failure evidence, never a stale progress/log observation."""
+    def __init__(self,exc,phase,log):
+        code=str(exc)
+        known=isinstance(exc,updater.UpdateBlocked) and re.fullmatch(r"[A-Z][A-Z0-9_]{1,119}",code)
+        super().__init__(code if known else "SIMC_LOCAL_BUILD_FAILED")
+        self.http_status=422 if isinstance(exc,updater.UpdateBlocked) else 409
+        self.detail={"code":str(self),"stage":"SIMC_LOCAL_BUILD","build_phase":phase}
+        if log is not None:
+            # Fixed server-owned path, created by this attempt only. No log read,
+            # upload or arbitrary exception text in the response.
+            self.detail["build_log_path"]=str(log)
+
+
 class LocalBuilder:
     def __init__(self,manager):
         self.manager=manager
@@ -268,18 +282,22 @@ class LocalBuilder:
              and source.get("source_headers_checked")==3,"SIMC_LOCAL_SOURCE_PIN_INVALID")
         need(self.lock.acquire(blocking=False),"SIMC_LOCAL_BUILD_ALREADY_RUNNING")
         with self.state_lock:
-            self.active=True;self.started=time.monotonic();self.stage="TOOLS"
+            self.active=True;self.started=time.monotonic();self.stage="CHECK_EXISTING"
+        current_log=None
         try:
             with self.manager.lock:
                 # No second build when a concurrent request just installed this build.
                 old=self.manager.status()
                 if (old.get("active_binary") and (old.get("installed") or {}).get("source_game_build")==build):
+                    self._stage("VERIFY_EXISTING")
                     updater.probe_cli(old["active_binary"],expected_build=build)
                     return {**old,"status":"ALREADY_COMPATIBLE_MANAGED","new_compilation":False}
+                self._stage("TOOLS")
                 tools=discover_tools()
                 if tools is None and not allow_tool_install:
                     return {"status":"LOCAL_BUILD_TOOLS_REQUIRED","new_compilation":False,
                             "source_only_candidate":source}
+                self._stage("PREPARE_LOG")
                 root=self.manager.root/"local-build"
                 need(ordinary(root),"SIMC_LOCAL_BUILD_ROOT_UNSAFE")
                 root.mkdir(parents=True,exist_ok=True)
@@ -287,6 +305,7 @@ class LocalBuilder:
                 log=root/"last-build.log"
                 need(ordinary(log) and (not log.exists() or log.is_file()),"SIMC_LOCAL_BUILD_LOG_INVALID")
                 log.write_bytes(b"")
+                current_log=log
                 if tools is None:
                     self._stage("INSTALL_TOOLS")
                     if install_tools(log):
@@ -294,6 +313,7 @@ class LocalBuilder:
                     tools=discover_tools()
                     need(tools is not None,"SIMC_LOCAL_TOOLS_NOT_READY")
                 # User may have installed tools after the game changed.
+                self._stage("CHECK_LIVE")
                 need(retail.discover(region="KR")["game_build"]==build,"SIMC_LOCAL_LIVE_BUILD_CHANGED")
                 # Source and build scratch are removed on success or failure; tools and
                 # content-addressed active/previous executables survive workspace reset.
@@ -314,6 +334,12 @@ class LocalBuilder:
                          game_build=build,build_receipt=receipt)
                     return {**result,"status":"LOCAL_SOURCE_BUILT_INSTALLED",
                             "new_compilation":True,"provision_origin":"LOCAL_OFFICIAL_SOURCE_BUILD"}
+        except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+            # Capture under this attempt's ownership, before releasing the lock.
+            # Do not read global progress or a previous attempt's last-build.log.
+            with self.state_lock:
+                phase=self.stage
+            raise LocalBuildFailed(exc,phase,current_log) from exc
         finally:
             with self.state_lock:self.active=False
             self.lock.release()

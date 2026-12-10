@@ -40,6 +40,30 @@ class LocalWebAPIOffline(unittest.TestCase):
         return self.client.post(path,json=data if data is not None else {},
                                 headers=self.postheaders)
 
+    def test_local_build_failure_actual_http_phase_and_log(self):
+        endpoint="/api/v1/simc-updates/prepare-auto"
+        source={"revision_full":"a"*40,"source_build":"12.1.7.71263","source_headers_checked":3}
+        build=source["source_build"]
+        manager=self.app.state.simc_updates
+        def provision(_manager,**kwargs):
+            return kwargs["local_builder"](source,build)
+        with mock.patch.object(manager,"platform","win32"), \
+             mock.patch.object(web.simc_one_click,"prepare_one_click",side_effect=provision), \
+             mock.patch.object(web.simc_local_build,"discover_tools",return_value={}), \
+             mock.patch.object(web.simc_local_build.retail,"discover",return_value={"game_build":build}), \
+             mock.patch.object(web.simc_local_build,"fetch_source",
+                side_effect=web.simc_updates.UpdateBlocked("SIMC_LOCAL_SOURCE_FETCH_FAILED")):
+            self.assertEqual(self.client.post(endpoint,json={"allow_local_build":True}).status_code,403)
+            result=self.post(endpoint,{"allow_local_build":True})
+        self.assertEqual(result.status_code,422,result.text)
+        log=manager.root/"local-build"/"last-build.log"
+        self.assertEqual(result.json()["detail"],{"code":"SIMC_LOCAL_SOURCE_FETCH_FAILED",
+            "stage":"SIMC_LOCAL_BUILD","build_phase":"SOURCE","build_log_path":str(log)})
+        self.assertTrue(log.is_file())
+        self.assertIsNone(manager.status()["installed"])
+        self.assertFalse(self.client.get("/api/v1/simc-updates/local-build-progress",
+            headers=self.headers).json()["active"])
+
     def test_active_installed_request_explicit_combat_policy(self):
         # Exercise the real effective-user boundary, not an environment
         # rebuild or a fake Native result. Other selection fields unchanged.

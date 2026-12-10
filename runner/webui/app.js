@@ -6102,6 +6102,14 @@ async function api(path,{method="GET",payload=null,publicRoute=false,progressId=
     if(typeof kind==="string"&&/^[A-Za-z][A-Za-z0-9_]{1,90}$/.test(kind))
       error.safeKind=kind;
     if(stage==="SEASON_ENVIRONMENT_BUILD")error.safeStage=stage;
+    if(stage==="SIMC_LOCAL_BUILD"){
+      error.safeStage=stage;
+      const phase=data.detail.build_phase;
+      if(Object.hasOwn(SIMC_LOCAL_BUILD_PHASES,phase))error.safeBuildPhase=phase;
+      const path=data.detail.build_log_path;
+      if(typeof path==="string"&&path.length<=2048&&!/[\x00-\x1f\x7f]/.test(path))
+        error.localBuildLogPath=path;
+    }
     if(code==="V216_ZERO_HISTORY_SOURCE_COMPILER_INVALID" && stage==="SEASON_ENVIRONMENT_BUILD"){
       const phase=data.detail.compiler_phase;
       if(["SOURCE_COMPILER","DEFAULT_CONSUMABLES","SOCKET_SOURCE","GEM_SOURCE","SOURCE_PREFLIGHT","PREFLIGHT_RESULT"].includes(phase))error.safeCompilerPhase=phase;
@@ -11343,6 +11351,33 @@ async function refreshSimcUpdater(preferManaged=false,savedConnection=null) {
   }
   return status;
 }
+const SIMC_LOCAL_BUILD_PHASES=Object.freeze({
+  CHECK_EXISTING:["기존 설치 확인","기존 관리 설치 상태를 확인하세요."],
+  VERIFY_EXISTING:["기존 실행파일 검증","기존 실행파일과 현재 게임 빌드를 확인하세요."],
+  TOOLS:["빌드 도구 확인","Git, Visual Studio C++ Build Tools, Windows SDK, CMake, Ninja 설치 상태를 확인하세요."],
+  PREPARE_LOG:["빌드 작업 폴더 준비","관리 폴더 접근 권한과 디스크 여유 공간을 확인하세요."],
+  INSTALL_TOOLS:["빌드 도구 설치","설치 프로그램의 오류, 관리자 승인 및 디스크 여유 공간을 확인하세요."],
+  CHECK_LIVE:["현재 게임 빌드 재확인","네트워크와 현재 게임 빌드를 확인한 뒤 자동 확보를 다시 실행하세요."],
+  SOURCE:["공식 소스 다운로드·검증","Git 연결, 디스크 공간 및 소스 검증 오류를 확인하세요."],
+  CONFIGURE:["CLI 빌드 설정","CMake 설정 및 C++ 컴파일러·Windows SDK 구성을 확인하세요."],
+  COMPILE:["SimC CLI 컴파일","컴파일 오류 및 디스크·메모리 여유를 아래 로그에서 확인하세요."],
+  VERIFY:["새 실행파일·내장 게임 빌드 검증","실행파일 검증 오류를 확인하세요. 기존 설치를 강제로 교체하지 않습니다."]
+});
+function simcLocalBuildFailureMessage(err){
+  if(err.safeStage!=="SIMC_LOCAL_BUILD")return null;
+  const info=Object.hasOwn(SIMC_LOCAL_BUILD_PHASES,err.safeBuildPhase)?
+    SIMC_LOCAL_BUILD_PHASES[err.safeBuildPhase]:["로컬 빌드","실패 원인을 확인하세요."];
+  const code=/^[A-Z][A-Z0-9_]{1,119}$/.test(err.message||"")?err.message:"SIMC_LOCAL_BUILD_FAILED";
+  const next=code==="SIMC_LOCAL_LIVE_BUILD_CHANGED"?
+    "빌드 준비 또는 실행 중 게임 빌드가 변경되었습니다. 현재 게임에 맞는 소스를 확인하도록 자동 확보를 다시 실행하세요.":
+    code==="SIMC_LOCAL_WINGET_UNAVAILABLE"?
+    "Windows 앱 설치 관리자(winget) 또는 필요한 빌드 도구 설치 상태를 확인하세요.":info[1];
+  const path=err.localBuildLogPath;
+  const log=typeof path==="string"&&path.length<=2048&&!/[\x00-\x1f\x7f]/.test(path)?
+    " · 이번 시도의 로컬 로그: "+path+" (다음 빌드에서 덮어쓰므로 필요하면 먼저 복사하세요. 공유 전 개인정보를 확인하세요.)":
+    " · 이번 시도의 로그 파일 위치가 기록되지 않았습니다.";
+  return info[0]+" 실패 ("+code+") · "+next+log+" 기존 설치·계산 기록은 유지됩니다.";
+}
 function beginSimcPrepareActivity(){
   const section=$("simc-prepare-running"),elapsed=$("simc-prepare-elapsed");
   const started=Date.now();
@@ -11356,7 +11391,8 @@ function beginSimcPrepareActivity(){
     VERIFY_ARCHIVE:"다운로드 파일·영수증 검증",EXTRACT_INSTALL:"압축 해제·설치",
     VERIFY_CLI:"실행파일·내장 게임 빌드 검증",SAVE_CONNECTION:"연결 설정 저장",
     CHECK_SOURCE_FALLBACK:"공식 소스 빌드 가능 여부 확인",LOCAL_BUILD:"로컬 빌드 준비",
-    TOOLS:"빌드 도구 확인",INSTALL_TOOLS:"최초 빌드 도구 설치",SOURCE:"공식 소스 다운로드·검증",
+    TOOLS:"빌드 도구 확인",VERIFY_EXISTING:"기존 실행파일 검증",PREPARE_LOG:"빌드 작업 폴더 준비",
+    INSTALL_TOOLS:"최초 빌드 도구 설치",SOURCE:"공식 소스 다운로드·검증",
     CONFIGURE:"CLI 빌드 설정",COMPILE:"SimC CLI 컴파일",VERIFY:"게임 빌드·실행파일 검증",
     CONSENT:"빌드 도구 설치 동의 확인"
   };
@@ -11482,8 +11518,8 @@ async function autoPrepareSimc() {
   }catch(err){
     button.textContent="SimC 자동 확보·설치";
     state.simcConnectionObservation=null;
-    status.textContent="SimC 자동 확보 실패 ("+err.message+
-      ") · 기존 설치·세션 유지. 서버·7z 해제 기능 또는 공개 배포 상태를 확인해 주세요.";
+    status.textContent=simcLocalBuildFailureMessage(err)||("SimC 자동 확보 실패 ("+err.message+
+      ") · 기존 설치·세션 유지. 서버·7z 해제 기능 또는 공개 배포 상태를 확인해 주세요.");
     throw err;
   }finally{
     activity();button.disabled=false;
