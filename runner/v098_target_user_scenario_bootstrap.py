@@ -1904,7 +1904,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
         else None)
     original_selected_baseline_rows=(copy.deepcopy(rows)
         if (season_selected_static_cache_path is not None or
-            (static_special_probe_only and season_source_bundle is not None))
+            (static_special_probe_only and not plain_trinket_probe_only and
+             season_source_bundle is not None))
         else None)
     installed_embellishments=None
     if user["embellishments"] and fresh_installed_environment_path is not None:
