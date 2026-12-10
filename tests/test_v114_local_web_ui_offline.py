@@ -6781,6 +6781,21 @@ assert.equal(node("result-context-load").hidden,true);
 renderResult(payload);assert.equal(pending.length,1);
 assert(node("result-context-rows").children.length>0);
 assert(node("result-context-rows").children.some(x=>x.textContent==="확정된 세션 예산 구성"));
+const known={...result.fixed_O,haste_rating:143};
+const external={outside_T:true,known_vector:known,unknown_slots:["trinket2"],
+ slots:[{slot:"trinket1",item_id:111,observed_vector:known},
+        {slot:"trinket2",item_id:222,observed_vector:null}]};
+const combined={...vec,haste_rating:893};
+const extDoc={...doc,external_trinkets:external,native_static_rating_including_known_trinkets:combined};
+renderResultContext(extDoc);
+const rows=node("result-context-rows").children;
+const extIndex=rows.findIndex(x=>x.textContent==="장신구 고정 스탯 · T 외부");
+assert(extIndex>=0);
+const cells=rows[extIndex+1].children.map(x=>x.textContent);
+assert(cells.includes("가속 143"));assert(cells.includes("정적 스탯 미확정 · 추가 반영 없음"));
+assert(cells.some(x=>/3,143/.test(x)));
+renderResultContext({...extDoc,native_static_rating_including_known_trinkets:vec});
+assert(!node("result-context-rows").children.some(x=>x.textContent==="장신구 고정 스탯 · T 외부"));
 renderResultContext({...doc,saved_budget_context:{...doc.saved_budget_context,final_T:3002}});
 assert(!node("result-context-rows").children.some(x=>x.textContent==="확정된 세션 예산 구성"));
 currentView="optimizer";
