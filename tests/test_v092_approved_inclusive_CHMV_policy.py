@@ -107,4 +107,45 @@ class V092Inclusive(unittest.TestCase):
             self.assertEqual(sum(q["static_flask_F_vector"].values()),165)
             self.assertEqual(sum(q["target"].values()),3182)
 
+    def test_id_resolved_profile_preserves_known_trinket_outside_T(self):
+        import hashlib,json,re
+        with tempfile.TemporaryDirectory() as td:
+            prof,doc,fill=frost(td)
+            prof=re.sub(r"(?m)^(trinket[12]=)[^,\n]+,",r"\g<1>,",prof)
+            doc["source"]["profile_sha256"]=hashlib.sha256(prof.encode("utf8")).hexdigest()
+            row=doc["equipment"]["trinkets"][0]
+            item="native_name,id="+str(row["item_id"])+",ilevel="+str(row["ilevel"])
+            item+="".join(","+k+"="+v for k,v in sorted(row["options"].items()))
+            evidence={"report_version":"2.0.0","git_revision":REV,"sim":{"players":[{
+                "gear":{row["slot"]:{"encoded_item":item,"ilevel":row["ilevel"],
+                                      "haste_rating":143}}}]}}
+            cached=cache.empty_cache()
+            cache.merge_native(cached,cache.native_records(json.dumps(evidence).encode()))
+            path=pathlib.Path(td)/"native.json"
+            unknown=oil.prepare(prof,doc,fill,cache.empty_cache(),"one_hand_frill",["main_hand"])
+            prepared=oil.prepare(prof,doc,fill,cached,"one_hand_frill",["main_hand"])
+            a=oil.propose(unknown,FROST_TARGET,frost_runner.F_DECLARED,BIN,REV,35,path)
+            b=oil.propose(prepared,FROST_TARGET,frost_runner.F_DECLARED,BIN,REV,35,path)
+            self.assertEqual(a["target"],b["target"])
+            self.assertEqual(b["official_total"],3182)
+            self.assertEqual(b["raw_gear_override"]["haste_rating"],959)
+            self.assertEqual(b["native_static_target_including_known_trinkets"]["haste_rating"],959)
+            self.assertEqual(b["external_trinkets"]["known_vector"]["haste_rating"],143)
+            self.assertEqual(len(a["external_trinkets"]["unknown_slots"]),2)
+            self.assertEqual(len(b["external_trinkets"]["unknown_slots"]),1)
+            self.assertNotEqual(a["case_key"],b["case_key"])
+            self.assertEqual(a["profile_stable_sha256"],b["profile_stable_sha256"])
+            native={"report_version":"2.0.0","git_revision":REV,"sim":{"players":[{
+                "temporary_enchant":b["v091_expected_temporary_enchant"],
+                "collected_data":{"buffed_stats":{"stats":b["native_static_target_including_known_trinkets"]},
+                                  "dps":{"count":35,"mean":200000,"mean_std_dev":300}}}]}}
+            accepted=oil.ingest_native(b,native)
+            self.assertEqual(accepted["static_rating_verified"],b["target"])
+            self.assertEqual(accepted["native_static_rating_including_known_trinkets"],
+                             b["native_static_target_including_known_trinkets"])
+            bad=copy.deepcopy(b)
+            bad["native_static_target_including_known_trinkets"]["haste_rating"]-=143
+            with self.assertRaisesRegex(ValueError,"EXTERNAL_TRINKET_STATIC_TARGET_DRIFT"):
+                oil.ingest_native(bad,native)
+
 if __name__=="__main__":unittest.main()
