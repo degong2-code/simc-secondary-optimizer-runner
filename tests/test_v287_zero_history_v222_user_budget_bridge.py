@@ -17,6 +17,13 @@ sys.path[:0]=[str(ROOT),str(ROOT/"runner")]
 import v216_environment_build_coordinator as build
 from tests.test_v264_environment_standard_budget_integration import prepared
 
+class ExternalTrinketBudgetRegression(unittest.TestCase):
+    def test_known_and_unknown_trinket_rating_through_native_receipt(self):
+        # Reuse the v092 exact-profile regression from the focused CI entry.
+        from tests.test_v092_approved_inclusive_CHMV_policy import V092Inclusive
+        V092Inclusive("test_id_resolved_profile_preserves_known_trinket_outside_T").test_id_resolved_profile_preserves_known_trinket_outside_T()
+
+
 class ZeroHistoryPreprofileUserBudget(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory()
