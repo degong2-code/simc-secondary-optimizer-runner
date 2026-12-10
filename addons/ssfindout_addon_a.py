@@ -1,7 +1,7 @@
 """Addon A: bounded-scope exhaustive control combinations, not a DPS engine.
 
-Only Python control planning. No environment load, Native, budget prediction,
-API launch, or source admission here. The existing core must authenticate
+Only Python control planning and optional existing read-only source reuse.
+No Native, budget prediction, API launch, or source admission here. The existing core must authenticate
 each surviving scenario (including installed physical item and trinket limits)
 before its normal independent CHMV optimization. Not in the core package.
 """
@@ -75,14 +75,48 @@ def iter_control_candidates(base_controls, trinket_ids, embellishment_candidates
                        "controls":controls}
 
 
-def iter_start_requests(base_request, trinket_ids, embellishment_candidates):
+def _observed_trinket_limits(sessions_root, request, trinket_ids):
+    """Reuse the exact installed catalog and sealed limit reader once.
+
+    Only original catalog trinkets are checked in this narrow first pass.
+    Refreshed/manual/unknown items and absent observations remain pending.
+    This is not full v098 admission or a new authority.
+    """
+    import pathlib
+    import v216_environment_build_coordinator as owner
+
+    build=request.installed_season_game_build
+    matched=owner.find_verified_installed_season_environment(
+        sessions_root,request.controls["ilevel"],expected_game_build=build,
+        expected_installed_manifest_sha256=request.installed_manifest_sha256,
+        exact_catalog_documents=True)
+    if matched is None:
+        return None
+    _,catalog=matched
+    ids=set(trinket_ids)
+    known={r["item_id"]:r for group in catalog["catalog"]["gear"]["slot_groups"].values()
+           for r in group if r["item_id"] in ids and r["category"]=="trinket"}
+    crafted={i for i,r in known.items() if
+        {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
+            set(r.get("source_kinds",[]))|
+            {e.get("source") for e in r.get("source_evidence",[])})}
+    return owner.read_trinket_equipment_limits(
+        stage_root=pathlib.Path(sessions_root).expanduser().resolve()/
+                   "_fresh_season_sources"/("wago_"+build),
+        build=build,item_ids=set(known),crafted_ids=crafted)
+
+
+def iter_start_requests(base_request, trinket_ids, embellishment_candidates,
+                        *, sessions_root=None):
     """Build exact existing v113 request payloads; no HTTP or worker launch.
 
     Base request is an ordinary current-season LongRunStartRequest. Only
     candidate controls change; the exact binary, environment SHA, physical
     consumables, runtime budget and all other outer fields remain the same.
-    Source-dependent validation remains pending. Call the existing core start
-    path only in an explicitly authorized execution step, not planning.
+    Optional sessions_root enables read-only reuse of existing sealed trinket
+    limit observations. The existing combined-limit validator checks a subset
+    of positive source constraints, never admits a full scenario. Missing
+    evidence is not zero/unlimited. Call core start only at execution time.
     """
     from v113_local_web_api import LongRunStartRequest
 
@@ -92,6 +126,8 @@ def iter_start_requests(base_request, trinket_ids, embellishment_candidates):
               request.installed_manifest_sha256 is not None,
               "ADDON_A_EXACT_INSTALLED_SEASON_REQUIRED")
     fixed=request.model_dump(mode="json")
+    limits=None
+    source_loaded=False
     for candidate in iter_control_candidates(fixed["controls"],trinket_ids,
                                               embellishment_candidates):
         if candidate["status"]!="PENDING_CORE_SOURCE_VALIDATION":
@@ -99,4 +135,37 @@ def iter_start_requests(base_request, trinket_ids, embellishment_candidates):
             continue
         payload=LongRunStartRequest.model_validate(
             {**fixed,"controls":candidate["controls"]}).model_dump(mode="json")
+        if sessions_root is not None and not source_loaded:
+            limits=_observed_trinket_limits(sessions_root,request,trinket_ids)
+            source_loaded=True
+        if source_loaded:
+            pair=payload["controls"]["trinket_ids"]
+            observed={i:limits[i] for i in pair if limits is not None and i in limits}
+            source_check={"status":("EXACT_INSTALL_NOT_FOUND" if limits is None
+                                    else "OBSERVED_TRINKET_LIMIT_SUBSET"),
+                          "observed_limit_item_ids":list(observed)}
+            if observed:
+                # Apply only positive trinket restrictions and explicitly
+                # added craft effects. Omitting unresolved additional effects
+                # in this lower-bound check cannot authorize admission. The
+                # exact untouched full request still goes to v098/v101.
+                import v101_common_representative_equipment as common
+                user=core.user_scenario(payload["controls"],allow_inherent_variable=True,
+                                        default_ordinary_combat=True)
+                subset={**user,"special_items":[],
+                        "embellishments":[r for r in user["embellishments"]
+                                          if "embellishment" in r["options"]]}
+                try:
+                    common.validate_combined_inherent_embellishments(
+                        subset,{},core.need,trinket_limits=observed)
+                except core.SessionBlocked as exc:
+                    reason=str(exc)
+                    if reason not in ("V106_TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",
+                                      "V106_INHERENT_EMBELLISHMENT_CATEGORY_CONFLICT",
+                                      "V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"):
+                        raise
+                    yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT",
+                           "reason":reason,"source_check":source_check}
+                    continue
+            candidate={**candidate,"source_check":source_check}
         yield {**candidate,"start_request":payload}
