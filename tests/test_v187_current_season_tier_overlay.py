@@ -234,6 +234,80 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
                 common.apply_user_equipment(("mage","frost"),rows,groups,user,334,require,
                     season_source_gear=source,selected_refresh_rows=refresh,**args)
 
+    def test_direct_special_bonus_extension_is_sealed_and_replayed_by_same_id(self):
+        import v167_product_season_gear_adapter as product_gear
+        import v098_target_user_scenario_bootstrap as boot
+        import v216_environment_build_coordinator as owner
+        base=product_gear.read()
+        tier=season.load_tier()
+        iid=999991
+        origin={"source":"mplus_journal",
+                "display_season_id":base["db2_display_season_id"],
+                "season_evidence":"DB2_DISPLAY_SEASON_MATCH",
+                "journal_encounter_id":123,"journal_instance_id":456}
+        row={"item_id":iid,"name":"Synthetic direct effect ring",
+             "category":"special_effect_gear_candidate","inventory_type":11,
+             "class_id":4,"subclass_id":0,"allowed_class_mask":-1,
+             "stat_modifier_codes":[32],"item_set_id":0,"slot_hint":None,
+             "source_kinds":["mplus_journal"],"source_evidence":[origin]}
+        base["items"].append(row)
+        base["item_count"]+=1
+        base["role_counts"]["special_effect_gear_candidate"]+=1
+        original=copy.deepcopy(base)
+        physical={"item_id":iid,"inventory_type":11,"item_set_id":0,
+                  "category":"special_effect_gear_candidate",
+                  "direct_item_effect_record":True,"season_selection":"CURRENT_CANDIDATE",
+                  "user_selectable_candidate":True,"expansion_id":base["expansion_id"]}
+        effect={"bonus_id":987654,"item_effect_ids":[98765]}
+        review={"items":[{"item_id":iid,"bonus_effects":[effect]}],
+                "context_free_effect_bonus_candidates":[{
+                    "item_id":iid,"bonus_ids":[987654],
+                    "source_basis":"DIRECT_ROOT_CONTEXT_FREE_EFFECT_ONLY_LISTS",
+                    "bonus_effects":[{**effect,"roots":[{"root_tree_id":1,"node_ids":[2]}]}],
+                    "variant_source_conditions_resolved":True}]}
+        pending=[]
+        enriched=product_gear.effect_option_rows(
+            base,review,[],pending=pending,direct_source_items=[physical])
+        self.assertEqual(pending,[])
+        self.assertEqual(enriched,[{**row,
+            "season_list_basis":"SEALED_CONTEXT_FREE_EFFECT_OPTION",
+            "required_options":{"bonus_id":"987654"}}])
+        merged=product_gear.merge_effect_option_rows(base,enriched)
+        self.assertEqual(base,original)
+        self.assertEqual(merged["item_count"],base["item_count"])
+        self.assertEqual(merged["role_counts"],base["role_counts"])
+        with self.assertRaisesRegex(ValueError,"EFFECT_OPTION_OVERLAY_ROLE_CONFLICT"):
+            product_gear.merge_effect_option_rows(base,[{**enriched[0],"name":"changed"}])
+        pending=[]
+        self.assertEqual(product_gear.effect_option_rows(
+            base,{**review,"context_free_effect_bonus_candidates":[]},[],
+            pending=pending,direct_source_items=[physical]),[])
+        self.assertEqual(pending,[{"item_id":iid,"reason":"DIRECT_EFFECT_OPTION_NOT_SINGLE_EXACT_LIST"}])
+        u,rows,groups=self.setup_rows()
+        u["special_items"]=[{"slot":"finger1","item_id":iid,"options":{}}]
+        with mock.patch.object(owner,"read_sealed_selectable_gear_generation",
+                    return_value={"candidate":merged,"source_generation_sha256":"a"*64}) as load:
+            # Old no-refresh receipt must not acquire a new same-ID option.
+            self.assertEqual(boot._selected_refresh_special_source(
+                user=u,gear=base,stage_root="fixture",allow_existing_effect_refresh=False),([],None))
+            load.assert_not_called()
+            selected,binding=boot._selected_refresh_special_source(
+                user=u,gear=base,stage_root="fixture")
+            self.assertEqual(selected,enriched)
+            replay=boot._selected_refresh_special_source(
+                user=u,gear=base,stage_root="fixture",pinned=binding,
+                allow_existing_effect_refresh=False)
+            self.assertEqual(replay,(selected,binding))
+            self.assertEqual(load.call_args.kwargs["generation_sha256"],"a"*64)
+        require=lambda valid,why:self.fail(why) if not valid else None
+        common.apply_user_equipment(("mage","frost"),rows,groups,u,334,require,
+            tier_override=self.map,fifth_override=("chest",self.map["chest"],159257),
+            flexible_current_tier=True,season_source_gear=base,season_source_tier=tier,
+            selected_refresh_rows=selected)
+        self.assertEqual(rows["finger1"]["options"]["bonus_id"],"987654")
+        self.assertEqual(base,original)
+        self.assert_four(rows,groups)
+
     def test_fixed_special_primary_consistency_in_base_and_refresh(self):
         import v167_product_season_gear_adapter as product_gear
         base=product_gear.read()
