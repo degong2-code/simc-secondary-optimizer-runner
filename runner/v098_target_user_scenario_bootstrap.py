@@ -2236,6 +2236,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
                    if selected_oil_request is not None else {}),
                 "profile":probe_profile,
                 "special_rows":[copy.deepcopy(rows[s]) for s in sorted(chosen_slots)],
+                **({"trinket_rows":[copy.deepcopy(rows[s]) for s in ("trinket1","trinket2")]}
+                   if fresh_installed_environment_path is not None else {}),
                 "source_profile_sha256":hashlib.sha256(
                     probe_profile.encode("utf8")).hexdigest(),
                 "native_calls":0,"no_optimization_or_budget_produced":True}
