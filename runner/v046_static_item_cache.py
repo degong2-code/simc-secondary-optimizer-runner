@@ -93,7 +93,8 @@ def write_atomic(path,cache):
 def parse_encoded(raw):
     need(type(raw) is str and len(raw)<=4096,"ENCODED_ITEM_INVALID")
     tokens=raw.split(",")
-    need(tokens[0]!="","ITEM_NAME_EMPTY")
+    # SimC accepts an omitted display name when exact ID/ilevel follow.
+    # The Native evidence reader below still requires a resolved name.
     options={}
     for token in tokens[1:]:
         need("=" in token,"BAD_ITEM_OPTION")
@@ -144,6 +145,7 @@ def native_records(payload,season=SEASON,artifact_id=None,*,
     for slot,item in sorted(gear.items()):
         need(type(item) is dict,"INVALID_GEAR_SLOT")
         name,options=parse_encoded(item.get("encoded_item"))
+        need(name!="","ITEM_NAME_EMPTY")
         need(item.get("ilevel")==int(options["ilevel"]),"NATIVE_ILEVEL_CONFLICT")
         # A nontrinket with SimC JSON2 'unknown' static item budget MUST NOT
         # be silently treated as a 0-secondary representative item. This is
