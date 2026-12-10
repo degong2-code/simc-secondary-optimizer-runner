@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import pathlib
 import re
 import sys
+import zipfile
 
 import v096_unified_product_entry as entry
 import v106_user_session_controller as sessions
@@ -490,7 +492,8 @@ def selected_saved_budget_context(scenario_document, identity, user, result):
 
 # Display-only projection of ONE already accepted Native candidate.
 # No worker, environment build, profile regeneration or JSON2 revalidation.
-def result_context(folder):
+def _accepted_best(folder):
+    """Single owner of saved observation -> exact case selection and input receipt."""
     folder=pathlib.Path(folder).resolve()
     saved=config(folder)
     need(saved is not None,"V959_RESULT_CONTEXT_NOT_RECORDED")
@@ -533,6 +536,11 @@ def result_context(folder):
          native.get("simc_binary_sha256")==identity.get("simc_binary_sha256") and
          isinstance(identity.get("simc_binary_sha256"),str),
          "V959_RESULT_CONTEXT_CHANGED")
+    return folder,saved,report,result,row,case,native,raw,identity,user
+
+
+def result_context(folder):
+    folder,saved,report,result,row,case,native,raw,identity,user=_accepted_best(folder)
     profile_fields=("race","spec","talents","level","role","fight_style",
         "desired_targets","max_time","vary_combat_length","fixed_time",
         "optimal_raid","default_actions","food","flask","potion","augmentation",
@@ -594,7 +602,7 @@ def result_context(folder):
         "scout_iterations_per_CHMV":selected_scout_iterations(saved),
         "simc_reported_revision":native.get("native_revision"),
         "candidate":{"iterations":row["iterations"],"samples":row["samples"],
-                     "phase":row["phase"]},
+                     "phase":row["phase"],"case_key":row["case_key"]},
         "accepted_input_choices":accepted_input_choices(assignments),
         "saved_budget_context":saved_budget,
         "profile_settings":{k:assignments.get(k) for k in profile_fields},
@@ -608,6 +616,53 @@ def result_context(folder):
            if "external_trinkets" in native else {}),
         "native_calls_now":0,"network_calls_now":0,
         "saved_receipt_only":True,"independent_effect_verification":False}
+
+
+def export_best(folder,expected_case_key,expected_native_calls):
+    """Opt-in exact saved pair only; no source rebuild, Native or session writes."""
+    folder,saved,report,result,row,case,native,raw,identity,user=_accepted_best(folder)
+    need(row["case_key"]==expected_case_key and
+         report["native_attempts_cumulative"]==expected_native_calls,
+         "V959_RESULT_CONTEXT_CHANGED")
+    # The existing Native cache ingestion limit also bounds export memory.
+    # Read only the accepted case; never traverse/copy the workspace.
+    path=case/"result.json"
+    need(path.is_file() and not path.is_symlink() and path.resolve()==path,
+         "RESULT_EXPORT_NATIVE_MISSING")
+    import v046_static_item_cache as cache
+    with path.open("rb") as stream:
+        observed=stream.read(cache.MAX_NATIVE_BYTES+1)
+    need(0<len(observed)<=cache.MAX_NATIVE_BYTES,"RESULT_EXPORT_SIZE_LIMIT")
+    need(hashlib.sha256(observed).hexdigest()==row["native_sha256"],
+         "RESULT_EXPORT_NATIVE_HASH_MISMATCH")
+    # Do not regenerate SimC or redact original bytes silently. The original
+    # profile and JSON may include character names, talents and local paths.
+    meta={"schema":"ssfindout_best_observation_export_v1",
+          "session_id":folder.name,"status":report["status"],
+          "native_calls_cumulative":report["native_attempts_cumulative"],
+          "completed_cases":report["completed_cases"],
+          "selection":"OBSERVED_FIRST_CHOICE_NOT_GLOBAL_OPTIMUM",
+          "case_key":row["case_key"],"case_index":row["index"],
+          "iterations":row["iterations"],"samples":row["samples"],
+          "phase":row["phase"],"simc_binary_sha256":identity["simc_binary_sha256"],
+          "requested_revision":identity["simc_revision"],
+          "native_revision":native.get("native_revision"),
+          "simc_seed":row.get("simc_seed"),
+          "user_result":result,
+          "sha256":{"input.simc":row["input_sha256"],
+                    "result.json":row["native_sha256"]},
+          "original_bytes":True,"native_calls_now":0,
+          "privacy_notice":"Original SimC files may contain character information and local paths. Review before sharing."}
+    if "external_trinkets" in native:
+        meta["external_trinkets"]=native["external_trinkets"]
+        meta["native_static_rating_including_known_trinkets"]=native["native_static_rating_including_known_trinkets"]
+    with io.BytesIO() as output:
+        with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=3) as z:
+            z.writestr("input.simc",raw)
+            z.writestr("result.json",observed)
+            z.writestr("observation.json",json.dumps(meta,sort_keys=True,ensure_ascii=False,
+                allow_nan=False,indent=2)+"\n")
+        return output.getvalue()
 
 
 def main(argv=None):

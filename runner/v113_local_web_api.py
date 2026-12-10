@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 import v106_user_session_controller as sessions
@@ -5096,6 +5096,21 @@ class LocalJobs:
                     code="V959_RESULT_CONTEXT_NOT_RECORDED"
                 raise HTTPException(409,detail={"code":code}) from None
 
+    def longrun_export_best(self,folder,case_key,native_calls):
+        # Same owner lock as saved result context / launch. Snapshot verified
+        # bytes before releasing it, not a live path streamed after resume.
+        with self.lock:
+            if self.is_active(folder):
+                raise HTTPException(409,detail={"code":"RESULT_EXPORT_RUNNING"})
+            try:
+                return longrun_sessions.export_best(folder,case_key,native_calls)
+            except Exception as exc:
+                code=str(exc)
+                if code not in ("V959_RESULT_CONTEXT_CHANGED","RESULT_EXPORT_NATIVE_MISSING",
+                                "RESULT_EXPORT_SIZE_LIMIT","RESULT_EXPORT_NATIVE_HASH_MISMATCH"):
+                    code="RESULT_EXPORT_NOT_RECORDED"
+                raise HTTPException(409,detail={"code":code}) from None
+
     def cancel(self, folder):
         with self.lock:
             if not self.is_active(folder):
@@ -7053,6 +7068,15 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     @app.get("/api/v1/sessions/{session_id}/longrun/result-context")
     def longrun_result_context(session_id: str):
         return jobs.longrun_result_context(jobs.folder(session_id))
+
+    @app.get("/api/v1/sessions/{session_id}/longrun/export-best")
+    def longrun_export_best(session_id: str, case_key: str, native_calls: int):
+        if not re.fullmatch(r"[a-f0-9]{64}",case_key) or not 0<=native_calls<=100000:
+            raise HTTPException(422,detail={"code":"RESULT_EXPORT_SELECTION_INVALID"})
+        folder=jobs.folder(session_id)
+        raw=jobs.longrun_export_best(folder,case_key,native_calls)
+        return Response(raw,media_type="application/zip",headers={
+            "Content-Disposition":'attachment; filename="SSfindout-'+session_id+'-best.zip"'})
 
     @app.post("/api/v1/sessions/plan")
     def plan(request: UserRequest):

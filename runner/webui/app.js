@@ -8908,6 +8908,9 @@ function resultContextKey(payload) {
 }
 function clearResultContext(){
   state.resultContextKey=null;
+  state.resultExportSelection=null;
+  $("result-best-export").hidden=true;$("result-best-export").disabled=false;
+  $("result-export-status").textContent="";
   state.resultContextRequest=(state.resultContextRequest||0)+1;
   $("result-context").hidden=true;$("design-context-details").open=false;$("design-context-details").hidden=true;
   $("design-context-summary").replaceChildren();$("design-context-summary").hidden=true;
@@ -9107,14 +9110,56 @@ async function loadResultContext(){
        resultContextKey(doc)!==key)
       throw Error("V959_RESULT_CONTEXT_CHANGED");
     renderResultContext(doc);
+    const exportable=/^[a-f0-9]{64}$/.test(doc.candidate?.case_key||"")&&
+      Number.isSafeInteger(doc.native_calls_cumulative);
+    state.resultExportSelection=exportable?{caseKey:doc.candidate.case_key,
+      nativeCalls:doc.native_calls_cumulative}:null;
+    $("result-best-export").hidden=!exportable;
     status.textContent="";button.hidden=true;
     void designSavedContextIcons(doc,id,current);
   }catch(error){
     if(!current())return;
     $("result-context-rows").replaceChildren();
     $("design-context-summary").replaceChildren();$("design-context-summary").hidden=true;$("design-context-details").hidden=true;
+    state.resultExportSelection=null;$("result-best-export").hidden=true;
     status.textContent="실행 조건을 확인하지 못했습니다.";button.hidden=false;
   }finally{if(sameRequest()){button.disabled=false;if(!current()&&$("design-context-summary").hidden){status.textContent="실행 조건을 다시 확인할 수 있습니다.";button.hidden=false;}}}
+}
+async function exportBestResult(){
+  const key=state.resultContextKey,id=state.viewedSession||state.session;
+  const selection=state.resultExportSelection;
+  const button=$("result-best-export"),status=$("result-export-status");
+  if(!key||!selection||button.hidden||button.disabled)return;
+  const request=state.resultContextRequest;
+  const current=()=>state.resultContextRequest===request&&state.resultContextKey===key&&
+    (state.viewedSession||state.session)===id&&state.resultExportSelection===selection;
+  button.disabled=true;status.textContent="저장된 1순위 기록 확인 중…";
+  try{
+    const query=new URLSearchParams({case_key:selection.caseKey,native_calls:String(selection.nativeCalls)});
+    const response=await fetch("/api/v1/sessions/"+id+"/longrun/export-best?"+query,
+      {headers:{"Accept":"application/zip","x-simc-local-token":state.token},cache:"no-store",credentials:"same-origin"});
+    if(!response.ok){
+      let code="";try{code=(await response.json())?.detail?.code;}catch{}
+      throw Error(code||"RESULT_EXPORT_FAILED");
+    }
+    if(!response.headers.get("content-type")?.startsWith("application/zip"))
+      throw Error("RESULT_EXPORT_FAILED");
+    const blob=await response.blob();
+    if(!current())return;
+    const url=URL.createObjectURL(blob),link=document.createElement("a");
+    try{link.href=url;link.download="SSfindout-"+id+"-best.zip";
+      document.body.appendChild(link);link.click();}
+    finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+    status.textContent="다운로드 요청 완료 · 원본에는 캐릭터 정보와 로컬 경로가 포함될 수 있습니다.";
+  }catch(error){
+    if(!current())return;
+    const messages={RESULT_EXPORT_RUNNING:"실행 종료 후 다시 저장해 주세요.",
+      V959_RESULT_CONTEXT_CHANGED:"결과가 변경되었습니다. 최신 결과를 다시 확인해 주세요.",
+      RESULT_EXPORT_NATIVE_MISSING:"저장된 SimC JSON2가 없습니다.",
+      RESULT_EXPORT_NATIVE_HASH_MISMATCH:"저장된 JSON2가 원래 기록과 일치하지 않습니다.",
+      RESULT_EXPORT_SIZE_LIMIT:"저장된 JSON2가 내보내기 크기 한도를 초과합니다."};
+    status.textContent=messages[error.message]||"저장된 기록을 내보낼 수 없습니다.";
+  }finally{if(current())button.disabled=false;}
 }
 // Read-only presentation cache: exact saved install identity, not draft.
 const designContextMediaCache=new Map();
@@ -11860,6 +11905,7 @@ function registerHandlers() {
   $("environment-reset-btn").addEventListener("click",()=>withBusy(()=>requestEnvironmentWorkspaceChange("reset")));
   $("environment-restore-btn").addEventListener("click",()=>withBusy(()=>requestEnvironmentWorkspaceChange("restore")));
   $("result-context-load").addEventListener("click",loadResultContext);
+  $("result-best-export").addEventListener("click",exportBestResult);
   // The existing result continues to belong to its sealed session.
   // Ignore search text and unapplied profile drafts; track actual user choices.
   const resultBoundInputIds=new Set([

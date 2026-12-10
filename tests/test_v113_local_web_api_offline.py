@@ -6272,6 +6272,77 @@ class LocalWebAPIOffline(unittest.TestCase):
         report_path.unlink()
         self.assertEqual(get()["result_preview"],{"state":"NOT_RECORDED"})
 
+    def test_best_observation_export_exact_pair_and_readonly_boundary(self):
+        import hashlib,io,zipfile
+        lr=web.longrun_sessions
+        sid=self.plan()["session_id"]
+        folder=self.root/"runs"/sid
+        lr.config_path(folder).write_text(json.dumps({
+            "schema":lr.SCHEMA,"native_budget":64,
+            "manifest_sha256":lr.source_identity(folder)}),encoding="utf8")
+        output=lr.stage_path(folder,64)/"simc_results"
+        identity=json.loads((folder/"V106_SESSION_IDENTITY.json").read_text("utf8"))
+        user=identity["user"]
+        ratings=dict(zip(lr.durable.scenario.STATS,(769,933,1141,317)))
+        # Two observations of same target, use higher-iteration row, not
+        # latest filename or largest DPS across individual raw observations.
+        rows=[]
+        for i,n,dps in ((0,56,190000),(1,320,185303.2)):
+            case=lr.durable.case_folder(output,i);case.mkdir(parents=True)
+            raw=("talents="+user["character"]["talents"]+"\niterations="+str(n)+"\n").encode()
+            native=json.dumps({"synthetic_test":True,"iterations":n}).encode()
+            h=lambda x:hashlib.sha256(x).hexdigest()
+            key=str(i+1)*64
+            row={"index":i,"iterations":n,"phase":"scout" if i==0 else "precision",
+                 "final_T":ratings,"case_key":key,"input_sha256":h(raw),
+                 "native_sha256":h(native),"dps_mean":dps,"dps_sem":287.14,"samples":n}
+            receipt={"status":"PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT",
+                "target":ratings,"case_key":key,"iterations":n,"input_sha256":h(raw),
+                "native_json_sha256":h(native),"dps_mean":dps,"dps_sem":287.14,
+                "dps_samples":n,"simc_binary_sha256":identity["simc_binary_sha256"],
+                "native_revision":"7bc1071"}
+            (case/"input.simc").write_bytes(raw);(case/"result.json").write_bytes(native)
+            (case/"native_receipt.json").write_text(json.dumps(receipt),encoding="utf8")
+            rows.append(row)
+        (output/"V291_JOURNAL.jsonl").write_text(
+            "".join(json.dumps(r)+"\n" for r in rows),encoding="utf8")
+        report={"status":"BUDGET_EXHAUSTED","completed_cases":2,
+            "native_attempts_cumulative":2,"confidence_for_display":0.95,
+            "no_global_optimum_proof":True,
+            "summary":{"final_T":3160,"underlying_B":3160,
+              "fixed_O":dict.fromkeys(ratings,0),"observed_best_T":ratings,
+              "observed_best_dps":185303.2,"observed_best_sem":287.14,
+              "observed_unique_targets":1,"material_alternatives":[]}}
+        (output/"V291_RESULT.json").write_text(json.dumps(report),encoding="utf8")
+        url="/api/v1/sessions/"+sid+"/longrun/export-best"
+        params={"case_key":rows[1]["case_key"],"native_calls":2}
+        before={str(p):p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        with mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE")):
+            res=self.client.get(url,params=params,headers=self.headers)
+        self.assertEqual(res.status_code,200,res.text if res.status_code!=200 else "")
+        self.assertEqual(res.headers["content-type"],"application/zip")
+        with zipfile.ZipFile(io.BytesIO(res.content)) as z:
+            self.assertEqual(set(z.namelist()),{"input.simc","result.json","observation.json"})
+            for name in ("input.simc","result.json"):
+                self.assertEqual(z.read(name),(case/name).read_bytes())
+            meta=json.loads(z.read("observation.json"))
+            self.assertEqual(meta["case_index"],1)
+            self.assertEqual(meta["sha256"]["result.json"],rows[1]["native_sha256"])
+            self.assertEqual(meta["native_calls_now"],0)
+        self.assertEqual(before,{str(p):p.read_bytes() for p in folder.rglob("*") if p.is_file()})
+        self.assertEqual(self.client.get(url,params=params).status_code,403)
+        self.assertEqual(self.client.get(url,params={**params,"case_key":rows[0]["case_key"]},
+                                        headers=self.headers).status_code,409)
+        with mock.patch.object(web.LocalJobs,"is_active",return_value=True):
+            self.assertEqual(self.client.get(url,params=params,headers=self.headers).json()["detail"]["code"],
+                             "RESULT_EXPORT_RUNNING")
+        (case/"result.json").write_bytes(b"tampered")
+        self.assertEqual(self.client.get(url,params=params,headers=self.headers).json()["detail"]["code"],
+                         "RESULT_EXPORT_NATIVE_HASH_MISMATCH")
+        (case/"result.json").unlink()
+        self.assertEqual(self.client.get(url,params=params,headers=self.headers).json()["detail"]["code"],
+                         "RESULT_EXPORT_NATIVE_MISSING")
+
     def test_v1096_saved_selected_budget_context_keeps_internal_B_distinct(self):
         import v293_local_longrun_session as lr
         # Use a real generated v061 scenario, not a hand-written substitute.

@@ -6780,7 +6780,7 @@ const doc={schema:"v959_saved_result_context_v1",session_id:state.session,
  scout_iterations_per_CHMV:56,native_calls_cumulative:2,user_result:result,user:{character:{class:"warlock",
  spec:"destruction",race:"dwarf"},target:{ilevel:334,final_T:null}},
  profile_settings:{race:"dwarf",talents:"SAVED_TALENTS",food:"disabled"},
- revision:"abc1234",candidate:{iterations:320,samples:320},
+ revision:"abc1234",candidate:{iterations:320,samples:320,case_key:"b".repeat(64)},
  equipment:{trinket1:"example,id=111"},configured_tier_pieces:null};
 result.fixed_O=Object.fromEntries(statOrder.map(([k])=>[k,0]));
 doc.saved_budget_context={source:"V435_BOUND_FINAL_SCENARIO_AND_ACCEPTED_RESULT",
@@ -6808,6 +6808,8 @@ assert.equal(pending.length,1);
 pending[0].resolve(doc);await new Promise(r=>setTimeout(r,0));
 assert.equal(node("result-context-status").textContent,"");
 assert.equal(node("result-context-load").hidden,true);
+assert.equal(node("result-best-export").hidden,false);
+assert.equal(state.resultExportSelection.caseKey,"b".repeat(64));
 renderResult(payload);assert.equal(pending.length,1);
 assert(node("result-context-rows").children.length>0);
 assert(node("result-context-rows").children.some(x=>x.textContent==="확정된 세션 예산 구성"));
@@ -6834,6 +6836,8 @@ renderResult({...payload,native_calls_cumulative:3});
 pending[1].resolve(doc);await second;
 assert.equal(node("result-context-rows").children.length,0);
 assert.equal(node("result-context-status").textContent,"");
+assert.equal(node("result-best-export").hidden,true);
+assert.equal(state.resultExportSelection,null);
 renderResult({...payload,scout_iterations_per_CHMV:undefined});
 assert.equal(node("result-context").hidden,true);
 """)
