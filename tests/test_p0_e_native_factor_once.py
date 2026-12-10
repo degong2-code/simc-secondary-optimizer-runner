@@ -18,7 +18,7 @@ class PublicFactorIsolation(unittest.TestCase):
         rows,settings=p.rows_and_settings(public_fixture())
         old,new=p.name_pair(rows,settings)
         self.assertEqual(len(p.differences(old,new)),16)
-        self.assertNotIn("actions=",new)
+        self.assertFalse(any(line.startswith("actions") for line in new.splitlines()))
         self.assertNotIn("temporary_enchant=",new)
         self.assertIn("default_actions=1",new)
         ext={"known_vector":{**p.ZERO,"haste_rating":143},"slots":[],
