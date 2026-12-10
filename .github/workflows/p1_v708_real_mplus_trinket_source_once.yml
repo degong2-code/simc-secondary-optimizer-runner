@@ -11,6 +11,7 @@ on:
       - tests/test_v848_embellishment_recipe_source.py
       - integration_probes/p1_v850_embellishment_material_scope_once.py
       - integration_probes/p1_v876_crafted_limit_source_once.py
+      - integration_probes/p0_c2_exact_bonus_source_once.py
 permissions:
   contents: read
   actions: read
@@ -394,6 +395,34 @@ jobs:
             out/v876/V876_CRAFTED_LIMIT_REPLAY.json
             out/v876/source/source/raw_ItemLimitCategory*.csv
             out/v876/source/.stage_receipts/season-limit-raw-*.json
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
+
+  exact-current-bonus-source-once:
+    # Explicit developer research only: not a product Gate or environment Build.
+    if: ${{ contains(github.event.head_commit.message, '[p0-c2-71319-bonus-source-once]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: runner:.
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Reuse stable source owner and actual v706 projection
+        run: python -u integration_probes/p0_c2_exact_bonus_source_once.py --root out/p0-c2/source --build 12.1.7.71319 --item-id 268265
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: p0-c2-71319-public-bonus-raw-and-projection
+          path: |
+            out/p0-c2/source/EXACT_BONUS_SOURCE.json
+            out/p0-c2/source/source/raw_Item*Bonus*.csv
+            out/p0-c2/source/.stage_receipts/season-bonus-raw-*.json
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
