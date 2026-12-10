@@ -35,6 +35,8 @@ COST=5696
 SCOUT=56
 CONFIRM=320
 HOLDOUT=640
+# Round 8: same retained public QA, only the enemy count changes.
+TARGETS=3
 Z=base.Z95
 
 def need(ok,code):
@@ -52,7 +54,7 @@ def stable(text):
 def seed_for(v,n,rep):
     # Shared exact observations within this single campaign only; distinct
     # candidates and independent holdout repetitions have distinct identities.
-    return 1+int(sha(repr(("quality-first-p0e-v1",v,n,rep)).encode())[:8],16)%2147483646
+    return 1+int(sha(repr(("quality-first-p0e-v2-targets3",v,n,rep)).encode())[:8],16)%2147483646
 def choose(rows,bank,spent,mode):
     opts=dict(total=B,lower=LO,upper=HI,native_calls_used=len(rows),
               max_native_calls=CALLS,scout_iterations=SCOUT,
@@ -128,14 +130,20 @@ def run(cli,prior,out):
     need(sha(raw)==old["input_sha256"]==PROFILE and sha(native)==old["json2_sha256"]==JSON2,"RETAINED_CASE_SHA")
     need(receipt["policy_test_T"]==B and receipt["F_test_vector"]==dictionary(F) and
          receipt["external_trinkets"]["known_vector"]==dictionary(R),"RETAINED_RATING_SCOPE")
-    profile=raw.decode("utf8")
+    original_profile=raw.decode("utf8")
+    need("desired_targets=1" in original_profile.splitlines(),"REFERENCE_TARGET_DRIFT")
+    profile=assign(original_profile,"desired_targets",TARGETS)
+    need(assign(profile,"desired_targets",1) == assign(original_profile,"desired_targets",1),"TARGET_ONLY_CHANGE")
     template=stable(profile)
     updater.probe_cli(cli,expected_build=BUILD)
-    data={"schema":"p2_quality_first_deferral_historical_v1","status":"STARTED",
+    data={"schema":"p2_quality_first_deferral_historical_v2","status":"STARTED",
           "source_revision":REV,"game_build":BUILD,"binary_sha256":BINARY,
           "reference_input_sha256":PROFILE,"reference_json2_sha256":JSON2,"policy_sha256":POLICY,
           "scope":"PUBLIC_HISTORICAL_QA_NOT_CURRENT_LIVE_OR_USER_PC",
           "B":B,"lower":LO,"upper":HI,"F":F,"R":R,
+          "desired_targets":TARGETS,"campaign":"round8_fire_3target",
+          "campaign_seed_namespace":"quality-first-p0e-v2-targets3",
+          "derived_profile_sha256":sha(profile.encode("utf8")),
           "limits":{"calls_per_arm":CALLS,"iterations_per_arm":COST,"holdout_max_calls":4},
           "physical_native_attempts":0,"search_cache_hits":0,"arms":{},"native_records":[],
           "global_optimum_proven":False}
@@ -175,6 +183,10 @@ def run(cli,prior,out):
         need(options["seed"]==seed and options["threads"]==2 and
              options["target_error"]==0 and options["max_time"]==300 and
              options["vary_combat_length"]==.2,"NATIVE_OPTIONS_DRIFT")
+        # JSON2 exposure differs by SimC reporting settings; validate if present.
+        reported_targets=options.get("desired_targets")
+        if reported_targets is not None:
+            need(reported_targets==TARGETS,"NATIVE_TARGET_COUNT_DRIFT")
         validated=numeric.validate_static_native(report,{
             "raw_gear_override":dictionary(overrides),"flask_component_in_T":dictionary(F),
             "expected_static_rating":dictionary(tuple(x+r for x,r in zip(v,R)))},REV)
@@ -183,6 +195,7 @@ def run(cli,prior,out):
         row={"target":dictionary(v),"iterations":n,"replicate":rep,
              "dps_mean":validated["dps_mean"],"dps_sem":validated["dps_sem"],
              "samples":validated["dps_samples"],"seed":seed,"case":d.name,
+             "reported_desired_targets":reported_targets,
              "input_sha256":sha(inp),"json2_sha256":sha(raw),"actual_buffed_rating":observed,
              "process_wall_seconds":wall,
              "simc_internal_seconds":report["sim"]["statistics"]["elapsed_time_seconds"]}
@@ -235,7 +248,19 @@ def run(cli,prior,out):
              "identical_prefix_cost":data["arms"]["base"]["common_prefix_cost"]==data["arms"]["defer"]["common_prefix_cost"],
              "single_public_profile_not_universal":True}
         data["status"]="PASS_HISTORICAL_NATIVE_COMPARISON";save()
-        print("QUALITY_FIRST_RESULT",json.dumps({k:v for k,v in data.items() if k in ("status","physical_native_attempts","search_cache_hits","comparison","prefrozen_finalists")}),flush=True)
+        print("QUALITY_FIRST_RESULT",json.dumps({k:v for k,v in data.items() if k in ("status","physical_native_attempts","search_cache_hits","comparison","prefrozen_finalists","desired_targets","holdouts")}),flush=True)
+        print("QUALITY_FIRST_SUMMARY",json.dumps({
+            "arms":{k:{**{x:v for x,v in a.items() if x!="rows"},
+                "precision_slots":[i+1 for i,r in enumerate(a["rows"]) if r["phase"]=="precision"],
+                "defer_slots":[i+1 for i,r in enumerate(a["rows"]) if r["action"]=="DEFER"],
+                "repay_slots":[i+1 for i,r in enumerate(a["rows"]) if r["action"]=="REPAY"]}
+                for k,a in data["arms"].items()},
+            "physical_iterations":sum(r["iterations"] for r in data["native_records"]),
+            "physical_samples":sum(r["samples"] for r in data["native_records"]),
+            "native_seconds":sum(r["simc_internal_seconds"] for r in data["native_records"]),
+            "process_seconds":sum(r["process_wall_seconds"] for r in data["native_records"]),
+            "reported_targets_values":list(dict.fromkeys(r["reported_desired_targets"] for r in data["native_records"]))
+        }),flush=True)
     except Exception as exc:
         data["status"]="BLOCKED";data["reason"]=str(exc)[:1000];save();raise
 
