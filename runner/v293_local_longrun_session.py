@@ -362,6 +362,11 @@ def user_result(report):
             "simc_sem":summary["observed_best_sem"]},
         "observed_unique_candidates":summary["observed_unique_targets"],
         "material_near_alternatives":alternatives,
+        # Display-only metadata from the saved summary. Never invent a
+        # threshold for older records or change their canonical alternatives.
+        **({"material_threshold_B_fraction":summary["material_threshold_B_fraction"]}
+           if type(summary.get("material_threshold_B_fraction")) in (int,float)
+           and 0<summary["material_threshold_B_fraction"]<=1 else {}),
         "confirmation_pair_direction_supported_at_95": bool(
             pair and pair["pairwise_direction_supported"]),
         "selected_pair_95_only":True,
