@@ -4068,7 +4068,7 @@ class LocalJobs:
             params=params.model_copy(update={"controls":{**params.controls,"talents":code}})
         return user,params
 
-    def plan(self, params):
+    def plan(self, params, *, plain_trinket_preparation=None, progress=None):
         try:
             user,params = self._effective_user(params)
             # Reuse the same current-season approval as /options BEFORE
@@ -4256,6 +4256,19 @@ class LocalJobs:
                                    else self.package_manifest_path())
             selected_fresh=bool(fresh is not None and (
                 user["special_items"] or user["embellishments"]))
+            # Explicit Start only, after the original installed G/J/F/O and
+            # option checks. /plan stays zero Native and never hydrates.
+            if (plain_trinket_preparation is not None and fresh is not None
+                    and not selected_fresh):
+                if progress is not None:progress("OPTIMIZER_STATIC")
+                with self.static_lock:
+                    acquired=exact_L.hydrate_plain_trinkets(
+                        user,self.root,binary,params.revision,
+                        existing=resolved_static,environment_result=fresh,
+                        season_controls=season_optional_controls)
+                plain_trinket_preparation.update(acquired)
+                resolved_static=acquired["static_cache_path"]
+                if progress is not None:progress("OPTIMIZER_PROFILE")
             if selected_fresh:
                 # A crafted-only user may reuse the existing same-season
                 # v046 cache without invoking the special-only v208 probe.
@@ -4458,7 +4471,7 @@ class LocalJobs:
             needs_plain_trinkets=bool(params.current_season_product and
                 params.installed_season_game_build is not None and
                 not user["special_items"] and not user["embellishments"])
-            if needs_hydration or needs_plain_trinkets:
+            if needs_hydration:
                 # Before possible static Native, approve the exact optional
                 # choices. A plain start has no work before plan(), which
                 # already performs this preflight itself.
@@ -4468,7 +4481,7 @@ class LocalJobs:
             raise blocked(exc) from None
         hydrated=None
         prepared_params=params
-        if needs_hydration or needs_plain_trinkets:
+        if needs_hydration:
             if progress is not None:progress("OPTIMIZER_STATIC")
             # v475 must apply BEFORE optional exact-L Native/cache hydration,
             # not only in the later plan() call. On a restarted server the
@@ -4492,26 +4505,26 @@ class LocalJobs:
                 try:
                     selected_catalog,verified=self._catalog_for_selected_special_L(
                         user,params,with_environment=True)
-                    if needs_plain_trinkets:
-                        hydrated=exact_L.hydrate_plain_trinkets(
-                            user,self.root,binary,params.revision,
-                            existing=params.static_cache,environment_result=verified,
-                            season_controls=season_controls)
-                    else:
-                        hydrated=exact_L.hydrate(
-                            user,self.root,binary,params.revision,
-                            existing=params.static_cache,
-                            discover_existing=params.static_cache is None,
-                            source_catalog_path=selected_catalog,
-                            **({"environment_result":verified,
-                                "season_controls":season_controls}
-                               if verified is not None else {}))
+                    hydrated=exact_L.hydrate(
+                        user,self.root,binary,params.revision,
+                        existing=params.static_cache,
+                        discover_existing=params.static_cache is None,
+                        source_catalog_path=selected_catalog,
+                        **({"environment_result":verified,
+                            "season_controls":season_controls}
+                           if verified is not None else {}))
                 except Exception as exc:
                     raise blocked(exc) from None
                 prepared_params=params.model_copy(update={
                     "static_cache":hydrated["static_cache_path"]})
         if progress is not None:progress("OPTIMIZER_PROFILE")
-        prepared=self.plan(prepared_params)
+        if needs_plain_trinkets:
+            plain_preparation={}
+            prepared=self.plan(prepared_params,plain_trinket_preparation=plain_preparation,
+                               progress=progress)
+            hydrated=plain_preparation or None
+        else:
+            prepared=self.plan(prepared_params)
         folder=self.folder(prepared["session_id"])
         receipt_info=None
         if hydrated and "start_receipt" in hydrated:
