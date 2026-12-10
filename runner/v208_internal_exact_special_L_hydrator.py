@@ -514,6 +514,55 @@ def _native_batch(root,binary,revision,timeout,profile,source_rows,missing,*,
     records.extend(optional_trinket_records(raw,optional_trinkets,revision))
     return records,calls,sha(raw)
 
+def hydrate_plain_trinkets(user,root,binary,revision,existing=None,*,
+                           environment_result,season_controls=None,timeout=MAX_SECONDS):
+    """Installed plain user Start: same physical source and immutable cache.
+
+    No selected G/L contract or L receipt is invented. This is optional
+    static item attribution, not an effect or optimization gate.
+    """
+    root=pathlib.Path(root).expanduser().resolve()
+    binary=pathlib.Path(binary).expanduser().resolve()
+    need(type(user) is dict and not user.get("special_items") and
+         not user.get("embellishments") and environment_result is not None,
+         "PLAIN_TRINKET_HYDRATION_SCOPE")
+    need(binary.is_file() and type(revision) is str and len(revision)>=7,
+         "PLAIN_TRINKET_NATIVE_IDENTITY_REQUIRED")
+    need(type(timeout) is int and 1<=timeout<=MAX_SECONDS,"STATIC_NATIVE_TIMEOUT_BOUND")
+    staged=bootstrap.preview_from_environment_build(
+        user,root.parent/"static-item-prebudget-no-write",binary,revision,
+        environment_result=environment_result,season_controls=season_controls,
+        plain_trinket_probe_only=True)
+    need(staged.get("schema")=="v208_exact_current_special_static_source_v1"
+         and staged.get("native_calls")==0 and not staged.get("special_rows"),
+         "PLAIN_TRINKET_PHYSICAL_SOURCE_REQUIRED")
+    rows=staged.get("trinket_rows")
+    need(type(rows) is list and len(rows)==2 and
+         {r["slot"] for r in rows}=={"trinket1","trinket2"},
+         "PLAIN_TRINKET_SOURCE_SLOT_DRIFT")
+    existing,initial=source_cache(root,existing,with_cache=True)
+    missing=[r for r in rows if budget.get_native_secondary(initial,r) is None]
+    outcome={}
+    records,calls,digest=_native_batch(root,binary,revision,timeout,staged["profile"],
+                        [],[],optional_trinkets=missing,optional_outcome=outcome)
+    merged=initial
+    if records:
+        merged=dict(initial)
+        item_cache.merge_native(merged,records)
+    # No speculative zero record, and no new snapshot for an empty miss.
+    path=snapshot(root,merged) if merged is not initial else existing
+    unknown=[r["slot"] for r in rows if budget.get_native_secondary(merged,r) is None]
+    return {"static_cache_path":str(path) if path is not None else None,
+            "native_new_calls":0,"cache_reused":0,
+            "selected_trinket_static":{"native_calls_this_start":calls,
+                "reused_required_physical_query":False,
+                "initial_missing_slots":[r["slot"] for r in missing],
+                "unknown_slots":unknown,
+                "observed_slots":[r["slot"] for r in rows if r["slot"] not in unknown],
+                **({"native_json2_sha256":digest} if digest is not None else {}),
+                **outcome}}
+
+
 def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             source_catalog_path=None,environment_result=None,
             season_controls=None,discover_existing=False):
