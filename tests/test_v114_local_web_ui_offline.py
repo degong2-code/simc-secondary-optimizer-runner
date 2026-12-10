@@ -6842,6 +6842,41 @@ renderResult({...payload,scout_iterations_per_CHMV:undefined});
 assert.equal(node("result-context").hidden,true);
 """)
 
+    def test_best_export_download_is_bound_to_viewed_result_and_stale_safe(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+state.session="a".repeat(20);state.viewedSession="b".repeat(20);
+state.resultContextKey="saved-observation";state.resultContextRequest=7;
+state.resultExportSelection={caseKey:"c".repeat(64),nativeCalls:64};
+node("result-best-export").hidden=false;node("result-best-export").disabled=false;
+const calls=[],downloads=[],revoked=[];
+globalThis.URL={createObjectURL:blob=>{assert.equal(blob,"ZIP_BYTES");return "blob:test";},
+ revokeObjectURL:url=>revoked.push(url)};
+document.body=node("test-body");
+const create=document.createElement;
+document.createElement=tag=>{const el=create(tag);el.click=()=>downloads.push([el.href,el.download]);return el;};
+const realTimeout=setTimeout;
+globalThis.setTimeout=(fn,ms)=>{fn();return 0;};
+let resolveFetch;
+fetch=(url,opts)=>{calls.push([url,opts]);return new Promise(r=>resolveFetch=r);};
+const response=()=>({ok:true,headers:{get:()=>"application/zip"},blob:async()=>"ZIP_BYTES"});
+let task=exportBestResult();
+assert.equal(node("result-best-export").disabled,true);
+assert.match(calls[0][0],/^\/api\/v1\/sessions\/b{20}\/longrun\/export-best\?/);
+assert(calls[0][0].includes("case_key="+"c".repeat(64)));
+assert(calls[0][0].includes("native_calls=64"));
+assert.equal(calls[0][1].headers["x-simc-local-token"],state.token);
+resolveFetch(response());await task;
+assert.deepEqual(downloads,[["blob:test","SSfindout-"+"b".repeat(20)+"-best.zip"]]);
+assert.deepEqual(revoked,["blob:test"]);
+assert.equal(document.body.children.length,0);
+assert.equal(node("result-best-export").disabled,false);
+task=exportBestResult();clearResultContext();resolveFetch(response());await task;
+assert.equal(downloads.length,1);assert.equal(node("result-best-export").hidden,true);
+assert.equal(node("result-export-status").textContent,"");
+globalThis.setTimeout=realTimeout;
+""")
+
     def test_v623_completed_result_stops_repeated_readonly_poll_and_dom_work(self):
         """Production polling cadence and completed-result read suppression."""
         from tests.webui_behavior import run_web_behavior
