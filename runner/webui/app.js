@@ -951,9 +951,10 @@ function selectedPhysicalSlotRows(){
   }
   return out;
 }
-function selectedPhysicalSlotConflict(){
+function selectedPhysicalSlotConflict(ignoreCrafts=false){
   const seen=new Map();
   for(const entry of selectedPhysicalSlotRows()){
+    if(ignoreCrafts&&entry.craft)continue;
     if(seen.has(entry.slot)){
       const first=seen.get(entry.slot);
       return {slot:entry.slot,message:slotNames[entry.slot]+" 부위 중복: "+
@@ -995,8 +996,8 @@ function knownSelectedEquipmentIssue(){
   }
   return null;
 }
-function requireDistinctSelectedGearSlots(){
-  const conflict=selectedPhysicalSlotConflict();
+function requireDistinctSelectedGearSlots(ignoreCrafts=false){
+  const conflict=selectedPhysicalSlotConflict(ignoreCrafts);
   if(conflict)throw Object.assign(Error(conflict.message),
     {localInputCode:"USER_DUPLICATE_SELECTED_GEAR_SLOT",localInputSlot:conflict.slot,localInputField:"slot"});
 }
@@ -5855,7 +5856,9 @@ async function importSeasonModule(doc,profileText,allowManual=false){
   changeSeasonModule(doc,ref.variant_id,ref.manual_assignments??null);
 }
 
-function buildRequest() {
+function buildRequest({searchTrinkets=false,searchCrafts=false}={}) {
+  // Optional outer combination planner supplies only the searched dimensions.
+  // All ordinary calls retain the original complete input/validation path.
   requireAppliedSeasonModuleInputs();
   // v356: binary/revision moved into settings and are no longer form descendants.
   // Keep their same required/pattern validation before any session request.
@@ -5868,7 +5871,7 @@ function buildRequest() {
   if(selectedSimcBuildMismatch(selectedBuild))
     throw Error("선택한 시즌 환경과 SimC 게임 빌드가 다릅니다. 환경 "+selectedBuild+
       " / SimC "+selectedObservedSimcBuild()+" · 현재 시즌 환경을 준비하거나 호환 SimC를 연결하세요.");
-  if(!field("trinket1")||!field("trinket2")){
+  if(!searchTrinkets&&(!field("trinket1")||!field("trinket2"))){
     switchView("optimizer");
     openEquipmentPicker($(!field("trinket1")?"trinket1":"trinket2"));
     throw Object.assign(Error("장신구 두 개를 이번 시즌 목록에서 선택해 주세요."),{localInputCode:"USER_TRINKETS_REQUIRED"});
@@ -5876,10 +5879,15 @@ function buildRequest() {
   // v576: manual total is authoritative. Validate before planning.
   const manualFinalT=manualFinalTOrNull();
   const form=$("optimizer-form");
-  if(!form.reportValidity()){
-    const invalid=Array.from(form.elements||[]).find(input=>input.willValidate&&input.validity?.valid===false);
+  const addonSearch=searchTrinkets||searchCrafts;
+  const invalid=addonSearch?Array.from(form.elements||[]).find(input=>input.willValidate&&input.validity?.valid===false&&
+    !(searchTrinkets&&["trinket1","trinket2"].includes(input.id))&&
+    !(searchCrafts&&input.closest("#crafted-rows"))):null;
+  if(addonSearch?Boolean(invalid):!form.reportValidity()){
+    if(addonSearch)invalid.reportValidity();
+    const invalidInput=invalid||Array.from(form.elements||[]).find(input=>input.willValidate&&input.validity?.valid===false);
     throw Object.assign(Error("필수 입력과 수치 범위를 확인해 주세요."),
-      {localInputCode:"USER_FORM_CONSTRAINT_INVALID",localInputField:invalid?.id||invalid?.dataset?.field});
+      {localInputCode:"USER_FORM_CONSTRAINT_INVALID",localInputField:invalidInput?.id||invalidInput?.dataset?.field});
   }
   const spec=field("spec");
   const source=state.defaults.find(d=>d.class+"/"+d.spec===spec);
@@ -5892,8 +5900,8 @@ function buildRequest() {
   if(["druid","demonhunter","evoker"].includes(source.class)&&
      (!resolvedRace||resolvedRace==="dwarf"))
     throw Object.assign(Error("이 전문화에서 사용할 수 있는 종족을 선택해 주세요."),{localInputCode:"USER_RACE_NOT_APPLICABLE"});
-  if(!seasonChoice("trinket",valueInt("trinket1"))||
-     !seasonChoice("trinket",valueInt("trinket2")))
+  if(!searchTrinkets&&(!seasonChoice("trinket",valueInt("trinket1"))||
+     !seasonChoice("trinket",valueInt("trinket2"))))
     throw Object.assign(Error("장신구 2개를 이번 시즌 목록에서 선택해 주세요."),{localInputCode:"USER_TRINKET_SOURCE_INVALID"});
   const approvedOptional=state.options?.current_season_product_choices;
   for(const name of ["food","potion","augmentation"]) {
@@ -5913,7 +5921,7 @@ function buildRequest() {
     race:resolvedRace,talents:field("talents"),
     ilevel:valueInt("ilevel"),final_T:manualFinalT,
     max_single_stat_percent:valueInt("max-single-stat-percent"),
-    trinket_ids:[valueInt("trinket1"),valueInt("trinket2")],
+    trinket_ids:searchTrinkets?[]:[valueInt("trinket1"),valueInt("trinket2")],
     oil_hands:["main_hand","off_hand"].filter(
       hand=>$(hand==="main_hand"?"oil_main":"oil_off").checked),
     targets:valueInt("targets"),duration_seconds:valueInt("duration"),
@@ -5921,7 +5929,7 @@ function buildRequest() {
     raid_buffs:$("raid_buffs").checked,
     ...($("design-pi-preview").checked?{power_infusion:true}:{}),
     special_items:selectedGear("special-rows","special_items"),
-    embellishments:selectedGear("crafted-rows","embellishments"),
+    embellishments:searchCrafts?[]:selectedGear("crafted-rows","embellishments"),
     consumable_choices:{
       flask:"source_default", food:field("food"),potion:field("potion"),
       augmentation:field("augmentation"),
@@ -5930,8 +5938,8 @@ function buildRequest() {
   };
   const moduleRefs=requireSeasonModuleChoices(seasonModuleDraft());
   if(moduleRefs.length)controls.season_modules=moduleRefs;
-  requireDistinctSelectedGearSlots();
-  const combined=typeof refreshCombinedEmbellishmentStatus==="function"?
+  requireDistinctSelectedGearSlots(searchCrafts);
+  const combined=!addonSearch&&typeof refreshCombinedEmbellishmentStatus==="function"?
     refreshCombinedEmbellishmentStatus():null;
   if(combined?.blocked)throw Object.assign(Error(combined.reason),
     {localInputCode:"USER_COMBINED_EMBELLISHMENT_BLOCKED"});
