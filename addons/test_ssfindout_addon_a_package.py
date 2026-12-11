@@ -72,11 +72,14 @@ def main():
             assert "Addon A included in the unified app" in result.stdout,result.stdout
             print("ADDON_A_WINDOWS_UNIFIED_SETUP_CHECK_PASS",flush=True)
         with socket.socket() as sock:
-            sock.bind(("127.0.0.1",0))
+            sock.bind(("127.0.0.1",8765 if os.name=="nt" else 0))
             port=sock.getsockname()[1]
         base="http://127.0.0.1:"+str(port)
-        server=subprocess.Popen([python,"-u",str(app/"addons/ssfindout_addon_a_web.py"),
-                                 "--port",str(port)],cwd=app,env=env,
+        # Actual user-facing Windows BAT, not a separate Addon launcher or
+        # direct Python shortcut. The CI user runtime already exists.
+        cmd=(["cmd","/d","/c","START_HERE_AUTO_SETUP_AND_RUN.bat"] if os.name=="nt" else
+             [python,"-u",str(app/"addons/ssfindout_addon_a_web.py"),"--port",str(port)])
+        server=subprocess.Popen(cmd,cwd=app,env=env,
                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             for _ in range(150):
@@ -92,8 +95,12 @@ def main():
                 assert b"/api/v1/addon-a/campaigns" in response.read()
             assert not list(home.rglob("campaign.sqlite3"))
             print("ADDON_A_EXTRACTED_LOOPBACK_PASS Native=0",flush=True)
+            if os.name=="nt":print("ADDON_A_ACTUAL_UNIFIED_BAT_LOOPBACK_PASS",flush=True)
         finally:
-            server.terminate()
+            if os.name=="nt":
+                subprocess.run(["taskkill","/PID",str(server.pid),"/T","/F"],
+                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+            else:server.terminate()
             try:server.wait(timeout=10)
             except subprocess.TimeoutExpired:server.kill();server.wait()
 
