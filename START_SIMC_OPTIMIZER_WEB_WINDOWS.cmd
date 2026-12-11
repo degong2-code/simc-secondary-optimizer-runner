@@ -8,6 +8,8 @@ pushd "%~dp0" || (
   exit /b 2
 )
 if not exist "runner\v113_local_web_api.py" goto :missing_project
+set "APP_ENTRY=runner\v113_local_web_api.py"
+if exist "addons\ssfindout_addon_a_web.py" set "APP_ENTRY=addons\ssfindout_addon_a_web.py"
 
 rem Relative sibling location supports a portable home/work project+batch ZIP.
 rem The default user home is the original Windows Native v147 location.
@@ -47,18 +49,18 @@ goto :failed
 :using_py
 if /I "%~1"=="--check" goto :check
 if defined BATCH_ROOT (
-  py -3 "runner\v113_local_web_api.py" --open-browser --batch-root "%BATCH_ROOT%"
+  py -3 "%APP_ENTRY%" --open-browser --batch-root "%BATCH_ROOT%"
 ) else (
-  py -3 "runner\v113_local_web_api.py" --open-browser
+  py -3 "%APP_ENTRY%" --open-browser
 )
 goto :finished
 
 :using_python
 if /I "%~1"=="--check" goto :check
 if defined BATCH_ROOT (
-  python "runner\v113_local_web_api.py" --open-browser --batch-root "%BATCH_ROOT%"
+  python "%APP_ENTRY%" --open-browser --batch-root "%BATCH_ROOT%"
 ) else (
-  python "runner\v113_local_web_api.py" --open-browser
+  python "%APP_ENTRY%" --open-browser
 )
 goto :finished
 
