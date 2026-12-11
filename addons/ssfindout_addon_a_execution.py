@@ -8,6 +8,7 @@ queue/checkpoint (stdlib, one row per candidate, no raw Native duplication).
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import pathlib
 import re
@@ -51,18 +52,19 @@ def create_campaign(folder, base_request, trinket_ids=None,
             db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
             db.execute("""CREATE TABLE candidates (
                 ordinal INTEGER PRIMARY KEY, plan TEXT NOT NULL,
-                state TEXT NOT NULL, session_id TEXT, detail TEXT, result TEXT)""")
+                state TEXT NOT NULL, session_id TEXT, detail TEXT, result TEXT,
+                effective_user TEXT)""")
             n=0
             for plan in iter_start_requests(base_request,trinket_ids,
                     embellishment_candidates,mode=mode,sessions_root=sessions_root):
                 n+=1
                 core.need(plan["ordinal"]==n,"ADDON_A_PLAN_ORDINAL_DRIFT")
                 state=("PENDING" if "start_request" in plan else "EXCLUDED")
-                db.execute("INSERT INTO candidates VALUES (?,?,?,NULL,NULL,NULL)",
+                db.execute("INSERT INTO candidates VALUES (?,?,?,NULL,NULL,NULL,NULL)",
                            (n,_json(plan),state))
             core.need(n>0,"ADDON_A_EMPTY_CAMPAIGN")
             db.executemany("INSERT INTO meta VALUES (?,?)",[
-                ("schema","addon_a_campaign_v1"),("mode",mode),
+                ("schema","addon_a_campaign_v2"),("mode",mode),
                 ("count",str(n)),("paused","0"),("cursor","1")])
             db.commit()
         finally:
@@ -81,7 +83,7 @@ def _set(db, ordinal, state, *, sid=None, detail=None, result=None):
 
 def _current(db):
     meta=dict(db.execute("SELECT key,value FROM meta"))
-    core.need(meta.get("schema")=="addon_a_campaign_v1","ADDON_A_CAMPAIGN_SCHEMA")
+    core.need(meta.get("schema")=="addon_a_campaign_v2","ADDON_A_CAMPAIGN_SCHEMA")
     cursor=int(meta["cursor"])
     return db.execute("""SELECT * FROM candidates WHERE ordinal>=? AND state NOT IN
                       ('COMPLETE','EXCLUDED') ORDER BY ordinal LIMIT 1""",
@@ -105,6 +107,77 @@ def _session(jobs,row):
     core.need(type(sid) is str and re.fullmatch(r"[a-f0-9]{20}",sid) is not None,
               "ADDON_A_CORE_SESSION_REQUIRED")
     return jobs.folder(sid)
+
+
+def _prepared_input(jobs, sid, request):
+    """Reuse the existing core saved-input reader once after preparation.
+
+    Allow only the core's documented effective default resolution. Do not
+    select alternative consumables, gear, talent codes or a budget here.
+    Missing optional display metadata does not establish a conflict.
+    """
+    saved=jobs.inputs(jobs.folder(sid))
+    actual=saved["user"]
+    expected=core.user_scenario(request.controls,allow_inherent_variable=True,
+                                default_ordinary_combat=True)
+    if not (request.controls.get("talents") or "").strip():
+        # Existing v113 owns the source-resolved default talent code.
+        code=actual["character"]["talents"]
+        core.need(type(code) is str and bool(code.strip()),
+                  "ADDON_A_CORE_DEFAULT_TALENTS_MISSING")
+        expected["character"]["talents"]=code
+    rows=actual["embellishments"]
+    core.need(len(rows)==len(expected["embellishments"]),
+              "ADDON_A_CORE_PREPARED_INPUT_DRIFT")
+    for e,a in zip(expected["embellishments"],rows):
+        if "ilevel" not in e:
+            level=a.get("ilevel")
+            core.need(type(level) is int and 1<=level<=1000,
+                      "ADDON_A_CORE_DEFAULT_CRAFT_LEVEL_MISSING")
+            e["ilevel"]=level
+    core.need(saved.get("session_id")==sid and
+              saved.get("current_season_product") is True and
+              saved.get("installed_season_game_build")==request.installed_season_game_build and
+              saved.get("installed_manifest_sha256")==request.installed_manifest_sha256 and
+              str(saved.get("revision","")).lower()==request.revision.lower() and
+              actual==expected,"ADDON_A_CORE_PREPARED_INPUT_DRIFT")
+    oils=saved.get("verified_oil_item_ids_by_hand")
+    core.need(type(oils) is dict and set(oils)==set(actual["oil_hands"]) and
+              (not request.selected_oil_item_ids_by_hand or
+               oils==request.selected_oil_item_ids_by_hand),
+              "ADDON_A_CORE_PREPARED_OIL_DRIFT")
+    variant=saved.get("verified_user_variant")
+    if type(variant) is dict:
+        for field,requested in (("socket_total",request.user_socket_total),
+                                ("special_gem_id",request.user_special_gem_id),
+                                ("flask_item_id",request.selected_flask_item_id)):
+            if requested is not None and variant.get(field) is not None:
+                core.need(variant[field]==requested,"ADDON_A_CORE_PREPARED_VARIANT_DRIFT")
+    return actual,oils
+
+
+def _record_prepared(db,row,sid,actual,oils):
+    """Pin effective fixed inputs on first successful preparation.
+
+    Only dimensions explicitly searched by this mode may vary. Automatic
+    B/T and physical profile assembly still belong to each core scenario.
+    No extra source query on status polling or result comparison.
+    """
+    mode=json.loads(row["plan"])["mode"]
+    fixed=copy.deepcopy(actual)
+    if mode in ("trinkets","joint"):
+        del fixed["trinkets"]
+    if mode in ("embellishments","joint"):
+        del fixed["embellishments"]
+    scope=_json({"user":fixed,"verified_oils":oils})
+    prior=db.execute("SELECT value FROM meta WHERE key='effective_fixed_scope'").fetchone()
+    core.need(prior is None or prior[0]==scope,"ADDON_A_FIXED_EFFECTIVE_SCOPE_DRIFT")
+    if prior is None:
+        db.execute("INSERT INTO meta VALUES ('effective_fixed_scope',?)",(scope,))
+    db.execute("""UPDATE candidates SET state='PREPARED',session_id=?,
+                  effective_user=?,detail=NULL WHERE ordinal=?""",
+               (sid,_json(actual),row["ordinal"]))
+    db.commit()
 
 
 def _inspect(jobs,row,request):
@@ -135,16 +208,13 @@ def _inspect(jobs,row,request):
         # Existing raw best-case input/receipt/context verification. Bind
         # the result to the same saved observation and physical selection.
         context=jobs.longrun_result_context(folder)
-        expected=core.user_scenario(request.controls,allow_inherent_variable=True,
-                                    default_ordinary_combat=True)
+        expected=json.loads(row["effective_user"])
         actual=context["user"]
         core.need(context.get("session_id")==row["session_id"] and
                   context.get("native_calls_cumulative")==result["native_calls_cumulative"] and
                   context.get("user_result")==result["user_result"] and
-                  actual["trinkets"]==expected["trinkets"] and
-                  len(actual["embellishments"])==len(expected["embellishments"]) and
-                  all(all(a.get(k)==v for k,v in e.items())
-                      for a,e in zip(actual["embellishments"],expected["embellishments"])),
+                  actual==expected and
+                  str(context.get("revision","")).lower()==request.revision.lower(),
                   "ADDON_A_CORE_RESULT_CONTEXT_DRIFT")
         return "COMPLETE",result
     if worker.get("status")==recorded and recorded in PAUSED:
@@ -198,10 +268,11 @@ def advance(folder,jobs,*,resume=False):
                 core.need(prepared.get("native_attempt_ceiling_cumulative")==request.max_native_calls
                           and prepared.get("new_dps_native_calls")==0,
                           "ADDON_A_CORE_PREPARE_RECEIPT_DRIFT")
+                actual,oils=_prepared_input(jobs,sid,request)
+                _record_prepared(db,row,sid,actual,oils)
             except Exception as exc:
                 _set(db,row["ordinal"],"HELD",detail=type(exc).__name__+":"+str(exc))
                 raise
-            _set(db,row["ordinal"],"PREPARED",sid=sid)
             return {"ordinal":row["ordinal"],"state":"PREPARED","session_id":sid}
         core.need(state in ("PREPARED","LAUNCHING","ACTIVE","PAUSED"),
                   "ADDON_A_UNKNOWN_CHECKPOINT")
