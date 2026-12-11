@@ -299,7 +299,26 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.longrun_prepare.return_value={
             "session_id":self.sid,"native_attempt_ceiling_cumulative":64,
             "new_dps_native_calls":0}
+        self.jobs.inputs.side_effect=self.prepared_inputs
         self.core_state("NOT_STARTED")
+
+    def prepared_inputs(self,folder):
+        req=self.jobs.longrun_prepare.call_args.args[0]
+        user=ux.user_scenario(req.controls,allow_inherent_variable=True,
+                              default_ordinary_combat=True)
+        if not (req.controls.get("talents") or "").strip():
+            user["character"]["talents"]="fixture_resolved_default"
+        for row in user["embellishments"]:
+            row.setdefault("ilevel",331)
+        return {"session_id":folder.name,"user":user,
+                "current_season_product":True,
+                "installed_season_game_build":req.installed_season_game_build,
+                "installed_manifest_sha256":req.installed_manifest_sha256,
+                "revision":req.revision,
+                "verified_oil_item_ids_by_hand":(
+                    req.selected_oil_item_ids_by_hand or
+                    {hand:123 for hand in user["oil_hands"]}),
+                "verified_user_variant":None}
 
     def core_state(self,status,*,active=False,worker=None,completed=0,attempts=0):
         self.jobs.longrun_status.return_value={
@@ -325,8 +344,8 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.longrun_result_context.return_value={
             "session_id":self.sid,"native_calls_cumulative":64,
             "user_result":result["user_result"],
-            "user":ux.user_scenario(req.controls,allow_inherent_variable=True,
-                                    default_ordinary_combat=True)}
+            "revision":req.revision,
+            "user":self.prepared_inputs(pathlib.Path(self.sid))["user"]}
         return result
 
     def test_sequential_prepare_launch_pause_resume_and_completion(self):
@@ -425,6 +444,89 @@ class AddonAExecution(unittest.TestCase):
         self.assertEqual(self.advance(other,self.jobs)["state"],"CAMPAIGN_PAUSED")
         self.jobs.longrun_prepare.assert_not_called()
         self.assertEqual(self.advance(other,self.jobs,resume=True)["state"],"PREPARED")
+
+
+    def test_full_fixed_controls_in_all_modes_and_result_context(self):
+        # Use the actual core parser, not a reduced addon-specific schema.
+        base=self.request["controls"]
+        base.update(special_items=[{"slot":"back","item_id":123456,
+                                   "ilevel":331,"options":{"bonus_id":"123"}}],
+                    enchant_choices={"finger1":89999,"finger2":89998},
+                    final_T=3150,max_single_stat_percent=70,
+                    power_infusion=True,targets=3,duration_seconds=240,
+                    vary_combat_length_pct=15,fixed_time=False,
+                    raid_buffs=False)
+        base["consumable_choices"].update(flask="fixture_flask",food="fixture_food",
+                                          potion="fixture_potion",
+                                          augmentation="fixture_rune",diamond_id=1234)
+        self.request.update(selected_oil_item_ids_by_hand={h:123 for h in base["oil_hands"]},
+                            selected_flask_item_id=456,user_socket_total=5,
+                            user_special_gem_id=789)
+        original=copy.deepcopy(self.request)
+        rows=craft_pair()+[{"slot":"hands","item_id":103,"ilevel":334,
+                            "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}]
+        for mode,tpool,epool in (("trinkets",[11,22,33],None),
+                                 ("embellishments",None,rows),
+                                 ("joint",[11,22,33],rows)):
+            with self.subTest(mode=mode):
+                folder=self.folder.with_name(mode)
+                self.create(folder,self.request,tpool,epool,mode=mode)
+                self.core_state("NOT_STARTED")
+                self.assertEqual(self.advance(folder,self.jobs)["state"],"PREPARED")
+                req=self.jobs.longrun_prepare.call_args.args[0]
+                self.assertEqual({k:v for k,v in req.controls.items()
+                                  if k not in ("trinket_ids","embellishments")},
+                                 {k:v for k,v in base.items()
+                                  if k not in ("trinket_ids","embellishments")})
+                for field in ("selected_oil_item_ids_by_hand","selected_flask_item_id",
+                              "user_socket_total","user_special_gem_id"):
+                    self.assertEqual(getattr(req,field),original[field])
+                self.complete_core()
+                good=copy.deepcopy(self.jobs.longrun_result_context.return_value)
+                for field in ("special_items","consumable_choices","enchant_choices",
+                              "combat","target","character","oil_hands"):
+                    changed=copy.deepcopy(good)
+                    changed["user"][field]=None
+                    self.jobs.longrun_result_context.return_value=changed
+                    with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_CORE_RESULT_CONTEXT_DRIFT"):
+                        self.advance(folder,self.jobs)
+                self.jobs.longrun_result_context.return_value=good
+                self.assertEqual(self.advance(folder,self.jobs)["state"],"COMPLETE")
+                self.assertEqual(self.request,original)
+        self.jobs.longrun_launch.assert_not_called()
+
+    def test_prepared_input_mismatch_blocks_before_launch(self):
+        self.create(self.folder,self.request,[11,22],mode="trinkets")
+        def changed(folder):
+            doc=self.prepared_inputs(folder)
+            doc["user"]["consumable_choices"]["food"]="other_food"
+            return doc
+        self.jobs.inputs.side_effect=changed
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_CORE_PREPARED_INPUT_DRIFT"):
+            self.advance(self.folder,self.jobs)
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"HELD")
+        self.jobs.longrun_launch.assert_not_called()
+
+    def test_core_defaults_allowed_but_fixed_talent_drift_held(self):
+        self.request["controls"]["talents"]=""
+        for row in self.request["controls"]["embellishments"]:
+            del row["ilevel"]
+        self.create(self.folder,self.request,[11,22,33],mode="trinkets")
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"PREPARED")
+        self.complete_core()
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"COMPLETE")
+        self.jobs.longrun_prepare.return_value={
+            "session_id":"b"*20,"native_attempt_ceiling_cumulative":64,
+            "new_dps_native_calls":0}
+        def changed_default(folder):
+            doc=self.prepared_inputs(folder)
+            doc["user"]["character"]["talents"]="different_resolved_default"
+            return doc
+        self.jobs.inputs.side_effect=changed_default
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_FIXED_EFFECTIVE_SCOPE_DRIFT"):
+            self.advance(self.folder,self.jobs)
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"HELD")
+        self.jobs.longrun_launch.assert_not_called()
 
 
 if __name__=="__main__":unittest.main()
