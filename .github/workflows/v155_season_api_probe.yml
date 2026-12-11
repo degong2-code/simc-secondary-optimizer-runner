@@ -5,6 +5,9 @@ on:
     paths:
       - runner/v155_season_api_probe.py
       - tests/test_v155_season_api_probe_offline.py
+      - tests/test_addon_b_wcl_sample_analysis.py
+      - integration_probes/addon_b_wcl_shape_once.py
+      - integration_probes/addon_b_talent_sample_analysis.py
       - .github/workflows/v155_season_api_probe.yml
       - docs/V155_SEASON_API_PROBE_README.md
   workflow_dispatch:
@@ -17,7 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: API shape contracts without any HTTP
-        run: python -m unittest -v tests.test_v155_season_api_probe_offline
+        run: python -m unittest -v tests.test_v155_season_api_probe_offline tests.test_addon_b_wcl_sample_analysis
   live-opt-in:
     if: ${{ vars.SIMC_ALLOW_SEASON_API_PROBE == 'true' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[api-probe]')) }}
     runs-on: ubuntu-24.04
@@ -45,7 +48,7 @@ jobs:
 
   addon-b-wcl-shape:
     # Separate explicit shape research using the existing opt-in authorization.
-    if: ${{ vars.SIMC_ALLOW_SEASON_API_PROBE == 'true' && contains(github.event.head_commit.message, '[addon-b-wcl-shape-once]') }}
+    if: ${{ vars.SIMC_ALLOW_SEASON_API_PROBE == 'true' && (contains(github.event.head_commit.message, '[addon-b-wcl-shape-once]') || contains(github.event.head_commit.message, '[addon-b-wcl-analysis-once]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -61,7 +64,13 @@ jobs:
         env:
           WCL_CLIENT_ID: ${{ secrets.WCL_CLIENT_ID }}
           WCL_CLIENT_SECRET: ${{ secrets.WCL_CLIENT_SECRET }}
-        run: python integration_probes/addon_b_wcl_shape_once.py
+          ANALYSIS: ${{ contains(github.event.head_commit.message, '[addon-b-wcl-analysis-once]') }}
+        run: |
+          if [ "$ANALYSIS" = "true" ]; then
+            python integration_probes/addon_b_wcl_shape_once.py --talent-analysis
+          else
+            python integration_probes/addon_b_wcl_shape_once.py
+          fi
       - name: Preserve sanitized shape evidence
         if: always()
         uses: actions/upload-artifact@v4
