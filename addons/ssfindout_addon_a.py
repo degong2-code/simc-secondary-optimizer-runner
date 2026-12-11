@@ -190,7 +190,7 @@ def _installed_original_gear(root,catalog,build):
     return None
 
 
-def _observed_sources(sessions_root, request, trinket_ids):
+def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exact_user=None):
     """Positive planning evidence, not full admission.
 
     Reuse the exact installed catalogue, its original v167 and existing
@@ -218,23 +218,27 @@ def _observed_sources(sessions_root, request, trinket_ids):
     fixed=request.controls.get("special_items",[])
     binding=None
     fixed_pending=False
-    if fixed and gear is not None:
+    if (fixed or exact_user is not None and exact_user["embellishments"]) and gear is not None:
         # The actual v098 selected-source binder checks exact fixed options,
         # eligibility and season scope. Do not merge the entire A7 catalogue.
-        user=core.user_scenario({**request.controls,"trinket_ids":list(trinket_ids)[:2],
-                                 "embellishments":[]},allow_inherent_variable=True,
-                                 default_ordinary_combat=True)
+        user=(exact_user if exact_user is not None else
+              core.user_scenario({**request.controls,"trinket_ids":list(trinket_ids)[:2],
+                                  "embellishments":[]},allow_inherent_variable=True,
+                                  default_ordinary_combat=True))
         try:
             refreshed,binding=bootstrap._selected_refresh_special_source(
                 user=user,gear=gear,stage_root=root)
             indexed.update({r["item_id"]:r for r in refreshed})
-        except bootstrap.UserScenarioBlocked:
+        except bootstrap.UserScenarioBlocked as exc:
+            if exact_user is not None:
+                raise core.SessionBlocked("V106_"+str(exc)) from exc
             fixed_pending=True
         for row in user["special_items"]:
             origin=row["options"].get("redirected_base_stats",row["item_id"])
             if not str(origin).isdigit() or int(origin) not in indexed:
                 fixed_pending=True
-    elif fixed:
+    elif fixed or exact_user is not None and any(
+            "embellishment" not in row["options"] for row in exact_user["embellishments"]):
         # A display projection is not proof of inherent effects.
         fixed_pending=True
 
@@ -242,7 +246,12 @@ def _observed_sources(sessions_root, request, trinket_ids):
     known={i:r for i,r in indexed.items() if i in ids and r.get("category")=="trinket"}
     trinket_generation=None
     refreshed_trinket_ids=set()
-    if ids-set(known) and gear is not None:
+    craft_generation=None
+    craft_markers={}
+    original_ids=set(indexed)
+    # One read for the selected craft pool plus newly selected trinkets.
+    # Never reopen a sealed generation for each Cartesian-product candidate.
+    if (ids-set(known) or craft_ids) and gear is not None:
         refreshed=owner.read_sealed_selectable_gear_generation(stage_root=root,build=build)
         candidate=(refreshed or {}).get("candidate",{})
         if all(candidate.get(k)==gear.get(k) for k in
@@ -253,6 +262,12 @@ def _observed_sources(sessions_root, request, trinket_ids):
             if additions:
                 trinket_generation=refreshed["source_generation_sha256"]
                 refreshed_trinket_ids=set(additions)
+            if craft_ids:
+                from v101_common_representative_equipment import inherent_variable_crafted_input
+                wanted=set(craft_ids)
+                craft_markers={r["item_id"]:r for r in candidate.get("items",[])
+                               if r["item_id"] in wanted and inherent_variable_crafted_input(r) is not None}
+                if craft_markers:craft_generation=refreshed["source_generation_sha256"]
     crafted={i for i,r in known.items() if
         {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
             set(r.get("source_kinds",[]))|
@@ -261,7 +276,9 @@ def _observed_sources(sessions_root, request, trinket_ids):
         stage_root=root,build=build,item_ids=set(known),crafted_ids=crafted)
     return {"indexed":indexed,"limits":limits,"fixed_pending":fixed_pending,
             "fixed_refresh_binding":binding,"trinket_refresh_generation":trinket_generation,
-            "refreshed_trinket_ids":refreshed_trinket_ids}
+            "refreshed_trinket_ids":refreshed_trinket_ids,
+            "original_ids":original_ids,"craft_markers":craft_markers,
+            "craft_refresh_generation":craft_generation}
 
 
 def _positive_total(user,sources):
@@ -270,11 +287,32 @@ def _positive_total(user,sources):
     core.need(not sources["fixed_pending"],"ADDON_A_FIXED_SPECIAL_SOURCE_PENDING")
     binding=sources["fixed_refresh_binding"]
     selected={row["item_id"] for row in user.get("trinkets",[])}
-    if binding is not None and selected & sources["refreshed_trinket_ids"]:
-        core.need(binding["source_generation_sha256"]==sources["trinket_refresh_generation"],
-                  "ADDON_A_REFRESH_SOURCE_GENERATION_DRIFT")
+    generations=set()
+    if binding is not None:
+        generations.add(binding["source_generation_sha256"])
+    if selected & sources["refreshed_trinket_ids"]:
+        generations.add(sources["trinket_refresh_generation"])
+    marked=[row for row in user["embellishments"]
+            if row["item_id"] in sources["craft_markers"]]
+    if marked:generations.add(sources["craft_refresh_generation"])
+    core.need(len(generations)<=1,"ADDON_A_REFRESH_SOURCE_GENERATION_DRIFT")
+    indexed=sources["indexed"]
+    if marked:
+        # Same v098 ownership rule: only an existing variable craft ID may
+        # gain an inherent marker. An added reagent on a marked variant is
+        # a positive conflict even if the recipe itself is not yet admitted.
+        for row in marked:
+            core.need("embellishment" not in row["options"],
+                      "INHERENT_VARIABLE_CRAFTED_ADDED_EFFECT_CONFLICT")
+            core.need(row["item_id"] in sources["original_ids"],
+                      "ADDON_A_VARIABLE_CRAFT_ORIGINAL_SOURCE_PENDING")
+        # Overlay selected rows only. This small per-selection view does
+        # not copy the full catalog or infer any missing effect.
+        from collections import ChainMap
+        indexed=ChainMap({r["item_id"]:sources["craft_markers"][r["item_id"]]
+                          for r in marked},indexed)
     return validate_combined_inherent_embellishments(
-        user,sources["indexed"],core.need,trinket_limits=sources["limits"])
+        user,indexed,core.need,trinket_limits=sources["limits"])
 
 
 def _inherited_count(controls,pair,sources):
@@ -290,17 +328,27 @@ def _inherited_count(controls,pair,sources):
         return None
 
 
-def verify_smaller_exact_two(sessions_root,request):
-    """Recheck positive evidence for fewer than two explicit rows locally.
-    Call only on this narrow addon extension, never on ordinary core starts.
+def verify_exact_two(sessions_root,request):
+    """Re-observe the exact selected scope with the actual v098 binder.
+
+    Used only when the addon needs positive source evidence, never on
+    ordinary core starts. Return the selected refresh binding, not a new
+    admission receipt. Core's prepared manifest remains authoritative.
     """
     user=core.user_scenario(request.controls,allow_inherent_variable=True,
                             default_ordinary_combat=True)
-    if len(user["embellishments"])==2:
-        return
-    sources=_observed_sources(sessions_root,request,request.controls["trinket_ids"])
+    sources=_observed_sources(sessions_root,request,request.controls["trinket_ids"],
+                              exact_user=user)
     core.need(sources is not None and _positive_total(user,sources)==2,
               "ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING")
+    return sources["fixed_refresh_binding"]
+
+
+def verify_smaller_exact_two(sessions_root,request):
+    """Compatibility wrapper for the original smaller-row caller."""
+    if len(request.controls.get("embellishments",[]))<2:
+        return verify_exact_two(sessions_root,request)
+    return None
 
 
 def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
@@ -327,8 +375,15 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
     sources=None
     source_loaded=sessions_root is not None
     if source_loaded:
+        pool=(fixed["controls"].get("embellishments",[]) if mode=="trinkets"
+              else embellishment_candidates)
+        # Malformed candidate rows still receive the normal parser's exact
+        # error below. This source lookup never legitimizes a candidate.
+        craft_ids={row["item_id"] for row in (pool or [])
+                   if type(row) is dict and type(row.get("item_id")) is int}
         sources=_observed_sources(sessions_root,request,
-                                  _trinket_pool(fixed["controls"],trinket_ids,mode))
+                                  _trinket_pool(fixed["controls"],trinket_ids,mode),
+                                  craft_ids=craft_ids)
     limits=None if sources is None else sources["limits"]
     def counts(pair):
         inherited=_inherited_count(fixed["controls"],pair,sources)
@@ -378,7 +433,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                            "reason":reason,"source_check":source_check}
                     continue
             candidate={**candidate,"source_check":source_check}
-            if small:
+            if small or sources is not None:
                 user=core.user_scenario(payload["controls"],allow_inherent_variable=True,
                                         default_ordinary_combat=True)
                 try:
@@ -387,14 +442,20 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                     reason=str(exc)
                     if reason in ("V106_TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",
                                   "V106_INHERENT_EMBELLISHMENT_CATEGORY_CONFLICT",
-                                  "V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"):
+                                  "V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED",
+                                  "V106_INHERENT_VARIABLE_CRAFTED_ADDED_EFFECT_CONFLICT"):
                         yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT","reason":reason}
                         continue
                     count=None
-                if count!=2:
+                if small and count!=2:
                     yield {**candidate,"status":"EXACT_TWO_SOURCE_PENDING",
                            "reason":"ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING"}
                     continue
-                candidate={**candidate,"source_check":{**source_check,
-                    "positive_total_embellishment_count":2}}
+                if count==2:
+                    selected_crafts={r["item_id"] for r in user["embellishments"]}
+                    variable=bool(selected_crafts & sources["craft_markers"].keys())
+                    candidate={**candidate,"source_check":{**source_check,
+                        "positive_total_embellishment_count":2,
+                        **({"selected_craft_refresh_generation":sources["craft_refresh_generation"]}
+                           if variable else {})}}
         yield {**candidate,"start_request":payload}
