@@ -209,9 +209,13 @@ def _record_prepared(db,row,sid,actual,oils,*,exact_two=None):
         # Retain the original planning diagnostics and immutable request.
         # This is execution evidence, not a new source or session identity.
         plan["prepared_exact_two"]=exact_two
-    db.execute("""UPDATE candidates SET state='PREPARED',session_id=?,
-                  effective_user=?,detail=NULL,plan=? WHERE ordinal=?""",
-               (sid,_json(actual),_json(plan),row["ordinal"]))
+        db.execute("""UPDATE candidates SET state='PREPARED',session_id=?,
+                      effective_user=?,detail=NULL,plan=? WHERE ordinal=?""",
+                   (sid,_json(actual),_json(plan),row["ordinal"]))
+    else:
+        db.execute("""UPDATE candidates SET state='PREPARED',session_id=?,
+                      effective_user=?,detail=NULL WHERE ordinal=?""",
+                   (sid,_json(actual),row["ordinal"]))
     db.commit()
 
 
@@ -310,7 +314,8 @@ def _launch(db,jobs,row,request):
     plan=json.loads(row["plan"])
     prepared=plan.get("prepared_exact_two")
     if prepared is not None or _needs_exact_two_source(plan,request):
-        binding=verify_exact_two(jobs.root,request)
+        pinned=(prepared or {}).get("selected_refresh_binding")
+        binding=verify_exact_two(jobs.root,request,pinned_refresh=pinned)
         if prepared is not None:
             core.need(prepared=={"selected_refresh_binding":binding},
                       "ADDON_A_PREPARED_REFRESH_BINDING_DRIFT")
