@@ -63,7 +63,7 @@ def shape(value):
                      for (p,k),n in sorted(counts.items())],
             "truncated":truncated,"visited":visited}
 
-def run(client_id,secret,*,transport=source.urlopen):
+def run(client_id,secret,*,transport=source.urlopen,analyzer=None):
     source.need(bool(client_id) and bool(secret),"WCL_CREDENTIAL_PAIR_NOT_CONFIGURED")
     token=source.oauth_token(source.WCL_BASE+"/oauth/token",client_id,secret,transport=transport)
     payload=json.dumps({"query":QUERY,"variables":SCOPE},separators=(",",":")).encode()
@@ -78,7 +78,7 @@ def run(client_id,secret,*,transport=source.urlopen):
                 and encounter.get("name")=="The Twin Fangs","WCL_ENCOUNTER_SCOPE_UNVERIFIED")
     rankings=encounter.get("characterRankings")
     source.need(type(rankings) in (dict,list),"WCL_RANKINGS_JSON_INVALID")
-    return {"schema":"addon_b_wcl_shape_research_v1",
+    result={"schema":"addon_b_wcl_shape_research_v1",
         "status":"AUTHENTICATED_RESPONSE_SHAPE_OBSERVED",
         "scope":dict(SCOPE,encounter_name=encounter["name"],
                      partition="provider_default_not_verified"),
@@ -88,10 +88,28 @@ def run(client_id,secret,*,transport=source.urlopen):
         "ranking_sample_only":True,"current_game_build_verified":False,
         "talent_export_verified":False,"representative_candidates_verified":False,
         "native_dps_calls":0}
+    if analyzer is not None:result["talent_sample"]=analyzer(rankings)
+    return result
 
 def main():
     try:
-        result=run(os.environ.get("WCL_CLIENT_ID"),os.environ.get("WCL_CLIENT_SECRET"))
+        analyzer=None
+        if sys.argv[1:]==["--talent-analysis"]:
+            import addon_b_talent_sample_analysis as analysis
+            def analyzer(rankings):
+                # Keep useful anonymized WCL observations even if a pinned
+                # SimC trait-source read is unavailable. Never retry WCL here.
+                try:
+                    traits=analysis.load_traits()
+                except (OSError,ValueError,TypeError,KeyError,IndexError):
+                    sample=analysis.summarize(rankings)
+                    sample["simc_namespace_status"]="TRAIT_SOURCE_UNVERIFIED"
+                    return sample
+                return analysis.summarize(rankings,traits=traits)
+        elif sys.argv[1:]:
+            raise ValueError("UNSUPPORTED_RESEARCH_ARGUMENT")
+        result=run(os.environ.get("WCL_CLIENT_ID"),os.environ.get("WCL_CLIENT_SECRET"),
+                   analyzer=analyzer)
     except (source.ProbeBlocked,ValueError,TypeError,KeyError,AttributeError,OSError) as exc:
         # Never print remote bodies, exception details or credentials.
         allowed={"WCL_CREDENTIAL_PAIR_NOT_CONFIGURED","WCL_GRAPHQL_ERRORS",
