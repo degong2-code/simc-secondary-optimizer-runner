@@ -783,6 +783,14 @@ class AddonAExecution(unittest.TestCase):
                                 and p["source_check"]["trinket_refresh_generation"]=="c"*64
                                 for p in accepted))
             self.assertEqual(self.request,original)
+            # Two authenticated but different generations cannot establish a
+            # single positive total for a pair using both sources.
+            refresh.side_effect=[sealed,{**sealed,"source_generation_sha256":"d"*64}]
+            drift=list(addon.iter_start_requests(self.request,[11,33],mode="trinkets",
+                                               sessions_root="fixture"))
+            self.assertEqual(drift[0]["status"],"EXACT_TWO_SOURCE_PENDING")
+            self.assertNotIn("start_request",drift[0])
+            refresh.side_effect=None
             # Same build but different season cannot authorize a smaller plan.
             refresh.return_value={**sealed,"candidate":{**sealed["candidate"],
                                                          "db2_display_season_id":2}}
