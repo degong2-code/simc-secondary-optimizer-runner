@@ -13,6 +13,14 @@ if not exist "requirements-web.txt" (
   echo [ERROR] Missing requirements-web.txt. Extract the complete ZIP.
   goto :failed
 )
+set "APP_ENTRY=runner\v113_local_web_api.py"
+if /I "%~1"=="--addon-a" (
+  if not exist "addons\ssfindout_addon_a_web.py" (
+    echo [ERROR] This package does not include the optional Addon A runtime.
+    goto :failed
+  )
+  set "APP_ENTRY=addons\ssfindout_addon_a_web.py"
+)
 
 echo ================================================
 echo  SIMC SECONDARY OPTIMIZER - EASY START
@@ -94,6 +102,12 @@ if /I "%~1"=="--check" (
   echo [READY] Local Python environment is working. No server started.
   goto :ok
 )
+if /I "%~1"=="--addon-a" if /I "%~2"=="--check" (
+  "%VENV_PY%" -c "import sys; sys.path.insert(0,'runner'); sys.path.insert(0,'addons'); import ssfindout_addon_a_web"
+  if errorlevel 1 goto :app_failed
+  echo [READY] Optional Addon A and existing local Python environment. No server started.
+  goto :ok
+)
 echo [START] Opening local app. Close this window or press Ctrl+C to stop it.
 echo [START] http://127.0.0.1:8765/
 echo.
@@ -101,9 +115,9 @@ set "BATCH_ROOT="
 if exist "%~dp0..\v147_batch\" set "BATCH_ROOT=%~dp0..\v147_batch"
 if not defined BATCH_ROOT if exist "%USERPROFILE%\SIMC_Secondary_Optimizer\v147_batch\" set "BATCH_ROOT=%USERPROFILE%\SIMC_Secondary_Optimizer\v147_batch"
 if defined BATCH_ROOT (
-  "%VENV_PY%" "runner\v113_local_web_api.py" --open-browser --batch-root "%BATCH_ROOT%"
+  "%VENV_PY%" "%APP_ENTRY%" --open-browser --batch-root "%BATCH_ROOT%"
 ) else (
-  "%VENV_PY%" "runner\v113_local_web_api.py" --open-browser
+  "%VENV_PY%" "%APP_ENTRY%" --open-browser
 )
 set "APP_EXIT=%ERRORLEVEL%"
 if not "%APP_EXIT%"=="0" goto :app_failed
