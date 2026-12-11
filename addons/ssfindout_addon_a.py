@@ -342,7 +342,9 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
             observed={i:limits[i] for i in pair if limits is not None and i in limits}
             source_check={"status":("EXACT_INSTALL_NOT_FOUND" if limits is None
                                     else "OBSERVED_TRINKET_LIMIT_SUBSET"),
-                          "observed_limit_item_ids":list(observed),\n                          **({k:sources[k] for k in ("fixed_refresh_binding","trinket_refresh_generation")\n                              if sources[k] is not None} if sources is not None else {})}
+                          "observed_limit_item_ids":list(observed),
+                          **({k:sources[k] for k in ("fixed_refresh_binding","trinket_refresh_generation")
+                              if sources[k] is not None} if sources is not None else {})}
             if observed:
                 # Apply only positive trinket restrictions and explicitly
                 # added craft effects. Omitting unresolved additional effects
