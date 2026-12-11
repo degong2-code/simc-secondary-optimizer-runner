@@ -379,3 +379,121 @@ def read_excluded_candidate(folder, ordinal):
         return {"ordinal":ordinal,"state":"EXCLUDED","plan":plan,
                 "reason":row["detail"] or plan["reason"],
                 "stage":("CORE_PREPARE" if row["detail"] else "PLAN")}
+
+
+def comparison_report(folder):
+    """Rank completed, receipt-bound snapshots; no new core or Native calls.
+
+    The same session is one observation, not independent replications.
+    Pair differences use the core's nominal normal 95% formula, conditional
+    on independent mean estimates. Cross-session independence, selection
+    adjustment and global optimality have NOT been established. Partial
+    campaigns are explicitly partial. Preserve each core's own B/T and
+    near-rating alternatives; full original detail is available by ordinal.
+    """
+    import math
+    from v094_durable_inclusive_adaptive_runner import Z95
+    from v061_scenario_contract import STATS
+
+    def number(value,positive=False):
+        return (type(value) in (int,float) and math.isfinite(value) and
+                (value>0 if positive else value>=0))
+
+    def ratings(value):
+        return (type(value) is dict and set(value)==set(STATS) and
+                all(type(v) is int and v>=0 for v in value.values()))
+
+    with _open(folder) as db:
+        _current(db)  # existing campaign schema check
+        counts=dict(db.execute("SELECT state,COUNT(*) FROM candidates GROUP BY state"))
+        meta=dict(db.execute("SELECT key,value FROM meta"))
+        total=int(meta["count"])
+        core.need(sum(counts.values())==total,"ADDON_A_CAMPAIGN_COUNT_DRIFT")
+        completed=counts.get("COMPLETE",0)
+        excluded=counts.get("EXCLUDED",0)
+        outstanding=total-completed-excluded
+        rows=[]
+        seen={}
+        for row in db.execute("""SELECT ordinal,session_id,result,effective_user
+                                 FROM candidates WHERE state='COMPLETE'
+                                 ORDER BY ordinal"""):
+            sid=row["session_id"]
+            result=json.loads(row["result"])
+            user=json.loads(row["effective_user"])
+            u=result["user_result"]
+            first=u["observed_first_choice"]
+            B,T,O=u["base_B"],u["final_T"],u["fixed_O"]
+            vector=first["absolute_rating_T"]
+            mean,sem=first["observed_dps_mean"],first["simc_sem"]
+            core.need(type(sid) is str and re.fullmatch(r"[a-f0-9]{20}",sid)
+                      and result["session_id"]==sid and result["status"] in TERMINAL
+                      and result["global_optimum_proven"] is False
+                      and u["global_optimum_proven"] is False
+                      and u["confidence_level"]==0.95
+                      and number(mean,True) and number(sem)
+                      and type(B) is int and B>0 and type(T) is int and T>0
+                      and ratings(O) and T==B+sum(O.values())
+                      and ratings(vector) and sum(vector.values())==T
+                      and all(vector[k]>=O[k] for k in STATS)
+                      and (user["target"]["final_T"] is None or
+                           user["target"]["final_T"]==T),
+                      "ADDON_A_COMPARISON_RESULT_INVALID")
+            # Equal session ID can occur when core resolves different input
+            # aliases to the same scenario. Do not weight or compare twice.
+            if sid in seen:
+                entry,prior_result,prior_user=seen[sid]
+                core.need(result==prior_result and user==prior_user,
+                          "ADDON_A_DUPLICATE_SESSION_RESULT_DRIFT")
+                entry["alias_ordinals"].append(row["ordinal"])
+                continue
+            entry={"ordinal":row["ordinal"],"session_id":sid,"alias_ordinals":[],
+                   "trinkets":user["trinkets"],"embellishments":user["embellishments"],
+                   "base_B":B,"final_T":T,"fixed_O":O,
+                   "absolute_rating_T":vector,
+                   "percent_of_final_T":{k:100.0*v/T for k,v in vector.items()},
+                   "observed_dps_mean":mean,"simc_sem":sem,
+                   "completed_cases":result["completed_cases"],
+                   "native_calls_cumulative":result["native_calls_cumulative"],
+                   "observed_unique_candidates":u["observed_unique_candidates"],
+                   "material_near_rating_alternative_count":len(u["material_near_alternatives"])}
+            rows.append(entry)
+            seen[sid]=(entry,result,user)
+        rows.sort(key=lambda v:(-v["observed_dps_mean"],v["ordinal"]))
+        unresolved=[]
+        if rows:
+            best=rows[0]
+            rank=1
+            previous=None
+            for i,row in enumerate(rows,1):
+                mean=row["observed_dps_mean"]
+                if previous is not None and mean!=previous:
+                    rank=i
+                row["observed_rank"]=rank
+                previous=mean
+                delta=best["observed_dps_mean"]-mean
+                row["observed_dps_loss_pct"]=100.0*delta/best["observed_dps_mean"]
+                if i==1:
+                    row["pairwise_95_vs_observed_leader"]=None
+                    continue
+                width=Z95*math.hypot(best["simc_sem"],row["simc_sem"])
+                lower=delta>width
+                row["pairwise_95_vs_observed_leader"]={
+                    "difference_dps":delta,"halfwidth_approx":width,
+                    "interval_approx":[delta-width,delta+width],
+                    "label":("OBSERVED_LOWER_AT_NOMINAL_95" if lower else
+                             "OBSERVED_UNRESOLVED_AT_NOMINAL_95")}
+                if not lower:
+                    unresolved.append(row["ordinal"])
+        return {"schema":"addon_a_observed_comparison_v1","mode":meta["mode"],
+                "state":("PARTIAL" if outstanding else
+                         "COMPLETE" if rows else "NO_ELIGIBLE_CANDIDATES"),
+                "planned_count":total,"completed_count":completed,
+                "excluded_count":excluded,"outstanding_count":outstanding,
+                "counts":counts,"paused":meta["paused"]=="1",
+                "unique_observed_sessions":len(rows),
+                "duplicate_session_count":completed-len(rows),
+                "observed_leader_ordinal":rows[0]["ordinal"] if rows else None,
+                "nominal_95_unresolved_alternative_ordinals":unresolved,
+                "confidence_level":0.95,"pairwise_independence_verified":False,
+                "selection_multiplicity_corrected":False,
+                "global_optimum_proven":False,"rows":rows}
