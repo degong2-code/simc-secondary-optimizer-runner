@@ -190,7 +190,8 @@ def _installed_original_gear(root,catalog,build):
     return None
 
 
-def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exact_user=None):
+def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exact_user=None,
+                      pinned_refresh=None):
     """Positive planning evidence, not full admission.
 
     Reuse the exact installed catalogue, its original v167 and existing
@@ -228,7 +229,8 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
                                   default_ordinary_combat=True))
         try:
             refreshed,binding=bootstrap._selected_refresh_special_source(
-                user=user,gear=gear,stage_root=root)
+                user=user,gear=gear,stage_root=root,
+                **({"pinned":pinned_refresh} if pinned_refresh is not None else {}))
             indexed.update({r["item_id"]:r for r in refreshed})
         except bootstrap.UserScenarioBlocked as exc:
             if exact_user is not None:
@@ -252,7 +254,9 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
     # One read for the selected craft pool plus newly selected trinkets.
     # Never reopen a sealed generation for each Cartesian-product candidate.
     if (ids-set(known) or craft_ids) and gear is not None:
-        refreshed=owner.read_sealed_selectable_gear_generation(stage_root=root,build=build)
+        refreshed=owner.read_sealed_selectable_gear_generation(stage_root=root,build=build,
+            **({"generation_sha256":pinned_refresh["source_generation_sha256"]}
+               if pinned_refresh is not None else {}))
         candidate=(refreshed or {}).get("candidate",{})
         if all(candidate.get(k)==gear.get(k) for k in
                ("season_build","db2_display_season_id","expansion_id")):
@@ -328,7 +332,7 @@ def _inherited_count(controls,pair,sources):
         return None
 
 
-def verify_exact_two(sessions_root,request):
+def verify_exact_two(sessions_root,request,*,pinned_refresh=None):
     """Re-observe the exact selected scope with the actual v098 binder.
 
     Used only when the addon needs positive source evidence, never on
@@ -338,10 +342,13 @@ def verify_exact_two(sessions_root,request):
     user=core.user_scenario(request.controls,allow_inherent_variable=True,
                             default_ordinary_combat=True)
     sources=_observed_sources(sessions_root,request,request.controls["trinket_ids"],
-                              exact_user=user)
+                              exact_user=user,pinned_refresh=pinned_refresh)
     core.need(sources is not None and _positive_total(user,sources)==2,
               "ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING")
-    return sources["fixed_refresh_binding"]
+    binding=sources["fixed_refresh_binding"]
+    core.need(pinned_refresh is None or binding==pinned_refresh,
+              "ADDON_A_PREPARED_REFRESH_BINDING_DRIFT")
+    return binding
 
 
 def verify_smaller_exact_two(sessions_root,request):
@@ -409,14 +416,15 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                           "observed_limit_item_ids":list(observed),
                           **({k:sources[k] for k in ("fixed_refresh_binding","trinket_refresh_generation")
                               if sources[k] is not None} if sources is not None else {})}
+            user=(core.user_scenario(payload["controls"],allow_inherent_variable=True,
+                                     default_ordinary_combat=True)
+                  if small or sources is not None else None)
             if observed:
                 # Apply only positive trinket restrictions and explicitly
                 # added craft effects. Omitting unresolved additional effects
                 # in this lower-bound check cannot authorize admission. The
                 # exact untouched full request still goes to v098/v101.
                 import v101_common_representative_equipment as common
-                user=core.user_scenario(payload["controls"],allow_inherent_variable=True,
-                                        default_ordinary_combat=True)
                 subset={**user,"special_items":[],
                         "embellishments":[r for r in user["embellishments"]
                                           if "embellishment" in r["options"]]}
@@ -434,8 +442,6 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                     continue
             candidate={**candidate,"source_check":source_check}
             if small or sources is not None:
-                user=core.user_scenario(payload["controls"],allow_inherent_variable=True,
-                                        default_ordinary_combat=True)
                 try:
                     count=None if sources is None else _positive_total(user,sources)
                 except core.SessionBlocked as exc:
