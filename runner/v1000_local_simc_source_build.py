@@ -328,6 +328,9 @@ class LocalBuilder:
                              "game_build":build,"source_headers_checked":4,
                              "mode":"MSVC_RELEASE_CLI_IPO","parallel":parallel,
                              "native_dps_calls":0,
+                             **({"source_branch":source["source_branch"],
+                                 "source_origin":"OFFICIAL_LIVE_UPDATE_UNMERGED_POSSIBLE"}
+                                if source.get("source_origin")=="OFFICIAL_LIVE_UPDATE_UNMERGED_POSSIBLE" else {}),
                              "source_inventory":capture_source_inventory(
                                  tools,temp/"upstream",root,sha,build,env)}
                     result=self.manager.activate_local_compiled(exe,source_sha=sha,
