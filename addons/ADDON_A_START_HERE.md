@@ -1,6 +1,6 @@
 # SSfindout — Addon A REVIEW 시작
 
-이 선택형 패키지에는 일반 SSfindout과 Addon A가 함께 들어 있습니다. 기존 ZIP에 덮어쓰지 말고 별도 폴더에 압축 해제합니다. 일반 제품은 기존 START_HERE_AUTO_SETUP_AND_RUN.bat, Addon A를 사용하려면 START_ADDON_A_WINDOWS.bat를 실행합니다. 동일 사용자 Python 환경, 동일 SimC 연결·시즌 설치·로컬 작업공간·세션 캐시를 사용합니다. 두 실행기는 동일 로컬 포트 8765를 사용하므로 기존 서버를 종료한 뒤 다른 실행기를 시작하세요. 기존 계산 중에는 중단 상태를 확인한 뒤 종료하세요. 새 패키지를 여는 것만으로 설치 시즌 갱신이나 Native DPS 실행을 하지 않습니다.
+이 통합 REVIEW 패키지에는 일반 SSfindout과 Addon A가 함께 들어 있습니다. 기존 ZIP에 덮어쓰지 말고 별도 폴더에 압축 해제한 뒤 **START_HERE_AUTO_SETUP_AND_RUN.bat** 하나를 실행합니다. 일반 최적화와 장신구·장식 조합 최적화는 같은 웹앱에서 선택합니다. 동일 사용자 Python 환경, 동일 SimC 연결·시즌 설치·로컬 작업공간·세션 캐시를 사용합니다. 기존 서버는 계산 중단을 확인한 뒤 종료하세요. 새 패키지를 여는 것만으로 설치 시즌 갱신이나 Native DPS 실행을 하지 않습니다.
 
 ## 사용
 
