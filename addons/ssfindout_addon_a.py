@@ -241,6 +241,7 @@ def _observed_sources(sessions_root, request, trinket_ids):
     ids=set(trinket_ids)
     known={i:r for i,r in indexed.items() if i in ids and r.get("category")=="trinket"}
     trinket_generation=None
+    refreshed_trinket_ids=set()
     if ids-set(known) and gear is not None:
         refreshed=owner.read_sealed_selectable_gear_generation(stage_root=root,build=build)
         candidate=(refreshed or {}).get("candidate",{})
@@ -249,7 +250,9 @@ def _observed_sources(sessions_root, request, trinket_ids):
             additions={r["item_id"]:r for r in candidate.get("items",[])
                        if r["item_id"] in ids-set(known) and r.get("category")=="trinket"}
             known.update(additions)
-            if additions:trinket_generation=refreshed["source_generation_sha256"]
+            if additions:
+                trinket_generation=refreshed["source_generation_sha256"]
+                refreshed_trinket_ids=set(additions)
     crafted={i for i,r in known.items() if
         {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
             set(r.get("source_kinds",[]))|
@@ -257,13 +260,19 @@ def _observed_sources(sessions_root, request, trinket_ids):
     limits=owner.read_trinket_equipment_limits(
         stage_root=root,build=build,item_ids=set(known),crafted_ids=crafted)
     return {"indexed":indexed,"limits":limits,"fixed_pending":fixed_pending,
-            "fixed_refresh_binding":binding,"trinket_refresh_generation":trinket_generation}
+            "fixed_refresh_binding":binding,"trinket_refresh_generation":trinket_generation,
+            "refreshed_trinket_ids":refreshed_trinket_ids}
 
 
 def _positive_total(user,sources):
     """Core's observed count, never assert that missing effects are zero."""
     from v101_common_representative_equipment import validate_combined_inherent_embellishments
     core.need(not sources["fixed_pending"],"ADDON_A_FIXED_SPECIAL_SOURCE_PENDING")
+    binding=sources["fixed_refresh_binding"]
+    selected={row["item_id"] for row in user.get("trinkets",[])}
+    if binding is not None and selected & sources["refreshed_trinket_ids"]:
+        core.need(binding["source_generation_sha256"]==sources["trinket_refresh_generation"],
+                  "ADDON_A_REFRESH_SOURCE_GENERATION_DRIFT")
     return validate_combined_inherent_embellishments(
         user,sources["indexed"],core.need,trinket_limits=sources["limits"])
 
