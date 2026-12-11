@@ -221,8 +221,9 @@ def _observed_sources(sessions_root, request, trinket_ids):
     if fixed and gear is not None:
         # The actual v098 selected-source binder checks exact fixed options,
         # eligibility and season scope. Do not merge the entire A7 catalogue.
-        user=core.user_scenario({**request.controls,"embellishments":[]},
-                                allow_inherent_variable=True,default_ordinary_combat=True)
+        user=core.user_scenario({**request.controls,"trinket_ids":list(trinket_ids)[:2],
+                                 "embellishments":[]},allow_inherent_variable=True,
+                                 default_ordinary_combat=True)
         try:
             refreshed,binding=bootstrap._selected_refresh_special_source(
                 user=user,gear=gear,stage_root=root)
@@ -235,7 +236,6 @@ def _observed_sources(sessions_root, request, trinket_ids):
                 fixed_pending=True
     elif fixed:
         # A display projection is not proof of inherent effects.
-        # Older synthetic fixtures can supply exact original rows separately.
         fixed_pending=True
 
     ids=set(trinket_ids)
