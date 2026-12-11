@@ -277,4 +277,139 @@ class AddonAControlPlan(unittest.TestCase):
                             "start_request" not in p for p in plans))
 
 
+class AddonAExecution(unittest.TestCase):
+    """Actual campaign DB/lock and request schema, synthetic core I/O only."""
+    def setUp(self):
+        import tempfile
+        from ssfindout_addon_a_execution import create_campaign,advance,cancel,campaign_status
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder=pathlib.Path(tmp.name)/"campaign"
+        self.create=create_campaign;self.advance=advance;self.cancel=cancel
+        self.status=campaign_status
+        base=ux.standard_controls()
+        base["embellishments"]=craft_pair()
+        self.request=dict(controls=base,binary="fixture/simc",revision="a"*40,
+                     installed_season_game_build="12.1.7.71319",
+                     installed_manifest_sha256="b"*64,max_native_calls=64,
+                     continuous=True,max_elapsed_seconds=1800)
+        self.jobs=mock.Mock()
+        self.sid="a"*20
+        self.jobs.folder.side_effect=lambda sid: pathlib.Path(tmp.name)/sid
+        self.jobs.longrun_prepare.return_value={
+            "session_id":self.sid,"native_attempt_ceiling_cumulative":64,
+            "new_dps_native_calls":0}
+        self.core_state("NOT_STARTED")
+
+    def core_state(self,status,*,active=False,worker=None,completed=0,attempts=0):
+        self.jobs.longrun_status.return_value={
+            "enabled":True,"session_id":self.sid,"native_budget":64,
+            "active":active,"result_ready":completed>0,
+            "result_file_saved":completed>0,
+            "progress":{"status":status,"completed_jobs":completed,
+                        "native_attempts":attempts,
+                        "worker":{} if worker is None else {"status":worker}}}
+        self.jobs.is_active.return_value=active
+
+    def complete_core(self):
+        self.core_state("BUDGET_EXHAUSTED",worker="BUDGET_EXHAUSTED",
+                        completed=64,attempts=64)
+        result={"session_id":self.sid,"status":"BUDGET_EXHAUSTED",
+                "completed_cases":64,"native_calls_cumulative":64,
+                "global_optimum_proven":False,
+                "user_result":{"confidence_level":0.95,
+                               "observed_first_choice":{"observed_dps_mean":123456.0,
+                                                        "simc_sem":100.0}}}
+        req=self.jobs.longrun_prepare.call_args.args[0]
+        self.jobs.longrun_result.return_value=result
+        self.jobs.longrun_result_context.return_value={
+            "session_id":self.sid,"native_calls_cumulative":64,
+            "user_result":result["user_result"],
+            "user":ux.user_scenario(req.controls,allow_inherent_variable=True,
+                                    default_ordinary_combat=True)}
+        return result
+
+    def test_sequential_prepare_launch_pause_resume_and_completion(self):
+        self.assertEqual(self.create(self.folder,self.request,[11,22,33],
+                                     mode="trinkets"),3)
+        self.jobs.longrun_prepare.assert_not_called()
+        self.jobs.longrun_launch.assert_not_called()
+        self.assertEqual(self.status(self.folder)["counts"],{"PENDING":3})
+        first=self.advance(self.folder,self.jobs)
+        self.assertEqual(first,{"ordinal":1,"state":"PREPARED","session_id":self.sid})
+        self.jobs.longrun_launch.assert_not_called()
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"ACTIVE")
+        self.jobs.longrun_launch.assert_called_once()
+        self.core_state("CHECKPOINTED",active=True,worker="RUNNING",completed=2,attempts=2)
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"ACTIVE")
+        self.jobs.longrun_prepare.assert_called_once()
+        self.assertEqual(self.cancel(self.folder,self.jobs)["state"],"CAMPAIGN_PAUSED")
+        self.jobs.longrun_cancel.assert_called_once()
+        self.core_state("PAUSED_USER_CANCEL",worker="PAUSED_USER_CANCEL",
+                        completed=2,attempts=2)
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"CAMPAIGN_PAUSED")
+        self.assertEqual(self.jobs.longrun_launch.call_count,1)
+        self.assertEqual(self.advance(self.folder,self.jobs,resume=True)["state"],"ACTIVE")
+        self.assertEqual(self.jobs.longrun_launch.call_count,2)
+        self.complete_core()
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"COMPLETE")
+        self.jobs.longrun_result_context.assert_called_once()
+        self.assertEqual(self.status(self.folder)["counts"],{"COMPLETE":1,"PENDING":2})
+        # New independent session, not an overwrite or retry of candidate 1.
+        self.jobs.longrun_prepare.return_value={
+            "session_id":"b"*20,"native_attempt_ceiling_cumulative":64,
+            "new_dps_native_calls":0}
+        second=self.advance(self.folder,self.jobs)
+        self.assertEqual(second["ordinal"],2)
+        self.assertEqual(second["session_id"],"b"*20)
+        self.assertEqual(self.jobs.longrun_prepare.call_args.args[0].controls["trinket_ids"],
+                         [11,33])
+
+    def test_unconfirmed_launch_and_prepare_failures_hold_without_retry(self):
+        self.create(self.folder,self.request,[11,22,33],mode="trinkets")
+        self.advance(self.folder,self.jobs)
+        self.jobs.longrun_launch.side_effect=OSError("synthetic launch uncertainty")
+        with self.assertRaises(OSError):
+            self.advance(self.folder,self.jobs)
+        self.assertEqual(self.status(self.folder)["current"]["state"],"LAUNCHING")
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"HELD")
+        self.assertEqual(self.advance(self.folder,self.jobs,resume=True)["state"],"HELD")
+        self.jobs.longrun_launch.assert_called_once()
+        self.jobs.longrun_prepare.assert_called_once()
+        other=self.folder.with_name("prepare_failure")
+        self.create(other,self.request,[11,22],mode="trinkets")
+        self.jobs.longrun_prepare.side_effect=ValueError("synthetic source rejection")
+        with self.assertRaises(ValueError):
+            self.advance(other,self.jobs)
+        self.assertEqual(self.advance(other,self.jobs,resume=True)["state"],"HELD")
+        self.assertEqual(self.jobs.longrun_prepare.call_count,2)
+
+    def test_terminal_result_identity_and_saved_result_reuse(self):
+        self.create(self.folder,self.request,[11,22],mode="trinkets")
+        self.advance(self.folder,self.jobs)
+        result=self.complete_core()
+        self.jobs.longrun_result_context.return_value["user_result"]={
+            "confidence_level":0.95,"observed_first_choice":{"observed_dps_mean":1}}
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_CORE_RESULT_CONTEXT_DRIFT"):
+            self.advance(self.folder,self.jobs)
+        self.jobs.longrun_launch.assert_not_called()
+        self.jobs.longrun_result_context.return_value["user_result"]=result["user_result"]
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"COMPLETE")
+        self.assertEqual(self.advance(self.folder,self.jobs),{"state":"COMPLETE"})
+        self.jobs.longrun_launch.assert_not_called()
+
+    def test_all_excluded_and_pause_before_prepare(self):
+        rows=craft_pair()
+        rows[1]["slot"]=rows[0]["slot"]
+        self.create(self.folder,self.request,[11,22],rows)
+        self.assertEqual(self.advance(self.folder,self.jobs),{"state":"NO_ELIGIBLE_CANDIDATES"})
+        self.jobs.longrun_prepare.assert_not_called()
+        other=self.folder.with_name("paused")
+        self.create(other,self.request,[11,22],mode="trinkets")
+        self.cancel(other,self.jobs)
+        self.assertEqual(self.advance(other,self.jobs)["state"],"CAMPAIGN_PAUSED")
+        self.jobs.longrun_prepare.assert_not_called()
+        self.assertEqual(self.advance(other,self.jobs,resume=True)["state"],"PREPARED")
+
+
 if __name__=="__main__":unittest.main()
