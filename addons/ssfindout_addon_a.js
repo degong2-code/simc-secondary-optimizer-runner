@@ -96,7 +96,8 @@ document.addEventListener("DOMContentLoaded",()=>{
       PENDING:"대기",PREPARING:"준비 중",PREPARED:"준비 완료",ACTIVE:"계산 중",
       LAUNCHING:"실행 확인 중",PAUSED:"일시 중지",HELD:"확인 필요",
       EXCLUDED:"제외",UNRESOLVED:"원본 확인 필요",COMPLETE:"완료"}[k]||k)+" "+n);
-    status.textContent=(s.paused?"일시 중지 · ":"")+parts.join(" / ")+
+    const settling=s.paused&&["ACTIVE","LAUNCHING"].includes(s.current?.state);
+    status.textContent=(settling?"일시 중지 요청 · 현재 계산 종료 대기 · ":s.paused?"일시 중지 · ":"")+parts.join(" / ")+
       (s.current?.detail?" · "+s.current.detail:"");
     draw();
   }
@@ -175,11 +176,13 @@ document.addEventListener("DOMContentLoaded",()=>{
         // re-render the entire comparison. Refresh on state transition.
         if(stepKey!==lastStep||terminal.has(step.state))await refreshStatus();
         lastStep=stepKey;
+        if(step.detail==="ADDON_A_CANCEL_SETTLING")
+          status.textContent="일시 중지 요청 · 현재 계산이 종료된 후 다시 재개하세요.";
         busy=false;draw();
         if(terminal.has(step.state)&&!(step.state==="COMPLETE"&&step.ordinal!==undefined))break;
         if(step.state==="ACTIVE"||step.state==="LAUNCHING")await new Promise(resolve=>setTimeout(resolve,1500));
       }
-      if(!stopRequested)await renderComparison();
+      if(!stopRequested&&lastStep!=="CAMPAIGN_PAUSED:"+String(knownStatus?.current?.ordinal??""))await renderComparison();
     }catch(e){error(e);}
     finally{running=false;busy=false;draw();}
   }
