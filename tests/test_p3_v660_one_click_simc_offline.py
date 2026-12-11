@@ -271,6 +271,70 @@ class AutoProvision(unittest.TestCase):
         self.assertEqual(result["status"],"SOURCE_BUILD_REQUIRES_REMOTE_BUILDER")
         self.assertEqual(self.manager.installs,0)
 
+    def test_live_update_ref_exact_build_and_no_mutable_approval(self):
+        build=LIVE
+        branch="data-update-live-"+build.rsplit(".",1)[1]
+        url="https://api.github.com/repos/simulationcraft/simc/git/ref/heads/"+branch
+        class Response:
+            status=200
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def geturl(self):return url
+            def read(self,n):
+                return json.dumps({"ref":"refs/heads/"+branch,
+                     "object":{"type":"commit","sha":REV}}).encode()
+        getter=mock.Mock(return_value=Response())
+        self.assertEqual(updater.official_live_update_revision(build,open_url=getter),
+                         {"branch":branch,"revision_full":REV})
+        self.assertEqual(getter.call_args.args[0].full_url,url)
+        with self.assertRaisesRegex(updater.UpdateBlocked,"BUILD_INVALID"):
+            updater.official_live_update_revision("12.1.5.70961/evil",open_url=getter)
+
+        check=lambda live:{"candidate":None,"retail_compatibility":{
+            "status":"NO_COMPATIBLE_OFFICIAL_BINARY","head_source":{"status":"BUILD_MISMATCH"}}}
+        loader=mock.Mock(return_value={"branch":branch,"revision_full":REV})
+        builder=mock.Mock(return_value={"status":"LOCAL_BUILD_TOOLS_REQUIRED"})
+        kw=dict(live_loader=self.live,release_loader=lambda url:[],
+                official_checker=check,local_builder=builder,live_update_loader=loader)
+        offer=provision.prepare_one_click(self.manager,**kw)
+        self.assertEqual(offer["status"],"LIVE_UPDATE_SOURCE_APPROVAL_REQUIRED")
+        self.assertEqual(offer["source_only_candidate"]["revision_full"],REV)
+        builder.assert_not_called()
+        # A moved branch never compiles based on consent to the old pin.
+        loader.return_value={"branch":branch,"revision_full":"b"*40}
+        moved=provision.prepare_one_click(self.manager,**kw,approved_live_update_sha=REV)
+        self.assertEqual(moved["status"],"LIVE_UPDATE_SOURCE_APPROVAL_REQUIRED")
+        self.assertEqual(moved["source_only_candidate"]["revision_full"],"b"*40)
+        builder.assert_not_called()
+        accepted=provision.prepare_one_click(self.manager,**kw,approved_live_update_sha="b"*40)
+        self.assertEqual(accepted["status"],"LOCAL_BUILD_TOOLS_REQUIRED")
+        builder.assert_called_once()
+        self.assertEqual(builder.call_args.args[0]["revision_full"],"b"*40)
+        self.assertEqual(builder.call_args.args[1],build)
+
+    def test_live_update_mismatch_missing_and_default_priority(self):
+        branch="data-update-live-"+LIVE.rsplit(".",1)[1]
+        loader=mock.Mock(return_value={"branch":branch,"revision_full":REV})
+        builder=mock.Mock(return_value={"status":"LOCAL_BUILD_TOOLS_REQUIRED"})
+        # Default matching source takes priority, no branch lookup.
+        result=provision.prepare_one_click(self.manager,live_loader=self.live,
+            release_loader=lambda url:[],local_builder=builder,live_update_loader=loader)
+        self.assertEqual(result["status"],"LOCAL_BUILD_TOOLS_REQUIRED")
+        loader.assert_not_called()
+        builder.reset_mock()
+        kw=dict(live_loader=self.live,release_loader=lambda url:[],
+            local_builder=builder,live_update_loader=loader,
+            official_checker=lambda live:{"retail_compatibility":{}})
+        self.manager._candidate_source_proof=lambda *a,**k:{
+             "source_revision":REV,"source_build":"12.1.5.70783","source_headers_checked":0}
+        mismatch=provision.prepare_one_click(self.manager,**kw,approved_live_update_sha=REV)
+        self.assertEqual(mismatch["status"],"NO_COMPATIBLE_BINARY_AVAILABLE")
+        self.assertEqual(mismatch["source_diagnostics"]["live_update_source"]["status"],"BUILD_MISMATCH")
+        loader.return_value=None
+        missing=provision.prepare_one_click(self.manager,**kw)
+        self.assertEqual(missing["source_diagnostics"]["live_update_source"]["status"],"NOT_FOUND")
+        builder.assert_not_called()
+
     def test_local_authenticated_api_and_ui_implement_single_action(self):
         from tests.webui_behavior import run_web_behavior
         from html.parser import HTMLParser
@@ -350,6 +414,30 @@ assert.match(node("simc-auto-prepare-status").textContent,/로컬에서 빌드�
 assert.equal(node("simc-auto-prepare-btn").textContent,"업데이트 확인");
 assert.equal(node("simc-prepare-running").hidden,true);
 assert.equal(node("simc-technical-panel").open,false);
+// Explicit unmerged source approval remains tied to the same immutable pin.
+const livePin="a".repeat(40);
+const liveOffer={status:"LIVE_UPDATE_SOURCE_APPROVAL_REQUIRED",game_build:"12.1.7.71401",
+ source_only_candidate:{revision_full:livePin,source_branch:"data-update-live-71401",
+ source_origin:"OFFICIAL_LIVE_UPDATE_UNMERGED_POSSIBLE"}};
+payloads=[];decisions=[true,false];
+window.confirm=()=>decisions.shift();
+api=async(path,options)=>{payloads.push(options.payload);return liveOffer;};
+await autoPrepareSimc();
+assert.equal(payloads.length,1);
+assert.match(node("simc-auto-prepare-status").textContent,/별도 동의/);
+payloads=[];decisions=[true,true,true];
+api=async(path,options)=>{
+ if(path.endsWith("/status"))return {};
+ payloads.push(options.payload);
+ return payloads.length===1?liveOffer:payloads.length===2?
+ {status:"LOCAL_BUILD_TOOLS_REQUIRED",game_build:"12.1.7.71401",source_only_candidate:liveOffer.source_only_candidate}:
+ {status:"LOCAL_SOURCE_BUILT_INSTALLED",active_binary:"simc.exe",installed:{revision_short:livePin.slice(0,7)},
+ game_build:"12.1.7.71401",connection_preference_saved:true,source_only_candidate:liveOffer.source_only_candidate};
+};
+await autoPrepareSimc();
+assert.equal(payloads.length,3);
+assert.deepEqual(payloads[1],{allow_local_build:true,approved_live_update_sha:livePin});
+assert.deepEqual(payloads[2],{allow_local_build:true,allow_tool_install:true,approved_live_update_sha:livePin});
 let finish;
 api=async(path,options)=>{
  if(path.endsWith("/prepare-auto"))return new Promise(resolve=>{finish=resolve;});
