@@ -705,6 +705,7 @@ class AddonAExecution(unittest.TestCase):
 
 
     def test_inherent_effects_exact_two_in_all_modes(self):
+        import ssfindout_addon_a as addon
         from ssfindout_addon_a import iter_start_requests
         import v216_environment_build_coordinator as owner
         # Real v101 sealed marker contract; synthetic reader output only.
@@ -721,6 +722,10 @@ class AddonAExecution(unittest.TestCase):
         original=copy.deepcopy(self.request)
         with mock.patch.object(owner,"find_verified_installed_season_environment",
                                return_value=({},catalog)), \
+             mock.patch.object(addon,"_installed_original_gear",return_value={
+                 "season_build":"12.1.7.71319","db2_display_season_id":1,
+                 "expansion_id":11,"items":[fixed,*trinkets]}), \
+             mock.patch.object(owner,"read_sealed_selectable_gear_generation",return_value=None), \
              mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits):
             for mode,tpool,epool,expected in (("trinkets",[11,22],None,1),
                     ("embellishments",None,craft_pair(),2),
@@ -737,6 +742,88 @@ class AddonAExecution(unittest.TestCase):
                 if mode=="joint":
                     self.assertEqual(sum(not p["controls"]["embellishments"] for p in accepted),2)
         self.assertEqual(self.request,original)
+
+    def test_refreshed_fixed_special_and_trinket_use_core_sealed_source(self):
+        import ssfindout_addon_a as addon
+        import v216_environment_build_coordinator as owner
+        fixed={"item_id":88,"category":"special_effect_gear_candidate",
+               "source_kinds":["crafted_fixed_gear"],"inventory_type":16}
+        enriched={**fixed,"inherent_crafted_input":{
+            "basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",
+            "limit_category_id":9,"equipment_quantity":2}}
+        trinkets=[{"item_id":i,"category":"trinket"} for i in (11,22)]
+        new={"item_id":33,"category":"trinket","source_kinds":["crafted_fixed_gear"]}
+        scope={"season_build":"12.1.7.71319","db2_display_season_id":1,"expansion_id":11}
+        gear={**scope,"items":[fixed,*trinkets]}
+        sealed={"source_generation_sha256":"c"*64,
+                "candidate":{**scope,"items":[enriched,*trinkets,new]}}
+        catalog={"catalog":{"gear":{"slot_groups":{"back":[fixed],"trinket":trinkets}}}}
+        limits={33:{"kind":"embellishment","limit_category_id":9,"equipment_quantity":2}}
+        self.request["controls"].update(
+            special_items=[{"slot":"back","item_id":88,"ilevel":334,"options":{}}],
+            trinket_ids=[],embellishments=[])
+        original=copy.deepcopy(self.request)
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=({},catalog)), \
+             mock.patch.object(addon,"_installed_original_gear",return_value=gear), \
+             mock.patch.object(owner,"read_sealed_selectable_gear_generation",return_value=sealed) as refresh, \
+             mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits) as reader:
+            plans=list(addon.iter_start_requests(self.request,[11,22,33],craft_pair(),
+                                               sessions_root="fixture"))
+            self.assertEqual(refresh.call_count,2)  # fixed special + missing trinket, not per pair
+            reader.assert_called_once()
+            self.assertEqual(reader.call_args.kwargs["item_ids"],{11,22,33})
+            self.assertEqual(reader.call_args.kwargs["crafted_ids"],{33})
+            accepted=[p for p in plans if "start_request" in p and
+                      len(p["controls"]["embellishments"])<2]
+            self.assertEqual(len(accepted),4)
+            self.assertEqual(sum(not p["controls"]["embellishments"] for p in accepted),2)
+            self.assertTrue(all(p["source_check"]["positive_total_embellishment_count"]==2 and
+                                p["source_check"]["fixed_refresh_binding"]["source_generation_sha256"]=="c"*64
+                                and p["source_check"]["trinket_refresh_generation"]=="c"*64
+                                for p in accepted))
+            self.assertEqual(self.request,original)
+            # Same build but different season cannot authorize a smaller plan.
+            refresh.return_value={**sealed,"candidate":{**sealed["candidate"],
+                                                         "db2_display_season_id":2}}
+            self.request["controls"]["embellishments"]=craft_pair()[:1]
+            pending=list(addon.iter_start_requests(self.request,[11,22],mode="trinkets",
+                                                 sessions_root="fixture"))
+            self.assertEqual(pending[0]["status"],"EXACT_TWO_SOURCE_PENDING")
+            self.assertNotIn("start_request",pending[0])
+
+    def test_original_gear_receipt_exact_digest_not_latest_or_projection(self):
+        import tempfile
+        import json
+        import ssfindout_addon_a as addon
+        import v216_environment_build_coordinator as owner
+        with tempfile.TemporaryDirectory() as folder:
+            root=pathlib.Path(folder)
+            exact={"season_build":"12.1.7.71319","expansion_id":11,
+                   "db2_display_season_id":1,"items":[{"item_id":88}]}
+            newer={**exact,"items":[{"item_id":99}]}
+            def seal(sid,payload):
+                relative="source/"+sid+"/v167_candidates.json"
+                path=root/relative
+                def write():
+                    path.parent.mkdir(parents=True,exist_ok=True)
+                    path.write_text(json.dumps(payload),encoding="utf8")
+                owner.stage_engine.execute_stage(root=root,stage_id=sid,
+                    stage_version="derived-gear-catalog-v1",inputs={"fixture":sid},
+                    outputs={"candidate":relative},execute=write,
+                    validate=lambda _:True)
+                return path,owner.digest(path.read_bytes())
+            exact_path,sha=seal("season-gear-catalog-fixture-exact",exact)
+            seal("season-gear-catalog-fixture-new",newer)
+            catalog={"expansion_id":11,"source_provenance":{
+                "v191":{"sha256_by_input":{"gear":sha}}}}
+            # Real stage receipt/path/byte authentication; synthetic v167
+            # document validation is mocked, not a real season catalogue.
+            with mock.patch.object(owner.product_gear_db,"validate",side_effect=lambda doc:doc):
+                self.assertEqual(addon._installed_original_gear(root,catalog,exact["season_build"]),exact)
+                self.assertIsNone(addon._installed_original_gear(root,catalog,"12.1.7.71401"))
+                exact_path.write_text(json.dumps(newer),encoding="utf8")
+                self.assertIsNone(addon._installed_original_gear(root,catalog,exact["season_build"]))
 
     def test_smaller_fixed_rows_without_evidence_never_start(self):
         from ssfindout_addon_a_execution import comparison_report
