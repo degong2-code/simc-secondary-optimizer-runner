@@ -440,9 +440,11 @@ def comparison_report(folder):
                       "ADDON_A_COMPARISON_RESULT_INVALID")
             # Equal session ID can occur when core resolves different input
             # aliases to the same scenario. Do not weight or compare twice.
+            snapshot=(core.sha(row["result"].encode("utf8")),
+                      core.sha(row["effective_user"].encode("utf8")))
             if sid in seen:
-                entry,prior_result,prior_user=seen[sid]
-                core.need(result==prior_result and user==prior_user,
+                entry,prior_snapshot=seen[sid]
+                core.need(snapshot==prior_snapshot,
                           "ADDON_A_DUPLICATE_SESSION_RESULT_DRIFT")
                 entry["alias_ordinals"].append(row["ordinal"])
                 continue
@@ -457,7 +459,7 @@ def comparison_report(folder):
                    "observed_unique_candidates":u["observed_unique_candidates"],
                    "material_near_rating_alternative_count":len(u["material_near_alternatives"])}
             rows.append(entry)
-            seen[sid]=(entry,result,user)
+            seen[sid]=(entry,snapshot)
         rows.sort(key=lambda v:(-v["observed_dps_mean"],v["ordinal"]))
         unresolved=[]
         if rows:
