@@ -1,0 +1,102 @@
+"""Opt-in source ZIP/Windows launcher test; no real SimC or Native."""
+import hashlib
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+import zipfile
+
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"integration_probes"))
+import v181_windows_beta_packager as pack
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def verify(path,manifest):
+    with zipfile.ZipFile(path) as z:
+        assert z.testzip() is None
+        prefix=pack.PREFIX+"/"
+        expected={prefix+row["path"]:row for row in manifest["files"]}
+        assert set(z.namelist())==set(expected)|{prefix+"V181_PACKAGE_MANIFEST.json"}
+        assert json.loads(z.read(prefix+"V181_PACKAGE_MANIFEST.json"))==manifest
+        assert len({name.casefold() for name in z.namelist()})==len(z.namelist())
+        for name,row in expected.items():
+            raw=z.read(name)
+            assert len(raw)==row["size"] and sha(raw)==row["sha256"],name
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="addon-a-zip-") as directory:
+        root=pathlib.Path(directory)
+        normal=root/"normal.zip"
+        optional=root/"optional.zip"
+        a=pack.build(normal)
+        b=pack.build(optional,include_addon_a=True)
+        verify(normal,a);verify(optional,b)
+        originals={row["path"]:row for row in a["files"]}
+        extended={row["path"]:row for row in b["files"]}
+        assert set(extended)-set(originals)==set(pack.ADDON_A_FILES)
+        assert all(extended[name]==row for name,row in originals.items())
+        assert "optional_extensions" not in a
+        assert b["optional_extensions"]==["addon_a"]
+        assert not any(name.startswith("addons/test_") or "campaign.sqlite" in name
+                       for name in extended)
+        print("ADDON_A_PACKAGE_SHA_PASS shared="+str(len(originals))+
+              " optional="+str(len(pack.ADDON_A_FILES)),flush=True)
+        extracted=root/"extracted"
+        with zipfile.ZipFile(optional) as z:z.extractall(extracted)
+        app=extracted/pack.PREFIX
+        home=root/"home";home.mkdir()
+        local=root/"local";local.mkdir()
+        env=dict(os.environ,HOME=str(home),USERPROFILE=str(home),LOCALAPPDATA=str(local))
+        python=sys.executable
+        if os.name=="nt":
+            # Same documented user runtime path; actual venv, no new pip
+            # install or Python download (test deps already present).
+            venv=local/"SIMC_Secondary_Optimizer"/"web-python"
+            subprocess.run([python,"-m","venv","--system-site-packages",str(venv)],
+                           check=True,env=env,timeout=90)
+            python=str(venv/"Scripts"/"python.exe")
+            for bat in ("START_HERE_AUTO_SETUP_AND_RUN.bat","START_ADDON_A_WINDOWS.bat"):
+                result=subprocess.run(["cmd","/d","/c",bat,"--check"],cwd=app,
+                    env=env,capture_output=True,text=True,timeout=40)
+                assert result.returncode==0 and "[READY]" in result.stdout, result.stdout+result.stderr
+                if bat=="START_ADDON_A_WINDOWS.bat":
+                    assert "Optional Addon A" in result.stdout,result.stdout
+            print("ADDON_A_WINDOWS_SHARED_SETUP_CHECK_PASS",flush=True)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            port=sock.getsockname()[1]
+        base="http://127.0.0.1:"+str(port)
+        server=subprocess.Popen([python,"-u",str(app/"addons/ssfindout_addon_a_web.py"),
+                                 "--port",str(port)],cwd=app,env=env,
+                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(150):
+                assert server.poll() is None,"extracted server exited"
+                try:
+                    with urlopen(base+"/api/v1/health",timeout=1) as response:
+                        if response.status==200:break
+                except OSError:time.sleep(.1)
+            else:raise AssertionError("extracted server not ready")
+            with urlopen(base+"/") as response:
+                assert b"/assets/addon-a.js" in response.read()
+            with urlopen(base+"/assets/addon-a.js") as response:
+                assert b"/api/v1/addon-a/campaigns" in response.read()
+            assert not list(home.rglob("campaign.sqlite3"))
+            print("ADDON_A_EXTRACTED_LOOPBACK_PASS Native=0",flush=True)
+        finally:
+            server.terminate()
+            try:server.wait(timeout=10)
+            except subprocess.TimeoutExpired:server.kill();server.wait()
+
+
+if __name__=="__main__":main()
