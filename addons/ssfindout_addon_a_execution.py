@@ -96,7 +96,8 @@ def _finished(db):
 def _view(row,state=None):
     return {"ordinal":row["ordinal"],"state":state or row["state"],
             "session_id":row["session_id"],
-            **({"detail":row["detail"]} if row["detail"] and\n               state in (None,"HELD","CAMPAIGN_PAUSED") else {})}
+            **({"detail":row["detail"]} if row["detail"] and
+               state in (None,"HELD","CAMPAIGN_PAUSED") else {})}
 
 
 def _session(jobs,row):
