@@ -35,15 +35,17 @@ def _trinket_pool(base_controls,trinket_ids,mode):
 
 
 def iter_control_candidates(base_controls, trinket_ids=None,
-                            embellishment_candidates=None, *, mode="joint"):
+                            embellishment_candidates=None, *, mode="joint",
+                            _source_counts=None):
     """Yield plans for one explicit independent comparison mode.
 
     trinkets: enumerate pairs, preserve the exact two fixed craft rows.
     embellishments: preserve the ordered fixed trinkets, enumerate craft pairs.
     joint: enumerate both. Default joint preserves the earlier internal API.
     A pool for a fixed dimension is an error, never silently ignored.
-    All emitted plans have two selected craft rows; source-dependent inherent
-    effects and actual legal total count still require core verification.
+    Default source-free scope remains two selected craft rows. The internal
+    source-backed caller may add smaller physical-row selections ONLY for
+    positively observed inherent effects; actual legal total is core-owned.
     Unordered distinct pairs use stable first-seen slot order; reversed
     trinket-slot performance is not established equivalent. Fixed selections
     are copied without normalization, reordering, or implicit substitutions.
@@ -54,7 +56,8 @@ def iter_control_candidates(base_controls, trinket_ids=None,
     if mode=="trinkets":
         core.need(embellishment_candidates is None,"ADDON_A_FIXED_CRAFTS_NO_POOL")
         rows=fixed.get("embellishments")
-        core.need(type(rows) is list and len(rows)==2,
+        core.need(type(rows) is list and
+                  (len(rows)==2 or (_source_counts is not None and len(rows)<2)),
                   "ADDON_A_TWO_FIXED_CRAFT_ROWS_REQUIRED")
         core.validated_selected_gear(rows,"crafted",2,allow_inherent_variable=True)
     else:
@@ -67,7 +70,8 @@ def iter_control_candidates(base_controls, trinket_ids=None,
             key=core.canonical(row)
             if key not in seen:
                 seen.add(key);rows.append(row)
-        core.need(len(rows)>=2,"ADDON_A_TWO_DISTINCT_CRAFT_ROWS_REQUIRED")
+        core.need(len(rows)>=2 or _source_counts is not None,
+                  "ADDON_A_TWO_DISTINCT_CRAFT_ROWS_REQUIRED")
         fixed["embellishments"]=[]
     if mode!="embellishments":
         fixed["trinket_ids"]=ids[:2]
@@ -77,8 +81,10 @@ def iter_control_candidates(base_controls, trinket_ids=None,
     pairs=(iter((tuple(ids),)) if mode=="embellishments"
            else itertools.combinations(ids,2))
     for pair in pairs:
+        counts=(2,) if _source_counts is None else _source_counts(pair)
         selections=(iter((tuple(rows),)) if mode=="trinkets"
-                    else itertools.combinations(rows,2))
+                    else itertools.chain.from_iterable(
+                        itertools.combinations(rows,n) for n in counts))
         for selected in selections:
             ordinal+=1
             controls=copy.deepcopy(fixed)
@@ -98,9 +104,10 @@ def iter_control_candidates(base_controls, trinket_ids=None,
                 yield {"ordinal":ordinal,"mode":mode,
                        "status":"PENDING_CORE_SOURCE_VALIDATION",
                        "controls":controls}
+    core.need(ordinal>0,"ADDON_A_EXACT_TWO_SOURCE_OR_POOL_PENDING")
 
 
-def _observed_trinket_limits(sessions_root, request, trinket_ids):
+def _observed_sources(sessions_root, request, trinket_ids):
     """Reuse the exact installed catalog and sealed limit reader once.
 
     Only original catalog trinkets are checked in this narrow first pass.
@@ -125,10 +132,51 @@ def _observed_trinket_limits(sessions_root, request, trinket_ids):
         {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
             set(r.get("source_kinds",[]))|
             {e.get("source") for e in r.get("source_evidence",[])})}
-    return owner.read_trinket_equipment_limits(
+    limits=owner.read_trinket_equipment_limits(
         stage_root=pathlib.Path(sessions_root).expanduser().resolve()/
                    "_fresh_season_sources"/("wago_"+build),
         build=build,item_ids=set(known),crafted_ids=crafted)
+    indexed={r["item_id"]:r for group in catalog["catalog"]["gear"]["slot_groups"].values()
+             for r in group}
+    return {"indexed":indexed,"limits":limits}
+
+
+def _positive_total(user,sources):
+    """Core's observed count, not an assertion that missing effects are zero.
+
+    Original catalog and positive sealed trinket observations only. Unresolved
+    special/craft input is held by the existing validator. The existing core
+    performs full admission, including refreshed rows and the maximum cap.
+    """
+    from v101_common_representative_equipment import validate_combined_inherent_embellishments
+    return validate_combined_inherent_embellishments(
+        user,sources["indexed"],core.need,trinket_limits=sources["limits"])
+
+
+def _inherited_count(controls,pair,sources):
+    if sources is None:
+        return None
+    user=core.user_scenario({**controls,"trinket_ids":list(pair),"embellishments":[]},
+                            allow_inherent_variable=True,default_ordinary_combat=True)
+    try:
+        return _positive_total(user,sources)
+    except core.SessionBlocked:
+        # A base subset cannot authorize smaller rows when its positive
+        # evidence is invalid or unresolved. Full candidates use core below.
+        return None
+
+
+def verify_smaller_exact_two(sessions_root,request):
+    """Recheck positive evidence for fewer than two explicit rows locally.
+    Call only on this narrow addon extension, never on ordinary core starts.
+    """
+    user=core.user_scenario(request.controls,allow_inherent_variable=True,
+                            default_ordinary_combat=True)
+    if len(user["embellishments"])==2:
+        return
+    sources=_observed_sources(sessions_root,request,request.controls["trinket_ids"])
+    core.need(sources is not None and _positive_total(user,sources)==2,
+              "ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING")
 
 
 def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
@@ -151,19 +199,26 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
               request.installed_manifest_sha256 is not None,
               "ADDON_A_EXACT_INSTALLED_SEASON_REQUIRED")
     fixed=request.model_dump(mode="json")
-    limits=None
-    source_loaded=False
+    sources=None
+    source_loaded=sessions_root is not None
+    if source_loaded:
+        sources=_observed_sources(sessions_root,request,
+                                  _trinket_pool(fixed["controls"],trinket_ids,mode))
+    limits=None if sources is None else sources["limits"]
+    def counts(pair):
+        inherited=_inherited_count(fixed["controls"],pair,sources)
+        # Do not enumerate speculative zero/one-effect scenarios. Add a
+        # smaller physical-row count only on positive source evidence.
+        return (2,2-inherited) if inherited in (1,2) else (2,)
     for candidate in iter_control_candidates(fixed["controls"],trinket_ids,
-                                              embellishment_candidates,mode=mode):
+            embellishment_candidates,mode=mode,
+            _source_counts=counts if source_loaded else None):
         if candidate["status"]!="PENDING_CORE_SOURCE_VALIDATION":
             yield candidate
             continue
         payload=LongRunStartRequest.model_validate(
             {**fixed,"controls":candidate["controls"]}).model_dump(mode="json")
-        if sessions_root is not None and not source_loaded:
-            limits=_observed_trinket_limits(sessions_root,request,
-                                            _trinket_pool(fixed['controls'],trinket_ids,mode))
-            source_loaded=True
+        small=len(payload["controls"]["embellishments"])<2
         if source_loaded:
             pair=payload["controls"]["trinket_ids"]
             observed={i:limits[i] for i in pair if limits is not None and i in limits}
@@ -194,4 +249,23 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                            "reason":reason,"source_check":source_check}
                     continue
             candidate={**candidate,"source_check":source_check}
+            if small:
+                user=core.user_scenario(payload["controls"],allow_inherent_variable=True,
+                                        default_ordinary_combat=True)
+                try:
+                    count=None if sources is None else _positive_total(user,sources)
+                except core.SessionBlocked as exc:
+                    reason=str(exc)
+                    if reason in ("V106_TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",
+                                  "V106_INHERENT_EMBELLISHMENT_CATEGORY_CONFLICT",
+                                  "V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"):
+                        yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT","reason":reason}
+                        continue
+                    count=None
+                if count!=2:
+                    yield {**candidate,"status":"EXACT_TWO_SOURCE_PENDING",
+                           "reason":"ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING"}
+                    continue
+                candidate={**candidate,"source_check":{**source_check,
+                    "positive_total_embellishment_count":2}}
         yield {**candidate,"start_request":payload}
