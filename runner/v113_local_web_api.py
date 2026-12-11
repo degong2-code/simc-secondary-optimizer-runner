@@ -1230,6 +1230,7 @@ class SimCAutoPrepareRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     allow_local_build: bool = False
     allow_tool_install: bool = False
+    approved_live_update_sha: str | None = Field(default=None,pattern=r"^[a-f0-9]{40}$")
 
 class SeasonSourceInvestigationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -5387,7 +5388,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 **({"progress":observe} if tracked else {}),
                 **({"local_builder":lambda source,build:local_builder.build(source,build,
                     allow_tool_install=request.allow_tool_install)}
-                   if request is not None and request.allow_local_build else {}))
+                   if request is not None and request.allow_local_build else {}),
+                **({"approved_live_update_sha":request.approved_live_update_sha}
+                   if request is not None and request.approved_live_update_sha else {}))
             if result.get("status") in ("ALREADY_COMPATIBLE_MANAGED",
                     "OFFICIAL_BINARY_INSTALLED","PUBLIC_SELF_BUILT_BINARY_INSTALLED",
                     "LOCAL_SOURCE_BUILT_INSTALLED"):
