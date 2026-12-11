@@ -150,15 +150,57 @@ def iter_control_candidates(base_controls, trinket_ids=None,
     core.need(ordinal>0,"ADDON_A_EXACT_TWO_SOURCE_OR_POOL_PENDING")
 
 
-def _observed_sources(sessions_root, request, trinket_ids):
-    """Reuse the exact installed catalog and sealed limit reader once.
+def _installed_original_gear(root,catalog,build):
+    """Locate the exact v167 bytes already bound by the installed v191/v213.
 
-    Only original catalog trinkets are checked in this narrow first pass.
-    Refreshed/manual/unknown items and absent observations remain pending.
-    This is not full v098 admission or a new authority.
+    v191's menu projection omits source evidence and inherent markers.
+    Match the original input digest, not the latest catalogue or its name.
+    Reuse v217's receipt/path checks and v216's bounded compact reader.
+    No collection, writes, Native, or independent item authority.
+    """
+    import v216_environment_build_coordinator as owner
+    original=(catalog.get("source_provenance",{}).get("v191",{})
+              .get("sha256_by_input",{}) or {}).get("gear")
+    if not isinstance(original,str) or len(original)!=64:return None
+    stamps=root/".stage_receipts"
+    if not stamps.is_dir() or stamps.is_symlink():return None
+    paths=sorted(stamps.glob("season-gear-catalog-*.json"))
+    if len(paths)>64:return None
+    paths.extend(stamps/(sid+".json") for sid in
+                 ("fresh-ordinary-gear-source-candidates",
+                  "fresh-selectable-gear-with-delve-v697"))
+    stages=owner.stage_engine
+    for path in paths:
+        try:
+            stamp=stages._read_receipt(path)
+            if (stamp.get("stage_id")!=path.stem or
+                stamp.get("status")!="COMPLETE" or
+                stamp.get("outputs",{}).get("candidate",{}).get("sha256")!=original):
+                continue
+            relative=stamp["output_paths"]["candidate"]
+            files,_=stages._safe_paths(root,path.stem,{"candidate":relative})
+            gear=owner._read_verified_compact_gear_json(stamp,"candidate",files["candidate"])
+            owner.product_gear_db.validate(gear)
+            if (gear.get("season_build")==build and
+                gear.get("expansion_id")==catalog.get("expansion_id")):
+                return gear
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,
+                stages.StageExecutionBlocked):
+            continue
+    return None
+
+
+def _observed_sources(sessions_root, request, trinket_ids):
+    """Positive planning evidence, not full admission.
+
+    Reuse the exact installed catalogue, its original v167 and existing
+    sealed A7 readers. Fixed special choices are resolved once, not once
+    per combination. Newly selected trinkets use the same-season A7 source.
+    Core preparation remains authoritative for all physical selections.
     """
     import pathlib
     import v216_environment_build_coordinator as owner
+    import v098_target_user_scenario_bootstrap as bootstrap
 
     build=request.installed_season_game_build
     matched=owner.find_verified_installed_season_environment(
@@ -168,30 +210,60 @@ def _observed_sources(sessions_root, request, trinket_ids):
     if matched is None:
         return None
     _,catalog=matched
+    root=pathlib.Path(sessions_root).expanduser().resolve()/"_fresh_season_sources"/("wago_"+build)
+    gear=_installed_original_gear(root,catalog,build)
+    rows=(gear["items"] if gear is not None else
+          [r for group in catalog["catalog"]["gear"]["slot_groups"].values() for r in group])
+    indexed={r["item_id"]:r for r in rows}
+    fixed=request.controls.get("special_items",[])
+    binding=None
+    fixed_pending=False
+    if fixed and gear is not None:
+        # The actual v098 selected-source binder checks exact fixed options,
+        # eligibility and season scope. Do not merge the entire A7 catalogue.
+        user=core.user_scenario({**request.controls,"embellishments":[]},
+                                allow_inherent_variable=True,default_ordinary_combat=True)
+        try:
+            refreshed,binding=bootstrap._selected_refresh_special_source(
+                user=user,gear=gear,stage_root=root)
+            indexed.update({r["item_id"]:r for r in refreshed})
+        except bootstrap.UserScenarioBlocked:
+            fixed_pending=True
+        for row in user["special_items"]:
+            origin=row["options"].get("redirected_base_stats",row["item_id"])
+            if not str(origin).isdigit() or int(origin) not in indexed:
+                fixed_pending=True
+    elif fixed:
+        # A display projection is not proof of inherent effects.
+        # Older synthetic fixtures can supply exact original rows separately.
+        fixed_pending=True
+
     ids=set(trinket_ids)
-    known={r["item_id"]:r for group in catalog["catalog"]["gear"]["slot_groups"].values()
-           for r in group if r["item_id"] in ids and r["category"]=="trinket"}
+    known={i:r for i,r in indexed.items() if i in ids and r.get("category")=="trinket"}
+    trinket_generation=None
+    if ids-set(known) and gear is not None:
+        refreshed=owner.read_sealed_selectable_gear_generation(stage_root=root,build=build)
+        candidate=(refreshed or {}).get("candidate",{})
+        if all(candidate.get(k)==gear.get(k) for k in
+               ("season_build","db2_display_season_id","expansion_id")):
+            additions={r["item_id"]:r for r in candidate.get("items",[])
+                       if r["item_id"] in ids-set(known) and r.get("category")=="trinket"}
+            known.update(additions)
+            if additions:trinket_generation=refreshed["source_generation_sha256"]
     crafted={i for i,r in known.items() if
         {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
             set(r.get("source_kinds",[]))|
             {e.get("source") for e in r.get("source_evidence",[])})}
     limits=owner.read_trinket_equipment_limits(
-        stage_root=pathlib.Path(sessions_root).expanduser().resolve()/
-                   "_fresh_season_sources"/("wago_"+build),
-        build=build,item_ids=set(known),crafted_ids=crafted)
-    indexed={r["item_id"]:r for group in catalog["catalog"]["gear"]["slot_groups"].values()
-             for r in group}
-    return {"indexed":indexed,"limits":limits}
+        stage_root=root,build=build,item_ids=set(known),crafted_ids=crafted)
+    return {"indexed":indexed,"limits":limits,"fixed_pending":fixed_pending,
+            "fixed_refresh_binding":binding,"trinket_refresh_generation":trinket_generation}
 
 
 def _positive_total(user,sources):
-    """Core's observed count, not an assertion that missing effects are zero.
-
-    Original catalog and positive sealed trinket observations only. Unresolved
-    special/craft input is held by the existing validator. The existing core
-    performs full admission, including refreshed rows and the maximum cap.
-    """
+    """Core's observed count, never assert that missing effects are zero."""
     from v101_common_representative_equipment import validate_combined_inherent_embellishments
+    core.need(not sources["fixed_pending"],"ADDON_A_FIXED_SPECIAL_SOURCE_PENDING")
     return validate_combined_inherent_embellishments(
         user,sources["indexed"],core.need,trinket_limits=sources["limits"])
 
@@ -270,7 +342,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
             observed={i:limits[i] for i in pair if limits is not None and i in limits}
             source_check={"status":("EXACT_INSTALL_NOT_FOUND" if limits is None
                                     else "OBSERVED_TRINKET_LIMIT_SUBSET"),
-                          "observed_limit_item_ids":list(observed)}
+                          "observed_limit_item_ids":list(observed),\n                          **({k:sources[k] for k in ("fixed_refresh_binding","trinket_refresh_generation")\n                              if sources[k] is not None} if sources is not None else {})}
             if observed:
                 # Apply only positive trinket restrictions and explicitly
                 # added craft effects. Omitting unresolved additional effects
