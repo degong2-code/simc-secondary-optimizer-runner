@@ -5138,7 +5138,8 @@ class LocalJobs:
 
 def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                update_platform=None, source_credential_store=None,
-               workspace_manager=None, simc_root=None, workspace_restart=None):
+               workspace_manager=None, simc_root=None, workspace_restart=None,
+               optional_web_extension=None):
     jobs=LocalJobs(root or sessions.DEFAULT_ROOT,
                    source_credential_store=source_credential_store)
     simc_root=pathlib.Path(simc_root) if simc_root is not None else jobs.root.parent
@@ -5151,6 +5152,13 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 version="113.0",openapi_url=None,docs_url=None,redoc_url=None)
     app.state.jobs=jobs
     app.state.simc_updates=updater
+    # Trusted, explicitly installed local extension only. Default core has no
+    # addon import, dependency, routes or extra startup reads.
+    extension_script=(optional_web_extension.script_path
+                      if optional_web_extension is not None else None)
+    if extension_script is not None and not re.fullmatch(
+            r"/assets/[a-z][a-z0-9-]{0,63}\.js",extension_script):
+        raise ValueError("LOCAL_EXTENSION_SCRIPT_PATH_INVALID")
     simc_prefs=simc_connection.LocalSimCConnectionPrefs(simc_root)
     local_builder=simc_local_build.LocalBuilder(updater)
     season_inventory_lock=threading.Lock()
@@ -5233,7 +5241,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             return JSONResponse({"detail":{"code":"FOREIGN_ORIGIN_BLOCKED"}},403)
         if request.headers.get("sec-fetch-site")=="cross-site":
             return JSONResponse({"detail":{"code":"CROSS_SITE_BLOCKED"}},403)
-        if request.url.path not in ("/api/v1/health","/api/v1/bootstrap") and request.url.path not in PUBLIC_STATIC:
+        if request.url.path not in ("/api/v1/health","/api/v1/bootstrap") and request.url.path not in PUBLIC_STATIC and request.url.path!=extension_script:
             if not secrets.compare_digest(
                 request.headers.get("x-simc-local-token",""), key):
                 return JSONResponse({"detail":{"code":"LOCAL_TOKEN_REQUIRED"}},403)
@@ -5286,6 +5294,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
 
     @app.get("/")
     def index():
+        if extension_script is not None:
+            html=(WEB_ASSETS/"index.html").read_text("utf8")
+            html=html.replace("</head>",f'<script src="{extension_script}" defer></script></head>',1)
+            return Response(html,media_type="text/html")
         return FileResponse(WEB_ASSETS / "index.html",media_type="text/html")
 
     @app.get("/assets/app.js")
@@ -7144,9 +7156,11 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     @app.get("/api/v1/sessions/{session_id}/result")
     def result(session_id: str):
         return jobs.result(jobs.folder(session_id))
+    if optional_web_extension is not None:
+        optional_web_extension.mount(app,jobs)
     return app
 
-def main(argv=None):
+def main(argv=None, *, optional_web_extension=None):
     import argparse
     p=argparse.ArgumentParser(description="P1-WEB-2 local HTML webapp with existing SimC engine")
     p.add_argument("--host",default=LOCAL_HOST,choices=[LOCAL_HOST])
@@ -7179,7 +7193,8 @@ def main(argv=None):
                 server.should_exit=True
             app=create_app(root=selected/"runs",batch_root=batch_root,
                            workspace_manager=manager,simc_root=shared_simc,
-                           workspace_restart=request_restart)
+                           workspace_restart=request_restart,
+                           optional_web_extension=optional_web_extension)
             server=uvicorn.Server(uvicorn.Config(
                 app,host=LOCAL_HOST,port=args.port,
                 proxy_headers=False,access_log=False))
