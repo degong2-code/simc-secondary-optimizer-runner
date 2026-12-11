@@ -173,16 +173,20 @@ class AddonAControlPlan(unittest.TestCase):
                 reader.assert_called_once_with(stage_root=pathlib.Path(root).resolve()/
                     "_fresh_season_sources"/"wago_12.1.7.71319",
                     build="12.1.7.71319",item_ids={11,22,33},crafted_ids={33})
-            self.assertEqual(len(plans),6)
+            self.assertEqual(len(plans),12)
             blocked=[p for p in plans if p["status"]=="OBSERVED_SOURCE_CONFLICT"]
             pending=[p for p in plans if p["status"]=="PENDING_CORE_SOURCE_VALIDATION"]
-            self.assertEqual((len(blocked),len(pending)),(4,2))
+            self.assertEqual((len(blocked),len(pending)),(4,8))
             self.assertEqual({p["reason"] for p in blocked},{
                 "V106_TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",
                 "V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"})
             self.assertTrue(all("start_request" not in p for p in blocked))
-            self.assertTrue(all(p["controls"]["trinket_ids"][-1]==44 for p in pending))
-            self.assertTrue(all(len(p["controls"]["embellishments"])==2 for p in plans))
+            smaller=[p for p in pending if len(p["controls"]["embellishments"])==1]
+            self.assertEqual(len(smaller),6)
+            self.assertTrue(all(33 in p["controls"]["trinket_ids"] and
+                                p["source_check"]["positive_total_embellishment_count"]==2
+                                for p in smaller))
+            self.assertEqual(len([p for p in pending if len(p["controls"]["embellishments"])==2]),2)
             self.assertTrue(all(44 not in p["source_check"]["observed_limit_item_ids"]
                                 for p in pending))
             with mock.patch.object(owner,"find_verified_installed_season_environment",
@@ -698,6 +702,79 @@ class AddonAExecution(unittest.TestCase):
             db.execute("UPDATE candidates SET result=? WHERE ordinal=1",(ux.canonical(result),))
         with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_COMPARISON_RESULT_INVALID"):
             comparison_report(self.folder)
+
+
+    def test_inherent_effects_exact_two_in_all_modes(self):
+        from ssfindout_addon_a import iter_start_requests
+        import v216_environment_build_coordinator as owner
+        # Real v101 sealed marker contract; synthetic reader output only.
+        fixed={"item_id":88,"category":"special_effect_gear_candidate",
+               "source_kinds":["crafted_fixed_gear"],
+               "inherent_crafted_input":{"basis":"SEALED_FIXED_DIRECT_EFFECT_TARGET_ILEVEL",
+                                         "limit_category_id":9,"equipment_quantity":2}}
+        trinkets=[{"item_id":i,"category":"trinket"} for i in (11,22,33)]
+        catalog={"catalog":{"gear":{"slot_groups":{"back":[fixed],"trinket":trinkets}}}}
+        limits={33:{"kind":"embellishment","limit_category_id":9,"equipment_quantity":2}}
+        self.request["controls"].update(
+            special_items=[{"slot":"back","item_id":88,"ilevel":334,"options":{}}],
+            trinket_ids=[11,22],embellishments=craft_pair()[:1])
+        original=copy.deepcopy(self.request)
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=({},catalog)), \
+             mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits):
+            for mode,tpool,epool,expected in (("trinkets",[11,22],None,1),
+                    ("embellishments",None,craft_pair(),2),
+                    ("joint",[11,22,33],craft_pair(),4)):
+                plans=list(iter_start_requests(self.request,tpool,epool,mode=mode,
+                                               sessions_root="fixture"))
+                accepted=[p for p in plans if "start_request" in p and
+                          len(p["controls"]["embellishments"])<2]
+                self.assertEqual(len(accepted),expected)
+                self.assertTrue(all(p["source_check"]["positive_total_embellishment_count"]==2
+                                    for p in accepted))
+                self.assertTrue(all(p["controls"]["special_items"]==original["controls"]["special_items"]
+                                    for p in accepted))
+                if mode=="joint":
+                    self.assertEqual(sum(not p["controls"]["embellishments"] for p in accepted),2)
+        self.assertEqual(self.request,original)
+
+    def test_smaller_fixed_rows_without_evidence_never_start(self):
+        from ssfindout_addon_a_execution import comparison_report
+        import v216_environment_build_coordinator as owner
+        self.request["controls"]["embellishments"]=craft_pair()[:1]
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=None):
+            self.create(self.folder,self.request,[11,22,33],mode="trinkets",
+                        sessions_root="fixture")
+        self.assertEqual(self.status(self.folder)["counts"],{"UNRESOLVED":3})
+        self.assertEqual(self.advance(self.folder,self.jobs),{"state":"PARTIAL_SOURCE_PENDING"})
+        report=comparison_report(self.folder)
+        self.assertEqual((report["state"],report["unresolved_source_count"],
+                          report["excluded_count"],report["outstanding_count"]),
+                         ("PARTIAL",3,0,3))
+        self.jobs.longrun_prepare.assert_not_called()
+        self.jobs.longrun_launch.assert_not_called()
+
+    def test_inherent_source_rechecked_before_prepare_and_launch(self):
+        import v216_environment_build_coordinator as owner
+        trinkets=[{"item_id":i,"category":"trinket"} for i in (11,22)]
+        catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets}}}}
+        limits={11:{"kind":"embellishment","limit_category_id":9,"equipment_quantity":2}}
+        self.request["controls"]["embellishments"]=craft_pair()[:1]
+        self.jobs.root=self.folder.parent
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=({},catalog)), \
+             mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits) as reader:
+            self.create(self.folder,self.request,[11,22],mode="trinkets",sessions_root=self.jobs.root)
+            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"PREPARED")
+            self.assertEqual(reader.call_count,2)
+            reader.return_value={}
+            with self.assertRaisesRegex(ux.SessionBlocked,"EXACT_TWO_EFFECT_SOURCE_PENDING"):
+                self.advance(self.folder,self.jobs)
+            self.jobs.longrun_launch.assert_not_called()
+            reader.return_value=limits
+            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"ACTIVE")
+            self.jobs.longrun_launch.assert_called_once()
 
 
 if __name__=="__main__":unittest.main()
