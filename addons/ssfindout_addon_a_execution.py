@@ -63,7 +63,7 @@ def create_campaign(folder, base_request, trinket_ids=None,
             core.need(n>0,"ADDON_A_EMPTY_CAMPAIGN")
             db.executemany("INSERT INTO meta VALUES (?,?)",[
                 ("schema","addon_a_campaign_v1"),("mode",mode),
-                ("count",str(n)),("paused","0")])
+                ("count",str(n)),("paused","0"),("cursor","1")])
             db.commit()
         finally:
             db.close()
@@ -74,14 +74,23 @@ def _set(db, ordinal, state, *, sid=None, detail=None, result=None):
     db.execute("""UPDATE candidates SET state=?, session_id=COALESCE(?,session_id),
                  detail=?, result=COALESCE(?,result) WHERE ordinal=?""",
                (state,sid,detail,_json(result) if result is not None else None,ordinal))
+    if state=="COMPLETE":
+        db.execute("UPDATE meta SET value=? WHERE key='cursor'",(str(ordinal+1),))
     db.commit()
 
 
 def _current(db):
-    core.need(db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
-              =="addon_a_campaign_v1","ADDON_A_CAMPAIGN_SCHEMA")
-    return db.execute("""SELECT * FROM candidates WHERE state NOT IN
-                      ('COMPLETE','EXCLUDED') ORDER BY ordinal LIMIT 1""").fetchone()
+    meta=dict(db.execute("SELECT key,value FROM meta"))
+    core.need(meta.get("schema")=="addon_a_campaign_v1","ADDON_A_CAMPAIGN_SCHEMA")
+    cursor=int(meta["cursor"])
+    return db.execute("""SELECT * FROM candidates WHERE ordinal>=? AND state NOT IN
+                      ('COMPLETE','EXCLUDED') ORDER BY ordinal LIMIT 1""",
+                      (cursor,)).fetchone()
+
+
+def _finished(db):
+    observed=db.execute("SELECT 1 FROM candidates WHERE state='COMPLETE' LIMIT 1").fetchone()
+    return {"state":"COMPLETE" if observed else "NO_ELIGIBLE_CANDIDATES"}
 
 
 def _view(row,state=None):
@@ -121,8 +130,20 @@ def _inspect(jobs,row,request):
                   result.get("global_optimum_proven") is False and
                   result["user_result"].get("confidence_level")==0.95,
                   "ADDON_A_CORE_RESULT_DRIFT")
-        # Existing raw best-case input/receipt/context verification.
-        jobs.longrun_result_context(folder)
+        # Existing raw best-case input/receipt/context verification. Bind
+        # the result to the same saved observation and physical selection.
+        context=jobs.longrun_result_context(folder)
+        expected=core.user_scenario(request.controls,allow_inherent_variable=True,
+                                    default_ordinary_combat=True)
+        actual=context["user"]
+        core.need(context.get("session_id")==row["session_id"] and
+                  context.get("native_calls_cumulative")==result["native_calls_cumulative"] and
+                  context.get("user_result")==result["user_result"] and
+                  actual["trinkets"]==expected["trinkets"] and
+                  len(actual["embellishments"])==len(expected["embellishments"]) and
+                  all(all(a.get(k)==v for k,v in e.items())
+                      for a,e in zip(actual["embellishments"],expected["embellishments"])),
+                  "ADDON_A_CORE_RESULT_CONTEXT_DRIFT")
         return "COMPLETE",result
     if worker.get("status")==recorded and recorded in PAUSED:
         return "PAUSED",None
@@ -152,7 +173,7 @@ def advance(folder,jobs,*,resume=False):
     with _open(folder) as db:
         row=_current(db)
         if row is None:
-            return {"state":"COMPLETE"}
+            return _finished(db)
         if db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1":
             if not resume:
                 return _view(row,"CAMPAIGN_PAUSED")
@@ -205,7 +226,7 @@ def cancel(folder,jobs):
         db.execute("UPDATE meta SET value='1' WHERE key='paused'")
         db.commit()
         if row is None:
-            return {"state":"COMPLETE"}
+            return _finished(db)
         if row["session_id"] is not None:
             target=_session(jobs,row)
             if jobs.is_active(target):
