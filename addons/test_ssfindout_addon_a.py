@@ -912,10 +912,16 @@ class AddonAExecution(unittest.TestCase):
                 plan=json.loads(db.execute("SELECT plan FROM candidates").fetchone()[0])
             self.assertEqual(plan["prepared_exact_two"],{"selected_refresh_binding":expected})
             self.assertEqual(plan["start_request"]["controls"]["embellishments"],[variable,other])
-            refresh.return_value={**sealed,"source_generation_sha256":"d"*64}
-            with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_PREPARED_REFRESH_BINDING_DRIFT"):
+            newer={**sealed,"source_generation_sha256":"d"*64}
+            # The latest generation may change. A prepared session must
+            # re-open its exact older pin, not require the latest to match.
+            refresh.side_effect=lambda **kwargs: (
+                newer if kwargs.get("generation_sha256") is None else None)
+            with self.assertRaisesRegex(ux.SessionBlocked,"SELECTED_REFRESH_PINNED_SOURCE_UNAVAILABLE"):
                 self.advance(self.folder,self.jobs)
-            refresh.return_value=sealed
+            refresh.side_effect=lambda **kwargs: (
+                newer if kwargs.get("generation_sha256") is None else
+                sealed if kwargs["generation_sha256"]=="c"*64 else None)
             raw=replay_path.read_bytes()
             replay_path.write_bytes(raw+b" ")
             with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_PREPARED_REFRESH_REPLAY_SHA_DRIFT"):
@@ -928,6 +934,7 @@ class AddonAExecution(unittest.TestCase):
             self.assertEqual(self.advance(self.folder,self.jobs)["state"],"ACTIVE")
             self.jobs.longrun_launch.assert_called_once()
             self.jobs.longrun_prepare.assert_called_once()
+            self.assertEqual(refresh.call_args.kwargs["generation_sha256"],"c"*64)
 
     def test_original_gear_receipt_exact_digest_not_latest_or_projection(self):
         import tempfile
