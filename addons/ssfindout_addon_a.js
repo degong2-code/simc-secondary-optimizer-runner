@@ -1,12 +1,13 @@
 /* Optional same-page Addon A controller. No core solver or background service. */
 document.addEventListener("DOMContentLoaded",()=>{
   "use strict";
-  const host=document.querySelector(".submit-panel");
-  if(!host)return;
+  const host=document.getElementById("view-optimizer");
+  const submit=document.querySelector(".submit-panel");
+  if(!host||!submit)return;
   const prefix="/api/v1/addon-a/campaigns";
   const node=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;};
   const button=(label,action,cls="btn secondary")=>{const b=node("button",label,cls);b.type="button";b.addEventListener("click",action);return b;};
-  const panel=node("details","","fold");panel.id="addon-a-panel";
+  const panel=node("details","","panel fold");panel.id="addon-a-panel";
   panel.append(node("summary","장신구·장식 조합 최적화 (Addon A)"));
   panel.append(node("p","기존 직업·특성·목표 레벨·특수장비·소모품·전투 설정을 그대로 사용합니다. 선택 조합마다 CHMV를 독립 탐색합니다.","hint"));
   const mode=node("select");mode.id="addon-a-mode";mode.setAttribute("aria-label","Addon A 탐색 범위");
@@ -118,9 +119,10 @@ document.addEventListener("DOMContentLoaded",()=>{
         node("p",row.embellishments.map(craftName).join(" / "),"hint"),
         button("상세 결과",()=>{void openHistoryResult(row.session_id);}));
       const rating=row.absolute_rating_T;
-      const v=["crit_rating","haste_rating","mastery_rating","versatility_rating"].map(k=>rating[k]);
+      const statKeys=["crit_rating","haste_rating","mastery_rating","versatility_rating"];
+      const v=statKeys.map(k=>dpsFmt.format(rating[k])+" ("+dpsFmt.format(row.percent_of_final_T[k])+"%)");
       tr.append(gear,node("td",dpsFmt.format(row.observed_dps_mean)+" ± "+dpsFmt.format(row.simc_sem)),
-        node("td",v.map(x=>dpsFmt.format(x)).join(" / ")+" · T "+row.final_T),
+        node("td",v.join(" / ")+" · T "+row.final_T),
         node("td",row.pairwise_95_vs_observed_leader?.label==="OBSERVED_LOWER_AT_NOMINAL_95"?
           "명목 95% 열세":row.pairwise_95_vs_observed_leader?"명목 95% 미확정":"관측 1순위"));
       body.append(tr);
@@ -204,6 +206,14 @@ document.addEventListener("DOMContentLoaded",()=>{
   const controls=node("div","","actions");controls.append(createBtn,runBtn,cancelBtn,refreshBtn);
   panel.insertBefore(controls,status);
   host.append(panel);
+  // The core execution rail is intentionally narrow. Keep the full candidate
+  // and result view in the existing optimizer page at full content width.
+  const shortcut=button("장신구·장식 조합 최적화",()=>{
+    panel.open=true;panel.scrollIntoView({block:"start"});
+  });
+  shortcut.id="addon-a-open";
+  const startActions=document.getElementById("start-btn")?.closest(".actions");
+  if(startActions)startActions.after(shortcut);else submit.append(shortcut);
   panel.addEventListener("toggle",()=>{if(panel.open&&state.token&&!busy&&!running)void action(list);});
   draw(true);
 });
