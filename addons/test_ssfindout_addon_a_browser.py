@@ -51,12 +51,20 @@ def main():
                 options.add_argument(arg)
             driver=webdriver.Chrome(options=options)
             wait=WebDriverWait(driver,40)
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',inline:'nearest'})",element)
+                wait.until(lambda d:d.execute_script("""
+                    const e=arguments[0],r=e.getBoundingClientRect();
+                    const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+                    return hit&&(hit===e||e.contains(hit));
+                """,element))
+                element.click()
             def ready():
                 wait.until(lambda d:d.execute_script(
                     "return !!state.token&&state.pollTimer!==null&&!state.busy"))
                 driver.execute_script("switchView('optimizer')")
                 p=wait.until(lambda d:d.find_element(By.ID,"addon-a-panel"))
-                if p.get_attribute("open") is None:p.find_element(By.TAG_NAME,"summary").click()
+                if p.get_attribute("open") is None:click(p.find_element(By.TAG_NAME,"summary"))
                 wait.until(lambda d:d.find_element(By.ID,"addon-a-create").is_enabled())
                 return p
             driver.get(url)
@@ -82,13 +90,13 @@ def main():
             """,request)
             Select(driver.find_element(By.ID,"addon-a-mode")).select_by_value("trinkets")
             add=panel.find_element(By.XPATH,".//button[normalize-space()='현재 선택한 장신구 추가']")
-            add.click()
+            click(add)
             driver.execute_script("setAddonTrinkets(22,33)")
-            add.click()
+            click(add)
             lock=panel.find_element(By.CSS_SELECTOR,"input[aria-label='Fixture 33 고정']")
-            lock.click()
+            click(lock)
             assert lock.is_selected()
-            driver.find_element(By.ID,"addon-a-create").click()
+            click(driver.find_element(By.ID,"addon-a-create"))
             wait.until(lambda d:"대기 2" in d.find_element(By.ID,"addon-a-status").text)
             assert driver.execute_script("return window.addonBuildArgs")=={
                 "searchTrinkets":True,"searchCrafts":False}
@@ -106,7 +114,7 @@ def main():
                 assert plan["start_request"]["controls"]==expected
                 assert plan["locks"]["trinket_ids"]==[33]
             key=files[0].parent.name
-            driver.find_element(By.ID,"addon-a-cancel").click()
+            click(driver.find_element(By.ID,"addon-a-cancel"))
             wait.until(lambda d:"일시 중지" in d.find_element(By.ID,"addon-a-status").text)
             assert driver.execute_script("""
                 return performance.getEntriesByType('resource').filter(e=>
