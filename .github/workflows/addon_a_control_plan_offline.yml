@@ -35,3 +35,18 @@ jobs:
         run: |
           python -m pip install selenium
           python -u addons/test_ssfindout_addon_a_browser.py
+
+  package-review:
+    if: contains(github.event.head_commit.message, '[addon-a-package-once]')
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install existing web runtime only
+        run: python -m pip install -r requirements-web.txt
+      - name: Optional source ZIP and Windows startup verification (no Native)
+        run: python -u addons/test_ssfindout_addon_a_package.py
