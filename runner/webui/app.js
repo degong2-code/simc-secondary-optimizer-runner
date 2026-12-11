@@ -5856,7 +5856,8 @@ async function importSeasonModule(doc,profileText,allowManual=false){
   changeSeasonModule(doc,ref.variant_id,ref.manual_assignments??null);
 }
 
-function buildRequest({searchTrinkets=false,searchCrafts=false}={}) {
+function buildRequest() {
+  const {searchTrinkets=false,searchCrafts=false}=arguments[0]||{};
   // Optional outer combination planner supplies only the searched dimensions.
   // All ordinary calls retain the original complete input/validation path.
   requireAppliedSeasonModuleInputs();
