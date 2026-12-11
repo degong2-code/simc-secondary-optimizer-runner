@@ -529,4 +529,81 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.longrun_launch.assert_not_called()
 
 
+    def test_exact_core_physical_rejections_continue_without_dps_launch(self):
+        from ssfindout_addon_a_execution import read_excluded_candidate
+        from v113_local_web_api import blocked
+        from v098_target_user_scenario_bootstrap import UserScenarioBlocked
+        codes=("TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",
+               "INHERENT_EMBELLISHMENT_CATEGORY_CONFLICT",
+               "COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED")
+        # Use the real HTTP adapter mapping of the actual core exception.
+        self.create(self.folder,self.request,[11,22,33,44],mode="trinkets")
+        accepted={"session_id":self.sid,"native_attempt_ceiling_cumulative":64,
+                  "new_dps_native_calls":0}
+        self.jobs.longrun_prepare.side_effect=[
+            *(blocked(UserScenarioBlocked(code)) for code in codes),accepted]
+        for i,code in enumerate(codes,1):
+            self.assertEqual(self.advance(self.folder,self.jobs),
+                {"ordinal":i,"state":"EXCLUDED","session_id":None,"detail":code})
+            saved=read_excluded_candidate(self.folder,i)
+            self.assertEqual(saved["reason"],code)
+            self.assertEqual(saved["stage"],"CORE_PREPARE")
+        self.assertEqual(self.status(self.folder)["counts"],{"EXCLUDED":3,"PENDING":3})
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"PREPARED")
+        self.assertEqual(self.jobs.longrun_prepare.call_count,4)
+        self.jobs.longrun_launch.assert_not_called()
+
+    def test_unknown_source_and_nonprepare_errors_do_not_exclude(self):
+        from fastapi import HTTPException
+        from v113_local_web_api import blocked
+        from v098_target_user_scenario_bootstrap import UserScenarioBlocked
+        from ssfindout_addon_a_execution import read_excluded_candidate
+        code="COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"
+        errors=[blocked(UserScenarioBlocked("INHERENT_CRAFTED_INPUT_SOURCE_PENDING:back")),
+                blocked(UserScenarioBlocked("FINAL_SOCKET_EXACT_SOURCE_CAPACITY_PENDING")),
+                HTTPException(422,detail={"code":"SIMC_CURRENT_GAME_BUILD_MISMATCH"}),
+                HTTPException(409,detail={"code":code}),
+                HTTPException(422,detail={"code":code,"stage":"SEASON_ENVIRONMENT_BUILD"}),
+                ValueError(code)]
+        for i,error in enumerate(errors):
+            folder=self.folder.with_name("held_"+str(i))
+            self.create(folder,self.request,[11,22,33],mode="trinkets")
+            self.jobs.longrun_prepare.side_effect=error
+            with self.assertRaises(type(error)):
+                self.advance(folder,self.jobs)
+            self.assertEqual(self.status(folder)["counts"],{"HELD":1,"PENDING":2})
+            self.assertEqual(self.advance(folder,self.jobs,resume=True)["state"],"HELD")
+            with self.assertRaises(ux.SessionBlocked):
+                read_excluded_candidate(folder,1)
+        self.jobs.longrun_launch.assert_not_called()
+        folder=self.folder.with_name("launch_error")
+        self.jobs.longrun_prepare.side_effect=None
+        self.create(folder,self.request,[11,22],mode="trinkets")
+        self.advance(folder,self.jobs)
+        self.jobs.longrun_launch.side_effect=blocked(UserScenarioBlocked(code))
+        with self.assertRaises(HTTPException):
+            self.advance(folder,self.jobs)
+        self.assertEqual(self.status(folder)["counts"],{"LAUNCHING":1})
+        self.assertEqual(self.advance(folder,self.jobs)["state"],"HELD")
+        self.jobs.longrun_launch.assert_called_once()
+
+    def test_all_core_rejected_has_no_eligible_result_and_plan_reason(self):
+        from v113_local_web_api import blocked
+        from v098_target_user_scenario_bootstrap import UserScenarioBlocked
+        from ssfindout_addon_a_execution import read_excluded_candidate
+        self.create(self.folder,self.request,[11,22],mode="trinkets")
+        self.jobs.longrun_prepare.side_effect=blocked(UserScenarioBlocked(
+            "TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED"))
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"EXCLUDED")
+        self.assertEqual(self.advance(self.folder,self.jobs),{"state":"NO_ELIGIBLE_CANDIDATES"})
+        rows=craft_pair()
+        rows[1]["slot"]=rows[0]["slot"]
+        folder=self.folder.with_name("structural")
+        self.create(folder,self.request,[11,22],rows)
+        saved=read_excluded_candidate(folder,1)
+        self.assertEqual(saved["reason"],"V106_DUPLICATE_SELECTED_GEAR_SLOT")
+        self.assertEqual(saved["stage"],"PLAN")
+        self.jobs.longrun_launch.assert_not_called()
+
+
 if __name__=="__main__":unittest.main()
