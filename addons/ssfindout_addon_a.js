@@ -6,10 +6,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   const prefix="/api/v1/addon-a/campaigns";
   const node=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;};
   const button=(label,action,cls="btn secondary")=>{const b=node("button",label,cls);b.type="button";b.addEventListener("click",action);return b;};
-  const panel=node("details","","fold");
+  const panel=node("details","","fold");panel.id="addon-a-panel";
   panel.append(node("summary","장신구·장식 조합 최적화 (Addon A)"));
   panel.append(node("p","기존 직업·특성·목표 레벨·특수장비·소모품·전투 설정을 그대로 사용합니다. 선택 조합마다 CHMV를 독립 탐색합니다.","hint"));
-  const mode=node("select");mode.setAttribute("aria-label","Addon A 탐색 범위");
+  const mode=node("select");mode.id="addon-a-mode";mode.setAttribute("aria-label","Addon A 탐색 범위");
   for(const [value,label] of [["trinkets","장신구"],["embellishments","장식"],["joint","장신구 + 장식"]]){
     const o=node("option",label);o.value=value;mode.append(o);
   }
@@ -18,9 +18,9 @@ document.addEventListener("DOMContentLoaded",()=>{
   const trinkets=new Map(),crafts=new Map();
   let scope=null,campaign=null,running=false,busy=false,stopRequested=false;
   let knownStatus=null,driverTask=null,cancelPending=false;
-  const status=node("p","선택한 후보를 추가한 후 계산 계획을 만드세요.","hint");
+  const status=node("p","선택한 후보를 추가한 후 계산 계획을 만드세요.","hint");status.id="addon-a-status";
   status.setAttribute("role","status");status.setAttribute("aria-live","polite");
-  const restore=node("select");restore.setAttribute("aria-label","저장된 Addon A 캠페인");
+  const restore=node("select");restore.id="addon-a-restore";restore.setAttribute("aria-label","저장된 Addon A 캠페인");
   const listT=node("div"),listC=node("div");
   const tableWrap=node("div");
   const dpsFmt=new Intl.NumberFormat("ko-KR",{maximumFractionDigits:1});
@@ -200,6 +200,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     await refreshStatus();await renderComparison();
   }));
   panel.append(node("h3","실행 및 결과"),restore,status,tableWrap);
+  createBtn.id="addon-a-create";runBtn.id="addon-a-run";cancelBtn.id="addon-a-cancel";refreshBtn.id="addon-a-refresh";
   const controls=node("div","","actions");controls.append(createBtn,runBtn,cancelBtn,refreshBtn);
   panel.insertBefore(controls,status);
   host.append(panel);
