@@ -65,13 +65,12 @@ def main():
             subprocess.run([python,"-m","venv","--system-site-packages",str(venv)],
                            check=True,env=env,timeout=90)
             python=str(venv/"Scripts"/"python.exe")
-            for bat in ("START_HERE_AUTO_SETUP_AND_RUN.bat","START_ADDON_A_WINDOWS.bat"):
-                result=subprocess.run(["cmd","/d","/c",bat,"--check"],cwd=app,
-                    env=env,capture_output=True,text=True,timeout=40)
-                assert result.returncode==0 and "[READY]" in result.stdout, result.stdout+result.stderr
-                if bat=="START_ADDON_A_WINDOWS.bat":
-                    assert "Optional Addon A" in result.stdout,result.stdout
-            print("ADDON_A_WINDOWS_SHARED_SETUP_CHECK_PASS",flush=True)
+            assert not (app/"START_ADDON_A_WINDOWS.bat").exists()
+            result=subprocess.run(["cmd","/d","/c","START_HERE_AUTO_SETUP_AND_RUN.bat","--check"],cwd=app,
+                env=env,capture_output=True,text=True,timeout=40)
+            assert result.returncode==0 and "[READY]" in result.stdout, result.stdout+result.stderr
+            assert "Addon A included in the unified app" in result.stdout,result.stdout
+            print("ADDON_A_WINDOWS_UNIFIED_SETUP_CHECK_PASS",flush=True)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
