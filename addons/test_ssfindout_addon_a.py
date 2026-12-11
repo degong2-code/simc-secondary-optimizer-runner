@@ -800,6 +800,135 @@ class AddonAExecution(unittest.TestCase):
             self.assertEqual(pending[0]["status"],"EXACT_TWO_SOURCE_PENDING")
             self.assertNotIn("start_request",pending[0])
 
+    def test_refreshed_variable_craft_pool_and_added_overlap(self):
+        import ssfindout_addon_a as addon
+        import v216_environment_build_coordinator as owner
+        scope={"season_build":"12.1.7.71319","db2_display_season_id":1,"expansion_id":11}
+        original={"item_id":101,"category":"selectable_stat_craft",
+                  "source_kinds":["selectable_stat_craft"]}
+        marked={**original,"inherent_crafted_input":{
+            "basis":"SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL",
+            "limit_category_id":9,"equipment_quantity":2}}
+        # A newly discovered ID is not a verified recipe in the original
+        # installation. Never use it as positive smaller-row authorization.
+        provisional={**marked,"item_id":103}
+        trinkets=[{"item_id":i,"category":"trinket"} for i in (11,22,33)]
+        gear={**scope,"items":[original,*trinkets]}
+        sealed={"source_generation_sha256":"c"*64,
+                "candidate":{**scope,"items":[marked,provisional,*trinkets]}}
+        catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets}}}}
+        limits={33:{"kind":"embellishment","limit_category_id":9,"equipment_quantity":2}}
+        added,ordinary=craft_pair()
+        variable=copy.deepcopy(added)
+        del variable["options"]["embellishment"]
+        new={**variable,"slot":"hands","item_id":103}
+        pool=[variable,added,ordinary,new]
+        untouched=copy.deepcopy(self.request)
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=({},catalog)), \
+             mock.patch.object(addon,"_installed_original_gear",return_value=gear), \
+             mock.patch.object(owner,"read_sealed_selectable_gear_generation",return_value=sealed) as refresh, \
+             mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits) as reader:
+            plans=list(addon.iter_start_requests(self.request,[11,22,33],pool,
+                                               sessions_root="fixture"))
+            refresh.assert_called_once()
+            reader.assert_called_once()
+            def one(pair,craft):
+                return next(p for p in plans if p["controls"]["trinket_ids"]==pair
+                            and p["controls"]["embellishments"]==craft)
+            two=one([11,22],[variable,ordinary])
+            self.assertIn("start_request",two)
+            self.assertEqual(two["source_check"]["positive_total_embellishment_count"],2)
+            self.assertEqual(two["source_check"]["selected_craft_refresh_generation"],"c"*64)
+            overlap=one([11,22],[added,ordinary])
+            self.assertEqual(overlap["reason"],
+                "V106_INHERENT_VARIABLE_CRAFTED_ADDED_EFFECT_CONFLICT")
+            self.assertNotIn("start_request",overlap)
+            small=one([11,33],[variable])
+            self.assertEqual(small["source_check"]["positive_total_embellishment_count"],2)
+            self.assertIn("start_request",small)
+            self.assertEqual(one([11,33],[variable,ordinary])["status"],"OBSERVED_SOURCE_CONFLICT")
+            self.assertEqual(one([11,33],[new])["status"],"EXACT_TWO_SOURCE_PENDING")
+            self.assertNotIn("start_request",one([11,33],[new]))
+        self.assertEqual(self.request,untouched)
+        self.assertNotIn("inherent_crafted_input",original)
+
+    def test_prepared_exact_two_refresh_binding_and_replay_bytes(self):
+        import json
+        import sqlite3
+        import ssfindout_addon_a as addon
+        import v216_environment_build_coordinator as owner
+        from ssfindout_addon_a_execution import DB
+        scope={"season_build":"12.1.7.71319","db2_display_season_id":1,"expansion_id":11}
+        original={"item_id":101,"category":"selectable_stat_craft",
+                  "source_kinds":["selectable_stat_craft"]}
+        marked={**original,"inherent_crafted_input":{
+            "basis":"SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL",
+            "limit_category_id":9,"equipment_quantity":2}}
+        trinkets=[{"item_id":i,"category":"trinket"} for i in (11,22)]
+        gear={**scope,"items":[original,*trinkets]}
+        sealed={"source_generation_sha256":"c"*64,
+                "candidate":{**scope,"items":[marked,*trinkets]}}
+        catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets}}}}
+        expected={"source_generation_sha256":"c"*64,
+                  "selected_rows_sha256":ux.sha(ux.canonical([marked]).encode("utf8"))}
+        variable,other=craft_pair()
+        del variable["options"]["embellishment"]
+        self.request["controls"]["embellishments"]=[variable,other]
+        self.jobs.root=self.folder.parent
+        generated=self.jobs.folder(self.sid)/"generated"
+        generated.mkdir(parents=True)
+        replay_path=generated/"v436_selected_source_replay.json"
+        manifest_path=generated/"manifest.json"
+        def write_replay(binding):
+            identity=self.sid+"a"*44
+            replay={"schema":"v436_selected_fresh_v098_replay_v1",
+                    "user":self.prepared_inputs(self.jobs.folder(self.sid))["user"],
+                    "environment_result":{"selected_refresh_binding":binding},
+                    "selected_v435_identity_sha256":identity}
+            raw=(ux.canonical(replay)+"\n").encode("utf8")
+            replay_path.write_bytes(raw)
+            seal={"schema":ux.bootstrap.entry.SELECTED_FRESH_SEASON_SCHEMA,
+                  "selected_replay_file":replay_path.name,
+                  "selected_replay_sha256":ux.sha(raw),
+                  "installed_manifest_sha256":self.request["installed_manifest_sha256"],
+                  "selected_v435_identity_sha256":identity}
+            manifest_path.write_text(ux.canonical({
+                ux.bootstrap.entry.SELECTED_FRESH_SEASON_FIELD:seal}),encoding="utf8")
+            return raw
+        def prepare(_):
+            write_replay(expected)
+            return self.jobs.longrun_prepare.return_value
+        self.jobs.longrun_prepare.side_effect=prepare
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=({},catalog)), \
+             mock.patch.object(addon,"_installed_original_gear",return_value=gear), \
+             mock.patch.object(owner,"read_sealed_selectable_gear_generation",return_value=sealed) as refresh, \
+             mock.patch.object(owner,"read_trinket_equipment_limits",return_value={}):
+            self.create(self.folder,self.request,[11,22],mode="trinkets",
+                        sessions_root=self.jobs.root)
+            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"PREPARED")
+            with sqlite3.connect(self.folder/DB) as db:
+                plan=json.loads(db.execute("SELECT plan FROM candidates").fetchone()[0])
+            self.assertEqual(plan["prepared_exact_two"],{"selected_refresh_binding":expected})
+            self.assertEqual(plan["start_request"]["controls"]["embellishments"],[variable,other])
+            refresh.return_value={**sealed,"source_generation_sha256":"d"*64}
+            with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_PREPARED_REFRESH_BINDING_DRIFT"):
+                self.advance(self.folder,self.jobs)
+            refresh.return_value=sealed
+            raw=replay_path.read_bytes()
+            replay_path.write_bytes(raw+b" ")
+            with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_PREPARED_REFRESH_REPLAY_SHA_DRIFT"):
+                self.advance(self.folder,self.jobs)
+            write_replay({**expected,"selected_rows_sha256":"e"*64})
+            with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_PREPARED_REFRESH_BINDING_DRIFT"):
+                self.advance(self.folder,self.jobs)
+            self.jobs.longrun_launch.assert_not_called()
+            write_replay(expected)
+            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"ACTIVE")
+            self.jobs.longrun_launch.assert_called_once()
+            self.jobs.longrun_prepare.assert_called_once()
+
     def test_original_gear_receipt_exact_digest_not_latest_or_projection(self):
         import tempfile
         import json
