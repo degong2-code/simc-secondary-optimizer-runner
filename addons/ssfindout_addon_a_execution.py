@@ -61,7 +61,8 @@ def _open(folder):
 
 
 def create_campaign(folder, base_request, trinket_ids=None,
-                    embellishment_candidates=None, *, mode="joint", sessions_root=None):
+                    embellishment_candidates=None, *, mode="joint", sessions_root=None,
+                    locked_trinket_ids=None, locked_embellishments=None):
     """Explicit local creation, lazy plan consumption, no preparation/Native."""
     folder=pathlib.Path(folder)
     folder.mkdir(parents=True,exist_ok=False)
@@ -74,10 +75,16 @@ def create_campaign(folder, base_request, trinket_ids=None,
                 state TEXT NOT NULL, session_id TEXT, detail TEXT, result TEXT,
                 effective_user TEXT)""")
             n=0
+            locks=None
             for plan in iter_start_requests(base_request,trinket_ids,
-                    embellishment_candidates,mode=mode,sessions_root=sessions_root):
+                    embellishment_candidates,mode=mode,sessions_root=sessions_root,
+                    locked_trinket_ids=locked_trinket_ids,
+                    locked_embellishments=locked_embellishments):
                 n+=1
                 core.need(plan["ordinal"]==n,"ADDON_A_PLAN_ORDINAL_DRIFT")
+                if locks is None:
+                    locks=plan["locks"]
+                core.need(plan["locks"]==locks,"ADDON_A_LOCK_SCOPE_DRIFT")
                 state=("PENDING" if "start_request" in plan else
                        "UNRESOLVED" if plan["status"]=="EXACT_TWO_SOURCE_PENDING" else "EXCLUDED")
                 db.execute("INSERT INTO candidates VALUES (?,?,?,NULL,NULL,NULL,NULL)",
@@ -85,7 +92,7 @@ def create_campaign(folder, base_request, trinket_ids=None,
             core.need(n>0,"ADDON_A_EMPTY_CAMPAIGN")
             db.executemany("INSERT INTO meta VALUES (?,?)",[
                 ("schema","addon_a_campaign_v2"),("mode",mode),
-                ("count",str(n)),("paused","0"),("cursor","1")])
+                ("count",str(n)),("paused","0"),("cursor","1"),("locks",_json(locks))])
             db.commit()
         finally:
             db.close()
@@ -496,6 +503,7 @@ def comparison_report(folder):
         return {"schema":"addon_a_observed_comparison_v1","mode":meta["mode"],
                 "state":("PARTIAL" if outstanding else
                          "COMPLETE" if rows else "NO_ELIGIBLE_CANDIDATES"),
+                "locks":json.loads(meta.get("locks",'{"trinket_ids":[],"embellishments":[]}')),
                 "coverage":"EXPLICIT_TWO_ROWS_AND_POSITIVE_INHERENT_EXTENSIONS_ONLY",
                 "unresolved_source_count":counts.get("UNRESOLVED",0),
                 "planned_count":total,"completed_count":completed,
