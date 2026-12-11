@@ -25,6 +25,16 @@ BASE_FILES=(
     "requirements-web.txt",
     "WINDOWS_BETA_START_HERE.md",
 )
+# Optional extension: include only runtime bytes, never tests, campaigns,
+# or a separate copy of the core engine. Default inventory is unchanged.
+ADDON_A_FILES=(
+    "START_ADDON_A_WINDOWS.bat",
+    "addons/ssfindout_addon_a.py",
+    "addons/ssfindout_addon_a_execution.py",
+    "addons/ssfindout_addon_a_web.py",
+    "addons/ssfindout_addon_a.js",
+    "addons/ADDON_A_START_HERE.md",
+)
 CATEGORIES=(
     ("runner", {".py", ".html", ".js", ".css"}),
     ("data",{".json"}),
@@ -116,10 +126,10 @@ def historical_season_source(relative):
             and p.suffix==".json"))
 
 
-def select(root=ROOT,*,legacy_source_catalog=False):
+def select(root=ROOT,*,legacy_source_catalog=False,include_addon_a=False):
     root=pathlib.Path(root).resolve()
     choices={}
-    for name in BASE_FILES:
+    for name in BASE_FILES+(ADDON_A_FILES if include_addon_a else ()):
         p=root/name
         need(p.is_file() and not p.is_symlink(),"REQUIRED_FILE_MISSING:"+name)
         choices[name]=p
@@ -147,7 +157,7 @@ def select(root=ROOT,*,legacy_source_catalog=False):
     need(len(choices)>=75,"ABNORMALLY_SMALL_PRODUCT_PACKAGE")
     return choices
 
-def write_file_list(target,root=ROOT,*,legacy_source_catalog=False):
+def write_file_list(target,root=ROOT,*,legacy_source_catalog=False,include_addon_a=False):
     """Export current ZIP candidate paths from the ONE existing selector.
 
     File inclusion is not 78-element readiness, native verification, or
@@ -156,7 +166,8 @@ def write_file_list(target,root=ROOT,*,legacy_source_catalog=False):
     """
     target=pathlib.Path(target).resolve()
     need(target.suffix.lower()==".txt","FILE_LIST_EXTENSION_REQUIRED")
-    paths=sorted(select(root,legacy_source_catalog=legacy_source_catalog))
+    paths=sorted(select(root,legacy_source_catalog=legacy_source_catalog,
+                        include_addon_a=include_addon_a))
     target.parent.mkdir(parents=True,exist_ok=True)
     text=(
         "# SIMC Secondary Optimizer: CURRENT_BETA_PACKAGE_CANDIDATES\n"
@@ -169,10 +180,11 @@ def write_file_list(target,root=ROOT,*,legacy_source_catalog=False):
     return paths
 
 
-def build(target,root=ROOT,*,legacy_source_catalog=False):
+def build(target,root=ROOT,*,legacy_source_catalog=False,include_addon_a=False):
     target=pathlib.Path(target).resolve()
     root=pathlib.Path(root).resolve()
-    choices=select(root,legacy_source_catalog=legacy_source_catalog)
+    choices=select(root,legacy_source_catalog=legacy_source_catalog,
+                   include_addon_a=include_addon_a)
     source_identity=(source_catalog_identity(root) if legacy_source_catalog else None)
     need(target.suffix.lower()==".zip","ZIP_EXTENSION_REQUIRED")
     target.parent.mkdir(parents=True,exist_ok=True)
@@ -192,6 +204,8 @@ def build(target,root=ROOT,*,legacy_source_catalog=False):
               "sessions_bundled":False,
               "runtime_identity_bytes_unchanged":True,
               "source_catalog":source_identity}
+    if include_addon_a:
+        manifest["optional_extensions"]=["addon_a"]
     if not legacy_source_catalog:
         manifest["package_variant"]="first_user_zero_history_candidate"
         manifest["historical_season_sources_bundled"]=False
@@ -218,13 +232,17 @@ def main(argv=None):
                         help="TXT inventory of current beta package inputs, not readiness")
     parser.add_argument("--legacy-source-catalog",action="store_true",
                         help="Explicit historical compatibility archive, not current-season authority")
+    parser.add_argument("--include-addon-a",action="store_true",
+                        help="Include the optional Addon A REVIEW runtime; no change to normal startup")
     args=parser.parse_args(argv)
     if args.list_files is not None:
-        paths=write_file_list(args.list_files,legacy_source_catalog=args.legacy_source_catalog)
+        paths=write_file_list(args.list_files,legacy_source_catalog=args.legacy_source_catalog,
+                              include_addon_a=args.include_addon_a)
         print("V181_BETA_PACKAGE_FILE_LIST_PASS",args.list_files,
               "files",len(paths),"not_release_ready",flush=True)
         return
-    manifest=build(args.out,legacy_source_catalog=args.legacy_source_catalog)
+    manifest=build(args.out,legacy_source_catalog=args.legacy_source_catalog,
+                   include_addon_a=args.include_addon_a)
     print("V181_WINDOWS_SOURCE_ZIP_PASS",args.out,
           "files",manifest["file_count"],
           "no_simc_no_user_cache",flush=True)
