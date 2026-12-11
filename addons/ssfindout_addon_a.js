@@ -17,7 +17,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const trinketBox=node("div"),craftBox=node("div");
   const trinkets=new Map(),crafts=new Map();
   let scope=null,campaign=null,running=false,busy=false,stopRequested=false;
-  let knownStatus=null;
+  let knownStatus=null,driverTask=null,cancelPending=false;
   const status=node("p","선택한 후보를 추가한 후 계산 계획을 만드세요.","hint");
   status.setAttribute("role","status");status.setAttribute("aria-live","polite");
   const restore=node("select");restore.setAttribute("aria-label","저장된 Addon A 캠페인");
@@ -54,37 +54,39 @@ document.addEventListener("DOMContentLoaded",()=>{
         v.lock=lock.checked;
       });
       const l=node("label",label(v.value));l.prepend(lock,document.createTextNode(" 고정 "));
-      line.append(l,button("제외",()=>{map.delete(k);draw();}));
+      line.append(l,button("제외",()=>{map.delete(k);draw(true);}));
       root.append(line);
     }
   }
-  function draw(){
-    trinketBox.hidden=!isT();craftBox.hidden=!isC();
-    drawPool(trinkets,listT,itemName);drawPool(crafts,listC,craftName);
-    createBtn.disabled=busy||running;
-    runBtn.disabled=busy||running||!campaign||knownStatus?.paused===false&&
+  function draw(refreshPools=false){
+    if(refreshPools){
+      trinketBox.hidden=!isT();craftBox.hidden=!isC();
+      drawPool(trinkets,listT,itemName);drawPool(crafts,listC,craftName);
+    }
+    createBtn.disabled=busy||running||cancelPending;
+    runBtn.disabled=busy||running||cancelPending||!campaign||knownStatus?.paused===false&&
       knownStatus?.current===null;
-    cancelBtn.disabled=busy||!campaign;
-    refreshBtn.disabled=busy||running;
-    restore.disabled=busy||running;
+    cancelBtn.disabled=cancelPending||(!running&&busy)||!campaign;
+    refreshBtn.disabled=busy||running||cancelPending;
+    restore.disabled=busy||running||cancelPending;
   }
   trinketBox.append(node("h3","장신구 후보"),node("p","기존 장신구 선택 화면에서 선택한 항목을 후보군에 누적합니다.","hint"),
     button("현재 선택한 장신구 추가",()=>{try{bindScope();
       const ids=["trinket1","trinket2"].map(id=>Number(field(id))).filter(id=>id>0);
       if(!ids.length||ids.some(id=>!seasonChoice("trinket",id)))throw Error("현재 시즌 장신구를 선택하세요.");
       for(const id of ids)if(!trinkets.has(id))trinkets.set(id,{value:id,lock:false});
-      draw();}catch(e){error(e);}}),listT);
+      draw(true);}catch(e){error(e);}}),listT);
   craftBox.append(node("h3","장식 후보"),node("p","기존 제작 장식 화면에서 부위·장비·레벨·스탯·장식을 구성하고 후보군에 추가합니다.","hint"),
     button("현재 선택한 제작 장식 추가",()=>{try{bindScope();
       const rows=selectedGear("crafted-rows","embellishments");
       if(!rows.length)throw Error("제작 장식 후보를 먼저 선택하세요.");
       for(const r of rows){
         const k=JSON.stringify(r);if(!crafts.has(k))crafts.set(k,{value:r,lock:false});
-      }draw();}catch(e){error(e);}}),listC);
+      }draw(true);}catch(e){error(e);}}),listC);
   panel.append(mode,trinketBox,craftBox,button("후보 초기화",()=>{
-    trinkets.clear();crafts.clear();scope=null;draw();
+    trinkets.clear();crafts.clear();scope=null;draw(true);
   }));
-  mode.addEventListener("change",draw);
+  mode.addEventListener("change",()=>draw(true));
   const dataUrl=()=>prefix+"/"+campaign;
   function view(s){
     knownStatus=s;
@@ -132,8 +134,9 @@ document.addEventListener("DOMContentLoaded",()=>{
     for(const id of ids){const o=node("option",id.slice(0,12));o.value=id;restore.append(o);}
     if(campaign&&ids.includes(campaign))restore.value=campaign;
   }
-  async function action(fn){
-    if(busy||state.busy)return;
+  async function action(fn,{isCancel=false}={}){
+    if(busy||(!isCancel&&(state.busy||cancelPending)))return;
+    if(!state.token){status.textContent="로컬 서버 연결을 먼저 확인하세요.";return;}
     busy=true;draw();
     try{await fn();}catch(e){error(e);}finally{busy=false;draw();}
   }
@@ -154,10 +157,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   }),"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
   async function drive(){
-    if(!campaign||busy||running||state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)return;
+    if(!campaign||busy||running||cancelPending||state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)return;
     if(!window.confirm("선택 조합을 현재 PC에서 순차 계산할까요? 조합별 Native 상한 64회입니다. 탭을 닫으면 다음 조합은 자동 시작되지 않습니다."))return;
     running=true;stopRequested=false;draw();
-    let resume=true;
+    let resume=true,lastStep=null;
     try{
       while(!stopRequested){
         if(state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)
@@ -165,8 +168,11 @@ document.addEventListener("DOMContentLoaded",()=>{
         busy=true;draw();
         const step=await api(dataUrl()+"/advance",{method:"POST",payload:{resume}});
         resume=false;
-        await refreshStatus();
-        if(step.state==="COMPLETE"&&step.ordinal!==undefined)await renderComparison();
+        const stepKey=step.state+":"+String(step.ordinal??"");
+        // Repeated ACTIVE polling does not rescan the SQLite queue or
+        // re-render the entire comparison. Refresh on state transition.
+        if(stepKey!==lastStep||terminal.has(step.state))await refreshStatus();
+        lastStep=stepKey;
         busy=false;draw();
         if(terminal.has(step.state)&&!(step.state==="COMPLETE"&&step.ordinal!==undefined))break;
         if(step.state==="ACTIVE"||step.state==="LAUNCHING")await new Promise(resolve=>setTimeout(resolve,1500));
@@ -175,12 +181,18 @@ document.addEventListener("DOMContentLoaded",()=>{
     }catch(e){error(e);}
     finally{running=false;busy=false;draw();}
   }
-  const runBtn=button("순차 계산 시작 / 재개",()=>{void drive();},"btn primary");
+  const runBtn=button("순차 계산 시작 / 재개",()=>{driverTask=drive();},"btn primary");
   const cancelBtn=button("중단",async()=>{
     // Never race a mutation against the campaign's own lock. Stop the
     // browser driver first; explicit retry is required if network fails.
-    stopRequested=true;
-    await action(async()=>{await api(dataUrl()+"/cancel",{method:"POST",payload:{}});await refreshStatus();await renderComparison();});
+    if(cancelPending||!campaign)return;
+    cancelPending=true;stopRequested=true;draw();
+    try{
+      // Wait only for the current in-flight request; no next candidate
+      // is requested. Existing core cancels after the current case.
+      if(driverTask)await driverTask;
+      await action(async()=>{await api(dataUrl()+"/cancel",{method:"POST",payload:{}});await refreshStatus();await renderComparison();},{isCancel:true});
+    }finally{cancelPending=false;draw();}
   });
   const refreshBtn=button("상태·결과 확인",()=>action(async()=>{await list();await refreshStatus();await renderComparison();}));
   restore.addEventListener("change",()=>action(async()=>{
@@ -192,5 +204,5 @@ document.addEventListener("DOMContentLoaded",()=>{
   panel.insertBefore(controls,status);
   host.append(panel);
   panel.addEventListener("toggle",()=>{if(panel.open&&state.token&&!busy&&!running)void action(list);});
-  draw();
+  draw(true);
 });
