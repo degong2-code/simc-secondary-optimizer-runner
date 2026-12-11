@@ -17,7 +17,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const trinketBox=node("div"),craftBox=node("div");
   const trinkets=new Map(),crafts=new Map();
   let scope=null,campaign=null,running=false,busy=false,stopRequested=false;
-  let lastState=null,knownStatus=null;
+  let knownStatus=null;
   const status=node("p","선택한 후보를 추가한 후 계산 계획을 만드세요.","hint");
   status.setAttribute("role","status");status.setAttribute("aria-live","polite");
   const restore=node("select");restore.setAttribute("aria-label","저장된 Addon A 캠페인");
@@ -113,9 +113,10 @@ document.addEventListener("DOMContentLoaded",()=>{
       const tr=node("tr"),gear=node("td");
       gear.append(node("strong",row.observed_rank+"위 · #"+row.ordinal),
         node("p",row.trinkets.map(x=>itemName(x.item_id)).join(" / ")),
-        node("p",row.embellishments.map(craftName).join(" / "),"hint"));
+        node("p",row.embellishments.map(craftName).join(" / "),"hint"),
+        button("상세 결과",()=>{void openHistoryResult(row.session_id);}));
       const rating=row.absolute_rating_T;
-      const v=[rating.crit,rating.haste,rating.mastery,rating.versatility];
+      const v=["crit_rating","haste_rating","mastery_rating","versatility_rating"].map(k=>rating[k]);
       tr.append(gear,node("td",dpsFmt.format(row.observed_dps_mean)+" ± "+dpsFmt.format(row.simc_sem)),
         node("td",v.map(x=>dpsFmt.format(x)).join(" / ")+" · T "+row.final_T),
         node("td",row.pairwise_95_vs_observed_leader?.label==="OBSERVED_LOWER_AT_NOMINAL_95"?
@@ -149,7 +150,7 @@ document.addEventListener("DOMContentLoaded",()=>{
       locked_embellishments:isC()?[...crafts.values()].filter(x=>x.lock).map(x=>x.value):null};
     if(!window.confirm("현재 사용자 설정과 선택 후보를 저장해 조합 계획을 만들까요? 이 단계에서는 DPS를 계산하지 않습니다."))return;
     const doc=await api(prefix,{method:"POST",payload});
-    campaign=doc.campaign_id;lastState=null;view(doc.status);await list();await renderComparison();
+    campaign=doc.campaign_id;view(doc.status);await list();await renderComparison();
   }),"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
   async function drive(){
@@ -163,7 +164,7 @@ document.addEventListener("DOMContentLoaded",()=>{
           throw Error("일반 실행 상태와 충돌합니다. 캠페인 상태를 확인하고 재개하세요.");
         busy=true;draw();
         const step=await api(dataUrl()+"/advance",{method:"POST",payload:{resume}});
-        resume=false;lastState=step.state;
+        resume=false;
         await refreshStatus();
         if(step.state==="COMPLETE"&&step.ordinal!==undefined)await renderComparison();
         busy=false;draw();
@@ -183,11 +184,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   });
   const refreshBtn=button("상태·결과 확인",()=>action(async()=>{await list();await refreshStatus();await renderComparison();}));
   restore.addEventListener("change",()=>action(async()=>{
-    if(!restore.value)return;campaign=restore.value;knownStatus=null;lastState=null;
+    if(!restore.value)return;campaign=restore.value;knownStatus=null;
     await refreshStatus();await renderComparison();
   }));
-  panel.append(node("h3","실행 및 결과"),restore,node("div","","actions"),status,tableWrap);
-  const actions=panel.querySelector("div.actions:last-of-type"); // explicit control container below
+  panel.append(node("h3","실행 및 결과"),restore,status,tableWrap);
   const controls=node("div","","actions");controls.append(createBtn,runBtn,cancelBtn,refreshBtn);
   panel.insertBefore(controls,status);
   host.append(panel);
