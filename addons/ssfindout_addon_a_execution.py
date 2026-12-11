@@ -95,7 +95,8 @@ def _finished(db):
 
 def _view(row,state=None):
     return {"ordinal":row["ordinal"],"state":state or row["state"],
-            "session_id":row["session_id"]}
+            "session_id":row["session_id"],
+            **({"detail":row["detail"]} if row["detail"] else {})}
 
 
 def _session(jobs,row):
@@ -215,8 +216,16 @@ def advance(folder,jobs,*,resume=False):
             return _launch(db,jobs,row,request) if resume else _view(row,"PAUSED")
         if observed=="NOT_STARTED" and state=="PREPARED":
             return _launch(db,jobs,row,request)
+        # A new LocalJobs owner can observe the spawn-to-worker-lock gap.
+        # Keep the recorded launch intent available for later read-only
+        # reconciliation; neither NOT_STARTED nor an unknown status proves
+        # that a repeat launch is safe. Never advance to another candidate.
+        if state in ("LAUNCHING","ACTIVE"):
+            detail="CORE_STATE_UNCONFIRMED:"+observed
+            _set(db,row["ordinal"],state,detail=detail)
+            return {**_view(row,"HELD"),"detail":detail}
         _set(db,row["ordinal"],"HELD",detail="CORE_STATE_UNCONFIRMED:"+observed)
-        return _view(row,"HELD")
+        return {**_view(row,"HELD"),"detail":"CORE_STATE_UNCONFIRMED:"+observed}
 
 
 def cancel(folder,jobs):
@@ -241,3 +250,16 @@ def campaign_status(folder):
         row=_current(db)
         return {"counts":counts,"current":_view(row) if row else None,
                 "paused":db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1"}
+
+
+def read_completed_result(folder, ordinal):
+    """One saved comparison row, with the original plan and core session ID.
+    No core reexecution, ranking, or unobserved DPS inference.
+    """
+    core.need(type(ordinal) is int and ordinal>0,"ADDON_A_RESULT_ORDINAL_REQUIRED")
+    with _open(folder) as db:
+        row=db.execute("SELECT * FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
+        core.need(row is not None and row["state"]=="COMPLETE" and row["result"] is not None,
+                  "ADDON_A_COMPLETED_RESULT_REQUIRED")
+        return {**_view(row),"plan":json.loads(row["plan"]),
+                "result":json.loads(row["result"])}
