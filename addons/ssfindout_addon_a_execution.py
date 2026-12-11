@@ -15,7 +15,7 @@ import re
 import sqlite3
 
 import v106_user_session_controller as core
-from ssfindout_addon_a import iter_start_requests
+from ssfindout_addon_a import iter_start_requests,verify_smaller_exact_two
 
 TERMINAL={"BUDGET_EXHAUSTED","NO_NEW_FEASIBLE_POLICY_CANDIDATE"}
 PAUSED={"PAUSED_USER_CANCEL","PAUSED_ELAPSED_BUDGET",
@@ -78,7 +78,8 @@ def create_campaign(folder, base_request, trinket_ids=None,
                     embellishment_candidates,mode=mode,sessions_root=sessions_root):
                 n+=1
                 core.need(plan["ordinal"]==n,"ADDON_A_PLAN_ORDINAL_DRIFT")
-                state=("PENDING" if "start_request" in plan else "EXCLUDED")
+                state=("PENDING" if "start_request" in plan else
+                       "UNRESOLVED" if plan["status"]=="EXACT_TWO_SOURCE_PENDING" else "EXCLUDED")
                 db.execute("INSERT INTO candidates VALUES (?,?,?,NULL,NULL,NULL,NULL)",
                            (n,_json(plan),state))
             core.need(n>0,"ADDON_A_EMPTY_CAMPAIGN")
@@ -105,11 +106,13 @@ def _current(db):
     core.need(meta.get("schema")=="addon_a_campaign_v2","ADDON_A_CAMPAIGN_SCHEMA")
     cursor=int(meta["cursor"])
     return db.execute("""SELECT * FROM candidates WHERE ordinal>=? AND state NOT IN
-                      ('COMPLETE','EXCLUDED') ORDER BY ordinal LIMIT 1""",
+                      ('COMPLETE','EXCLUDED','UNRESOLVED') ORDER BY ordinal LIMIT 1""",
                       (cursor,)).fetchone()
 
 
 def _finished(db):
+    if db.execute("SELECT 1 FROM candidates WHERE state='UNRESOLVED' LIMIT 1").fetchone():
+        return {"state":"PARTIAL_SOURCE_PENDING"}
     observed=db.execute("SELECT 1 FROM candidates WHERE state='COMPLETE' LIMIT 1").fetchone()
     return {"state":"COMPLETE" if observed else "NO_ELIGIBLE_CANDIDATES"}
 
@@ -245,6 +248,8 @@ def _inspect(jobs,row,request):
 
 def _launch(db,jobs,row,request):
     folder=_session(jobs,row)
+    if len(request.controls.get("embellishments",[]))<2:
+        verify_smaller_exact_two(jobs.root,request)
     _set(db,row["ordinal"],"LAUNCHING")
     # Crash/exception after launch intent: inspect existing core state on the
     # next call, never blindly repeat this call. Core validates identity.
@@ -280,6 +285,8 @@ def advance(folder,jobs,*,resume=False):
             # This is actual core admission; static preparation may execute.
             # A crash before the session ID is recorded is intentionally held.
             try:
+                if len(request.controls.get("embellishments",[]))<2:
+                    verify_smaller_exact_two(jobs.root,request)
                 prepared=jobs.longrun_prepare(request)
             except Exception as exc:
                 reason=_prepare_conflict(exc)
@@ -489,6 +496,8 @@ def comparison_report(folder):
         return {"schema":"addon_a_observed_comparison_v1","mode":meta["mode"],
                 "state":("PARTIAL" if outstanding else
                          "COMPLETE" if rows else "NO_ELIGIBLE_CANDIDATES"),
+                "coverage":"EXPLICIT_TWO_ROWS_AND_POSITIVE_INHERENT_EXTENSIONS_ONLY",
+                "unresolved_source_count":counts.get("UNRESOLVED",0),
                 "planned_count":total,"completed_count":completed,
                 "excluded_count":excluded,"outstanding_count":outstanding,
                 "counts":counts,"paused":meta["paused"]=="1",
