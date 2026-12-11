@@ -15,7 +15,7 @@ import re
 import sqlite3
 
 import v106_user_session_controller as core
-from ssfindout_addon_a import iter_start_requests,verify_smaller_exact_two
+from ssfindout_addon_a import iter_start_requests,verify_exact_two
 
 TERMINAL={"BUDGET_EXHAUSTED","NO_NEW_FEASIBLE_POLICY_CANDIDATE"}
 PAUSED={"PAUSED_USER_CANCEL","PAUSED_ELAPSED_BUDGET",
@@ -29,6 +29,7 @@ PREPARE_PHYSICAL_CONFLICTS=frozenset((
     "TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",
     "INHERENT_EMBELLISHMENT_CATEGORY_CONFLICT",
     "COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED",
+    "INHERENT_VARIABLE_CRAFTED_ADDED_EFFECT_CONFLICT",
 ))
 
 
@@ -185,14 +186,15 @@ def _prepared_input(jobs, sid, request):
     return actual,oils
 
 
-def _record_prepared(db,row,sid,actual,oils):
+def _record_prepared(db,row,sid,actual,oils,*,exact_two=None):
     """Pin effective fixed inputs on first successful preparation.
 
     Only dimensions explicitly searched by this mode may vary. Automatic
     B/T and physical profile assembly still belong to each core scenario.
     No extra source query on status polling or result comparison.
     """
-    mode=json.loads(row["plan"])["mode"]
+    plan=json.loads(row["plan"])
+    mode=plan["mode"]
     fixed=copy.deepcopy(actual)
     if mode in ("trinkets","joint"):
         del fixed["trinkets"]
@@ -203,9 +205,13 @@ def _record_prepared(db,row,sid,actual,oils):
     core.need(prior is None or prior[0]==scope,"ADDON_A_FIXED_EFFECTIVE_SCOPE_DRIFT")
     if prior is None:
         db.execute("INSERT INTO meta VALUES ('effective_fixed_scope',?)",(scope,))
+    if exact_two is not None:
+        # Retain the original planning diagnostics and immutable request.
+        # This is execution evidence, not a new source or session identity.
+        plan["prepared_exact_two"]=exact_two
     db.execute("""UPDATE candidates SET state='PREPARED',session_id=?,
-                  effective_user=?,detail=NULL WHERE ordinal=?""",
-               (sid,_json(actual),row["ordinal"]))
+                  effective_user=?,detail=NULL,plan=? WHERE ordinal=?""",
+               (sid,_json(actual),_json(plan),row["ordinal"]))
     db.commit()
 
 
@@ -253,10 +259,64 @@ def _inspect(jobs,row,request):
     return "HELD",None
 
 
+def _needs_exact_two_source(plan,request):
+    check=plan.get("source_check") or {}
+    return (len(request.controls.get("embellishments",[]))<2 or
+            check.get("positive_total_embellishment_count")==2 and
+            (check.get("fixed_refresh_binding") is not None or
+             check.get("selected_craft_refresh_generation") is not None))
+
+
+def _verify_prepared_refresh_binding(folder,sid,expected,user,request):
+    """Read only the already-written v436 binding for a refreshed selection.
+
+    The core owns replay admission and session/cache identity. Compare the
+    exact selected binding against the same digest-sealed replay, not a new
+    source lookup or full profile rebuild. No extra read for non-refreshed
+    rows. Core launch still independently authenticates its manifest.
+    """
+    generated=pathlib.Path(folder)/"generated"
+    def raw_file(name):
+        path=generated/name
+        core.need(path.is_file() and not path.is_symlink() and
+                  0<path.stat().st_size<=12_000_000,
+                  "ADDON_A_PREPARED_REFRESH_REPLAY_MISSING")
+        with path.open("rb") as stream:
+            raw=stream.read(12_000_001)
+        core.need(0<len(raw)<=12_000_000,"ADDON_A_PREPARED_REFRESH_REPLAY_INVALID")
+        return raw
+    manifest=json.loads(raw_file("manifest.json"))
+    seal=manifest.get(core.bootstrap.entry.SELECTED_FRESH_SEASON_FIELD)
+    core.need(type(seal) is dict and
+              seal.get("schema")==core.bootstrap.entry.SELECTED_FRESH_SEASON_SCHEMA and
+              seal.get("selected_replay_file")=="v436_selected_source_replay.json" and
+              seal.get("installed_manifest_sha256")==request.installed_manifest_sha256 and
+              type(seal.get("selected_v435_identity_sha256")) is str and
+              seal["selected_v435_identity_sha256"][:20]==sid,
+              "ADDON_A_PREPARED_REFRESH_MANIFEST_DRIFT")
+    raw=raw_file("v436_selected_source_replay.json")
+    core.need(core.sha(raw)==seal.get("selected_replay_sha256"),
+              "ADDON_A_PREPARED_REFRESH_REPLAY_SHA_DRIFT")
+    replay=json.loads(raw)
+    core.need(replay.get("schema")=="v436_selected_fresh_v098_replay_v1" and
+              replay.get("user")==user and
+              replay.get("selected_v435_identity_sha256")==seal["selected_v435_identity_sha256"] and
+              (replay.get("environment_result") or {}).get("selected_refresh_binding")==expected,
+              "ADDON_A_PREPARED_REFRESH_BINDING_DRIFT")
+
+
 def _launch(db,jobs,row,request):
     folder=_session(jobs,row)
-    if len(request.controls.get("embellishments",[]))<2:
-        verify_smaller_exact_two(jobs.root,request)
+    plan=json.loads(row["plan"])
+    prepared=plan.get("prepared_exact_two")
+    if prepared is not None or _needs_exact_two_source(plan,request):
+        binding=verify_exact_two(jobs.root,request)
+        if prepared is not None:
+            core.need(prepared=={"selected_refresh_binding":binding},
+                      "ADDON_A_PREPARED_REFRESH_BINDING_DRIFT")
+        if binding is not None:
+            _verify_prepared_refresh_binding(folder,row["session_id"],binding,
+                                             json.loads(row["effective_user"]),request)
     _set(db,row["ordinal"],"LAUNCHING")
     # Crash/exception after launch intent: inspect existing core state on the
     # next call, never blindly repeat this call. Core validates identity.
@@ -286,14 +346,21 @@ def advance(folder,jobs,*,resume=False):
         state=row["state"]
         if state in ("PREPARING","HELD"):
             return _view(row,"HELD")
-        request=LongRunStartRequest.model_validate(json.loads(row["plan"])["start_request"])
+        plan=json.loads(row["plan"])
+        request=LongRunStartRequest.model_validate(plan["start_request"])
         if state=="PENDING":
             _set(db,row["ordinal"],"PREPARING")
             # This is actual core admission; static preparation may execute.
             # A crash before the session ID is recorded is intentionally held.
             try:
-                if len(request.controls.get("embellishments",[]))<2:
-                    verify_smaller_exact_two(jobs.root,request)
+                exact_two=None
+                if _needs_exact_two_source(plan,request):
+                    binding=verify_exact_two(jobs.root,request)
+                    exact_two={"selected_refresh_binding":binding}
+                    check=plan.get("source_check") or {}
+                    if (check.get("fixed_refresh_binding") is not None or
+                            check.get("selected_craft_refresh_generation") is not None):
+                        core.need(binding is not None,"ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING")
                 prepared=jobs.longrun_prepare(request)
             except Exception as exc:
                 reason=_prepare_conflict(exc)
@@ -314,7 +381,10 @@ def advance(folder,jobs,*,resume=False):
                           and prepared.get("new_dps_native_calls")==0,
                           "ADDON_A_CORE_PREPARE_RECEIPT_DRIFT")
                 actual,oils=_prepared_input(jobs,sid,request)
-                _record_prepared(db,row,sid,actual,oils)
+                if exact_two is not None and exact_two["selected_refresh_binding"] is not None:
+                    _verify_prepared_refresh_binding(jobs.folder(sid),sid,
+                        exact_two["selected_refresh_binding"],actual,request)
+                _record_prepared(db,row,sid,actual,oils,exact_two=exact_two)
             except Exception as exc:
                 _set(db,row["ordinal"],"HELD",detail=type(exc).__name__+":"+str(exc))
                 raise
