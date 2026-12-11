@@ -21,6 +21,25 @@ TERMINAL={"BUDGET_EXHAUSTED","NO_NEW_FEASIBLE_POLICY_CANDIDATE"}
 PAUSED={"PAUSED_USER_CANCEL","PAUSED_ELAPSED_BUDGET",
         "PAUSED_INVOCATION_NATIVE_BUDGET","PAUSED_CACHE_ONLY"}
 DB="campaign.sqlite3"
+# Exact positive physical constraints emitted by v101 via v098.need and
+# v113.blocked. Not a list of all possible 422s. Missing/ambiguous evidence,
+# source drift, build mismatch, budget/static preparation and launch errors
+# are deliberately NOT exclusions.
+PREPARE_PHYSICAL_CONFLICTS=frozenset((
+    "TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",
+    "INHERENT_EMBELLISHMENT_CATEGORY_CONFLICT",
+    "COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED",
+))
+
+
+def _prepare_conflict(exc):
+    from fastapi import HTTPException
+    if (isinstance(exc,HTTPException) and exc.status_code==422 and
+            type(exc.detail) is dict and set(exc.detail)=={"code"} and
+            type(exc.detail["code"]) is str and
+            exc.detail["code"] in PREPARE_PHYSICAL_CONFLICTS):
+        return exc.detail["code"]
+    return None
 
 
 def _json(value):
@@ -76,7 +95,7 @@ def _set(db, ordinal, state, *, sid=None, detail=None, result=None):
     db.execute("""UPDATE candidates SET state=?, session_id=COALESCE(?,session_id),
                  detail=?, result=COALESCE(?,result) WHERE ordinal=?""",
                (state,sid,detail,_json(result) if result is not None else None,ordinal))
-    if state=="COMPLETE":
+    if state in ("COMPLETE","EXCLUDED"):
         db.execute("UPDATE meta SET value=? WHERE key='cursor'",(str(ordinal+1),))
     db.commit()
 
@@ -262,6 +281,18 @@ def advance(folder,jobs,*,resume=False):
             # A crash before the session ID is recorded is intentionally held.
             try:
                 prepared=jobs.longrun_prepare(request)
+            except Exception as exc:
+                reason=_prepare_conflict(exc)
+                if reason is not None:
+                    # Core has positively rejected this equipment scenario.
+                    # No worker was started. Keep original plan and code.
+                    # Static preparation may have consumed existing resources;
+                    # do not claim zero Native merely because no DPS launched.
+                    _set(db,row["ordinal"],"EXCLUDED",detail=reason)
+                    return {**_view(row,"EXCLUDED"),"detail":reason}
+                _set(db,row["ordinal"],"HELD",detail=type(exc).__name__+":"+str(exc))
+                raise
+            try:
                 sid=prepared["session_id"]
                 core.need(type(sid) is str and re.fullmatch(r"[a-f0-9]{20}",sid) is not None,
                           "ADDON_A_CORE_PREPARE_SESSION_INVALID")
@@ -335,3 +366,16 @@ def read_completed_result(folder, ordinal):
                   "ADDON_A_COMPLETED_RESULT_REQUIRED")
         return {**_view(row),"plan":json.loads(row["plan"]),
                 "result":json.loads(row["result"])}
+
+
+def read_excluded_candidate(folder, ordinal):
+    """Original candidate and positive exclusion reason; no core calls."""
+    core.need(type(ordinal) is int and ordinal>0,"ADDON_A_RESULT_ORDINAL_REQUIRED")
+    with _open(folder) as db:
+        row=db.execute("SELECT * FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
+        core.need(row is not None and row["state"]=="EXCLUDED",
+                  "ADDON_A_EXCLUDED_CANDIDATE_REQUIRED")
+        plan=json.loads(row["plan"])
+        return {"ordinal":ordinal,"state":"EXCLUDED","plan":plan,
+                "reason":row["detail"] or plan["reason"],
+                "stage":("CORE_PREPARE" if row["detail"] else "PLAN")}
