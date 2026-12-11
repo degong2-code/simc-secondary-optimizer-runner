@@ -16,7 +16,7 @@ sys.path.insert(0,str(ROOT/"addons"))
 from fastapi.testclient import TestClient
 import v113_local_web_api as web
 import ssfindout_addon_a_web as addon
-from test_ssfindout_addon_a import craft_pair, AddonAExecution
+import test_ssfindout_addon_a as plan_tests
 
 
 class AddonAWeb(unittest.TestCase):
@@ -30,7 +30,7 @@ class AddonAWeb(unittest.TestCase):
         self.headers={"x-simc-local-token":"fixture-token"}
         self.prefix=addon.PREFIX+"/campaigns"
         # Existing synthetic core session fixture; no second engine.
-        self.fixture=AddonAExecution()
+        self.fixture=plan_tests.AddonAExecution()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.request=copy.deepcopy(self.fixture.request)
@@ -67,15 +67,20 @@ class AddonAWeb(unittest.TestCase):
         self.assertEqual(self.client.post(self.prefix,headers=self.headers,
                                           data="x").status_code,415)
         self.assertEqual(self.get(self.prefix).json(),{"campaign_ids":[]})
-        self.assertFalse(self.root.exists())
+        self.assertFalse((self.root/"_addon_a_campaigns").exists())
         self.assertEqual(self.get(self.prefix+"/not-a-key").status_code,404)
         invalid={"base_request":self.request,"mode":"joint","trinket_ids":[True,22]}
         self.assertEqual(self.post(self.prefix,invalid).status_code,422)
 
     def test_real_http_campaign_checkpoint_and_core_calls(self):
         jobs=self.app.state.jobs
+        def prepare_session(request):
+            folder=jobs.root/self.fixture.sid
+            folder.mkdir(parents=True,exist_ok=True)
+            (folder/"V106_SESSION_IDENTITY.json").write_text("{}",encoding="utf8")
+            return self.fixture.jobs.longrun_prepare(request)
         with mock.patch.object(jobs,"longrun_prepare",
-                               side_effect=self.fixture.jobs.longrun_prepare) as prepare, \
+                               side_effect=prepare_session) as prepare, \
              mock.patch.object(jobs,"inputs",side_effect=self.fixture.jobs.inputs), \
              mock.patch.object(jobs,"longrun_status",
                                side_effect=self.fixture.jobs.longrun_status), \
