@@ -330,15 +330,23 @@ class AddonAExecution(unittest.TestCase):
                         "worker":{} if worker is None else {"status":worker}}}
         self.jobs.is_active.return_value=active
 
-    def complete_core(self):
+    def complete_core(self,mean=123456.0,sem=100.0,T=3200):
+        from v293_local_longrun_session import user_result
+        from v061_scenario_contract import STATS
         self.core_state("BUDGET_EXHAUSTED",worker="BUDGET_EXHAUSTED",
                         completed=64,attempts=64)
+        # Exercise the real projection of a synthetic v291 report.
+        oil=dict(zip(STATS,[16,16,0,0]))
+        vector=dict(zip(STATS,[400,1400,900,T-2700]))
+        projected=user_result({"confidence_for_display":0.95,
+            "no_global_optimum_proof":True,"summary":{
+                "underlying_B":T-32,"final_T":T,"fixed_O":oil,
+                "observed_best_T":vector,"observed_best_dps":mean,
+                "observed_best_sem":sem,"observed_unique_targets":56,
+                "material_alternatives":[]}})
         result={"session_id":self.sid,"status":"BUDGET_EXHAUSTED",
                 "completed_cases":64,"native_calls_cumulative":64,
-                "global_optimum_proven":False,
-                "user_result":{"confidence_level":0.95,
-                               "observed_first_choice":{"observed_dps_mean":123456.0,
-                                                        "simc_sem":100.0}}}
+                "global_optimum_proven":False,"user_result":projected}
         req=self.jobs.longrun_prepare.call_args.args[0]
         self.jobs.longrun_result.return_value=result
         self.jobs.longrun_result_context.return_value={
@@ -604,6 +612,92 @@ class AddonAExecution(unittest.TestCase):
         self.assertEqual(saved["reason"],"V106_DUPLICATE_SELECTED_GEAR_SLOT")
         self.assertEqual(saved["stage"],"PLAN")
         self.jobs.longrun_launch.assert_not_called()
+
+
+    def test_comparison_rank_partial_ties_and_nominal_95(self):
+        from ssfindout_addon_a_execution import comparison_report,read_completed_result
+        self.create(self.folder,self.request,[11,22,33,44],mode="trinkets")
+        empty=comparison_report(self.folder)
+        self.assertEqual((empty["state"],empty["outstanding_count"]),("PARTIAL",6))
+        self.assertIsNone(empty["observed_leader_ordinal"])
+        for i,(mean,T) in enumerate([(100000,3200),(100200,3220),(99000,3200),
+                                     (100200,3200),(99500,3200),(100100,3200)],1):
+            self.sid=format(i,"020x")
+            self.jobs.longrun_prepare.return_value={
+                "session_id":self.sid,"native_attempt_ceiling_cumulative":64,
+                "new_dps_native_calls":0}
+            self.core_state("NOT_STARTED")
+            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"PREPARED")
+            self.complete_core(mean,T=T)
+            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"COMPLETE")
+            report=comparison_report(self.folder)
+            self.assertEqual(report["completed_count"],i)
+            self.assertEqual(report["state"],"PARTIAL" if i<6 else "COMPLETE")
+            self.assertEqual(report["outstanding_count"],6-i)
+        self.assertEqual([r["ordinal"] for r in report["rows"]],[2,4,6,1,5,3])
+        self.assertEqual([r["observed_rank"] for r in report["rows"]],[1,1,3,4,5,6])
+        self.assertEqual(report["nominal_95_unresolved_alternative_ordinals"],[4,6,1])
+        self.assertEqual(report["rows"][0]["final_T"],3220)
+        self.assertEqual(report["rows"][0]["base_B"],3188)
+        self.assertEqual(sum(report["rows"][0]["absolute_rating_T"].values()),3220)
+        self.assertAlmostEqual(sum(report["rows"][0]["percent_of_final_T"].values()),100)
+        self.assertAlmostEqual(report["rows"][3]["pairwise_95_vs_observed_leader"]
+                               ["halfwidth_approx"],277.1807649,places=5)
+        self.assertFalse(report["pairwise_independence_verified"])
+        self.assertFalse(report["selection_multiplicity_corrected"])
+        self.assertFalse(report["global_optimum_proven"])
+        self.assertEqual(read_completed_result(self.folder,2)["result"]["user_result"]
+                         ["observed_first_choice"]["observed_dps_mean"],100200)
+        self.jobs.longrun_launch.assert_not_called()
+
+    def test_comparison_duplicate_core_session_alias_and_drift(self):
+        import sqlite3,json
+        from ssfindout_addon_a_execution import comparison_report,DB
+        # Blank level and explicit core default resolve to one physical
+        # scenario. Keep both requested ordinals, not two observations.
+        rows=craft_pair()
+        rows[0]["ilevel"]=331
+        alias=copy.deepcopy(rows[0]);del alias["ilevel"]
+        self.create(self.folder,self.request,[11,22],rows+[alias])
+        for ordinal in (1,3):
+            self.core_state("NOT_STARTED")
+            self.assertEqual(self.advance(self.folder,self.jobs)["ordinal"],ordinal)
+            self.complete_core()
+            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"COMPLETE")
+        report=comparison_report(self.folder)
+        self.assertEqual((report["completed_count"],report["excluded_count"],
+                          report["unique_observed_sessions"],report["duplicate_session_count"]),
+                         (2,1,1,1))
+        self.assertEqual(report["rows"][0]["alias_ordinals"],[3])
+        self.assertEqual(report["nominal_95_unresolved_alternative_ordinals"],[])
+        with sqlite3.connect(self.folder/DB) as db:
+            result=json.loads(db.execute("SELECT result FROM candidates WHERE ordinal=3").fetchone()[0])
+            result["user_result"]["observed_first_choice"]["observed_dps_mean"]+=1
+            db.execute("UPDATE candidates SET result=? WHERE ordinal=3",(ux.canonical(result),))
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_DUPLICATE_SESSION_RESULT_DRIFT"):
+            comparison_report(self.folder)
+        self.jobs.longrun_launch.assert_not_called()
+
+    def test_comparison_empty_excluded_and_invalid_budget(self):
+        import sqlite3,json
+        from ssfindout_addon_a_execution import comparison_report,DB
+        rows=craft_pair();rows[1]["slot"]=rows[0]["slot"]
+        folder=self.folder.with_name("all_excluded")
+        self.create(folder,self.request,[11,22],rows)
+        report=comparison_report(folder)
+        self.assertEqual(report["state"],"NO_ELIGIBLE_CANDIDATES")
+        self.assertEqual(report["rows"],[])
+        self.assertIsNone(report["observed_leader_ordinal"])
+        self.create(self.folder,self.request,[11,22],mode="trinkets")
+        self.advance(self.folder,self.jobs)
+        self.complete_core()
+        self.advance(self.folder,self.jobs)
+        with sqlite3.connect(self.folder/DB) as db:
+            result=json.loads(db.execute("SELECT result FROM candidates WHERE ordinal=1").fetchone()[0])
+            result["user_result"]["final_T"]+=1
+            db.execute("UPDATE candidates SET result=? WHERE ordinal=1",(ux.canonical(result),))
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_COMPARISON_RESULT_INVALID"):
+            comparison_report(self.folder)
 
 
 if __name__=="__main__":unittest.main()
