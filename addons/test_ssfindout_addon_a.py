@@ -658,8 +658,8 @@ class AddonAExecution(unittest.TestCase):
         rows=craft_pair()
         rows[0]["ilevel"]=331
         alias=copy.deepcopy(rows[0]);del alias["ilevel"]
-        self.create(self.folder,self.request,[11,22],rows+[alias])
-        for ordinal in (1,3):
+        self.create(self.folder,self.request,[11,22],[rows[0],alias,rows[1]])
+        for ordinal in (2,3):
             self.core_state("NOT_STARTED")
             self.assertEqual(self.advance(self.folder,self.jobs)["ordinal"],ordinal)
             self.complete_core()
