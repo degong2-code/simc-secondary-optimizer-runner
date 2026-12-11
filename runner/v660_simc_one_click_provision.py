@@ -150,7 +150,8 @@ def prepare_one_click(manager,*,live_loader=None,
                       release_loader=None,archive_loader=None,
                       official_checker=None,source_loader=None,
                       sevenzip=None,cli_probe=None,saved_connection=None,confirm_saved=None,
-                      local_builder=None,progress=None):
+                      local_builder=None,progress=None,
+                      live_update_loader=None,approved_live_update_sha=None):
     """Synchronous, explicit-user-action only. No background build or Native DPS."""
     emit=progress or (lambda phase:None)
     need(manager.platform=="win32","SIMC_UPDATER_WINDOWS_ONLY")
@@ -295,13 +296,46 @@ def prepare_one_click(manager,*,live_loader=None,
             if observed["status"]=="MATCHED":
                 source={"revision_full":observed["revision_full"],"source_build":current_build,
                         "source_headers_checked":3}
+        if not source:
+            # Only after exhausting compatible installed, official binary,
+            # public cache and default HEAD paths. Do not search arbitrary
+            # forks or PTR; a missing ref is not proof no source exists.
+            observed={"status":"NOT_FOUND"}
+            try:
+                ref=(live_update_loader or updater.official_live_update_revision)(current_build)
+                if ref is not None:
+                    sha=ref["revision_full"]
+                    branch="data-update-live-"+current_build.rsplit(".",1)[1]
+                    need(ref["branch"]==branch and re.fullmatch(r"[a-f0-9]{40}",sha),
+                         "SIMC_LIVE_UPDATE_REF_UNVERIFIED")
+                    proof=manager._candidate_source_proof(sha,current_build,source_loader=source_loader)
+                    observed={**ref,"source_build":proof["source_build"],
+                              "source_headers_checked":proof["source_headers_checked"],
+                              "status":"MATCHED" if proof["source_build"]==current_build else "BUILD_MISMATCH"}
+                    if observed["status"]=="MATCHED" and proof["source_headers_checked"]==3:
+                        source={"revision_full":sha,"source_build":current_build,
+                                "source_headers_checked":3,"source_branch":branch,
+                                "source_origin":"OFFICIAL_LIVE_UPDATE_UNMERGED_POSSIBLE"}
+            except (OSError,TimeoutError,ValueError,TypeError,KeyError) as exc:
+                observed={"status":"UNVERIFIED","problem":"SIMC_LIVE_UPDATE_SOURCE_CHECK_FAILED"}
+            diagnostic["live_update_source"]=observed
+        if source and source.get("source_origin")=="OFFICIAL_LIVE_UPDATE_UNMERGED_POSSIBLE":
+            # Consent is to the exact SHA, not a mutable branch. A moved ref
+            # must be presented again. No compilation or tool installation.
+            if approved_live_update_sha!=source["revision_full"]:
+                return {"schema":SCHEMA,"status":"LIVE_UPDATE_SOURCE_APPROVAL_REQUIRED",
+                        "game_build":current_build,"previous_simc_game_build":previous_build,
+                        "source_only_candidate":source,"source_diagnostics":diagnostic,
+                        "active_binary":current.get("active_binary"),"installed":installed or None,
+                        "native_dps_calls_now":0,"new_compilation":False}
         if isinstance(source,dict) and source.get("source_build")==current_build and source.get("source_headers_checked")==3 and re.fullmatch(r"[a-f0-9]{40}",str(source.get("revision_full",""))):
             emit("LOCAL_BUILD")
             result=local_builder(source,current_build)
             return {**result,"schema":SCHEMA,"game_build":current_build,
                     "previous_simc_game_build":previous_build,"native_dps_calls_now":0,
                     "server_build_trigger_available":False,
-                    "source_diagnostics":diagnostic}
+                    "source_diagnostics":diagnostic,
+                    "source_only_candidate":source}
     return {"schema":SCHEMA,
             "status":"SOURCE_BUILD_REQUIRES_REMOTE_BUILDER" if source else
                      "NO_COMPATIBLE_BINARY_AVAILABLE",
