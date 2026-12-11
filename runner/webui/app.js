@@ -11564,7 +11564,9 @@ function simcProvisionFailureMessage(result) {
   const build=v=>typeof v==="string"&&/^\d+(?:\.\d+){3}$/.test(v)?v:null;
   const code=v=>typeof v==="string"&&/^[A-Z][A-Z0-9_]{1,100}$/.test(v)?v:null;
   let reason;
-  if(result.status==="LOCAL_BUILD_TOOLS_REQUIRED")
+  if(result.status==="LIVE_UPDATE_SOURCE_APPROVAL_REQUIRED")
+    reason="현재 Live에 맞는 공식 갱신 브랜치가 있습니다. 미병합 원본이므로 별도 동의가 필요합니다.";
+  else if(result.status==="LOCAL_BUILD_TOOLS_REQUIRED")
     reason="호환 공식 소스를 확인했습니다. 로컬 빌드 도구 설치 동의가 필요합니다.";
   else if(result.status==="LOCAL_BUILD_RESTART_REQUIRED")
     reason="빌드 도구 설치 후 Windows를 재시작하고 SimC 자동 확보·설치를 실행하세요.";
@@ -11578,6 +11580,9 @@ function simcProvisionFailureMessage(result) {
     reason="현재 Live 빌드에 일치하는 다운로드 가능한 실행파일을 확보하지 못했습니다. 공식 소스 호환 여부는 확인되지 않았습니다.";
   const details=[];
   if(code(head.problem))details.push("공식 소스: "+head.problem);
+  const liveUpdate=diag.live_update_source||{};
+  if(liveUpdate.status==="NOT_FOUND")details.push("해당 Live 갱신 브랜치 미발견");
+  if(code(liveUpdate.problem))details.push("Live 갱신 원본: "+liveUpdate.problem);
   if(code(diag.official_index_problem))details.push("공식 배포 조회: "+diag.official_index_problem);
   if(code(diag.official_install_error))details.push("공식 배포 설치: "+diag.official_install_error);
   if((diag.public_release_errors??result.public_release_errors)>0)details.push("공개 자체 빌드 조회 또는 검증·설치 실패");
@@ -11596,13 +11601,28 @@ async function autoPrepareSimc() {
   try{
     let result=await api("/api/v1/simc-updates/prepare-auto",
       {method:"POST",payload:{allow_local_build:true},progressId:activity.progressId});
+    let approvedLiveUpdateSha=null;
+    // Bind approval to the exact source, never to a floating branch.
+    // A second offer (branch moved) is displayed without auto approval.
+    if(result.status==="LIVE_UPDATE_SOURCE_APPROVAL_REQUIRED"){
+      const source=result.source_only_candidate||{};
+      if(typeof source.revision_full==="string"&&/^[a-f0-9]{40}$/.test(source.revision_full)){
+        activity.consent();
+        if(window.confirm("현재 KR Live "+result.game_build+"에 맞는 공식 SimC 게임 데이터 갱신 브랜치가 있습니다. 아직 기본 브랜치에 병합되지 않았을 수 있으며 공식 안정 배포판이 아닙니다.\n\n"+source.source_branch+"\n"+source.revision_full+"\n\n이 정확한 커밋으로 로컬 컴파일하고 실제 실행파일 검증 후 연결할까요?")){
+          approvedLiveUpdateSha=source.revision_full;
+          activity.resume();
+          result=await api("/api/v1/simc-updates/prepare-auto",
+            {method:"POST",payload:{allow_local_build:true,approved_live_update_sha:approvedLiveUpdateSha},progressId:activity.progressId});
+        }
+      }
+    }
     if(result.status==="LOCAL_BUILD_TOOLS_REQUIRED"){
       activity.consent();
       if(window.confirm("호환 실행파일이 없어 이 PC에서 공식 SimC 소스를 빌드해야 합니다. 필요한 경우 Microsoft C++ Build Tools·Windows SDK·CMake·Ninja·Git을 설치합니다. 수 GB의 디스크 공간 및 관리자 승인이 필요할 수 있습니다. Microsoft/Git 설치 및 패키지 라이선스·소스 약관에 동의하고 계속할까요?")){
         activity.resume();
         status.textContent="필요한 빌드 도구 설치 및 로컬 컴파일 중…";
         result=await api("/api/v1/simc-updates/prepare-auto",
-          {method:"POST",payload:{allow_local_build:true,allow_tool_install:true},progressId:activity.progressId});
+          {method:"POST",payload:{allow_local_build:true,allow_tool_install:true,...(approvedLiveUpdateSha?{approved_live_update_sha:approvedLiveUpdateSha}:{})},progressId:activity.progressId});
       }
     }
     const ready=result.status==="ALREADY_COMPATIBLE_SAVED_CONNECTION"?result.connection?.verified_now===true:
@@ -11612,7 +11632,7 @@ async function autoPrepareSimc() {
       ready?"현재 게임과 호환되는 SimC 사용 중":"SimC 확보 상태",[
         {label:"현재 KR Live",value:result.game_build||"확인 불가"},
         {label:"SimC 게임 빌드",value:ready?result.game_build:old||"확인 전"},
-        {label:"배포 출처",value:result.status==="LOCAL_SOURCE_BUILT_INSTALLED"?"이 PC에서 공식 소스 빌드":result.status==="PUBLIC_SELF_BUILT_BINARY_INSTALLED"?"공식 소스 기반 자체 빌드":result.status==="OFFICIAL_BINARY_INSTALLED"?"공식 배포본":ready?"기존 설치본":"호환 실행파일 미확보"}
+        {label:"배포 출처",value:result.status==="LOCAL_SOURCE_BUILT_INSTALLED"?(result.source_only_candidate?.source_origin==="OFFICIAL_LIVE_UPDATE_UNMERGED_POSSIBLE"?"이 PC에서 공식 Live 갱신 브랜치 빌드":"이 PC에서 공식 소스 빌드"):result.status==="PUBLIC_SELF_BUILT_BINARY_INSTALLED"?"공식 소스 기반 자체 빌드":result.status==="OFFICIAL_BINARY_INSTALLED"?"공식 배포본":ready?"기존 설치본":"호환 실행파일 미확보"}
       ],ready?"연결 확인·저장 완료":"기존 설치 및 계산 기록 보존");
     if(ready)button.textContent="업데이트 확인";
     if(result.status==="ALREADY_COMPATIBLE_SAVED_CONNECTION"&&result.connection?.verified_now&&result.connection.saved){
