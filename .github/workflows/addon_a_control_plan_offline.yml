@@ -41,6 +41,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 6
     steps:
+      - name: Preserve exact source text on Windows
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
         with: {persist-credentials: false}
       - uses: actions/setup-python@v6
