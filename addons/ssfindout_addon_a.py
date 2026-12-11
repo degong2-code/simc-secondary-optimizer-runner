@@ -215,6 +215,7 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
     rows=(gear["items"] if gear is not None else
           [r for group in catalog["catalog"]["gear"]["slot_groups"].values() for r in group])
     indexed={r["item_id"]:r for r in rows}
+    original_ids=set(indexed)
     fixed=request.controls.get("special_items",[])
     binding=None
     fixed_pending=False
@@ -248,7 +249,6 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
     refreshed_trinket_ids=set()
     craft_generation=None
     craft_markers={}
-    original_ids=set(indexed)
     # One read for the selected craft pool plus newly selected trinkets.
     # Never reopen a sealed generation for each Cartesian-product candidate.
     if (ids-set(known) or craft_ids) and gear is not None:
@@ -379,7 +379,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
               else embellishment_candidates)
         # Malformed candidate rows still receive the normal parser's exact
         # error below. This source lookup never legitimizes a candidate.
-        craft_ids={row["item_id"] for row in (pool or [])
+        craft_ids={row["item_id"] for row in (pool if type(pool) is list else [])
                    if type(row) is dict and type(row.get("item_id")) is int}
         sources=_observed_sources(sessions_root,request,
                                   _trinket_pool(fixed["controls"],trinket_ids,mode),
