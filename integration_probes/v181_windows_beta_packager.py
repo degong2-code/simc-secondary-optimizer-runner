@@ -28,7 +28,6 @@ BASE_FILES=(
 # Optional extension: include only runtime bytes, never tests, campaigns,
 # or a separate copy of the core engine. Default inventory is unchanged.
 ADDON_A_FILES=(
-    "START_ADDON_A_WINDOWS.bat",
     "addons/ssfindout_addon_a.py",
     "addons/ssfindout_addon_a_execution.py",
     "addons/ssfindout_addon_a_web.py",
