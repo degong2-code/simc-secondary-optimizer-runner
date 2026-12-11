@@ -345,6 +345,12 @@ def advance(folder,jobs,*,resume=False):
         if db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1":
             if not resume:
                 return _view(row,"CAMPAIGN_PAUSED")
+            # Cancellation is after-current-case. While the old worker is
+            # still active, retain pause and do not consume the resume intent
+            # or let the browser start a new combination.
+            if row["session_id"] is not None and jobs.is_active(_session(jobs,row)):
+                return {**_view(row,"CAMPAIGN_PAUSED"),
+                        "detail":"ADDON_A_CANCEL_SETTLING"}
             # Resume explicitly clears campaign-level stop only.
             db.execute("UPDATE meta SET value='0' WHERE key='paused'")
             db.commit()
@@ -401,7 +407,10 @@ def advance(folder,jobs,*,resume=False):
             _set(db,row["ordinal"],"COMPLETE",result=result)
             return _view(row,"COMPLETE")
         if observed=="ACTIVE":
-            _set(db,row["ordinal"],"ACTIVE")
+            # Active polling is normally read-only. Persist only a real
+            # state transition or clearing a prior uncertainty diagnostic.
+            if state!="ACTIVE" or row["detail"] is not None:
+                _set(db,row["ordinal"],"ACTIVE")
             return _view(row,"ACTIVE")
         if observed=="PAUSED":
             _set(db,row["ordinal"],"PAUSED")
