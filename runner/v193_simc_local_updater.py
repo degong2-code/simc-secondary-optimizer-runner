@@ -228,6 +228,38 @@ def official_source_head_revision(*, open_url=None):
     return full
 
 
+def official_live_update_revision(target_build, *, open_url=None):
+    """Exact official live-update ref, never a PTR/fork/branch-name guess.
+    Source discovery only; the caller must prove the headers and obtain
+    separate approval of the immutable SHA before compiling.
+    """
+    need(type(target_build) is str and EXACT_BUILD.fullmatch(target_build),
+         "SIMC_LIVE_UPDATE_BUILD_INVALID")
+    ref="refs/heads/data-update-live-"+target_build.rsplit(".",1)[1]
+    url="https://api.github.com/repos/simulationcraft/simc/git/ref/"+ref[5:]
+    req=urllib.request.Request(url,headers={
+        "User-Agent":"SIMC-Secondary-Source-Discovery/1.0",
+        "Accept":"application/vnd.github+json"})
+    try:
+        with (open_url or urllib.request.urlopen)(req,timeout=12) as response:
+            need(response.status==200 and response.geturl()==url,
+                 "SIMC_LIVE_UPDATE_REF_UNVERIFIED")
+            raw=response.read(65537)
+    except urllib.error.HTTPError as exc:
+        if exc.code==404:return None
+        raise
+    need(0<len(raw)<=65536,"SIMC_LIVE_UPDATE_REF_SIZE_INVALID")
+    try:
+        record=json.loads(raw)
+        full=record["object"]["sha"]
+        need(record["ref"]==ref and record["object"]["type"]=="commit"
+             and type(full) is str and re.fullmatch(r"[a-f0-9]{40}",full),
+             "SIMC_LIVE_UPDATE_REF_UNVERIFIED")
+    except (ValueError,TypeError,KeyError) as exc:
+        raise UpdateBlocked("SIMC_LIVE_UPDATE_REF_UNVERIFIED") from exc
+    return {"branch":ref.removeprefix("refs/heads/"),"revision_full":full}
+
+
 def candidate_urls(html):
     """Accept only official same-host Windows 64bit .7z entries."""
     p=Links();p.feed(html)
