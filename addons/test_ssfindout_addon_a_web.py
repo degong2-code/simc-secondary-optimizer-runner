@@ -86,8 +86,10 @@ class AddonAWeb(unittest.TestCase):
                                side_effect=self.fixture.jobs.longrun_status), \
              mock.patch.object(jobs,"longrun_launch",
                                side_effect=self.fixture.jobs.longrun_launch) as launch, \
-             mock.patch.object(jobs,"is_active",return_value=True), \
-             mock.patch.object(jobs,"longrun_cancel") as stop:
+             mock.patch.object(jobs,"is_active",side_effect=self.fixture.jobs.is_active), \
+             mock.patch.object(jobs,"longrun_cancel") as stop, \
+             mock.patch.object(jobs,"longrun_result",side_effect=self.fixture.jobs.longrun_result), \
+             mock.patch.object(jobs,"longrun_result_context",side_effect=self.fixture.jobs.longrun_result_context):
             doc=self.make()
             key=doc["campaign_id"]
             url=self.prefix+"/"+key
@@ -108,6 +110,8 @@ class AddonAWeb(unittest.TestCase):
             self.assertEqual(r.status_code,200,r.text)
             self.assertEqual(r.json()["state"],"ACTIVE")
             launch.assert_called_once()
+            self.fixture.core_state("CHECKPOINTED",active=True,worker="RUNNING",
+                                    completed=2,attempts=2)
             r=self.post(url+"/cancel",{})
             self.assertEqual(r.status_code,200,r.text)
             self.assertEqual(r.json()["state"],"CAMPAIGN_PAUSED")
@@ -119,7 +123,72 @@ class AddonAWeb(unittest.TestCase):
                 optional_web_extension=addon),base_url="http://127.0.0.1:8765")
             self.assertEqual(restored.get(url,headers=self.headers).json()["paused"],True)
             self.assertEqual(self.post(url+"/advance",{}).json()["state"],"CAMPAIGN_PAUSED")
+            early=self.post(url+"/advance",{"resume":True}).json()
+            self.assertEqual(early["state"],"CAMPAIGN_PAUSED")
+            self.assertEqual(early["detail"],"ADDON_A_CANCEL_SETTLING")
+            self.assertTrue(self.get(url).json()["paused"])
             prepare.assert_called_once();launch.assert_called_once()
+            self.fixture.core_state("PAUSED_USER_CANCEL",worker="PAUSED_USER_CANCEL",
+                                    completed=2,attempts=2)
+            r=self.post(url+"/advance",{"resume":True})
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(r.json()["state"],"ACTIVE")
+            self.assertEqual(r.json()["session_id"],self.fixture.sid)
+            self.assertEqual(launch.call_count,2)
+            self.assertFalse(self.get(url).json()["paused"])
+            self.fixture.complete_core(T=3150)
+            r=self.post(url+"/advance",{})
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(r.json()["state"],"COMPLETE")
+            comparison=self.get(url+"/comparison").json()
+            self.assertEqual(comparison["state"],"PARTIAL")
+            self.assertEqual(comparison["completed_count"],1)
+            self.assertEqual(comparison["rows"][0]["final_T"],3150)
+            self.assertEqual(comparison["rows"][0]["session_id"],self.fixture.sid)
+            self.assertEqual(self.get(url+"/completed/1").json()["result"],
+                             self.fixture.jobs.longrun_result.return_value)
+            prepare.assert_called_once()
+            self.assertEqual(launch.call_count,2)
+
+    def test_all_three_modes_via_http_preserve_exact_fixed_controls(self):
+        craft=plan_tests.craft_pair()
+        alternative=copy.deepcopy(craft[0])
+        alternative.update(slot="hands",item_id=103)
+        candidates=[*craft,alternative]
+        for mode in ("trinkets","embellishments","joint"):
+            with self.subTest(mode=mode):
+                request=copy.deepcopy(self.request)
+                search_t=mode!="embellishments"
+                search_c=mode!="trinkets"
+                request["controls"]["trinket_ids"]=[] if search_t else [22,11]
+                request["controls"]["embellishments"]=[] if search_c else craft
+                payload={"base_request":request,"mode":mode,
+                         "trinket_ids":[11,22,33] if search_t else None,
+                         "embellishment_candidates":candidates if search_c else None,
+                         "locked_trinket_ids":[33] if search_t else None,
+                         "locked_embellishments":[craft[1]] if search_c else None}
+                response=self.post(self.prefix,payload)
+                self.assertEqual(response.status_code,200,response.text)
+                doc=response.json()
+                self.assertEqual(doc["planned_count"],4 if mode=="joint" else 2)
+                self.assertEqual(doc["status"]["counts"],{"PENDING":doc["planned_count"]})
+                import sqlite3,json
+                path=self.root/"_addon_a_campaigns"/doc["campaign_id"]/addon.DB
+                with sqlite3.connect(path) as db:
+                    plans=[json.loads(row[0]) for row in db.execute(
+                        "SELECT plan FROM candidates ORDER BY ordinal")]
+                for plan in plans:
+                    expected=copy.deepcopy(request["controls"])
+                    if search_t:
+                        expected["trinket_ids"]=plan["controls"]["trinket_ids"]
+                        self.assertIn(33,expected["trinket_ids"])
+                    if search_c:
+                        expected["embellishments"]=plan["controls"]["embellishments"]
+                        self.assertIn(craft[1],expected["embellishments"])
+                    self.assertEqual(plan["start_request"]["controls"],expected)
+                report=self.get(self.prefix+"/"+doc["campaign_id"]+"/comparison").json()
+                self.assertEqual(report["mode"],mode)
+                self.assertEqual(report["completed_count"],0)
 
     def test_failed_create_and_untrusted_detail(self):
         invalid={"base_request":self.request,"mode":"trinkets","trinket_ids":[11,11]}
