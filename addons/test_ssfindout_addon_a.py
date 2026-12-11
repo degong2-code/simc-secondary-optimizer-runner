@@ -376,6 +376,13 @@ class AddonAExecution(unittest.TestCase):
         self.assertEqual(self.advance(self.folder,self.jobs,resume=True)["state"],"HELD")
         self.jobs.longrun_launch.assert_called_once()
         self.jobs.longrun_prepare.assert_called_once()
+        # A late worker may acquire the original lock after an earlier
+        # unconfirmed observation. Reconcile, never re-launch or skip.
+        self.core_state("CHECKPOINTED",active=True,worker="RUNNING",completed=2,attempts=2)
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"ACTIVE")
+        self.complete_core()
+        self.assertEqual(self.advance(self.folder,self.jobs)["state"],"COMPLETE")
+        self.jobs.longrun_launch.assert_called_once()
         other=self.folder.with_name("prepare_failure")
         self.create(other,self.request,[11,22],mode="trinkets")
         self.jobs.longrun_prepare.side_effect=ValueError("synthetic source rejection")
@@ -396,6 +403,14 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.longrun_result_context.return_value["user_result"]=result["user_result"]
         self.assertEqual(self.advance(self.folder,self.jobs)["state"],"COMPLETE")
         self.assertEqual(self.advance(self.folder,self.jobs),{"state":"COMPLETE"})
+        from ssfindout_addon_a_execution import read_completed_result
+        saved=read_completed_result(self.folder,1)
+        self.assertEqual(saved["result"],result)
+        self.assertEqual(saved["plan"]["controls"]["trinket_ids"],[11,22])
+        self.assertEqual(saved["session_id"],self.sid)
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_COMPLETED_RESULT_REQUIRED"):
+            read_completed_result(self.folder,2)
+        self.jobs.longrun_result_context.assert_called()
         self.jobs.longrun_launch.assert_not_called()
 
     def test_all_excluded_and_pause_before_prepare(self):
