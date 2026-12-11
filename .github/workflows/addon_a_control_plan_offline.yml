@@ -55,12 +55,12 @@ jobs:
       - name: Retain exact reviewed optional source ZIP
         if: contains(github.event.head_commit.message, '[addon-a-review-artifact]')
         run: |
-          python integration_probes/v181_windows_beta_packager.py --include-addon-a --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_V1116_ADDON_A_REVIEW.zip
-          python -c "import hashlib,pathlib; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_V1116_ADDON_A_REVIEW.zip'); print('REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size)"
+          python integration_probes/v181_windows_beta_packager.py --include-addon-a --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_V1117_REVIEW.zip
+          python -c "import hashlib,pathlib; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_V1117_REVIEW.zip'); print('REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size)"
       - uses: actions/upload-artifact@v4
         if: contains(github.event.head_commit.message, '[addon-a-review-artifact]')
         with:
-          name: ssfindout-v1116-addon-a-review
-          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_V1116_ADDON_A_REVIEW.zip
+          name: ssfindout-v1117-unified-review
+          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_V1117_REVIEW.zip
           if-no-files-found: error
           retention-days: 30
