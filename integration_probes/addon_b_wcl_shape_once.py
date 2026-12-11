@@ -1,8 +1,9 @@
 """One-page authenticated WCL research, not a product client or candidate selector.
 
 Reuse the existing v155 OAuth/HTTP limits. Only sanitized aggregate JSON
-shape and source hashes leave the runner; no names, report codes, talents,
-credentials, raw rankings, or claimed current-build coverage.
+shape, source hashes and (explicit analysis mode only) anonymous talent-ID
+histograms leave the runner. No names, report codes, credentials, raw
+rankings or claimed current-build coverage.
 """
 from __future__ import annotations
 
