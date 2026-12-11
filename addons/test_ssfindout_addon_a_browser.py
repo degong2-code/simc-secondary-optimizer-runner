@@ -18,9 +18,67 @@ from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select, WebDriverWait
-from test_ssfindout_addon_a import craft_pair
+from test_ssfindout_addon_a import craft_pair, AddonAExecution
 import v106_user_session_controller as ux
 import sqlite3
+
+
+def fixture_server(home):
+    """Actual HTTP/SQLite server; only the core worker boundary is synthetic."""
+    import uvicorn
+    import v113_local_web_api as web
+    import ssfindout_addon_a_web as addon
+    app=web.create_app(root=pathlib.Path(home)/"runs",optional_web_extension=addon)
+    jobs=app.state.jobs
+    fixture=AddonAExecution()
+    fixture.setUp()
+    prepares=0
+    launches=0
+
+    def prepare(request):
+        nonlocal prepares,launches
+        prepares+=1
+        launches=0
+        fixture.sid=("%020x"%prepares)
+        fixture.core_state("NOT_STARTED")
+        folder=jobs.root/fixture.sid
+        folder.mkdir(parents=True,exist_ok=True)
+        (folder/"V106_SESSION_IDENTITY.json").write_text("{}",encoding="utf8")
+        fixture.jobs.longrun_prepare.return_value={
+            "session_id":fixture.sid,"native_attempt_ceiling_cumulative":64,
+            "new_dps_native_calls":0}
+        return fixture.jobs.longrun_prepare(request)
+
+    def launch(folder,**kwargs):
+        nonlocal launches
+        assert folder.name==fixture.sid
+        launches+=1
+        if prepares==1 and launches==1:
+            fixture.core_state("CHECKPOINTED",active=True,worker="RUNNING",
+                               completed=2,attempts=2)
+        else:
+            fixture.complete_core(mean=123456.0 if prepares==1 else 123400.0,
+                                  sem=100.0,T=3150)
+        return {"session_id":folder.name}
+
+    def cancel(folder):
+        assert folder.name==fixture.sid
+        fixture.core_state("PAUSED_USER_CANCEL",worker="PAUSED_USER_CANCEL",
+                           completed=2,attempts=2)
+        return {"session_id":folder.name}
+
+    jobs.longrun_prepare=prepare
+    jobs.longrun_launch=launch
+    jobs.longrun_cancel=cancel
+    jobs.inputs=fixture.jobs.inputs
+    jobs.is_active=fixture.jobs.is_active
+    jobs.longrun_status=fixture.jobs.longrun_status
+    jobs.longrun_result=fixture.jobs.longrun_result
+    jobs.longrun_result_context=fixture.jobs.longrun_result_context
+    try:
+        uvicorn.run(app,host="127.0.0.1",port=8765,access_log=False)
+    finally:
+        fixture.doCleanups()
 
 
 def main():
@@ -34,7 +92,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="addon-a-browser-") as home:
         env=dict(os.environ,HOME=home,USERPROFILE=home)
         server=subprocess.Popen([sys.executable,"-u",
-            str(ROOT/"addons/ssfindout_addon_a_web.py"),"--port","8765"],
+            str(pathlib.Path(__file__).resolve()),"--fixture-server",home],
             cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         driver=None
         try:
@@ -131,6 +189,34 @@ def main():
                   e.name.includes('/advance')||e.name.includes('/longrun/start')).length
             """)==0
             print("ADDON_A_ACTUAL_CHROME_PLAN_CANCEL_RESTORE_PASS candidates=2 Native=0")
+            # Same browser, actual saved campaign and HTTP advance. Core
+            # outcomes are injected at LocalJobs, not fabricated by the UI.
+            driver.execute_script("window.confirm=()=>true")
+            click(driver.find_element(By.ID,"addon-a-run"))
+            wait.until(lambda d:"계산 중 1" in d.find_element(By.ID,"addon-a-status").text)
+            click(driver.find_element(By.ID,"addon-a-cancel"))
+            wait.until(lambda d:"일시 중지" in d.find_element(By.ID,"addon-a-status").text)
+            wait.until(lambda d:d.find_element(By.ID,"addon-a-run").is_enabled())
+            with sqlite3.connect(files[0]) as db:
+                saved=db.execute("SELECT session_id FROM candidates WHERE ordinal=1").fetchone()[0]
+                assert saved=="00000000000000000001"
+                assert db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1"
+            click(driver.find_element(By.ID,"addon-a-run"))
+            wait.until(lambda d:len(d.find_elements(By.CSS_SELECTOR,
+                "#addon-a-panel table tbody tr"))==2)
+            with sqlite3.connect(files[0]) as db:
+                complete=db.execute("SELECT state,session_id FROM candidates ORDER BY ordinal").fetchall()
+                assert complete==[("COMPLETE",saved),("COMPLETE","00000000000000000002")]
+            text=driver.find_element(By.ID,"addon-a-panel").text
+            assert "123,456" in text and "123,400" in text and "T 3150" in text,text
+            assert "명목 95% 미확정" in text and "관측 1순위" in text,text
+            assert "NaN" not in text,text
+            # Completed comparison should remain readable after viewport
+            # change; no new job or automatic resume.
+            driver.set_window_size(390,844)
+            wait.until(lambda d:d.execute_script("return innerWidth<=500"))
+            assert driver.find_element(By.ID,"addon-a-panel").is_displayed()
+            print("ADDON_A_ACTUAL_CHROME_ACTIVE_CANCEL_RESUME_RESULT_PASS synthetic_core=1 Native=0")
         finally:
             if driver is not None:driver.quit()
             server.terminate()
@@ -138,4 +224,7 @@ def main():
             except subprocess.TimeoutExpired:server.kill();server.wait()
 
 
-if __name__=="__main__":main()
+if __name__=="__main__":
+    if len(sys.argv)==3 and sys.argv[1]=="--fixture-server":
+        fixture_server(sys.argv[2])
+    else:main()
