@@ -777,4 +777,99 @@ class AddonAExecution(unittest.TestCase):
             self.jobs.longrun_launch.assert_called_once()
 
 
+    def test_all_nine_lock_counts_and_exact_inclusion(self):
+        from ssfindout_addon_a import iter_start_requests
+        ids=[11,22,33,44,55]
+        rows=craft_pair()+[
+            {"slot":"hands","item_id":103,"ilevel":331,
+             "options":{"crafted_stats":"49/36","embellishment":"test_effect"}},
+            {"slot":"waist","item_id":104,"ilevel":334,
+             "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}]
+        original=copy.deepcopy(self.request)
+        for nt,ne in __import__("itertools").product(range(3),repeat=2):
+            with self.subTest(nt=nt,ne=ne):
+                t=ids[-nt:] if nt else []
+                e=rows[-ne:] if ne else []
+                plans=list(iter_start_requests(self.request,ids,rows,
+                           locked_trinket_ids=t,locked_embellishments=e))
+                self.assertEqual(len(plans),[10,4,1][nt]*[6,3,1][ne])
+                self.assertTrue(all(p["status"]=="PENDING_CORE_SOURCE_VALIDATION"
+                                    for p in plans))
+                for p in plans:
+                    c=p["controls"]
+                    self.assertEqual(len(c["trinket_ids"]),2)
+                    self.assertEqual(len(c["embellishments"]),2)
+                    self.assertTrue(set(t)<=set(c["trinket_ids"]))
+                    self.assertTrue(all(row in c["embellishments"] for row in e))
+                    self.assertEqual(p["locks"],{"trinket_ids":t,"embellishments":e})
+                    self.assertEqual(c,p["start_request"]["controls"])
+                self.assertEqual(self.request,original)
+        # Exact physical identity, not just item ID or effect name.
+        variant=copy.deepcopy(rows[0]);variant["ilevel"]=330
+        plans=list(iter_start_requests(self.request,ids,rows+[variant],
+                        locked_trinket_ids=[55],locked_embellishments=[variant]))
+        self.assertEqual(len(plans),16)
+        self.assertTrue(all(variant in p["controls"]["embellishments"] for p in plans))
+        self.assertEqual(sum(p["status"]=="STRUCTURAL_CONFLICT" for p in plans),4)
+
+    def test_lock_validation_and_existing_modes(self):
+        from ssfindout_addon_a import iter_start_requests
+        ids=[11,22,33];rows=craft_pair()
+        for kwargs in ({"locked_trinket_ids":[99]},
+                       {"locked_trinket_ids":[11,11]},
+                       {"locked_trinket_ids":[11,22,33]},
+                       {"locked_trinket_ids":[True]},
+                       {"locked_embellishments":[rows[0],rows[0]]},
+                       {"locked_embellishments":[{**rows[0],"ilevel":333}]}):
+            with self.assertRaises(ux.SessionBlocked):
+                list(iter_start_requests(self.request,ids,rows,**kwargs))
+        p=list(iter_start_requests(self.request,ids,mode="trinkets",
+                  locked_trinket_ids=[33],locked_embellishments=[rows[0]]))
+        self.assertEqual(len(p),2)
+        self.assertTrue(all(x["controls"]["embellishments"]==rows for x in p))
+        self.request["controls"]["trinket_ids"]=[33,11]
+        extra={"slot":"hands","item_id":103,"ilevel":334,
+               "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}
+        p=list(iter_start_requests(self.request,None,rows+[extra],mode="embellishments",
+                    locked_trinket_ids=[11],locked_embellishments=[extra]))
+        self.assertEqual(len(p),2)
+        self.assertTrue(all(x["controls"]["trinket_ids"]==[33,11] for x in p))
+
+    def test_locked_row_not_dropped_for_inherent_effect_and_campaign_persistence(self):
+        from ssfindout_addon_a import iter_start_requests
+        from ssfindout_addon_a_execution import comparison_report
+        import v216_environment_build_coordinator as owner
+        rows=craft_pair()
+        ids=[11,22,33]
+        trinkets=[{"item_id":i,"category":"trinket"} for i in ids]
+        catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets}}}}
+        limits={33:{"kind":"embellishment","limit_category_id":9,"equipment_quantity":2}}
+        self.jobs.root=self.folder.parent
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=({},catalog)), \
+             mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits):
+            plans=list(iter_start_requests(self.request,ids,rows,
+                sessions_root=self.jobs.root,locked_trinket_ids=[33],
+                locked_embellishments=[rows[0]]))
+            self.assertEqual(len(plans),4)
+            viable=[p for p in plans if "start_request" in p]
+            self.assertEqual(len(viable),2)
+            self.assertTrue(all(p["controls"]["embellishments"]==[rows[0]] for p in viable))
+            self.assertEqual(self.create(self.folder,self.request,ids,rows,
+                sessions_root=self.jobs.root,locked_trinket_ids=[33],
+                locked_embellishments=[rows[0]]),4)
+            self.assertEqual(self.status(self.folder)["counts"],{"EXCLUDED":2,"PENDING":2})
+            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"PREPARED")
+            req=self.jobs.longrun_prepare.call_args.args[0]
+            self.assertIn(33,req.controls["trinket_ids"])
+            self.assertEqual(req.controls["embellishments"],[rows[0]])
+            self.complete_core()
+            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"COMPLETE")
+        report=comparison_report(self.folder)
+        self.assertEqual(report["locks"],{"trinket_ids":[33],"embellishments":[rows[0]]})
+        self.assertEqual(report["state"],"PARTIAL")
+        self.assertEqual(report["completed_count"],1)
+        self.jobs.longrun_launch.assert_not_called()
+
+
 if __name__=="__main__":unittest.main()
