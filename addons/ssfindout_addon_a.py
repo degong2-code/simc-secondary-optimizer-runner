@@ -34,8 +34,31 @@ def _trinket_pool(base_controls,trinket_ids,mode):
     return ids
 
 
+def _pin_indices(pool,pins,key,code):
+    """Exact inclusion constraints on the already selected candidate pool."""
+    keys=[key(x) for x in pool]
+    pinned=[key(x) for x in pins]
+    core.need(len(pinned)<=2 and len(set(pinned))==len(pinned),code+"_INVALID")
+    core.need(all(k in keys for k in pinned),code+"_NOT_IN_POOL")
+    return tuple(i for i,k in enumerate(keys) if k in pinned)
+
+
+def _choose_with_pins(pool,n,pinned):
+    # Construct only requested subsets, not a full cross-product then filter.
+    if n<len(pinned) or n>len(pool):
+        return
+    if not pinned:
+        yield from itertools.combinations(pool,n)
+        return
+    required=set(pinned)
+    remaining=(i for i in range(len(pool)) if i not in required)
+    for extra in itertools.combinations(remaining,n-len(pinned)):
+        yield tuple(pool[i] for i in sorted((*pinned,*extra)))
+
+
 def iter_control_candidates(base_controls, trinket_ids=None,
                             embellishment_candidates=None, *, mode="joint",
+                            locked_trinket_ids=None, locked_embellishments=None,
                             _source_counts=None):
     """Yield plans for one explicit independent comparison mode.
 
@@ -46,6 +69,10 @@ def iter_control_candidates(base_controls, trinket_ids=None,
     Default source-free scope remains two selected craft rows. The internal
     source-backed caller may add smaller physical-row selections ONLY for
     positively observed inherent effects; actual legal total is core-owned.
+    Optional locked IDs/physical craft rows are inclusion constraints, not
+    new gear or slot assignments. Zero/one/two locks are allowed, each must
+    already belong to the corresponding pool or fixed selection. Inherent
+    fixed effects still consume slots; a smaller selection cannot drop a lock.
     Unordered distinct pairs use stable first-seen slot order; reversed
     trinket-slot performance is not established equivalent. Fixed selections
     are copied without normalization, reordering, or implicit substitutions.
@@ -73,18 +100,34 @@ def iter_control_candidates(base_controls, trinket_ids=None,
         core.need(len(rows)>=2 or _source_counts is not None,
                   "ADDON_A_TWO_DISTINCT_CRAFT_ROWS_REQUIRED")
         fixed["embellishments"]=[]
+    locked_ids=[] if locked_trinket_ids is None else locked_trinket_ids
+    core.need(type(locked_ids) is list and all(type(i) is int and i>0 for i in locked_ids),
+              "ADDON_A_LOCKED_TRINKETS_INVALID")
+    t_pins=_pin_indices(ids,locked_ids,lambda x:x,"ADDON_A_LOCKED_TRINKETS")
+    locked_rows=[] if locked_embellishments is None else locked_embellishments
+    core.need(type(locked_rows) is list and len(locked_rows)<=2,
+              "ADDON_A_LOCKED_EMBELLISHMENTS_INVALID")
+    normalized_locks=[core.validated_selected_gear([copy.deepcopy(raw)],"crafted",2,
+                                   allow_inherent_variable=True)[0] for raw in locked_rows]
+    # Fixed rows remain untouched; canonical normalized keys identify locks.
+    def row_key(raw):
+        return core.canonical(core.validated_selected_gear([copy.deepcopy(raw)],
+                     "crafted",2,allow_inherent_variable=True)[0])
+    e_pins=_pin_indices(rows,normalized_locks,row_key,"ADDON_A_LOCKED_EMBELLISHMENTS")
+    locks={"trinket_ids":[ids[i] for i in t_pins],
+           "embellishments":[copy.deepcopy(rows[i]) for i in e_pins]}
     if mode!="embellishments":
         fixed["trinket_ids"]=ids[:2]
     core.user_scenario(fixed,allow_inherent_variable=True,
                        default_ordinary_combat=True)
     ordinal=0
     pairs=(iter((tuple(ids),)) if mode=="embellishments"
-           else itertools.combinations(ids,2))
+           else _choose_with_pins(ids,2,t_pins))
     for pair in pairs:
         counts=(2,) if _source_counts is None else _source_counts(pair)
         selections=(iter((tuple(rows),)) if mode=="trinkets"
                     else itertools.chain.from_iterable(
-                        itertools.combinations(rows,n) for n in counts))
+                        _choose_with_pins(rows,n,e_pins) for n in counts))
         for selected in selections:
             ordinal+=1
             controls=copy.deepcopy(fixed)
@@ -99,11 +142,11 @@ def iter_control_candidates(base_controls, trinket_ids=None,
                                   "V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"):
                     raise
                 yield {"ordinal":ordinal,"mode":mode,"status":"STRUCTURAL_CONFLICT",
-                       "reason":reason,"controls":controls}
+                       "reason":reason,"controls":controls,"locks":copy.deepcopy(locks)}
             else:
                 yield {"ordinal":ordinal,"mode":mode,
                        "status":"PENDING_CORE_SOURCE_VALIDATION",
-                       "controls":controls}
+                       "controls":controls,"locks":copy.deepcopy(locks)}
     core.need(ordinal>0,"ADDON_A_EXACT_TWO_SOURCE_OR_POOL_PENDING")
 
 
@@ -180,7 +223,8 @@ def verify_smaller_exact_two(sessions_root,request):
 
 
 def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
-                        *, mode="joint", sessions_root=None):
+                        *, mode="joint", sessions_root=None,
+                        locked_trinket_ids=None, locked_embellishments=None):
     """Build exact existing v113 request payloads; no HTTP or worker launch.
 
     Base request is an ordinary current-season LongRunStartRequest. Only
@@ -212,6 +256,8 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
         return (2,2-inherited) if inherited in (1,2) else (2,)
     for candidate in iter_control_candidates(fixed["controls"],trinket_ids,
             embellishment_candidates,mode=mode,
+            locked_trinket_ids=locked_trinket_ids,
+            locked_embellishments=locked_embellishments,
             _source_counts=counts if source_loaded else None):
         if candidate["status"]!="PENDING_CORE_SOURCE_VALIDATION":
             yield candidate
