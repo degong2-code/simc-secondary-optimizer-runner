@@ -42,3 +42,31 @@ jobs:
           name: v155-live-season-api-evidence
           path: v155-live-season-api-evidence.json
           retention-days: 14
+
+  addon-b-wcl-shape:
+    # Separate explicit shape research using the existing opt-in authorization.
+    if: ${{ vars.SIMC_ALLOW_SEASON_API_PROBE == 'true' && contains(github.event.head_commit.message, '[addon-b-wcl-shape-once]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Observe one bounded WCL ranking page (no Native or raw log export)
+        env:
+          WCL_CLIENT_ID: ${{ secrets.WCL_CLIENT_ID }}
+          WCL_CLIENT_SECRET: ${{ secrets.WCL_CLIENT_SECRET }}
+        run: python integration_probes/addon_b_wcl_shape_once.py
+      - name: Preserve sanitized shape evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: addon-b-wcl-shape
+          path: out/addon-b-wcl-shape.json
+          retention-days: 14
+          if-no-files-found: ignore
