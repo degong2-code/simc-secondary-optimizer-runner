@@ -8,11 +8,12 @@ import v290_multiscale_adaptive_policy as base
 SCHEMA="v290_warm_start_interleaved_proposals_v1"
 MAX_HINTS=5
 MIN_BUDGET=24
+MAX_BUDGET=64  # Bound research replay cost to the present product cap.
 
 
 def validate(vectors, total, lower, upper, max_native_calls):
     base.need(type(vectors) is list and 1<=len(vectors)<=MAX_HINTS and
-              max_native_calls>=MIN_BUDGET,"WARM_START_HINTS_OR_BUDGET")
+              MIN_BUDGET<=max_native_calls<=MAX_BUDGET,"WARM_START_HINTS_OR_BUDGET")
     keys=[]
     for vector in vectors:
         base.need(type(vector) is dict and set(vector)==set(base.STATS) and
