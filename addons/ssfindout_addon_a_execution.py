@@ -13,6 +13,7 @@ import json
 import pathlib
 import re
 import sqlite3
+import time
 
 import v106_user_session_controller as core
 from ssfindout_addon_a import iter_start_requests,verify_exact_two
@@ -200,7 +201,8 @@ def _prepared_input(jobs, sid, request):
     return actual,oils
 
 
-def _record_prepared(db,row,sid,actual,oils,*,exact_two=None):
+def _record_prepared(db,row,sid,actual,oils,*,exact_two=None,
+                     worker_validation_deferred=False):
     """Pin effective fixed inputs on first successful preparation.
 
     Only dimensions explicitly searched by this mode may vary. Automatic
@@ -221,10 +223,11 @@ def _record_prepared(db,row,sid,actual,oils,*,exact_two=None):
     core.need(prior is None or prior[0]==scope,"ADDON_A_FIXED_EFFECTIVE_SCOPE_DRIFT")
     if prior is None:
         db.execute("INSERT INTO meta VALUES ('effective_fixed_scope',?)",(scope,))
-    if exact_two is not None:
+    if exact_two is not None or worker_validation_deferred:
         # Retain the original planning diagnostics and immutable request.
         # This is execution evidence, not a new source or session identity.
-        plan["prepared_exact_two"]=exact_two
+        if exact_two is not None:plan["prepared_exact_two"]=exact_two
+        if worker_validation_deferred:plan["worker_validation_deferred"]=True
         db.execute("""UPDATE candidates SET state='PREPARED',session_id=?,
                       effective_user=?,detail=NULL,plan=? WHERE ordinal=?""",
                    (sid,_json(actual),_json(plan),row["ordinal"]))
@@ -241,6 +244,15 @@ def _inspect(jobs,row,request):
     """
     folder=_session(jobs,row)
     status=jobs.longrun_status(folder)
+    if (status.get("enabled") is False and row["state"]=="PREPARED" and
+            json.loads(row["plan"]).get("worker_validation_deferred") is True):
+        # No V293 config exists yet only for this explicit new checkpoint.
+        # If any worker or launch evidence appears, hold instead of retrying.
+        import v293_local_longrun_session as longrun
+        if (not jobs.is_active(folder) and
+                longrun.fresh_unestablished(folder,request.max_native_calls)):
+            return "NOT_STARTED",None
+        return "HELD",None
     core.need(status.get("enabled") is True and status.get("session_id")==row["session_id"]
               and status.get("native_budget")==request.max_native_calls,
               "ADDON_A_CORE_SESSION_STATUS_DRIFT")
@@ -340,7 +352,39 @@ def _check_talent_binary(plan,request):
               "ADDON_B_CONVERSION_BINARY_OR_BUILD_DRIFT")
 
 
-def _launch(db,jobs,row,request):
+class _AdvanceTiming:
+    """Bounded local diagnostic only; never part of cache or admission."""
+    def __init__(self,folder,enabled):
+        self.path=pathlib.Path(folder)/"V_ADDON_A_PHASE_TIMINGS.jsonl"
+        self.enabled=enabled
+        self.started=time.perf_counter()
+        self.marks=[]
+
+    def mark(self,stage):
+        if (self.enabled and len(self.marks)<40 and type(stage) is str and
+                re.fullmatch(r"[A-Z0-9_]{1,80}",stage)):
+            self.marks.append({"stage":stage,
+                               "offset_seconds":round(time.perf_counter()-self.started,6)})
+
+    def record(self,ordinal,phase,**facts):
+        if not self.enabled:return
+        try:
+            if (self.path.is_symlink() or
+                    (self.path.exists() and (not self.path.is_file() or
+                     self.path.stat().st_size>=8*1024*1024))):
+                return
+            value={"schema":"addon_a_phase_timing_v1","ordinal":ordinal,
+                   "phase":phase,"utc_epoch":time.time(),
+                   "elapsed_seconds":round(time.perf_counter()-self.started,6),
+                   "marks":self.marks,**facts}
+            with self.path.open("a",encoding="utf8") as stream:
+                stream.write(json.dumps(value,separators=(",",":"))+"\n")
+        except (OSError,ValueError,TypeError):
+            pass  # Diagnostic loss must never alter the calculation.
+
+
+def _launch(db,jobs,row,request,*,admit=None,timing=None):
+    if admit is not None:admit(row)
     folder=_session(jobs,row)
     plan=json.loads(row["plan"])
     _check_talent_binary(plan,request)
@@ -357,19 +401,38 @@ def _launch(db,jobs,row,request):
     _set(db,row["ordinal"],"LAUNCHING")
     # Crash/exception after launch intent: inspect existing core state on the
     # next call, never blindly repeat this call. Core validates identity.
-    jobs.longrun_launch(folder,budget=request.max_native_calls,
-        batch=request.max_new_native_this_invocation,
-        elapsed=request.max_elapsed_seconds,continuous=request.continuous)
+    if timing is not None:timing.mark("CORE_LAUNCH")
+    try:
+        jobs.longrun_launch(folder,budget=request.max_native_calls,
+            batch=request.max_new_native_this_invocation,
+            elapsed=request.max_elapsed_seconds,continuous=request.continuous,
+            **({"progress":timing.mark} if timing is not None and timing.enabled else {}))
+    except Exception:
+        if timing is not None:timing.record(row["ordinal"],"LAUNCH_FAILED")
+        raise
     _set(db,row["ordinal"],"ACTIVE")
+    if timing is not None:timing.record(row["ordinal"],"LAUNCHED")
     return _view(row,"ACTIVE")
 
 
-def advance(folder,jobs,*,resume=False,schema=A_SCHEMA):
+def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
+            defer_worker_validation=False,check_lane=False,measure_timing=False):
     """One explicit step. No background loop, no implicit retry or next launch
     while a previous row is active/paused/held. Use the same LocalJobs owner
     (or its restart-aware lock status) as the local core product.
     """
     from v113_local_web_api import LongRunStartRequest
+    timing=_AdvanceTiming(folder,measure_timing and schema==A_SCHEMA)
+    lane_checked=False
+    def admit(row):
+        # Reconciliation/status is read-only with respect to the worker.
+        # Keep full restart-aware lane admission at every work boundary.
+        # The core independently checks its actual launch under its lock.
+        nonlocal lane_checked
+        if check_lane and not lane_checked:
+            timing.mark("LANE_ADMISSION")
+            jobs.assert_calculation_idle(except_session=row["session_id"])
+            lane_checked=True
     with _open(folder,schema=schema) as db:
         row=_current(db)
         if row is None:
@@ -384,6 +447,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA):
                 return {**_view(row,"CAMPAIGN_PAUSED"),
                         "detail":"ADDON_A_CANCEL_SETTLING"}
             # Resume explicitly clears campaign-level stop only.
+            admit(row)
             db.execute("UPDATE meta SET value='0' WHERE key='paused'")
             db.commit()
         state=row["state"]
@@ -392,6 +456,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA):
         plan=json.loads(row["plan"])
         request=LongRunStartRequest.model_validate(plan["start_request"])
         if state=="PENDING":
+            admit(row)
             _set(db,row["ordinal"],"PREPARING")
             # This is actual core admission; static preparation may execute.
             # A crash before the session ID is recorded is intentionally held.
@@ -405,8 +470,13 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA):
                     if (check.get("fixed_refresh_binding") is not None or
                             check.get("selected_craft_refresh_generation") is not None):
                         core.need(binding is not None,"ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING")
-                prepared=jobs.longrun_prepare(request)
+                timing.mark("CORE_SOURCE_PREPARE")
+                prepared=jobs.longrun_prepare(request,
+                    **({"defer_worker_validation":True}
+                       if defer_worker_validation and schema==A_SCHEMA else {}),
+                    **({"progress":timing.mark} if timing.enabled else {}))
             except Exception as exc:
+                timing.record(row["ordinal"],"PREPARE_FAILED")
                 reason=_prepare_conflict(exc) if schema==A_SCHEMA else None
                 if reason is not None:
                     # Core has positively rejected this equipment scenario.
@@ -424,21 +494,37 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA):
                 core.need(prepared.get("native_attempt_ceiling_cumulative")==request.max_native_calls
                           and prepared.get("new_dps_native_calls")==0,
                           "ADDON_A_CORE_PREPARE_RECEIPT_DRIFT")
+                deferred=prepared.get("worker_validation_deferred") is True
+                core.need(not deferred or (defer_worker_validation and schema==A_SCHEMA),
+                          "ADDON_A_UNEXPECTED_DEFERRED_WORKER_VALIDATION")
+                timing.mark("PREPARED_INPUT_CHECK")
                 actual,oils=_prepared_input(jobs,sid,request)
                 _check_talent_binary(plan,request)
                 if exact_two is not None and exact_two["selected_refresh_binding"] is not None:
                     _verify_prepared_refresh_binding(jobs.folder(sid),sid,
                         exact_two["selected_refresh_binding"],actual,request)
-                _record_prepared(db,row,sid,actual,oils,exact_two=exact_two)
+                timing.mark("CHECKPOINT_PREPARED")
+                _record_prepared(db,row,sid,actual,oils,exact_two=exact_two,
+                                 worker_validation_deferred=deferred)
             except Exception as exc:
+                timing.record(row["ordinal"],"PREPARED_CHECK_FAILED")
                 _set(db,row["ordinal"],"HELD",detail=type(exc).__name__+":"+str(exc))
                 raise
+            timing.record(row["ordinal"],"PREPARED",worker_validation_deferred=deferred,
+                **{k:prepared[k] for k in ("static_L_native_calls_this_start",
+                   "selected_static_native_calls_this_start",
+                   "selected_G_delta_native_calls_this_start",
+                   "selected_oil_native_calls_this_start")
+                   if type(prepared.get(k)) is int})
             return {"ordinal":row["ordinal"],"state":"PREPARED","session_id":sid}
         core.need(state in ("PREPARED","LAUNCHING","ACTIVE","PAUSED"),
                   "ADDON_A_UNKNOWN_CHECKPOINT")
+        timing.mark("CORE_STATUS_AND_RESULT")
         observed,result=_inspect(jobs,row,request)
         if observed=="COMPLETE":
             _set(db,row["ordinal"],"COMPLETE",result=result)
+            timing.record(row["ordinal"],"COMPLETED",
+                          native_calls=result["native_calls_cumulative"])
             return _view(row,"COMPLETE")
         if observed=="ACTIVE":
             # An externally launched prepared session is not owned by this
@@ -452,9 +538,9 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA):
             return _view(row,"ACTIVE")
         if observed=="PAUSED":
             _set(db,row["ordinal"],"PAUSED")
-            return _launch(db,jobs,row,request) if resume else _view(row,"PAUSED")
+            return _launch(db,jobs,row,request,admit=admit,timing=timing) if resume else _view(row,"PAUSED")
         if observed=="NOT_STARTED" and state=="PREPARED":
-            return _launch(db,jobs,row,request)
+            return _launch(db,jobs,row,request,admit=admit,timing=timing)
         # A new LocalJobs owner can observe the spawn-to-worker-lock gap.
         # Keep the recorded launch intent available for later read-only
         # reconciliation; neither NOT_STARTED nor an unknown status proves

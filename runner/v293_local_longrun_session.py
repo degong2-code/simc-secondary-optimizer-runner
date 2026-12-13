@@ -105,6 +105,23 @@ def stage_path(folder, budget):
         "v291_longrun_%d" % budget)
 
 
+def fresh_unestablished(folder, budget):
+    """Only a never-staged worker may defer its first full launch preflight.
+
+    No existing worker, budget, stage, or failed launch evidence can be
+    adopted via this optimization. The actual launch still uses establish()
+    and the child independently runs prepare() as before.
+    """
+    folder=pathlib.Path(folder)
+    generated=folder/"generated"
+    if generated.is_symlink() or not generated.is_dir():
+        return False
+    paths=(config_path(folder),worker_state_path(folder),
+           folder/"V293_WORKER.log",stage_path(folder,budget))
+    return (all(not p.exists() and not p.is_symlink() for p in paths)
+            and not any(generated.glob("v291_longrun_*")))
+
+
 def prepare(folder, budget):
     """Re-authenticate the product source and typed budget; zero Native."""
     manifest = source_manifest(folder)

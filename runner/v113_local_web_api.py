@@ -4898,7 +4898,9 @@ class LocalJobs:
                          "fresh_v212_installed_manifest_sha256"))):
                     raise HTTPException(422,detail={"code":
                         "WEB_PRIMARY_VERIFIED_SEASON_INSTALL_REQUIRED"})
+                if progress is not None:progress("OPTIMIZER_LAUNCH_VERIFY")
                 self.args_for_existing(folder,environment_summary=environment)
+                if progress is not None:progress("OPTIMIZER_WORKER_ESTABLISH")
                 if previous is None:
                     if budget is None:
                         raise longrun_sessions.LocalLongRunBlocked(
@@ -5024,8 +5026,16 @@ class LocalJobs:
                 response["selected_oil_native_calls_this_start"]=hydrated["selected_oil_native_calls"]
         return folder,response
 
-    def longrun_prepare(self, request, *, progress=None):
-        """Explicit source-bound session setup; no optimization DPS Native."""
+    def longrun_prepare(self, request, *, progress=None,
+                        defer_worker_validation=False):
+        """Explicit source-bound session setup; no optimization DPS Native.
+
+        Internal Addon A only: on a fresh unestablished worker, leave the
+        verified source/profile checkpoint for the existing launch preflight
+        instead of authenticating the same extended manifest twice in the
+        parent. Ordinary /prepare and all established sessions keep their
+        original semantics. No validation or lock is removed from launch.
+        """
         folder,response=self._longrun_stage(request,progress=progress)
         with self.lock:
             if self.is_active(folder):
@@ -5037,9 +5047,16 @@ class LocalJobs:
                     persisted=self._read_environment_summary(folder)
                     self._check_prepared_environment(environment,persisted)
                     environment=persisted
-                self.args_for_existing(folder,environment_summary=environment)
-                longrun_sessions.establish(folder,request.max_native_calls)
                 response["environment_manifest"]=environment
+                if (defer_worker_validation and
+                        longrun_sessions.fresh_unestablished(folder,request.max_native_calls)):
+                    response["status"]="LONGRUN_SOURCE_STAGED_NO_DPS_NATIVE"
+                    response["worker_validation_deferred"]=True
+                    return response
+                if progress is not None:progress("OPTIMIZER_PREPARE_VERIFY")
+                self.args_for_existing(folder,environment_summary=environment)
+                if progress is not None:progress("OPTIMIZER_WORKER_ESTABLISH")
+                longrun_sessions.establish(folder,request.max_native_calls)
             except HTTPException:
                 raise
             except Exception as exc:

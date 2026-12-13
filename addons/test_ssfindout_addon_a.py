@@ -622,6 +622,66 @@ class AddonAExecution(unittest.TestCase):
         self.assertEqual(self.jobs.longrun_prepare.call_args.args[0].controls["trinket_ids"],
                          [11,33])
 
+    def test_fresh_staged_checkpoint_defers_duplicate_worker_preflight(self):
+        import v293_local_longrun_session as lr
+        self.create(self.folder,self.request,[11,22],mode="trinkets")
+        self.jobs.longrun_prepare.return_value["worker_validation_deferred"]=True
+        self.jobs.longrun_prepare.return_value["selected_oil_native_calls_this_start"]=2
+        target=self.jobs.folder(self.sid)
+        (target/"generated").mkdir(parents=True)
+        self.jobs.shared_calculation_lane=True
+        self.assertTrue(lr.fresh_unestablished(target,64))
+        kwargs=dict(defer_worker_validation=True,check_lane=True,measure_timing=True)
+        first=self.advance(self.folder,self.jobs,**kwargs)
+        self.assertEqual(first["state"],"PREPARED")
+        self.assertTrue(self.jobs.longrun_prepare.call_args.kwargs["defer_worker_validation"])
+        self.jobs.longrun_launch.assert_not_called()
+        self.jobs.longrun_status.return_value={"enabled":False,"native_calls_now":0}
+        second=self.advance(self.folder,self.jobs,**kwargs)
+        self.assertEqual(second["state"],"ACTIVE")
+        self.jobs.longrun_launch.assert_called_once()
+        self.assertEqual(self.jobs.assert_calculation_idle.call_count,2)
+        self.core_state("CHECKPOINTED",active=True,worker="RUNNING",completed=3,attempts=3)
+        for _ in range(3):
+            self.assertEqual(self.advance(self.folder,self.jobs,**kwargs)["state"],"ACTIVE")
+        self.assertEqual(self.jobs.assert_calculation_idle.call_count,2)
+        self.complete_core()
+        self.assertEqual(self.advance(self.folder,self.jobs,**kwargs)["state"],"COMPLETE")
+        self.assertEqual(self.jobs.assert_calculation_idle.call_count,2)
+        log=[json.loads(s) for s in (self.folder/"V_ADDON_A_PHASE_TIMINGS.jsonl").read_text().splitlines()]
+        self.assertEqual([r["phase"] for r in log],["PREPARED","LAUNCHED","COMPLETED"])
+        self.assertTrue(log[0]["worker_validation_deferred"])
+        self.assertEqual(log[0]["selected_oil_native_calls_this_start"],2)
+        self.assertEqual(log[2]["native_calls"],64)
+
+    def test_deferred_checkpoint_does_not_relaunch_on_worker_evidence(self):
+        import v293_local_longrun_session as lr
+        self.create(self.folder,self.request,[11,22],mode="trinkets")
+        self.jobs.longrun_prepare.return_value["worker_validation_deferred"]=True
+        target=self.jobs.folder(self.sid)
+        (target/"generated").mkdir(parents=True)
+        kwargs=dict(defer_worker_validation=True,check_lane=True)
+        self.assertEqual(self.advance(self.folder,self.jobs,**kwargs)["state"],"PREPARED")
+        self.jobs.longrun_status.return_value={"enabled":False,"native_calls_now":0}
+        (target/"V293_WORKER.log").write_text("old worker intent")
+        self.assertFalse(lr.fresh_unestablished(target,64))
+        self.assertEqual(self.advance(self.folder,self.jobs,**kwargs)["state"],"HELD")
+        self.jobs.longrun_launch.assert_not_called()
+
+    def test_lane_admission_blocks_before_preparation_and_launch_intent(self):
+        from fastapi import HTTPException
+        self.create(self.folder,self.request,[11,22],mode="trinkets")
+        self.jobs.assert_calculation_idle.side_effect=HTTPException(409,detail={"code":"LOCAL_CALCULATION_LANE_BUSY"})
+        with self.assertRaises(HTTPException):self.advance(self.folder,self.jobs,check_lane=True)
+        self.assertEqual(self.status(self.folder)["counts"],{"PENDING":1})
+        self.jobs.longrun_prepare.assert_not_called()
+        self.jobs.assert_calculation_idle.side_effect=None
+        self.assertEqual(self.advance(self.folder,self.jobs,check_lane=True)["state"],"PREPARED")
+        self.jobs.assert_calculation_idle.side_effect=HTTPException(409,detail={"code":"LOCAL_CALCULATION_LANE_BUSY"})
+        with self.assertRaises(HTTPException):self.advance(self.folder,self.jobs,check_lane=True)
+        self.assertEqual(self.status(self.folder)["counts"],{"PREPARED":1})
+        self.jobs.longrun_launch.assert_not_called()
+
     def test_unconfirmed_launch_and_prepare_failures_hold_without_retry(self):
         self.create(self.folder,self.request,[11,22,33],mode="trinkets")
         self.advance(self.folder,self.jobs)

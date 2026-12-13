@@ -74,7 +74,9 @@ class AddonAWeb(unittest.TestCase):
 
     def test_real_http_campaign_checkpoint_and_core_calls(self):
         jobs=self.app.state.jobs
-        def prepare_session(request):
+        def prepare_session(request,**kwargs):
+            self.assertTrue(kwargs.get("defer_worker_validation"))
+            self.assertTrue(callable(kwargs.get("progress")))
             folder=jobs.root/self.fixture.sid
             folder.mkdir(parents=True,exist_ok=True)
             (folder/"V106_SESSION_IDENTITY.json").write_text("{}",encoding="utf8")

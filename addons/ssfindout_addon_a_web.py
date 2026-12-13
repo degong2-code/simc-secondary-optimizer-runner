@@ -142,10 +142,9 @@ def mount(app,jobs):
     def step(key:str,request:AdvanceRequest):
         def perform():
             folder=_folder(jobs,key)
-            if jobs.shared_calculation_lane:
-                current=campaign_current(folder)
-                jobs.assert_calculation_idle(except_session=current["session_id"] if current else None)
-            return _safe_view(advance(folder,jobs,resume=request.resume))
+            return _safe_view(advance(folder,jobs,resume=request.resume,
+                defer_worker_validation=True,check_lane=jobs.shared_calculation_lane,
+                measure_timing=True))
         return _call(perform)
 
     @app.post(PREFIX+"/campaigns/{key}/cancel")

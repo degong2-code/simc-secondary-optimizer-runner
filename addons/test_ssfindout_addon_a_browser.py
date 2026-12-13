@@ -36,7 +36,9 @@ def fixture_server(home):
     prepares=0
     launches=0
 
-    def prepare(request):
+    def prepare(request,**kwargs):
+        assert kwargs.get("defer_worker_validation") is True
+        assert callable(kwargs.get("progress"))
         nonlocal prepares,launches
         prepares+=1
         launches=0
