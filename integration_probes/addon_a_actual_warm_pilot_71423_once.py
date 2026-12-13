@@ -95,6 +95,8 @@ def selected_pool(catalog,options,gear,stage_root):
 
 def archived_preflight(directory):
     """Verify original pilot proposal evidence before any new Native."""
+    need(file_sha(directory/"receipt.json")=="128546eecdddf173f0d9442b113abc5a09a8d811ff5aff94e4a9a724d99c8758",
+         "PILOT_PREVIOUS_A_RECEIPT_SHA")
     prior=json.loads((directory/"receipt.json").read_bytes())
     need(prior["status"]=="PASS_ACTUAL_A_PAIRED_CHECKPOINT_PILOT" and
          prior["binary_sha256"]==CLI_SHA and prior["source_revision"]==PIN and
@@ -102,6 +104,8 @@ def archived_preflight(directory):
          "PILOT_PREVIOUS_A_RECEIPT_SCOPE")
     origin=directory/"origin-native.zip"
     previous=directory/"target-baseline-24.zip"
+    need(file_sha(previous)=="8e2d4fb33a323d26f55740f6a00af8b0a8e0bd14ca9eb003eddad5182e17fa1e",
+         "PILOT_PREVIOUS_A_TARGET_SHA")
     with zipfile.ZipFile(previous) as z:
         seal=json.loads(z.read("V291_SESSION.json"))
     expected=next(x["proposal"]["vectors"] for x in prior["trials"] if x["arm"]=="warm")
