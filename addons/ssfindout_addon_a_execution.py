@@ -712,6 +712,48 @@ def research_warm_start_hints(folder,jobs,ordinal,*,target_seal):
     return {"vectors":vectors,"origins":origins,"proposal_only":True}
 
 
+
+def research_cross_axis_wave(folder, *, limit=None):
+    """Read-only joint-A research proposal: one pending cell per trinket pair.
+
+    Prefer pairs with fewer completed cells; within each pair prefer the
+    exact physical craft layout with the fewest completed or proposed cells.
+    The latter proposal count is only a diversity tie-break, never measured
+    DPS or a completion claim. This is not the campaign execution order.
+    Original ordinals, checkpoint/cursor, plans and results stay unchanged.
+    """
+    from collections import Counter, defaultdict
+    core.need(limit is None or (type(limit) is int and limit>0),
+              "ADDON_A_RESEARCH_WAVE_LIMIT")
+    pending=defaultdict(list)
+    completed_pairs=Counter()
+    craft_coverage=Counter()
+    with _open(folder) as db:
+        mode=db.execute("SELECT value FROM meta WHERE key='mode'").fetchone()
+        core.need(mode is not None and mode[0]=="joint","ADDON_A_RESEARCH_JOINT_ONLY")
+        for row in db.execute("""SELECT ordinal,state,plan FROM candidates
+                WHERE state IN ('PENDING','COMPLETE') ORDER BY ordinal"""):
+            controls=json.loads(row["plan"])["controls"]
+            # Preserve trinket slot ordering. Normalize only craft row order
+            # for a coverage label; retain every actual slot/ID/option/level.
+            pair=tuple(controls["trinket_ids"])
+            craft=_json(sorted(controls["embellishments"],key=lambda r:r["slot"]))
+            if row["state"]=="COMPLETE":
+                completed_pairs[pair]+=1
+                craft_coverage[craft]+=1
+            else:
+                pending[pair].append((row["ordinal"],craft))
+    ordered=sorted(pending,key=lambda p:(completed_pairs[p],pending[p][0][0]))
+    wave=[]
+    for pair in ordered:
+        if limit is not None and len(wave)>=limit:
+            break
+        ordinal,craft=min(pending[pair],key=lambda x:(craft_coverage[x[1]],x[0]))
+        wave.append(ordinal)
+        craft_coverage[craft]+=1
+    return wave
+
+
 def read_excluded_candidate(folder, ordinal,*,schema=A_SCHEMA):
     """Original candidate and positive exclusion reason; no core calls."""
     core.need(type(ordinal) is int and ordinal>0,"ADDON_A_RESULT_ORDINAL_REQUIRED")
