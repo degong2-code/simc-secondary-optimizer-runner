@@ -6,6 +6,8 @@ on:
       - runner/v155_season_api_probe.py
       - tests/test_v155_season_api_probe_offline.py
       - tests/test_addon_b_wcl_sample_analysis.py
+      - tests/test_addon_b_candidate_research.py
+      - integration_probes/addon_b_candidate_research.py
       - integration_probes/addon_b_wcl_shape_once.py
       - integration_probes/addon_b_talent_sample_analysis.py
       - .github/workflows/v155_season_api_probe.yml
@@ -79,3 +81,42 @@ jobs:
           path: out/addon-b-wcl-shape.json
           retention-days: 14
           if-no-files-found: ignore
+
+  addon-b-candidate-research:
+    # Reuse exact prior anonymous sample and conversion proof; no WCL auth or Native.
+    if: contains(github.event.head_commit.message, '[addon-b-candidate-research-once]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Focused candidate research contracts
+        run: python -m unittest tests.test_addon_b_candidate_research -v
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-wcl-shape
+          run-id: 48733924360
+          github-token: ${{ github.token }}
+          path: out/addon-b-sample
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-71401-profile-conversion
+          run-id: 49066117248
+          github-token: ${{ github.token }}
+          path: out/addon-b-conversion-proof
+      - name: Describe all exact groups and contrasting candidate proposals
+        env:
+          PYTHONPATH: runner:integration_probes
+        run: python -u integration_probes/addon_b_candidate_research.py --sample out/addon-b-sample/addon-b-wcl-shape.json --conversion out/addon-b-conversion-proof --out out/addon-b-candidate-research/report.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: addon-b-71401-candidate-research
+          path: out/addon-b-candidate-research/
+          retention-days: 30
+          if-no-files-found: error
