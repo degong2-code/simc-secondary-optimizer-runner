@@ -16,6 +16,7 @@ on:
       - integration_probes/addon_b_reusable_conversion_once.py
       - integration_probes/addon_b_actual_native_once.py
       - integration_probes/addon_b_actual_native_71423_once.py
+      - integration_probes/addon_a_actual_warm_pilot_71423_once.py
       - integration_probes/addon_b_live_compatibility_once.py
       - integration_probes/addon_b_rebind_observed_once.py
       - tests/test_addon_b_rebind_observed_once.py
@@ -961,5 +962,47 @@ jobs:
         with:
           name: addon-b-71423-actual-native
           path: out/addon-b-actual-native/
+          retention-days: 30
+          if-no-files-found: warn
+
+  addon-a-71423-warm-pilot:
+    if: contains(github.event.head_commit.message, '[addon-a-71423-warm-pilot-once]')
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SIMC_SOURCE_GITHUB_API_TOKEN: ${{ github.token }}
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      PYTHONPATH: runner;integration_probes;addons;.
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-web-test.txt
+      - uses: actions/download-artifact@v5
+        with:
+          name: live-update-71423-cli-review
+          run-id: 49071847828
+          github-token: ${{ github.token }}
+          path: out/a-warm-cli
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-71423-actual-native
+          run-id: 49073847703
+          github-token: ${{ github.token }}
+          path: out/a-warm-prior
+      - name: Real bounded A origin and independent paired target
+        run: python -u integration_probes/addon_a_actual_warm_pilot_71423_once.py --cli-zip out/a-warm-cli/simc-win64-cli-801e4fd-12.1.7.71423.zip --prior-receipt out/a-warm-prior/receipt.json --workspace out/a-warm-workspace --out out/a-warm-pilot
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: addon-a-71423-warm-pilot
+          path: out/a-warm-pilot/
           retention-days: 30
           if-no-files-found: warn
