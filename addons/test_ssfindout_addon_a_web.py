@@ -72,6 +72,58 @@ class AddonAWeb(unittest.TestCase):
         invalid={"base_request":self.request,"mode":"joint","trinket_ids":[True,22]}
         self.assertEqual(self.post(self.prefix,invalid).status_code,422)
 
+    def test_actual_core_fresh_stage_defers_only_repeated_parent_preflight(self):
+        jobs=self.app.state.jobs
+        req=web.LongRunStartRequest.model_validate(self.request)
+        folder=jobs.root/("f"*20)
+        (folder/"generated").mkdir(parents=True)
+        environment={"fresh_v212_installed_manifest_sha256":"b"*64}
+        def staged(*args,**kwargs):
+            return folder,{"environment_manifest":dict(environment),
+                "session_id":folder.name,"native_attempt_ceiling_cumulative":64,
+                "new_dps_native_calls":0}
+        lr=web.longrun_sessions
+        events=[]
+        with mock.patch.object(jobs,"_longrun_stage",side_effect=staged), \
+             mock.patch.object(jobs,"_read_environment_summary",return_value=environment), \
+             mock.patch.object(jobs,"_check_prepared_environment"), \
+             mock.patch.object(jobs,"is_active",return_value=False), \
+             mock.patch.object(jobs,"args_for_existing",
+                               side_effect=lambda *a,**k:events.append("VERIFY")), \
+             mock.patch.object(lr,"establish",
+                               side_effect=lambda *a,**k:events.append("ESTABLISH")), \
+             mock.patch.object(lr,"state"), \
+             mock.patch.object(web.subprocess,"Popen",
+                               side_effect=lambda *a,**k:events.append("SPAWN") or mock.Mock()):
+            receipt=jobs.longrun_prepare(req,defer_worker_validation=True)
+            self.assertTrue(receipt["worker_validation_deferred"])
+            self.assertEqual(receipt["status"],"LONGRUN_SOURCE_STAGED_NO_DPS_NATIVE")
+            self.assertEqual(events,[])
+            self.assertTrue(lr.fresh_unestablished(folder,64))
+            # Real launch method still calls the original full verification
+            # and stage establishment BEFORE spawning the worker.
+            result=jobs.longrun_launch(folder,budget=64,continuous=True)
+            self.assertEqual(result["status"],"LONGRUN_WORKER_STARTED")
+            self.assertEqual(events,["VERIFY","ESTABLISH","SPAWN"])
+            self.assertFalse(lr.fresh_unestablished(folder,64))  # worker log exists
+            events.clear()
+            ordinary=jobs.longrun_prepare(req)
+            self.assertNotIn("worker_validation_deferred",ordinary)
+            self.assertEqual(events,["VERIFY","ESTABLISH"])
+            events.clear()
+            established=jobs.longrun_prepare(req,defer_worker_validation=True)
+            self.assertNotIn("worker_validation_deferred",established)
+            self.assertEqual(events,["VERIFY","ESTABLISH"])
+        # Never spawn a worker when launch-time source verification fails.
+        with mock.patch.object(jobs,"_read_environment_summary",return_value=environment), \
+             mock.patch.object(jobs,"_check_prepared_environment"), \
+             mock.patch.object(jobs,"is_active",return_value=False), \
+             mock.patch.object(jobs,"args_for_existing",side_effect=ValueError("source drift")), \
+             mock.patch.object(web.subprocess,"Popen") as spawn:
+            with self.assertRaises(web.HTTPException):
+                jobs.longrun_launch(folder,budget=64,continuous=True)
+            spawn.assert_not_called()
+
     def test_real_http_campaign_checkpoint_and_core_calls(self):
         jobs=self.app.state.jobs
         def prepare_session(request,**kwargs):
