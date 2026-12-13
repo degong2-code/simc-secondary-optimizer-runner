@@ -625,6 +625,7 @@ class AddonAExecution(unittest.TestCase):
 
     def test_fresh_staged_checkpoint_defers_duplicate_worker_preflight(self):
         import v293_local_longrun_session as lr
+        import json
         self.create(self.folder,self.request,[11,22],mode="trinkets")
         self.jobs.longrun_prepare.return_value["worker_validation_deferred"]=True
         self.jobs.longrun_prepare.return_value["selected_oil_native_calls_this_start"]=2
