@@ -207,9 +207,16 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   const freqBtn=btn("addon-b-frequency","전문화+영웅 그룹 중심",()=>propose("joint_frequency"));
   const divBtn=btn("addon-b-diversity","전문화 그룹 중심",()=>propose("distinct_specialization"));
-  function payload(){
+  async function payload(){
     if(!evidence||!selected.size)throw Error("관측 후보를 선택하세요.");
-    const req=buildRequest();
+    const priorEvidence=evidence,priorSelected=JSON.stringify([...selected]);
+    if(field("spec")!==evidence.character_class+"/"+evidence.spec||
+       (field("season-game-build")||state.verifiedInstalledBuildFromThisPage)!==evidence.mapped_game_build)
+      throw Error("공통 입력의 전문화·시즌과 자료가 다릅니다.");
+    const req=await prepareAddonOptimizerRequest();
+    if(!req){status.textContent="환경 준비 후 공통 조건과 특성 후보를 확인하세요.";return null;}
+    if(evidence!==priorEvidence||JSON.stringify([...selected])!==priorSelected)
+      throw Error("준비 중 특성 후보가 변경되었습니다. 다시 확인하세요.");
     if(req.controls.class!==evidence.character_class||req.controls.spec!==evidence.spec||
        req.installed_season_game_build!==evidence.mapped_game_build)throw Error("공통 입력의 전문화·시즌과 자료가 다릅니다.");
     const targets=combatMode.value==="single"?1:combatMode.value==="multi"?Number(combatTargets.value):req.controls.targets;
@@ -221,7 +228,7 @@ document.addEventListener("DOMContentLoaded",()=>{
       evidence_id:evidence.evidence_id,selected_pairs:[...selected].map(i=>evidence.builds.find(r=>r.row===i).pairs)};
   }
   const convertBtn=btn("addon-b-convert","선택 특성 변환",()=>action(async()=>{
-    const p=payload();
+    const p=await payload();if(!p)return;
     if(!window.confirm("선택 특성 "+p.selected_pairs.length+"개를 변환할까요? DPS 계산은 실행하지 않습니다."))return;
     const d=await api(prefix+"/convert",{method:"POST",payload:p});
     status.textContent="변환 완료 "+d.conversions.length+"개 · 기존 캐시 "+d.counters.cache_hits+"회 · 신규 초기화 "+d.counters.profile_init_attempts+"회";
@@ -280,7 +287,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(doc.rows.length)results.append(node("p","95%는 독립 평균 가정의 명목 비교입니다. 독립성·다중 비교 보정·전역 최적해는 입증되지 않았습니다.","hint"));
   }
   const createBtn=btn("addon-b-create","특성 변환 및 비교 계획 만들기",()=>action(async()=>{
-    const p=payload();if(!window.confirm(combatLabel(p.base_request.controls)+" · 선택 특성 "+p.selected_pairs.length+"개를 확인하고 미변환 특성만 변환한 후 비교 계획을 저장할까요? DPS 계산은 실행하지 않습니다."))return;
+    const p=await payload();if(!p)return;if(!window.confirm(combatLabel(p.base_request.controls)+" · 선택 특성 "+p.selected_pairs.length+"개를 확인하고 미변환 특성만 변환한 후 비교 계획을 저장할까요? DPS 계산은 실행하지 않습니다."))return;
     progressError="";status.textContent="특성 변환 확인 및 비교 계획 준비 중";
     const d=await api(campaigns,{method:"POST",payload:{...p,convert_missing:true}});campaign=d.campaign_id;plan=d.plan;view(d.status);showPlan();await lists();await compare();showPane(true);
     if(d.conversion)status.textContent+=" · 신규 특성 초기화 "+d.conversion.counters.profile_init_attempts+"회";

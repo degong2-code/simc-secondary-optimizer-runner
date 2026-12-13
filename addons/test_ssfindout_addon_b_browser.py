@@ -92,7 +92,16 @@ def main():
                 e.click()
             def ready():
                 wait.until(lambda d:d.execute_script("return !!state.token&&state.pollTimer!==null&&!state.busy"))
-                driver.execute_script("switchView('home');window.confirm=()=>true;buildRequest=()=>arguments[0];",request)
+                driver.execute_script("""
+                     switchView('home');window.confirm=()=>true;
+                     window.addonBPreparationCalls=0;
+                     validateOptimizerPreparationInput=()=>{};
+                     prepareSeasonBeforeOptimizerStart=async()=>{window.addonBPreparationCalls++;return false;};
+                     prepareMissingCraftedDefault=async()=>{};
+                     retrySelectedCommonOptionCatalogBeforeStart=async()=>{};
+                     repairSelectedOptionalBeforeStart=async()=>{};
+                     buildRequest=()=>arguments[0];
+                 """,request)
                 # Arrow captures Selenium script arguments.
                 click("addon-b-open")
                 wait.until(lambda d:find("addon-b-import").is_enabled())
@@ -169,6 +178,7 @@ def main():
             wait.until(lambda d:"대기 2" in find("addon-b-status").text)
             wait.until(lambda d:"다중 대상 3명 · 240초" in find("addon-b-plan").text)
             assert "128회" in find("addon-b-plan").text
+            assert driver.execute_script("return window.addonBPreparationCalls")==3
             files=list((home/"runs"/"_addon_b_campaigns").glob("*/campaign.sqlite3"))
             files=[p for p in files if p!=first[0]]
             assert len(files)==1,files

@@ -983,7 +983,7 @@ function selectedPhysicalSlotConflict(ignoreCrafts=false){
 }
 // Positive incompatibility evidence only. Missing candidates or an old
 // season/unknown inventory are not grounds to block legitimate preparation.
-function knownSelectedEquipmentIssue(){
+function knownSelectedEquipmentIssue({searchTrinkets=false,searchCrafts=false}={}){
   const gear=state.seasonGear,spec=field("spec");
   const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
   if(!spec||!build||gear?.season_build!==build||selectedSimcBuildMismatch(build)||
@@ -1000,14 +1000,14 @@ function knownSelectedEquipmentIssue(){
     }
     return false;
   };
-  for(const id of ["trinket1","trinket2"])if(incompatible("trinket",field(id)))
+  for(const id of ["trinket1","trinket2"])if(!searchTrinkets&&incompatible("trinket",field(id)))
     return {message:"현재 전문화와 호환되지 않는 장신구를 다시 선택하세요.",
       code:"USER_TRINKET_SOURCE_INVALID"};
   for(const row of $("special-rows").querySelectorAll(".gear-row"))
     if(incompatible("special_effect_gear_candidate",row.querySelector('[data-field="item_id"]')?.value))
       return {message:"현재 전문화와 호환되지 않는 특수효과 장비를 해제하거나 다시 선택하세요.",
         code:"USER_SPECIAL_SOURCE_INVALID"};
-  for(const row of $("crafted-rows")?.querySelectorAll(".gear-row")||[]){
+  for(const row of searchCrafts?[]:($("crafted-rows")?.querySelectorAll(".gear-row")||[])){
     const issue=craftIdentityIssue(row);
     if(issue)return issue;
   }
@@ -4949,7 +4949,7 @@ async function prepareSelectedEnvironmentFromSettings(){
   if(await prepareMismatchedSeason(true))return;
   return prepareUserSelectedEnvironment();
 }
-async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
+async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false,{searchTrinkets=false}={}) {
   if(!optimizerNeedsSeasonPreparation())return false;
   if(await prepareMismatchedSeason(true))return true;
   if(selectedInstalledEnvironmentConflict()){
@@ -4957,10 +4957,13 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
     throw Error("같은 조건의 환경 데이터가 여러 개이거나 영약 원본이 서로 다릅니다. 내부 정합성 확인이 필요합니다. 새 계산은 시작하지 않았습니다.");
   }
   const priorTrinkets=continueWhenReady?[field("trinket1"),field("trinket2")]:[];
-  const canContinue=()=>continueWhenReady&&hasRequiredSelections()&&
+  const initialScope=JSON.stringify([field("spec"),field("race"),field("ilevel")]);
+  const canContinue=()=>continueWhenReady&&
+    (searchTrinkets?Boolean(state.token&&field("spec")&&field("race")&&validTargetIlevel()):hasRequiredSelections())&&
+    initialScope===JSON.stringify([field("spec"),field("race"),field("ilevel")])&&
     (!oilUseIntent||Boolean(selectedFullVerifiedOil()))&&
-    priorTrinkets.every((id,i)=>id&&id===field("trinket"+(i+1))&&
-      seasonChoice("trinket",Number(id)))&&!optimizerNeedsSeasonPreparation();
+    (searchTrinkets||priorTrinkets.every((id,i)=>id&&id===field("trinket"+(i+1))&&
+      seasonChoice("trinket",Number(id))))&&!optimizerNeedsSeasonPreparation();
   // Exact selected sources must not invoke Native Build from optimizer entry.
   const selectedVariant=explicitSelectedEnvironmentRequested();
   // Any changed target/track/layout within an observed common season is
@@ -4992,6 +4995,52 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false) {
   if(canContinue())return false;
   setNotice("시즌 준비 완료 · 장신구와 계산 조건을 확인하세요.");
   return true;
+}
+// All explicit new-run entry points share preparation and final input validation.
+function validateOptimizerPreparationInput({equipmentOnly=false,searchTrinkets=false,searchCrafts=false}={}) {
+  // Validate the SimC link before any costly season-source/API or Native work.
+  // Explicit season-only setup in settings remains independently available.
+  manualFinalTOrNull();
+  if(!equipmentOnly){
+    requireAppliedSeasonModuleInputs();
+    // Only inspect resolved choices here. Catalog preparation can still
+    // restore a missing definition; final buildRequest verifies all refs.
+    requireSeasonModuleOwnership(seasonModuleDraft());
+    requireSelectedSocketInput();
+    requireDistinctSelectedGearSlots(searchCrafts);
+    const issue=knownSelectedEquipmentIssue({searchTrinkets,searchCrafts});
+    if(issue)throw Object.assign(Error(issue.message),{localInputCode:issue.code,
+      ...(issue.row?{localInputSlot:issue.slot,localInputField:"item_id",
+        localCraftItemId:issue.itemId}:{} )});
+  }
+  if(!$("binary").checkValidity()||!$("revision").checkValidity()) {
+    switchView("settings");
+    $("simc-auto-prepare-btn").focus();
+    throw Object.assign(Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다."),{localInputCode:"USER_SIMC_CONNECTION_REQUIRED"});
+  }
+}
+async function prepareCommonOptimizerRequest(options={}, {markPhase=()=>{},onOptions=()=>{}}={}) {
+  if(await prepareSeasonBeforeOptimizerStart(true,options))return null;
+  onOptions();markPhase("ENVIRONMENT_PREPARATION");
+  if(!options.searchCrafts)await prepareMissingCraftedDefault();
+  await retrySelectedCommonOptionCatalogBeforeStart();
+  await repairSelectedOptionalBeforeStart();
+  markPhase("REQUEST_INPUT");
+  return buildRequest(options);
+}
+// Addons use the existing core busy/diagnostic owner, not another Build or
+// solver. A null result means preparation stopped for explicit user review.
+async function prepareAddonOptimizerRequest(options={}) {
+  if(state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)
+    throw Error("기존 실행 상태를 먼저 확인하세요.");
+  const origin=currentView;
+  return withBusy(async(markPhase)=>{
+    markPhase("INITIAL_INPUT");validateOptimizerPreparationInput(options);
+    markPhase("ENVIRONMENT_PREPARATION");
+    const request=await prepareCommonOptimizerRequest(options,{markPhase});
+    if(request&&origin==="addon-b"&&currentView==="optimizer")switchView("addon-b");
+    return request;
+  },"optimizer",{propagate:true});
 }
 // Optional data modules are separate from the core environment and budget.
 let seasonModuleCatalog=null,seasonModuleReadSequence=0;
@@ -6900,7 +6949,7 @@ function followUserGuide(){
   $(id).focus?.({preventScroll:true});
 }
 
-async function withBusy(fn,context=null) {
+async function withBusy(fn,context=null,{propagate=false}={}) {
   if(state.busy) return;
   // Invalidate any passive status/result GET already in flight before an
   // explicit user action. Same-session resume/cancel must not be overwritten
@@ -6910,10 +6959,10 @@ async function withBusy(fn,context=null) {
   state.busy=true;buttonState(state.running,false);
   let optimizerPhase=null;
   try{
-    if(context==="optimizer")await fn(phase=>{optimizerPhase=phase;});
-    else await fn();
+    const result=context==="optimizer"?await fn(phase=>{optimizerPhase=phase;}):await fn();
     if(context==="environment"||context==="optimizer")
       clearUserBlocker();
+    return result;
   }catch(err){
     if(context){
       const issue=describeUserBlocker(err,context,optimizerPhase);
@@ -6981,6 +7030,7 @@ async function withBusy(fn,context=null) {
       setNotice("요청 차단 또는 오류: "+(guidance[err.message]||err.message),true,
         ["WEB_USER_TOTAL_SOCKETS_INCLUDE_SPECIAL_INVALID","SELECTED_SPECIAL_FLOOR_UNFEASIBLE","WEB_FRESH_EXACT_OIL_HAND_ID_SELECTION_INVALID","FIVE_TIER_LAYOUT_OUTSIDE_FOUR_ROW_CONTRACT"].includes(err.message)?"inline":"important");
     }
+    if(propagate)throw err;
   }
   finally{
     state.busy=false;buttonState(state.running,state.viewedSession?state.runResultReady:$("filled-result").hidden===false);
@@ -12534,26 +12584,7 @@ function registerHandlers() {
   $("start-btn").addEventListener("click",()=>withBusy(async(markPhase=()=>{})=>{
     markPhase("INITIAL_INPUT");
     const equipmentOnly=typeof state!=="undefined"&&state.equipmentPreparationOnly===true;
-    // Validate the SimC link before any costly season-source/API or Native work.
-    // Explicit season-only setup in settings remains independently available.
-    manualFinalTOrNull();
-    if(!equipmentOnly){
-      requireAppliedSeasonModuleInputs();
-      // Only inspect resolved choices here. Catalog preparation can still
-      // restore a missing definition; final buildRequest verifies all refs.
-      requireSeasonModuleOwnership(seasonModuleDraft());
-      requireSelectedSocketInput();
-      requireDistinctSelectedGearSlots();
-      const issue=knownSelectedEquipmentIssue();
-      if(issue)throw Object.assign(Error(issue.message),{localInputCode:issue.code,
-        ...(issue.row?{localInputSlot:issue.slot,localInputField:"item_id",
-          localCraftItemId:issue.itemId}:{} )});
-    }
-    if(!$("binary").checkValidity()||!$("revision").checkValidity()) {
-      switchView("settings");
-      $("simc-auto-prepare-btn").focus();
-      throw Object.assign(Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다."),{localInputCode:"USER_SIMC_CONNECTION_REQUIRED"});
-    }
+    validateOptimizerPreparationInput({equipmentOnly});
     // Same explicit click continues after exact readiness, only when the
     // originally selected trinkets remain available. The equipment-only
     // action and incomplete/stale/cancelled preparation never start DPS.
@@ -12564,16 +12595,9 @@ function registerHandlers() {
     if(equipmentOnly){await prepareSeasonBeforeOptimizerStart(false);return;}
     const activity=beginOptimizerStartActivity(true);
     try{
-    if(await prepareSeasonBeforeOptimizerStart(true))return;
-    activity.phase("OPTIONS");
-    markPhase("ENVIRONMENT_PREPARATION");
-    await prepareMissingCraftedDefault();
-    await retrySelectedCommonOptionCatalogBeforeStart();
-    await repairSelectedOptionalBeforeStart();
-    markPhase("REQUEST_INPUT");
-    // Validate once before asking consent. An unapproved user choice must
-    // not present a misleading execution confirmation or submit a request.
-    const request=buildRequest();
+    // Validate once before asking consent. A preparation-only result never starts DPS.
+    const request=await prepareCommonOptimizerRequest({}, {markPhase,onOptions:()=>activity.phase("OPTIONS")});
+    if(!request)return;
     // This is the only new-job action. Never start SimC on page load or refresh.
     // A successful BASE run may deliberately omit optional consumables.
     // Make that DPS condition visible at the final user confirmation.

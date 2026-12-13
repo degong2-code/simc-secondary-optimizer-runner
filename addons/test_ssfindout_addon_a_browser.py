@@ -158,7 +158,14 @@ def main():
                 state.seasonGear={...state.seasonGear,season_build:'12.1.7.71319',
                   choices:{...state.seasonGear?.choices,trinket:[11,22,33].map(item_id=>
                     ({item_id,name:'Fixture '+item_id}))}};
-                window.addonBuildArgs=null;
+                window.addonBuildArgs=null;window.addonPreparationCalls=[];
+                // Synthetic installed-source boundary only. Execute the shared
+                // production preparation dispatcher before the typed fixture.
+                validateOptimizerPreparationInput=()=>{};
+                prepareSeasonBeforeOptimizerStart=async (go,args)=>{window.addonPreparationCalls.push([go,args]);return false;};
+                prepareMissingCraftedDefault=async()=>{};
+                retrySelectedCommonOptionCatalogBeforeStart=async()=>{};
+                repairSelectedOptionalBeforeStart=async()=>{};
                 buildRequest=(args)=>{window.addonBuildArgs=args;return request;};
                 window.setAddonTrinkets=(a,b)=>{
                   for(const [id,v] of [['trinket1',a],['trinket2',b]]){
@@ -188,6 +195,7 @@ def main():
             wait.until(lambda d:"대기 2" in d.find_element(By.ID,"addon-a-status").text)
             assert driver.execute_script("return window.addonBuildArgs")=={
                 "searchTrinkets":True,"searchCrafts":False}
+            assert driver.execute_script("return window.addonPreparationCalls")==[[True,{"searchTrinkets":True,"searchCrafts":False}]]
             # API persisted the exact candidate and all fixed controls.
             files=list(pathlib.Path(home).rglob("campaign.sqlite3"))
             assert len(files)==1,files

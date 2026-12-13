@@ -333,7 +333,11 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(!toggleT.checked&&!toggleC.checked)throw Error("탐색할 항목을 선택하세요.");
     if(isC()&&pendingDrafts.size)throw Error('미완성 장식 후보를 구성하거나 해제하세요.');
     if(isT()&&trinkets.size<2)throw Error("장신구 후보를 두 개 이상 추가하세요.");
-    const request=buildRequest({searchTrinkets:isT(),searchCrafts:isC()});
+    const request=await prepareAddonOptimizerRequest({searchTrinkets:isT(),searchCrafts:isC()});
+    if(!request){status.textContent="환경 준비 후 현재 후보와 계산 조건을 확인하세요.";return;}
+    bindScope();
+    if(isT()&&[...trinkets.keys()].some(id=>!seasonChoice("trinket",id)))
+      throw Error("시즌 준비 후 사용할 수 없는 장신구 후보가 있습니다. 후보를 다시 확인하세요.");
     const payload={base_request:{...request,max_native_calls:64,continuous:true},
       mode:mode.value,trinket_ids:isT()?[...trinkets.keys()]:null,
       embellishment_candidates:isC()?[...crafts.values()].map(x=>x.value):null,

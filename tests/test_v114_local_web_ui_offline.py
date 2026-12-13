@@ -6246,6 +6246,44 @@ assert.equal(node("user-guide-action").dataset.next,"start");
 assert.equal(calls.length,1);
 """)
 
+    def test_shared_addon_preparation_retains_real_oil_admission_and_no_post_on_review(self):
+        """Actual common dispatcher and buildRequest; only preparation I/O substituted."""
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture();state.token="fixture";
+let calls=[],halt=false;
+const actualBuilder=buildRequest;
+prepareSeasonBeforeOptimizerStart=async (go,opts)=>{calls.push(["environment",go,opts]);return halt;};
+prepareMissingCraftedDefault=async()=>calls.push(["craft"]);
+retrySelectedCommonOptionCatalogBeforeStart=async()=>calls.push(["options"]);
+repairSelectedOptionalBeforeStart=async()=>calls.push(["repair"]);
+api=async()=>{throw Error("UNEXPECTED_HTTP");};
+const opts={searchTrinkets:true,searchCrafts:false};
+setFields({trinket1:"",trinket2:""});
+oilUseIntent=true;node("oil_main").checked=true;setFields({"optimizer-oil-main-id":"201"});
+assert.throws(()=>actualBuilder(opts),e=>e.localInputCode==="USER_OIL_LOADOUT_UNVERIFIED");
+await assert.rejects(prepareCommonOptimizerRequest(opts),e=>e.localInputCode==="USER_OIL_LOADOUT_UNVERIFIED");
+assert.deepEqual(calls.map(x=>x[0]),["environment","craft","options","repair"]);
+calls=[];halt=true;
+assert.equal(await prepareCommonOptimizerRequest(opts),null);
+assert.deepEqual(calls.map(x=>x[0]),["environment"]);
+// Exact installed source, same physical oil. Never silently switch to O=0.
+halt=false;calls=[];
+state.oilLoadouts=[{installed_manifest_sha256:f.sha,selected_oil_item_ids_by_hand:{main_hand:201}}];
+const req=await prepareCommonOptimizerRequest(opts);
+assert.deepEqual(JSON.parse(JSON.stringify(req.selected_oil_item_ids_by_hand)),{main_hand:201});
+assert.deepEqual(JSON.parse(JSON.stringify(req.controls.oil_hands)),["main_hand"]);
+assert.deepEqual(JSON.parse(JSON.stringify(req.controls.trinket_ids)),[]);
+assert.equal(req.installed_manifest_sha256,f.sha);
+assert.equal(oilUseIntent,true);
+assert.deepEqual(calls.map(x=>x[0]),["environment","craft","options","repair"]);
+setFields({trinket1:"270175",trinket2:"270173"});calls=[];
+const ordinary=await prepareCommonOptimizerRequest();
+assert.deepEqual(JSON.parse(JSON.stringify(ordinary.controls.trinket_ids)),[270175,270173]);
+assert.deepEqual(ordinary.selected_oil_item_ids_by_hand,req.selected_oil_item_ids_by_hand);
+assert.deepEqual(calls.map(x=>x[0]),["environment","craft","options","repair"]);
+""")
+
     def test_v899_ready_scope_uses_exact_selected_fjo_variant(self):
         """Full production preparation dispatch with exact synthetic F/J/O variant receipts."""
         from tests.webui_behavior import run_web_behavior
