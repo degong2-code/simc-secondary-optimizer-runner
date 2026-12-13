@@ -7,6 +7,7 @@ from urllib.request import urlopen
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"runner"),str(ROOT)]
 from selenium import webdriver
+from selenium.common.exceptions import ElementClickInterceptedException,TimeoutException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select,WebDriverWait
@@ -83,13 +84,30 @@ def main():
             request=json.loads((home/"request.json").read_text())
             def find(id):return driver.find_element(By.ID,id)
             def click(id):
+                # Match the A browser test's actual scroll/hit-test path.
+                # Smooth scrolling can move a target between hit-test and
+                # WebDriver click. Never bypass a blocked hit with JS click.
                 e=wait.until(lambda d:find(id) if find(id).is_enabled() else False)
-                driver.execute_script("arguments[0].scrollIntoView({block:'center',inline:'nearest'})",e)
-                wait.until(lambda d:d.execute_script("""
+                probe="""
                     const e=arguments[0],r=e.getBoundingClientRect();
-                    const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
-                    return hit&&(hit===e||e.contains(hit));""",e))
-                e.click()
+                    const l=Math.max(0,r.left),t=Math.max(0,r.top);
+                    const right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom);
+                    const hit=right>l&&bottom>t?document.elementFromPoint((l+right)/2,(t+bottom)/2):null;
+                    return {ok:!!hit&&(hit===e||e.contains(hit)),rect:r.toJSON(),
+                            viewport:[innerWidth,innerHeight],scrollY,
+                            hit:hit?.outerHTML.slice(0,240)};
+                """
+                for where in ("center","end","start"):
+                    driver.execute_script(
+                        "arguments[0].scrollIntoView({block:arguments[1],inline:'nearest',behavior:'instant'})",e,where)
+                    try:
+                        WebDriverWait(driver,4).until(lambda d:d.execute_script(probe,e)["ok"])
+                        e.click()
+                        return
+                    except (TimeoutException,ElementClickInterceptedException):
+                        continue
+                raise AssertionError("Actual B click target unreachable: "+id+" "+
+                    json.dumps(driver.execute_script(probe,e),ensure_ascii=False))
             def ready():
                 wait.until(lambda d:d.execute_script("return !!state.token&&state.pollTimer!==null&&!state.busy"))
                 driver.execute_script("""
