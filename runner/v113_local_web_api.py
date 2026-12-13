@@ -5175,14 +5175,15 @@ class LocalJobs:
         except Exception as exc:
             raise blocked(exc) from None
 
-    def longrun_result_context(self, folder):
+    def longrun_result_context(self, folder, *, include_result=False):
         # This optional view must not delay the normal result polling path.
         # Share the existing launch/resume lock; no new worker or disk write.
         with self.lock:
             if self.is_active(folder):
                 raise HTTPException(409,detail={"code":"V959_RESULT_CONTEXT_CHANGED"})
             try:
-                return longrun_sessions.result_context(folder)
+                return longrun_sessions.result_context(folder, **(
+                    {"include_result":True} if include_result else {}))
             except Exception as exc:
                 code=str(exc)
                 if code not in ("V959_RESULT_CONTEXT_CHANGED","V959_RESULT_CONTEXT_NOT_RECORDED"):
