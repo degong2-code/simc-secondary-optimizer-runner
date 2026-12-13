@@ -24,6 +24,8 @@ PAUSED={"PAUSED_USER_CANCEL","PAUSED_ELAPSED_BUDGET",
 DB="campaign.sqlite3"
 A_SCHEMA="addon_a_campaign_v2"
 B_SCHEMA="addon_b_campaign_v1"
+A_RESEARCH_SCHEMA="addon_a_cross_axis_research_v1"
+A_SCHEMAS=(A_SCHEMA,A_RESEARCH_SCHEMA)
 # Exact positive physical constraints emitted by v101 via v098.need and
 # v113.blocked. Not a list of all possible 422s. Missing/ambiguous evidence,
 # source drift, build mismatch, budget/static preparation and launch errors
@@ -69,19 +71,28 @@ def _open(folder, *, schema=A_SCHEMA):
 def create_campaign(folder, base_request, trinket_ids=None,
                     embellishment_candidates=None, *, mode="joint", sessions_root=None,
                     locked_trinket_ids=None, locked_embellishments=None,
-                    locked_effect_tokens=None):
-    """Explicit local creation, lazy plan consumption, no preparation/Native."""
+                    locked_effect_tokens=None, research_cross_axis=False):
+    """Explicit local creation, lazy plan consumption, no preparation/Native.
+
+    Cross-axis research is a fresh joint-only campaign, never a migration
+    or an ordinary web/API default. Its distinct schema protects old readers.
+    """
+    core.need(type(research_cross_axis) is bool and
+              (not research_cross_axis or mode=="joint"),
+              "ADDON_A_RESEARCH_JOINT_ONLY")
     plans=iter_start_requests(base_request,trinket_ids,
         embellishment_candidates,mode=mode,sessions_root=sessions_root,
         locked_trinket_ids=locked_trinket_ids,
         locked_embellishments=locked_embellishments,
         locked_effect_tokens=locked_effect_tokens)
-    return _create_campaign(folder,plans,mode=mode,schema=A_SCHEMA)
+    return _create_campaign(folder,plans,mode=mode,
+                            schema=A_RESEARCH_SCHEMA if research_cross_axis else A_SCHEMA)
 
 
 def _create_campaign(folder,plans,*,mode,schema):
     """Shared checkpoint storage. A and B keep separate schema/mode contracts."""
     core.need((schema==A_SCHEMA and mode in ("joint","trinkets","embellishments"))
+              or (schema==A_RESEARCH_SCHEMA and mode=="joint")
               or (schema==B_SCHEMA and mode=="talents"),"ADDON_CAMPAIGN_MODE")
     folder=pathlib.Path(folder)
     folder.mkdir(parents=True,exist_ok=False)
@@ -109,25 +120,40 @@ def _create_campaign(folder,plans,*,mode,schema):
             db.executemany("INSERT INTO meta VALUES (?,?)",[
                 ("schema",schema),("mode",mode),
                 ("count",str(n)),("paused","0"),("cursor","1"),("locks",_json(locks))])
+            if schema==A_RESEARCH_SCHEMA:
+                # Plan once, not on polls or every candidate. Every original
+                # ordinal remains present; only the separate rank changes.
+                db.row_factory=sqlite3.Row
+                wave=_cross_axis_wave(db)
+                first=set(wave)
+                order=wave+[i for i in range(1,n+1) if i not in first]
+                db.execute("ALTER TABLE candidates ADD COLUMN research_rank INTEGER")
+                db.executemany("UPDATE candidates SET research_rank=? WHERE ordinal=?",
+                               enumerate(order,1))
+                db.execute("CREATE UNIQUE INDEX research_rank_idx ON candidates(research_rank)")
             db.commit()
         finally:
             db.close()
     return n
 
 
-def _set(db, ordinal, state, *, sid=None, detail=None, result=None):
+def _set(db, ordinal, state, *, sid=None, detail=None, result=None, research_rank=None):
     db.execute("""UPDATE candidates SET state=?, session_id=COALESCE(?,session_id),
                  detail=?, result=COALESCE(?,result) WHERE ordinal=?""",
                (state,sid,detail,_json(result) if result is not None else None,ordinal))
     if state in ("COMPLETE","EXCLUDED"):
-        db.execute("UPDATE meta SET value=? WHERE key='cursor'",(str(ordinal+1),))
+        db.execute("UPDATE meta SET value=? WHERE key='cursor'",(str((ordinal if research_rank is None else research_rank)+1),))
     db.commit()
 
 
 def _current(db):
     meta=dict(db.execute("SELECT key,value FROM meta"))
-    core.need(meta.get("schema") in (A_SCHEMA,B_SCHEMA),"ADDON_A_CAMPAIGN_SCHEMA")
+    core.need(meta.get("schema") in (*A_SCHEMAS,B_SCHEMA),"ADDON_A_CAMPAIGN_SCHEMA")
     cursor=int(meta["cursor"])
+    if meta["schema"]==A_RESEARCH_SCHEMA:
+        return db.execute("""SELECT * FROM candidates WHERE research_rank>=? AND state NOT IN
+                          ('COMPLETE','EXCLUDED','UNRESOLVED') ORDER BY research_rank LIMIT 1""",
+                          (cursor,)).fetchone()
     return db.execute("""SELECT * FROM candidates WHERE ordinal>=? AND state NOT IN
                       ('COMPLETE','EXCLUDED','UNRESOLVED') ORDER BY ordinal LIMIT 1""",
                       (cursor,)).fetchone()
@@ -435,7 +461,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
     (or its restart-aware lock status) as the local core product.
     """
     from v113_local_web_api import LongRunStartRequest
-    timing=_AdvanceTiming(folder,measure_timing and schema==A_SCHEMA)
+    timing=_AdvanceTiming(folder,measure_timing and schema in A_SCHEMAS)
     lane_checked=False
     def admit(row):
         # Reconciliation/status is read-only with respect to the worker.
@@ -486,17 +512,18 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                 timing.mark("CORE_SOURCE_PREPARE")
                 prepared=jobs.longrun_prepare(request,
                     **({"defer_worker_validation":True}
-                       if defer_worker_validation and schema==A_SCHEMA else {}),
+                       if defer_worker_validation and schema in A_SCHEMAS else {}),
                     **({"progress":timing.mark} if timing.enabled else {}))
             except Exception as exc:
                 timing.record(row["ordinal"],"PREPARE_FAILED")
-                reason=_prepare_conflict(exc) if schema==A_SCHEMA else None
+                reason=_prepare_conflict(exc) if schema in A_SCHEMAS else None
                 if reason is not None:
                     # Core has positively rejected this equipment scenario.
                     # No worker was started. Keep original plan and code.
                     # Static preparation may have consumed existing resources;
                     # do not claim zero Native merely because no DPS launched.
-                    _set(db,row["ordinal"],"EXCLUDED",detail=reason)
+                    _set(db,row["ordinal"],"EXCLUDED",detail=reason,
+                         research_rank=row["research_rank"] if schema==A_RESEARCH_SCHEMA else None)
                     return {**_view(row,"EXCLUDED"),"detail":reason}
                 _set(db,row["ordinal"],"HELD",detail=type(exc).__name__+":"+str(exc))
                 raise
@@ -508,7 +535,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                           and prepared.get("new_dps_native_calls")==0,
                           "ADDON_A_CORE_PREPARE_RECEIPT_DRIFT")
                 deferred=prepared.get("worker_validation_deferred") is True
-                core.need(not deferred or (defer_worker_validation and schema==A_SCHEMA),
+                core.need(not deferred or (defer_worker_validation and schema in A_SCHEMAS),
                           "ADDON_A_UNEXPECTED_DEFERRED_WORKER_VALIDATION")
                 timing.mark("PREPARED_INPUT_CHECK")
                 actual,oils=_prepared_input(jobs,sid,request)
@@ -535,7 +562,8 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
         timing.mark("CORE_STATUS_AND_RESULT")
         observed,result=_inspect(jobs,row,request)
         if observed=="COMPLETE":
-            _set(db,row["ordinal"],"COMPLETE",result=result)
+            _set(db,row["ordinal"],"COMPLETE",result=result,
+                 research_rank=row["research_rank"] if schema==A_RESEARCH_SCHEMA else None)
             timing.record(row["ordinal"],"COMPLETED",
                           native_calls=result["native_calls_cumulative"])
             return _view(row,"COMPLETE")
@@ -550,7 +578,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                 _set(db,row["ordinal"],"ACTIVE")
             return {**_view(row,"ACTIVE"),
                     **({"native_progress":result}
-                       if include_progress and schema==A_SCHEMA and result is not None else {})}
+                       if include_progress and schema in A_SCHEMAS and result is not None else {})}
         if observed=="PAUSED":
             _set(db,row["ordinal"],"PAUSED")
             return _launch(db,jobs,row,request,admit=admit,timing=timing) if resume else _view(row,"PAUSED")
@@ -620,7 +648,7 @@ def read_completed_result(folder, ordinal,*,schema=A_SCHEMA):
                 "result":json.loads(row["result"])}
 
 
-def research_warm_start_hints(folder,jobs,ordinal,*,target_seal):
+def research_warm_start_hints(folder,jobs,ordinal,*,target_seal,schema=A_SCHEMA):
     """Read-only A research: earlier completed rows, exact geometry only.
 
     The caller supplies the target's actual prepared v291 geometry. This
@@ -653,13 +681,16 @@ def research_warm_start_hints(folder,jobs,ordinal,*,target_seal):
               target_seal["max_native_calls"] in range(warm.MIN_BUDGET,warm.MAX_BUDGET+1),
               "ADDON_A_HINT_TARGET_SCOPE")
     vectors=[];origins=[];seen=set()
-    with _open(folder) as db:
-        target=db.execute("SELECT ordinal FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
+    core.need(schema in A_SCHEMAS,"ADDON_A_CAMPAIGN_SCHEMA")
+    with _open(folder,schema=schema) as db:
+        # Fixed single-lane research ranks reflect execution chronology.
+        # A future rank is never an origin, even for a historical target.
+        axis="research_rank" if schema==A_RESEARCH_SCHEMA else "ordinal"
+        target=db.execute(f"SELECT {axis} FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
         core.need(target is not None,"ADDON_A_HINT_TARGET_NOT_FOUND")
-        # Bounded lookback, same campaign, strictly earlier ordinals.
-        prior=db.execute("""SELECT ordinal,session_id,result FROM candidates
-            WHERE ordinal<? AND state='COMPLETE' AND result IS NOT NULL
-            ORDER BY ordinal DESC LIMIT 8""",(ordinal,)).fetchall()
+        prior=db.execute(f"""SELECT ordinal,session_id,result FROM candidates
+            WHERE {axis}<? AND state='COMPLETE' AND result IS NOT NULL
+            ORDER BY {axis} DESC LIMIT 8""",(target[0],)).fetchall()
         for source in prior:
             try:
                 saved=json.loads(source["result"])
@@ -713,7 +744,7 @@ def research_warm_start_hints(folder,jobs,ordinal,*,target_seal):
 
 
 
-def research_cross_axis_wave(folder, *, limit=None):
+def research_cross_axis_wave(folder, *, limit=None, schema=A_SCHEMA):
     """Read-only joint-A research proposal: one pending cell per trinket pair.
 
     Prefer pairs with fewer completed cells; within each pair prefer the
@@ -722,27 +753,32 @@ def research_cross_axis_wave(folder, *, limit=None):
     DPS or a completion claim. This is not the campaign execution order.
     Original ordinals, checkpoint/cursor, plans and results stay unchanged.
     """
+    core.need(schema in A_SCHEMAS,"ADDON_A_CAMPAIGN_SCHEMA")
+    with _open(folder,schema=schema) as db:
+        return _cross_axis_wave(db,limit=limit)
+
+
+def _cross_axis_wave(db, *, limit=None):
     from collections import Counter, defaultdict
     core.need(limit is None or (type(limit) is int and limit>0),
               "ADDON_A_RESEARCH_WAVE_LIMIT")
     pending=defaultdict(list)
     completed_pairs=Counter()
     craft_coverage=Counter()
-    with _open(folder) as db:
-        mode=db.execute("SELECT value FROM meta WHERE key='mode'").fetchone()
-        core.need(mode is not None and mode[0]=="joint","ADDON_A_RESEARCH_JOINT_ONLY")
-        for row in db.execute("""SELECT ordinal,state,plan FROM candidates
-                WHERE state IN ('PENDING','COMPLETE') ORDER BY ordinal"""):
-            controls=json.loads(row["plan"])["controls"]
-            # Preserve trinket slot ordering. Normalize only craft row order
-            # for a coverage label; retain every actual slot/ID/option/level.
-            pair=tuple(controls["trinket_ids"])
-            craft=_json(sorted(controls["embellishments"],key=lambda r:r["slot"]))
-            if row["state"]=="COMPLETE":
-                completed_pairs[pair]+=1
-                craft_coverage[craft]+=1
-            else:
-                pending[pair].append((row["ordinal"],craft))
+    mode=db.execute("SELECT value FROM meta WHERE key='mode'").fetchone()
+    core.need(mode is not None and mode[0]=="joint","ADDON_A_RESEARCH_JOINT_ONLY")
+    for row in db.execute("""SELECT ordinal,state,plan FROM candidates
+            WHERE state IN ('PENDING','COMPLETE') ORDER BY ordinal"""):
+        controls=json.loads(row["plan"])["controls"]
+        # Preserve trinket slot ordering. Normalize only craft row order
+        # for a coverage label; retain every actual slot/ID/option/level.
+        pair=tuple(controls["trinket_ids"])
+        craft=_json(sorted(controls["embellishments"],key=lambda r:r["slot"]))
+        if row["state"]=="COMPLETE":
+            completed_pairs[pair]+=1
+            craft_coverage[craft]+=1
+        else:
+            pending[pair].append((row["ordinal"],craft))
     ordered=sorted(pending,key=lambda p:(completed_pairs[p],pending[p][0][0]))
     wave=[]
     for pair in ordered:
