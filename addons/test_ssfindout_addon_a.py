@@ -393,6 +393,87 @@ class AddonAExecution(unittest.TestCase):
             "user":self.prepared_inputs(pathlib.Path(self.sid))["user"]}
         return result
 
+    def test_shared_ring_slots_exact_registry_and_saved_pending(self):
+        import sqlite3
+        from ssfindout_addon_a import iter_start_requests
+        from ssfindout_addon_a_execution import comparison_report
+        import v216_environment_build_coordinator as owner
+        from v848_embellishment_recipe_source import effective_installed_options
+        import v848_embellishment_recipe_source as emb
+        self.request["controls"].update(trinket_ids=[11,22],embellishments=[],
+                                        final_T=3160)
+        a={"slot":"finger1","item_id":103,"ilevel":334,
+           "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}
+        b={**copy.deepcopy(a),"slot":"finger2"}
+        c={**copy.deepcopy(b),"item_id":104}
+        d={"slot":"wrists","item_id":105,"ilevel":331,
+           "options":{"crafted_stats":"32/36","embellishment":"unresolved_effect"}}
+        rows=[a,b,c,d]
+        trinkets=[{"item_id":i,"category":"trinket"} for i in (11,22)]
+        catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets}}}}
+        installed={"installed_embellishments":{"options":{
+            "test_effect":{"item_ids":[103]}}}}
+        root=self.folder.parent
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=(installed,catalog)), \
+             mock.patch.object(owner,"read_trinket_equipment_limits",return_value={}), \
+             mock.patch.object(emb,"effective_installed_options",
+                               wraps=effective_installed_options) as registry:
+            plans=list(iter_start_requests(self.request,embellishment_candidates=rows,
+                mode="embellishments",sessions_root=root))
+            registry.assert_called_once()
+            self.assertEqual(registry.call_args.args[0],
+                root/"_fresh_season_sources"/"wago_12.1.7.71319"/"fresh_source"/
+                ("v212_installed_"+"b"*20+".json"))
+            runnable=[p for p in plans if "start_request" in p]
+            self.assertEqual(len(runnable),1)
+            self.assertEqual(runnable[0]["controls"]["embellishments"],[a,b])
+            self.assertEqual(runnable[0]["controls"]["final_T"],3160)
+            self.assertEqual(runnable[0]["start_request"]["controls"]["oil_hands"],
+                             self.request["controls"]["oil_hands"])
+            self.assertEqual(sum(p["status"]=="EMBELLISHMENT_SOURCE_PENDING"
+                                 for p in plans),2)
+            self.assertEqual(sum(p["status"]=="OBSERVED_SOURCE_CONFLICT"
+                                 for p in plans),2)
+            self.assertEqual(sum(p["status"]=="STRUCTURAL_CONFLICT"
+                                 for p in plans),1)
+            self.assertEqual(self.create(self.folder,self.request,
+                embellishment_candidates=rows,mode="embellishments",
+                sessions_root=root),6)
+            self.assertEqual(self.status(self.folder)["counts"],
+                             {"EXCLUDED":3,"PENDING":1,"UNRESOLVED":2})
+            self.assertEqual(comparison_report(self.folder)["locks"],
+                             {"trinket_ids":[],"embellishments":[]})
+            with sqlite3.connect(self.folder/"campaign.sqlite3") as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM candidates "
+                    "WHERE state='UNRESOLVED'").fetchone()[0],2)
+            self.jobs.longrun_prepare.assert_not_called()
+            self.jobs.longrun_launch.assert_not_called()
+
+    def test_shared_distinct_slots_and_fast_structural_exclusions(self):
+        from ssfindout_addon_a import iter_control_candidates
+        base=ux.standard_controls()
+        base.update(trinket_ids=[11,22],special_items=[
+            {"slot":"finger2","item_id":88,"options":{}}])
+        a={"slot":"finger1","item_id":103,"ilevel":334,
+           "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}
+        b={**copy.deepcopy(a),"slot":"finger2"}
+        c=copy.deepcopy(a);c["options"]["embellishment"]="other_effect"
+        d={**copy.deepcopy(a),"slot":"wrists","item_id":105}
+        with mock.patch.object(ux,"user_scenario",wraps=ux.user_scenario) as validate:
+            plans=list(iter_control_candidates(base,None,[a,b,c,d],
+                mode="embellishments"))
+            # Only fixed scenario and 2 surviving physical assignments need
+            # full validation. Conflicts still have stable stored ordinals.
+            self.assertEqual(validate.call_count,3)
+        self.assertEqual([p["ordinal"] for p in plans],list(range(1,7)))
+        self.assertEqual(sum(p["status"]=="STRUCTURAL_CONFLICT"
+                             for p in plans),4)
+        self.assertEqual({p["reason"] for p in plans if
+                          p["status"]=="STRUCTURAL_CONFLICT"},
+                         {"V106_DUPLICATE_SELECTED_GEAR_SLOT",
+                          "V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"})
+
     def test_sequential_prepare_launch_pause_resume_and_completion(self):
         self.assertEqual(self.create(self.folder,self.request,[11,22,33],
                                      mode="trinkets"),3)
