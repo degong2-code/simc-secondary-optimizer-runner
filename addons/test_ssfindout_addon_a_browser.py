@@ -200,7 +200,7 @@ def main():
             driver.execute_script("window.addonPreparationHalt=true;window.addonPreparationWait=new Promise(r=>window.releaseAddonPrep=r)")
             click(primary)
             wait.until(lambda d:"시즌 환경 확인 및 준비" in d.find_element(By.ID,"addon-a-rail-notice").text)
-            assert not primary.is_enabled()
+            assert not primary.is_enabled() and primary.text=="준비 중…"
             assert driver.execute_script("return window.addonApiCalls")==[]
             driver.execute_script("window.releaseAddonPrep()")
             wait.until(lambda d:"계산은 시작하지 않았습니다" in d.find_element(By.ID,"addon-a-rail-notice").text)

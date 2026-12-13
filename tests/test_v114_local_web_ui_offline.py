@@ -6288,6 +6288,32 @@ const ordinary=await prepareCommonOptimizerRequest();
 assert.deepEqual(JSON.parse(JSON.stringify(ordinary.controls.trinket_ids)),[270175,270173]);
 assert.deepEqual(ordinary.selected_oil_item_ids_by_hand,req.selected_oil_item_ids_by_hand);
 assert.deepEqual(calls.map(x=>x[0]),["environment","craft","options","repair"]);
+// All search modes use the real builder. Ordinary/B fixed controls have
+// both flags false; A may independently search either or both dimensions.
+node("manual-t-mode").checked=true;node("final_T").value="3160";
+for(const searchTrinkets of [false,true])for(const searchCrafts of [false,true]){
+  const mode={searchTrinkets,searchCrafts},stages=[];calls=[];
+  const built=await prepareCommonOptimizerRequest(mode,{onStage:s=>stages.push(s)});
+  assert.equal(built.controls.final_T,3160);
+  assert.deepEqual(JSON.parse(JSON.stringify(built.controls.trinket_ids)),searchTrinkets?[]:[270175,270173]);
+  assert.deepEqual(JSON.parse(JSON.stringify(built.controls.embellishments)),searchCrafts?[]:JSON.parse(JSON.stringify(ordinary.controls.embellishments)));
+  assert.deepEqual(JSON.parse(JSON.stringify(built.selected_oil_item_ids_by_hand)),{main_hand:201});
+  assert.equal(built.installed_manifest_sha256,f.sha);
+  assert.deepEqual(calls.map(x=>x[0]),searchCrafts?["environment","options","repair"]:["environment","craft","options","repair"]);
+  assert.equal(stages[0],"시즌 환경 확인 및 준비");
+  assert.equal(stages.at(-1),"최종 계산 조건 검증");
+  assert.equal(stages.includes("제작장비 입력 준비"),!searchCrafts);
+  halt=true;calls=[];stages.length=0;
+  assert.equal(await prepareCommonOptimizerRequest(mode,{onStage:s=>stages.push(s)}),null);
+  assert.deepEqual(calls.map(x=>x[0]),["environment"]);
+  assert.deepEqual(stages,["시즌 환경 확인 및 준비"]);
+  halt=false;
+}
+node("final_T").value="";
+for(const searchTrinkets of [false,true])for(const searchCrafts of [false,true]){
+  await assert.rejects(prepareCommonOptimizerRequest({searchTrinkets,searchCrafts}),e=>e.localInputCode==="USER_MANUAL_T_REQUIRED");
+}
+node("manual-t-mode").checked=false;
 """)
 
     def test_v899_ready_scope_uses_exact_selected_fjo_variant(self):

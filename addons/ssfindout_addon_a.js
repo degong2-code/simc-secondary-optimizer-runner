@@ -344,7 +344,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   async function findBestCombination(){
     let approvedCampaign=null,timer=null;
-    const stage=label=>{preparationStage83=label;status.textContent=label;updatePreparationNotice83();};
+    const stage=label=>{preparationStage83=label;createBtn.textContent="준비 중…";status.textContent=label;updatePreparationNotice83();};
     try{await action(async()=>{
     preparationNotice83="";preparationStarted83=Date.now();stage("공통 입력 확인");
     timer=setInterval(updatePreparationNotice83,1000);
