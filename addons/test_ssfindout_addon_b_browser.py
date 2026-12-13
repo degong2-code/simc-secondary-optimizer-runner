@@ -92,11 +92,12 @@ def main():
                 e.click()
             def ready():
                 wait.until(lambda d:d.execute_script("return !!state.token&&state.pollTimer!==null&&!state.busy"))
-                driver.execute_script("switchView('optimizer');window.confirm=()=>true;buildRequest=()=>arguments[0];",request)
+                driver.execute_script("switchView('home');window.confirm=()=>true;buildRequest=()=>arguments[0];",request)
                 # Arrow captures Selenium script arguments.
                 click("addon-b-open")
                 wait.until(lambda d:find("addon-b-import").is_enabled())
                 assert find("addon-a-panel")
+                assert find("addon-b-tab-setup").get_attribute("aria-pressed")=="true"
             driver.get(url);ready()
             driver.execute_script("document.getElementById('addon-b-file').closest('details').open=true")
             driver.execute_script("""
@@ -120,6 +121,9 @@ def main():
             click("addon-b-wcl-collect")
             wait.until(lambda d:"조회 완료" in find("addon-b-status").text or "확인 필요" in find("addon-b-status").text)
             assert "조회 완료" in find("addon-b-status").text,find("addon-b-status").text
+            # Source provenance lives in a collapsed detail, not a second
+            # copy of the main source headline.
+            driver.execute_script("document.getElementById('addon-b-source').closest('details').open=true")
             assert "3종 / 5관측" in find("addon-b-source").text
             assert "난이도 ID 4 (영웅)" in find("addon-b-source").text
             find("addon-b-file").send_keys(str(home/"evidence.json"))
@@ -154,8 +158,11 @@ def main():
                 for (raw,) in db.execute("SELECT plan FROM candidates"):
                     c=json.loads(raw)["start_request"]["controls"]
                     assert c==dict(request["controls"],talents=c["talents"],targets=1,duration_seconds=180)
+            assert find("addon-b-tab-history").get_attribute("aria-pressed")=="true"
+            click("addon-b-tab-setup")
             mode.select_by_value("multi")
             find("addon-b-duration").clear();find("addon-b-duration").send_keys("240")
+            driver.execute_script("document.getElementById('addon-b-convert').closest('details').open=true")
             click("addon-b-convert")
             wait.until(lambda d:"변환 완료 2개" in find("addon-b-status").text)
             click("addon-b-create")
@@ -178,6 +185,7 @@ def main():
             click("addon-b-cancel")
             wait.until(lambda d:"일시 중지" in find("addon-b-status").text)
             driver.refresh();ready()
+            click("addon-b-tab-history")
             restore=Select(find("addon-b-restore"))
             wait.until(lambda d:any(o.get_attribute("value")==key for o in restore.options))
             restore.select_by_value(key)
@@ -185,10 +193,10 @@ def main():
             assert "다중 대상 3명 · 240초" in find("addon-b-plan").text
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
             click("addon-b-run")
-            wait.until(lambda d:len(find("addon-b-results").find_elements(By.CSS_SELECTOR,".alt-row"))==2)
+            wait.until(lambda d:len(find("addon-b-results").find_elements(By.CSS_SELECTOR,".lab90-b-result"))==2)
             text=find("addon-b-results").text
             assert "다중 대상 3명 · 240초" in text
-            assert "123,456" in text and "123,000" in text and "T 3200" in text and "관측 1순위" in text,text
+            assert "123,456" in text and "123,000" in text and "합계 3,200 rating" in text and "관측 1위" in text,text
             with closing(sqlite3.connect(files[0])) as db:
                 assert db.execute("SELECT state,session_id FROM candidates ORDER BY ordinal").fetchall()==[
                     ("COMPLETE","00000000000000000001"),("COMPLETE","00000000000000000002")]

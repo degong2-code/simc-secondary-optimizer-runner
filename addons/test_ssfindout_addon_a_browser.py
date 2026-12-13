@@ -122,8 +122,6 @@ def main():
                     "return !!state.token&&state.pollTimer!==null&&!state.busy"))
                 driver.execute_script("switchView('optimizer')")
                 p=wait.until(lambda d:d.find_element(By.ID,"addon-a-panel"))
-                if p.get_attribute("open") is None:click(p.find_element(By.TAG_NAME,"summary"))
-                wait.until(lambda d:d.find_element(By.ID,"addon-a-create").is_enabled())
                 return p
             driver.get(url)
             panel=ready()
@@ -146,14 +144,18 @@ def main():
                 };
                 setAddonTrinkets(11,22);
             """,request)
-            Select(driver.find_element(By.ID,"addon-a-mode")).select_by_value("trinkets")
-            add=panel.find_element(By.XPATH,".//button[normalize-space()='현재 선택한 장신구 추가']")
-            click(add)
-            driver.execute_script("setAddonTrinkets(22,33)")
-            click(add)
-            lock=panel.find_element(By.CSS_SELECTOR,"input[aria-label='Fixture 33 고정']")
+            # Lab90: toggle the real shared gear catalogue, seeded once from
+            # the two ordinary slots. Select a third item without changing them.
+            click(driver.find_element(By.ID,"lab65-search-trinkets"))
+            card=wait.until(lambda d:d.find_element(By.CSS_SELECTOR,
+                '#equipment-trinket-grid [data-addon-candidate][data-item-id="33"]'))
+            click(card)
+            lock=driver.find_element(By.CSS_SELECTOR,"input[aria-label='Fixture 33 고정']")
             click(lock)
             assert lock.is_selected()
+            assert driver.execute_script("return [field('trinket1'),field('trinket2')]")==["11","22"]
+            click(driver.find_element(By.XPATH,"//button[normalize-space()='탐색 계획 확인']"))
+            wait.until(lambda d:d.find_element(By.ID,"addon-a-create").is_displayed())
             click(driver.find_element(By.ID,"addon-a-create"))
             wait.until(lambda d:"대기 2" in d.find_element(By.ID,"addon-a-status").text)
             assert driver.execute_script("return window.addonBuildArgs")=={
@@ -180,6 +182,7 @@ def main():
             """)==0
             driver.refresh()
             panel=ready()
+            click(driver.find_element(By.ID,"addon-a-open"))
             restore=Select(driver.find_element(By.ID,"addon-a-restore"))
             wait.until(lambda d:any(o.get_attribute("value")==key for o in restore.options))
             restore.select_by_value(key)
@@ -203,12 +206,12 @@ def main():
                 assert db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1"
             click(driver.find_element(By.ID,"addon-a-run"))
             wait.until(lambda d:len(d.find_elements(By.CSS_SELECTOR,
-                "#addon-a-panel table tbody tr"))==2)
+                "#addon-a-panel .lab82-row:not(.lab82-head)"))==2)
             with sqlite3.connect(files[0]) as db:
                 complete=db.execute("SELECT state,session_id FROM candidates ORDER BY ordinal").fetchall()
                 assert complete==[("COMPLETE",saved),("COMPLETE","00000000000000000002")]
             text=driver.find_element(By.ID,"addon-a-panel").text
-            assert "123,456" in text and "123,400" in text and "T 3150" in text,text
+            assert "123,456" in text and "123,400" in text and "합계 3,150 rating" in text,text
             assert "명목 95% 미확정" in text and "관측 1순위" in text,text
             assert "NaN" not in text,text
             # Completed comparison should remain readable after viewport
