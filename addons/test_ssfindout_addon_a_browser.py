@@ -339,6 +339,7 @@ def main():
                   choices:{...state.seasonGear?.choices,
                     selectable_stat_craft:[
                       {item_id:101,name:'Fixture Wrist',slot_hint:'wrists',class_id:4,subclass_id:family},
+                      {item_id:100,name:'Fixture Alternative Wrist',slot_hint:'wrists',class_id:4,subclass_id:family},
                       {item_id:102,name:'Fixture Feet',slot_hint:'feet',class_id:4,subclass_id:family}]},
                   embellishments:{
                     test_effect:{name:'Shared A',slots:['wrists','feet']},
@@ -358,7 +359,11 @@ def main():
                 Select(driver.find_element(By.ID,"addon-a-shared-slot")).select_by_value(slot)
                 click(driver.find_element(By.XPATH,"//*[@id='addon-a-shared-crafts']//button[normalize-space()='부위 추가']"))
                 template=driver.find_element(By.CSS_SELECTOR,f'[data-shared-slot="{slot}"]')
-                Select(template.find_element(By.CSS_SELECTOR,'[data-field="item_id"]')).select_by_value(item)
+                gear=Select(template.find_element(By.CSS_SELECTOR,'[data-field="item_id"]'))
+                assert gear.first_selected_option.get_attribute("value")=={"wrists":"100","feet":"102"}[slot]
+                # The exact automatic representative can be overridden;
+                # the serialized source and later refresh retain that ID.
+                if slot=="wrists":gear.select_by_value(item)
                 level=template.find_element(By.CSS_SELECTOR,'[data-field="ilevel"]')
                 level.send_keys("334")
                 Select(template.find_element(By.CSS_SELECTOR,'[data-field="stat_a"]')).select_by_value("mastery")

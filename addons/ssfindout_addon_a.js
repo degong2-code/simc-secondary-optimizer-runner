@@ -587,7 +587,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const sharedSlotSelect=node('select');sharedSlotSelect.id='addon-a-shared-slot';sharedSlotSelect.setAttribute('aria-label','공용 제작부위');
   const sharedAdd=button('부위 추가',()=>addSharedSlot(sharedSlotSelect.value));
   const sharedActions=node('div','','actions lab-shared-actions');sharedActions.append(sharedSlotSelect,sharedAdd);
-  const sharedHint=node('p','부위별 장비·레벨·스탯을 한 번 지정하고 아래에서 비교할 장식 효과를 선택하세요.','hint');
+  const sharedHint=node('p','부위를 추가하면 대표 제작장비를 자동 지정합니다. 장비는 변경할 수 있으며, 레벨·스탯과 비교할 장식 효과를 설정하세요.','hint');
   const sharedSerialization=node('div');sharedSerialization.id='addon-a-shared-serialization';sharedSerialization.hidden=true;
   sharedRoot.append(sharedTitle,sharedHint,sharedActions,sharedSlotList,sharedSerialization);
   cDetails.insertBefore(sharedRoot,craftSelected);
@@ -612,6 +612,27 @@ document.addEventListener("DOMContentLoaded",()=>{
     return (state.seasonGear?.choices?.selectable_stat_craft||[]).filter(x=>
       effects.some(([token])=>chosenCraft(slot,x.item_id,token,metadata)));
   }
+  function sharedRepresentative(slot,items,matrix,metadata){
+    // A default physical template, NOT a DPS ranking or proof that all
+    // recipes are equivalent. Prefer coverage of selected effects, then
+    // all compatible effects; exact ItemID is a deterministic tie-break.
+    // Once assigned it remains the exact visible selection, even if the
+    // user changes effects or the source refreshes; no silent substitution.
+    const tokens=(matrix.get(slot)||[]).map(([token])=>token);
+    let best=null;
+    for(const item of items){
+      let selected=0,total=0;
+      for(const token of tokens){
+        if(!chosenCraft(slot,item.item_id,token,metadata))continue;
+        total++;if(sharedEffects.has(token))selected++;
+      }
+      if(total&&(!best||selected>best.selected||
+        selected===best.selected&&(total>best.total||
+        total===best.total&&item.item_id<best.item_id)))
+        best={item_id:item.item_id,selected,total};
+    }
+    return best?.item_id??'';
+  }
   function addSharedSlot(slot){
     if(!slot||draftLocked()||sharedSlots.has(slot))return;
     try{
@@ -627,8 +648,11 @@ document.addEventListener("DOMContentLoaded",()=>{
       function add(k,label,tag='select'){const l=node('label',label,'lab64-field'),e=node(tag);e.dataset.field=k;e.setAttribute('form','addon-a-candidate-input-scope');e.setAttribute('aria-label',(slotNames[slot]||slot)+' '+label);l.append(e);body.append(l);return e;}
       const item=add('item_id','제작장비'),level=add('ilevel','아이템레벨','input'),a=add('stat_a','스탯 1'),b=add('stat_b','스탯 2');
       level.type='number';level.min='1';level.max='1000';level.step='1';level.placeholder=craftedLevelPlaceholder(currentCraftedDefaultIlevel());
-      const choices=sharedItems(slot,matrix,metadata).map(x=>[x.item_id,namedItem(x.item_id)+' · #'+x.item_id]);
-      setOpts(item,choices,'제작장비 선택');item.dataset.sharedChoices=JSON.stringify(choices);
+      const items=sharedItems(slot,matrix,metadata);
+      const choices=items.map(x=>[x.item_id,namedItem(x.item_id)+' · #'+x.item_id]);
+      const automatic=sharedRepresentative(slot,items,matrix,metadata);
+      setOpts(item,choices,'제작장비 선택',automatic);item.dataset.sharedChoices=JSON.stringify(choices);
+      item.title=automatic?'현재 원본에서 적용 가능한 대표 장비 자동 지정 · 필요하면 변경':'대표 제작장비 원본 확인 필요';
       for(const el of [a,b])setOpts(el,Object.entries(statNames),'스탯 선택');
       const note=node('p','','hint');card.append(note);
       sharedSlots.set(slot,{card,item,level,a,b,note,choiceGear:state.seasonGear,
