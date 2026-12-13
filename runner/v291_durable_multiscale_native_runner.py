@@ -337,7 +337,7 @@ def run(context, flask_vector, binary, output, *,
         model_guided_multiregion=False,
         adaptive_initial_global_calls=160, adaptive_confirmation_calls=8,
         case_timing_trace=False, sem_precision_priority_optin=False,
-        local_reuse_root=None):
+        local_reuse_root=None, warm_start_vectors=None):
     """Resume an exact source-bound session, or execute one Native per plan.
 
     A previously committed journal is always re-validated against ORIGINAL
@@ -506,6 +506,12 @@ def run(context, flask_vector, binary, output, *,
     B, lower, upper = constraints.bounds(
         normalized, adaptive.feasible_budget(context, flask_vector))
     need(B == identity["base_B"], "APPROVED_B_CHANGED")
+    warm_enabled=warm_start_vectors is not None
+    if warm_enabled:
+        need(not special_enabled and not percent_enabled and
+             not sem_precision_priority_optin,"WARM_START_EXCLUSIVE_OPT_IN")
+        import v290_warm_start_proposals as warm
+        warm_start_vectors=warm.validate(warm_start_vectors,B,lower,upper,max_native_calls)
     prior_v309=None
     frontier_v310=None
     frontier_v311=None
@@ -567,6 +573,12 @@ def run(context, flask_vector, binary, output, *,
         "upper": constraints.to_target(upper),
         "statistical_confidence": 0.95,
     }
+    if warm_enabled:
+        seal["experimental_warm_start"]={
+            "schema":warm.SCHEMA,
+            "source_sha256":hashlib.sha256(pathlib.Path(warm.__file__).read_bytes()).hexdigest(),
+            "vectors":warm_start_vectors,
+            "proposal_only":True}
     if sem_precision_priority_optin:
         seal["experimental_v318_sem_precision_priority"] = {
             "schema": sem_priority.SCHEMA,
@@ -712,7 +724,7 @@ def run(context, flask_vector, binary, output, *,
     local_reuse_started = None
     if (local_reuse_root is not None and not output.exists() and
             not cache_only and not special_enabled and not percent_enabled and
-            not sem_precision_priority_optin):
+            not sem_precision_priority_optin and not warm_enabled):
         import v292_portable_native_case_cache as portable
         local_reuse_started = time.monotonic()
         portable.reuse_local_verified_prefix(context,flask_vector,output,
@@ -811,6 +823,11 @@ def run(context, flask_vector, binary, output, *,
         else:
             need(expected == row, "RECORDED_NATIVE_CASE_BYTES_OR_SUMMARY_DRIFT")
             observations.append(row)
+    if warm_enabled:
+        warm_args=dict(total=B,lower=lower,upper=upper,max_native_calls=max_native_calls,
+                       scout_iterations=scout_iters,confirmation_iterations=confirm_iters,
+                       max_iterations=confirm_iters)
+        warm.audit(observations,vectors=warm_start_vectors,**warm_args)
     if model_guided_multiregion:
         model_guided.audit_recorded_history(
             observations,total=B,lower=lower,upper=upper,
@@ -860,6 +877,14 @@ def run(context, flask_vector, binary, output, *,
                             "decision"} |
                            (set(metadata_keys) if special_enabled else set()))),
          "PENDING_CASE_NOT_CONTIGUOUS")
+    if warm_enabled and pending is not None:
+        replan=warm.next_plan(observations,vectors=warm_start_vectors,
+                             native_calls_used=len(observations),**warm_args)
+        action=replan["next_request"]
+        need(action is not None and pending=={
+            "index":len(observations),"target":action["target"],
+            "iterations":action["iterations"],"phase":action["phase"],
+            "decision":replan["decision"]},"WARM_START_PENDING_PROPOSAL_DRIFT")
     if sem_precision_priority_optin and pending is not None:
         replan = sem_priority.next_plan(
             [{"target": row["target"], "iterations": row["iterations"],
@@ -1043,6 +1068,7 @@ def run(context, flask_vector, binary, output, *,
                                else multiregion_grid.next_plan if multiregion_percent_grid
                                else percent_grid.next_plan if percent_enabled
                                else sem_priority.next_plan if sem_precision_priority_optin
+                               else warm.next_plan if warm_enabled
                                else search.next_plan)
                     point_count = percentage_grid_points
                     if percentage_grid_points == "auto":
@@ -1079,7 +1105,8 @@ def run(context, flask_vector, binary, output, *,
                         confirmation_iterations=confirm_iters,
                         max_iterations=confirm_iters,
                         **({"reference_points": point_count}
-                           if percent_enabled else {}))
+                           if percent_enabled else {}),
+                        **({"vectors":warm_start_vectors} if warm_enabled else {}))
                 if proposed["next_request"] is None:
                     status = proposed["status"]
                     break
@@ -1217,6 +1244,7 @@ def run(context, flask_vector, binary, output, *,
                          else multiregion_grid.SCHEMA if multiregion_percent_grid
                          else percent_grid.SCHEMA if percent_enabled
                          else sem_priority.SCHEMA if sem_precision_priority_optin
+                         else warm.SCHEMA if warm_enabled
                          else "v290_multiscale_noisy_simplex_policy_v1"),
               "official_formula": "T=G+J+F+O",
               "base_B": B, "fixed_O": identity["oil_vector"],
@@ -1390,6 +1418,8 @@ def main(argv=None):
                    help="EXPERIMENTAL v307 complete finite lattice before local zoom")
     p.add_argument("--model-guided-multiregion", action="store_true",
                    help="EXPERIMENTAL v312 cubic surrogate and diverse regional SimC proposals")
+    p.add_argument("--warm-start-vectors-json",
+                   help="RESEARCH ONLY JSON list of 1-5 feasible base-B vectors; proposals, not measured DPS")
     p.add_argument("--case-timing-trace", action="store_true",
                    help="RESEARCH ONLY v316 original per-case elapsed times, extra fsync")
     p.add_argument("--adaptive-global-calls", type=int, default=160)
@@ -1414,7 +1444,8 @@ def main(argv=None):
             # Import only: any new Native after rekeyed SHA validation requires
             # a separate explicit invocation on the sealed resumed session.
             need(args.max_new_native_this_invocation in (None, 0) and
-                 args.recover_verified_partial is False,
+                 args.recover_verified_partial is False and
+                 args.warm_start_vectors_json is None,
                  "PORTABLE_IMPORT_SEPARATE_FROM_NEW_NATIVE_OR_PARTIAL_RECOVERY")
             import v292_portable_native_case_cache as portable
             result = portable.import_verified_archive(
@@ -1438,6 +1469,8 @@ def main(argv=None):
                 dense_nested_grid_full_scan=args.dense_nested_grid_full_scan,
                 model_guided_multiregion=args.model_guided_multiregion,
                 case_timing_trace=args.case_timing_trace,
+                warm_start_vectors=(json.loads(args.warm_start_vectors_json)
+                                    if args.warm_start_vectors_json is not None else None),
                 adaptive_initial_global_calls=args.adaptive_global_calls,
                 adaptive_confirmation_calls=args.adaptive_confirm_calls,
                 open_folder=True)

@@ -121,6 +121,54 @@ class V307DenseGrid(unittest.TestCase):
                                     "V307_GRID_LEVEL_6_11_21_41_81"):
             plan([],cap=24,level=22)
 
+    def test_interleaved_warm_start_is_feasible_sealed_and_resume_safe(self):
+        import v290_warm_start_proposals as warm
+        with tempfile.TemporaryDirectory() as folder:
+            ctx,binary,out=fixture_module.V291LongRun().fixture(folder,cap=24)
+            normalized=ctx["bundle"]["prepared"]["scenario"]
+            total,low,high=runner.constraints.bounds(normalized,
+                runner.adaptive.feasible_budget(ctx,F))
+            pool=v290._global_pool(total,low,high,16)
+            baseline=v290._apportion(total,low,high,(1,1,1,1))
+            hints=[v290.legacy.to_target(v) for v in pool if v!=baseline][:5]
+            self.assertEqual(len(hints),5)
+            with self.assertRaisesRegex(v290.PolicyBlocked,"WARM_START_DUPLICATE_VECTOR"):
+                warm.validate([hints[0],hints[0]],total,low,high,24)
+            with self.assertRaisesRegex(v290.PolicyBlocked,"WARM_START_VECTOR_OUTSIDE"):
+                warm.validate([dict(zip(v290.STATS,(total,0,0,0)))],
+                              total,low,high,24)
+            def run(**kw):
+                return runner.run(ctx,F,binary,out,max_native_calls=24,
+                                  warm_start_vectors=hints,**kw)
+            with mock.patch.object(runner.engine,"execute_one",side_effect=fixture_module.fake_native) as execute, \
+                 mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fixture_module.fake_ingest_bytes):
+                partial=run(max_new_native_this_invocation=2)
+                self.assertEqual(partial["completed_cases"],2)
+                self.assertEqual(partial["policy"],warm.SCHEMA)
+                self.assertEqual(execute.call_count,2)
+                rows=runner._load_journal(out/"V291_JOURNAL.jsonl")
+                self.assertEqual(rows[0]["target"],v290.legacy.to_target(baseline))
+                self.assertEqual(rows[1]["target"],hints[0])
+                seal=runner.read_json(out/"V291_SESSION.json")
+                self.assertEqual(seal["experimental_warm_start"]["vectors"],hints)
+                pending=runner.read_json(out/"V291_PENDING.json")
+                with self.assertRaisesRegex(runner.LongRunBlocked,"SEALED_SESSION_IDENTITY_DRIFT"):
+                    runner.run(ctx,F,binary,out,max_native_calls=24,cache_only=True)
+                with self.assertRaisesRegex(runner.LongRunBlocked,"SEALED_SESSION_IDENTITY_DRIFT"):
+                    runner.run(ctx,F,binary,out,max_native_calls=24,
+                        warm_start_vectors=hints[::-1],cache_only=True)
+                runner.atomic(out/"V291_PENDING.json",dict(pending,decision="FORGED"))
+                with self.assertRaisesRegex(runner.LongRunBlocked,"WARM_START_PENDING_PROPOSAL_DRIFT"):
+                    run(cache_only=True)
+                runner.atomic(out/"V291_PENDING.json",pending)
+                replay=run(cache_only=True)
+                self.assertEqual(replay["new_native_this_invocation"],0)
+                finish=run()
+                self.assertEqual(finish["completed_cases"],24)
+                self.assertEqual(finish["native_attempts_cumulative"],24)
+                self.assertFalse(finish["summary"].get("global_optimum_proven",False))
+                self.assertEqual(run()["new_native_this_invocation"],0)
+
     def test_v291_exact_cache_only_pending_cancel_resume_and_seal_isolation(self):
         with tempfile.TemporaryDirectory() as folder:
             ctx,binary,out=fixture_module.V291LongRun().fixture(folder,cap=24)
