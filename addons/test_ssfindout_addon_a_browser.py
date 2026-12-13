@@ -154,7 +154,8 @@ def main():
             # actual addon browser code, API, token and SQLite are unchanged.
             driver.execute_script("""
                 const request=arguments[0];
-                window.confirm=()=>true;
+                window.addonConfirms=[];window.addonConsent=false;
+                window.confirm=msg=>{window.addonConfirms.push(msg);return window.addonConsent;};
                 state.seasonGear={...state.seasonGear,season_build:'12.1.7.71319',
                   choices:{...state.seasonGear?.choices,trinket:[11,22,33].map(item_id=>
                     ({item_id,name:'Fixture '+item_id}))}};
@@ -188,11 +189,15 @@ def main():
             click(lock)
             assert lock.is_selected()
             assert driver.execute_script("return [field('trinket1'),field('trinket2')]")==["11","22"]
-            click(driver.find_element(By.XPATH,"//button[normalize-space()='탐색 계획 확인']"))
-            wait.until(lambda d:d.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None)
-            wait.until(lambda d:d.find_element(By.ID,"addon-a-create").is_displayed())
-            click(driver.find_element(By.ID,"addon-a-create"))
-            wait.until(lambda d:"대기 2" in d.find_element(By.ID,"addon-a-status").text)
+            primary=driver.find_element(By.ID,"addon-a-create")
+            assert primary.text=="최적 조합 찾기"
+            assert primary.find_element(By.XPATH,"ancestor::div[contains(@class, 'lab65-plan-actions')]")
+            assert not driver.find_elements(By.XPATH,"//button[normalize-space()='조합 계획 만들기' or normalize-space()='탐색 계획 확인']")
+            click(primary)
+            wait.until(lambda d:"계산 시작 취소" in d.find_element(By.ID,"addon-a-status").text)
+            assert driver.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None
+            prompts=driver.execute_script("return window.addonConfirms")
+            assert len(prompts)==1 and "계산 대기 2개" in prompts[0] and "128회" in prompts[0],prompts
             assert driver.execute_script("return window.addonBuildArgs")=={
                 "searchTrinkets":True,"searchCrafts":False}
             assert driver.execute_script("return window.addonPreparationCalls")==[[True,{"searchTrinkets":True,"searchCrafts":False}]]
@@ -216,6 +221,23 @@ def main():
                 return performance.getEntriesByType('resource').filter(e=>
                   e.name.includes('/advance')||e.name.includes('/longrun/start')).length
             """)==0
+            # New one-action entry: explicit consent starts the existing driver
+            # exactly once, with no second confirmation or manual plan button.
+            driver.execute_script("window.addonConsent=true")
+            click(driver.find_element(By.ID,"addon-a-create"))
+            wait.until(lambda d:"계산 중 1" in d.find_element(By.ID,"addon-a-status").text)
+            prompts=driver.execute_script("return window.addonConfirms")
+            assert len(prompts)==2 and "계산 대기 2개" in prompts[1],prompts
+            second=[p for p in pathlib.Path(home).rglob("campaign.sqlite3") if p!=files[0]]
+            assert len(second)==1,second
+            files=second;key=files[0].parent.name
+            click(driver.find_element(By.ID,"addon-a-cancel"))
+            wait.until(lambda d:"일시 중지" in d.find_element(By.ID,"addon-a-status").text)
+            wait.until(lambda d:d.find_element(By.ID,"addon-a-run").is_enabled())
+            with sqlite3.connect(files[0]) as db:
+                saved=db.execute("SELECT session_id FROM candidates WHERE ordinal=1").fetchone()[0]
+                assert saved=="00000000000000000001"
+                assert db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1"
             driver.refresh()
             panel=ready()
             assert not driver.find_element(By.ID,"lab65-search-trinkets").is_selected()
@@ -233,19 +255,10 @@ def main():
                 return performance.getEntriesByType('resource').filter(e=>
                   e.name.includes('/advance')||e.name.includes('/longrun/start')).length
             """)==0
-            print("ADDON_A_ACTUAL_CHROME_PLAN_CANCEL_RESTORE_PASS candidates=2 Native=0")
+            print("ADDON_A_ACTUAL_CHROME_ONE_ACTION_CONSENT_DECLINE_START_CANCEL_RESTORE_PASS candidates=2 Native=0")
             # Same browser, actual saved campaign and HTTP advance. Core
             # outcomes are injected at LocalJobs, not fabricated by the UI.
             driver.execute_script("window.confirm=()=>true")
-            click(driver.find_element(By.ID,"addon-a-run"))
-            wait.until(lambda d:"계산 중 1" in d.find_element(By.ID,"addon-a-status").text)
-            click(driver.find_element(By.ID,"addon-a-cancel"))
-            wait.until(lambda d:"일시 중지" in d.find_element(By.ID,"addon-a-status").text)
-            wait.until(lambda d:d.find_element(By.ID,"addon-a-run").is_enabled())
-            with sqlite3.connect(files[0]) as db:
-                saved=db.execute("SELECT session_id FROM candidates WHERE ordinal=1").fetchone()[0]
-                assert saved=="00000000000000000001"
-                assert db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1"
             click(driver.find_element(By.ID,"addon-a-run"))
             wait.until(lambda d:len(d.find_elements(By.CSS_SELECTOR,
                 "#addon-a-panel .lab82-row:not(.lab82-head)"))==2)

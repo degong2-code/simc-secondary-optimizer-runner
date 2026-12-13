@@ -86,7 +86,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   let scope=null,campaign=null,running=false,busy=false,stopRequested=false;
   let knownStatus=null,driverTask=null,cancelPending=false;
   let plannedCount83=null,actionError83="";
-  const status=node("p","선택한 후보를 추가한 후 계산 계획을 만드세요.","hint");status.id="addon-a-status";
+  const status=node("p","후보를 선택한 후 최적 조합 찾기를 실행하세요.","hint");status.id="addon-a-status";
   status.setAttribute("role","status");status.setAttribute("aria-live","polite");
   const restore=node("select");restore.id="addon-a-restore";restore.setAttribute("aria-label","저장된 Addon A 캠페인");
   const listT=node("div","","selected-trinkets"),listC=node("div");
@@ -244,7 +244,8 @@ document.addEventListener("DOMContentLoaded",()=>{
     tDetails.hidden=!toggleT.checked;cDetails.hidden=false;
     const own=Boolean(campaign||running||busy||cancelPending||historyOpen);panel.hidden=!enabled&&!own;
     coreActions.hidden=enabled||running||cancelPending;planActions.hidden=!enabled;oldShortcut.hidden=enabled;
-    createBtn.disabled=busy||running||cancelPending||!enabled||stale||Boolean(toggleC.checked&&pendingDrafts.size);
+    createBtn.disabled=busy||running||cancelPending||state.busy||state.running||Boolean(state.pendingStartId)||state.executionStatusUncertain||!state.token||!enabled||stale||Boolean(toggleC.checked&&pendingDrafts.size)||Boolean(toggleT.checked&&trinkets.size<2)||n.total===0;
+    createBtn.textContent=busy&&!running?"준비 중…":"최적 조합 찾기";
     for(const row of [...listT.querySelectorAll('.lab63-pool-row'),...listC.querySelectorAll('.lab63-pool-row')]){const pin=row.querySelector('input[type=checkbox]');if(pin)pin.disabled=stale||busy||running||cancelPending;for(const b of row.querySelectorAll('button')){if(stale||busy||running||cancelPending){if(!b.disabled)b.dataset.lab67Busy='1';b.disabled=true;}else if(b.dataset.lab67Busy){b.disabled=false;delete b.dataset.lab67Busy;}}}
     tTop.hidden=!toggleT.checked;
     document.getElementById("equipment-trinket-available").hidden=toggleT.checked;
@@ -259,7 +260,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     }
     const locked=busy||running||cancelPending;
     for(const el of editor.querySelectorAll('button,input,select')) {if(locked){if(!el.disabled)el.dataset.lab64Busy='1';el.disabled=true;}else if(el.dataset.lab64Busy){el.disabled=false;delete el.dataset.lab64Busy;}}
-    createBtn.disabled=locked;
+    runBtn.textContent=knownStatus?.paused?"계산 재개":"저장된 계산 시작";
     runBtn.disabled=busy||running||cancelPending||!campaign||knownStatus?.paused===false&&
       knownStatus?.current===null;
     cancelBtn.disabled=cancelPending||(!running&&busy)||!campaign;
@@ -326,7 +327,9 @@ document.addEventListener("DOMContentLoaded",()=>{
     actionError83="";busy=true;draw();
     try{await fn();}catch(e){error(e);}finally{busy=false;draw();}
   }
-  const createBtn=button("조합 계획 만들기",()=>action(async()=>{
+  async function findBestCombination(){
+    let approvedCampaign=null;
+    await action(async()=>{
     if(running||state.running||state.pendingStartId||state.executionStatusUncertain)
       throw Error("기존 실행 상태를 먼저 확인하세요.");
     bindScope();
@@ -343,14 +346,28 @@ document.addEventListener("DOMContentLoaded",()=>{
       embellishment_candidates:isC()?[...crafts.values()].map(x=>x.value):null,
       locked_trinket_ids:isT()?[...trinkets.values()].filter(x=>x.lock).map(x=>x.value):null,
       locked_embellishments:isC()?[...crafts.values()].filter(x=>x.lock).map(x=>x.value):null};
-    if(!window.confirm("현재 사용자 설정과 선택 후보를 저장해 조합 계획을 만들까요? 이 단계에서는 DPS를 계산하지 않습니다."))return;
+    // The existing server plans and saves candidates without launching DPS.
+    // The sole execution consent uses actual server counts, not the draft bound.
+    status.textContent="실제 조합 확인 중";
     const doc=await api(prefix,{method:"POST",payload});
-    closeComparison();compareLink.hidden=true;tableWrap.replaceChildren();campaign=doc.campaign_id;plannedCount83=doc.planned_count;knownStatus=null;planSummary.textContent="서버 확정 계획 "+doc.planned_count+"건 · 현재 조합별 Native 상한 64회 · 실제 비용 별도";view(doc.status);await list();await renderComparison();
-  }),"btn primary");
+    closeComparison();compareLink.hidden=true;tableWrap.replaceChildren();campaign=doc.campaign_id;plannedCount83=doc.planned_count;knownStatus=null;
+    panel.hidden=false;panel.open=true;view(doc.status);await list();await renderComparison();
+    const counts=doc.status?.counts||{},pending=counts.PENDING||0,excluded=counts.EXCLUDED||0,unresolved=counts.UNRESOLVED||0;
+    if(!pending){status.textContent="현재 계산 가능한 조합이 없습니다. 제외 "+excluded+"개 · 원본 확인 필요 "+unresolved+"개";return;}
+    const message="서버 확인 조합 "+doc.planned_count+"개 중 계산 대기 "+pending+"개 · 제외 "+excluded+"개 · 원본 확인 필요 "+unresolved+"개.\n\nNative 최대 "+(pending*64).toLocaleString("ko-KR")+"회 (실제 비용 아님). 이 PC에서 계산을 시작할까요? 중단할 수 있으며 탭을 닫으면 다음 조합은 시작되지 않습니다. 취소하면 계산하지 않고 저장된 계획만 남깁니다.";
+    if(window.confirm(message))approvedCampaign=campaign;
+    else status.textContent="계산 시작 취소 · 저장된 계산에서 다시 시작할 수 있습니다.";
+    });
+    // Release the preparation lock before handing off to the existing driver.
+    // The approval is only for this new, unchanged campaign; never reused.
+    if(approvedCampaign&&approvedCampaign===campaign)driverTask=drive(approvedCampaign);
+  }
+  const createBtn=button("최적 조합 찾기",()=>{void findBestCombination();},"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
-  async function drive(){
+  async function drive(approvedCampaign=null){
     if(!campaign||busy||running||cancelPending||state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)return;
-    if(!window.confirm("선택 조합을 현재 PC에서 순차 계산할까요? 조합별 Native 상한 64회입니다. 탭을 닫으면 다음 조합은 자동 시작되지 않습니다."))return;
+    if(approvedCampaign!==null&&approvedCampaign!==campaign)return;
+    if(approvedCampaign===null&&!window.confirm("저장된 조합을 현재 PC에서 계산할까요? 조합별 Native 상한 64회입니다. 탭을 닫으면 다음 조합은 자동 시작되지 않습니다."))return;
     actionError83="";running=true;stopRequested=false;draw();
     let resume=true,lastStep=null;
     try{
@@ -397,7 +414,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   panel.append(execTitle,planSummary,restore,status,compareLink,tableWrap);
   tableWrap.append(node("p","저장된 조합을 선택하거나 계산을 시작하면 관측 결과를 표시합니다.","hint"));
   createBtn.id="addon-a-create";runBtn.id="addon-a-run";cancelBtn.id="addon-a-cancel";refreshBtn.id="addon-a-refresh";
-  const controls=node("div","","actions");controls.append(createBtn,runBtn,cancelBtn,refreshBtn);
+  const controls=node("div","","actions");controls.append(runBtn,cancelBtn,refreshBtn);
   panel.insertBefore(controls,status);
   host.append(panel);
   panel.classList.add('lab63-a','lab65-exec');panel.querySelector('summary').textContent='조합 계획 · 실행 및 결과';
@@ -406,8 +423,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const coreActions=document.getElementById('start-btn').closest('.actions');
   const planActions=node('div','','actions lab65-plan-actions');const mini=node('p','','hint lab65-mini');
   const estimate=node('p','','hint lab65-estimate');const showPlan=button('계획 및 결과 보기',()=>{panel.hidden=false;panel.open=true;panel.scrollIntoView({block:'start'});});
-  const planButton=button('탐색 계획 확인',()=>{panel.open=true;panel.scrollIntoView({block:'start'});},'btn primary');
-  planActions.append(mini,planButton);coreActions.after(planActions);planActions.hidden=true;
+  planActions.append(mini,createBtn);coreActions.after(planActions);planActions.hidden=true;
   const campaignRail83=node('section','','lab83-campaign-rail');campaignRail83.hidden=true;
   const campaignProgress83=node('div');const campaignLink83=button('실행 관리 보기',()=>{panel.hidden=false;panel.open=true;panel.scrollIntoView({block:'start'});});campaignLink83.classList.add('lab83-manage-link');
   campaignRail83.append(campaignProgress83,campaignLink83);planActions.before(campaignRail83);
@@ -428,7 +444,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     }
     campaignRail83.hidden=!campaign&&!actionError83;
     if(!campaignRail83.hidden)renderAddonProgress83(campaignProgress83,{snapshot:knownStatus,planned:plannedCount83,driving:running,stopping:cancelPending,checking:busy,error:actionError83});
-    campaignLink83.hidden=!campaign&&!actionError83;
+    campaignLink83.hidden=!(campaign&&(running||cancelPending||["ACTIVE","LAUNCHING","PREPARING"].includes(knownStatus?.current?.state)));
   }
 
   planSummary.before(estimate);panel.insertBefore(showPlan,restore);showPlan.hidden=true;
