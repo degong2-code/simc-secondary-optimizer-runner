@@ -301,6 +301,83 @@ def main():
             wait.until(lambda d:d.execute_script("return innerWidth<=500"))
             assert driver.find_element(By.ID,"addon-a-result-panel").is_displayed()
             print("ADDON_A_ACTUAL_CHROME_ACTIVE_CANCEL_RESUME_RESULT_PASS synthetic_core=1 Native=0")
+            # Shared-slot input model: one physical template per slot, effect
+            # selection and pinning independently. Actual UI -> HTTP -> SQLite;
+            # the season catalogue and preparation boundary remain synthetic.
+            driver.set_window_size(1440,1000)
+            click(driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=optimizer]"))
+            shared_request=copy.deepcopy(request)
+            shared_request["controls"]["trinket_ids"]=[11,22]
+            shared_request["controls"]["embellishments"]=[]
+            driver.execute_script("""
+                const req=arguments[0], spec='paladin/retribution';
+                const el=document.getElementById('spec');
+                el.replaceChildren(option(spec,'Fixture Retribution'));el.value=spec;
+                document.getElementById('ilevel').value='334';
+                for(const e of document.querySelectorAll('#crafted-rows [data-field],#special-rows [data-field]'))e.value='';
+                const family=classArmor.paladin;
+                state.seasonGear={...state.seasonGear,season_build:'12.1.7.71319',
+                  choices:{...state.seasonGear?.choices,
+                    selectable_stat_craft:[
+                      {item_id:101,name:'Fixture Wrist',slot_hint:'wrists',class_id:4,subclass_id:family},
+                      {item_id:102,name:'Fixture Feet',slot_hint:'feet',class_id:4,subclass_id:family}]},
+                  embellishments:{
+                    test_effect:{name:'Shared A',slots:['wrists','feet']},
+                    other_effect:{name:'Shared B',slots:['wrists','feet']},
+                    only_wrists:{name:'Wrist Only',slots:['wrists']}}};
+                window.sharedConsent=[];
+                window.confirm=msg=>{window.sharedConsent.push(msg);return false;};
+                validateOptimizerPreparationInput=()=>{};
+                prepareSeasonBeforeOptimizerStart=async()=>false;
+                prepareMissingCraftedDefault=async()=>{};
+                retrySelectedCommonOptionCatalogBeforeStart=async()=>{};
+                repairSelectedOptionalBeforeStart=async()=>{};
+                buildRequest=()=>req;
+            """,shared_request)
+            click(driver.find_element(By.ID,"lab65-search-crafts"))
+            for slot,item in [("wrists","101"),("feet","102")]:
+                Select(driver.find_element(By.ID,"addon-a-shared-slot")).select_by_value(slot)
+                click(driver.find_element(By.XPATH,"//*[@id='addon-a-shared-crafts']//button[normalize-space()='부위 추가']"))
+                template=driver.find_element(By.CSS_SELECTOR,f'[data-shared-slot="{slot}"]')
+                Select(template.find_element(By.CSS_SELECTOR,'[data-field="item_id"]')).select_by_value(item)
+                level=template.find_element(By.CSS_SELECTOR,'[data-field="ilevel"]')
+                level.send_keys("334")
+                Select(template.find_element(By.CSS_SELECTOR,'[data-field="stat_a"]')).select_by_value("mastery")
+                Select(template.find_element(By.CSS_SELECTOR,'[data-field="stat_b"]')).select_by_value("haste")
+            for token in ["test_effect","other_effect","only_wrists"]:
+                click(driver.find_element(By.CSS_SELECTOR,f'button[data-craft-token="{token}"]'))
+            assert len(driver.find_elements(By.CSS_SELECTOR,"[data-shared-slot]"))==2
+            assert not driver.find_elements(By.CSS_SELECTOR,"[data-draft-id]")
+            click(driver.find_element(By.CSS_SELECTOR,'button[aria-label="Shared A 효과 고정"]'))
+            primary=driver.find_element(By.ID,"addon-a-create")
+            wait.until(lambda d:primary.is_enabled())
+            old_paths=set(pathlib.Path(home).rglob("campaign.sqlite3"))
+            click(primary)
+            wait.until(lambda d:len(d.execute_script("return window.sharedConsent"))==1)
+            wait.until(lambda d:"계산 시작 취소" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
+            new_paths=set(pathlib.Path(home).rglob("campaign.sqlite3"))-old_paths
+            assert len(new_paths)==1,new_paths
+            with sqlite3.connect(new_paths.pop()) as db:
+                plans=[json.loads(x[0]) for x in db.execute("SELECT plan FROM candidates ORDER BY ordinal")]
+            valid=[p for p in plans if p["status"]=="PENDING_CORE_SOURCE_VALIDATION"]
+            # Source-free synthetic fixture: structural plan only, no Native.
+            assert len(valid)==4,plans
+            assignments={tuple(sorted((r["slot"],r["options"]["embellishment"])
+                                      for r in p["controls"]["embellishments"])) for p in valid}
+            assert assignments=={
+                (("feet","test_effect"),("wrists","test_effect")),
+                (("feet","other_effect"),("wrists","test_effect")),
+                (("feet","test_effect"),("wrists","other_effect")),
+                (("feet","test_effect"),("wrists","only_wrists"))},assignments
+            for p in valid:
+                assert p["locks"]["effect_tokens"]==["test_effect"]
+                assert p["locks"]["embellishments"]==[]
+                assert p["controls"]["trinket_ids"]==[11,22]
+                for r in p["controls"]["embellishments"]:
+                    assert r["item_id"]=={"wrists":101,"feet":102}[r["slot"]]
+                    assert r["ilevel"]==334 and r["options"]["crafted_stats"]=="49/36"
+            print("ADDON_A_SHARED_SLOT_EFFECT_POOL_ACTUAL_CHROME_PASS physical_assignments=4 Native=0")
+
         finally:
             if driver is not None:driver.quit()
             server.terminate()
