@@ -111,8 +111,11 @@ def iter_control_candidates(base_controls, trinket_ids=None,
                                    allow_inherent_variable=True)[0] for raw in locked_rows]
     # Fixed rows remain untouched; canonical normalized keys identify locks.
     def row_key(raw):
-        return core.canonical(core.validated_selected_gear([copy.deepcopy(raw)],
-                     "crafted",2,allow_inherent_variable=True)[0])
+        # Search rows and pins already passed the exact parser.
+        # Fixed legacy rows remain unmodified in controls.
+        return core.canonical(raw if mode!="trinkets" else
+            core.validated_selected_gear([copy.deepcopy(raw)],"crafted",2,
+                                        allow_inherent_variable=True)[0])
     e_pins=_pin_indices(rows,normalized_locks,row_key,"ADDON_A_LOCKED_EMBELLISHMENTS")
     locks={"trinket_ids":[ids[i] for i in t_pins],
            "embellishments":[copy.deepcopy(rows[i]) for i in e_pins]}
@@ -136,6 +139,7 @@ def iter_control_candidates(base_controls, trinket_ids=None,
     core.user_scenario(fixed,allow_inherent_variable=True,
                        default_ordinary_combat=True)
     ordinal=0
+    fixed_slots={r["slot"] for r in fixed.get("special_items",[])}
     pairs=(iter((tuple(ids),)) if mode=="embellishments"
            else _choose_with_pins(ids,2,t_pins))
     for pair in pairs:
@@ -151,14 +155,19 @@ def iter_control_candidates(base_controls, trinket_ids=None,
             controls=copy.deepcopy(fixed)
             controls["trinket_ids"]=list(pair)
             controls["embellishments"]=copy.deepcopy(list(selected))
-            try:
+            # Individual rows and fixed controls were validated above.
+            # Keep exclusion records/ordinals, without repeating full
+            # scenario validation on a positively known physical conflict.
+            slots={r["slot"] for r in selected}
+            if len(slots)!=len(selected):
+                reason="V106_DUPLICATE_SELECTED_GEAR_SLOT"
+            elif slots & fixed_slots:
+                reason="V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"
+            else:
+                reason=None
                 core.user_scenario(controls,allow_inherent_variable=True,
                                    default_ordinary_combat=True)
-            except core.SessionBlocked as exc:
-                reason=str(exc)
-                if reason not in ("V106_DUPLICATE_SELECTED_GEAR_SLOT",
-                                  "V106_SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT"):
-                    raise
+            if reason is not None:
                 yield {"ordinal":ordinal,"mode":mode,"status":"STRUCTURAL_CONFLICT",
                        "reason":reason,"controls":controls,"locks":copy.deepcopy(locks)}
             else:
@@ -228,8 +237,16 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
         exact_catalog_documents=True)
     if matched is None:
         return None
-    _,catalog=matched
+    installed,catalog=matched
     root=pathlib.Path(sessions_root).expanduser().resolve()/"_fresh_season_sources"/("wago_"+build)
+    # Same authenticated registry used by v098, once per planning request.
+    # None preserves the pre-registry compatibility path.
+    embellishment_options=None
+    if craft_ids:
+        from v848_embellishment_recipe_source import effective_installed_options
+        installed_path=root/"fresh_source"/(
+            "v212_installed_"+request.installed_manifest_sha256[:20]+".json")
+        embellishment_options=effective_installed_options(installed_path,installed)
     gear=_installed_original_gear(root,catalog,build)
     rows=(gear["items"] if gear is not None else
           [r for group in catalog["catalog"]["gear"]["slot_groups"].values() for r in group])
@@ -300,7 +317,8 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
             "fixed_refresh_binding":binding,"trinket_refresh_generation":trinket_generation,
             "refreshed_trinket_ids":refreshed_trinket_ids,
             "original_ids":original_ids,"craft_markers":craft_markers,
-            "craft_refresh_generation":craft_generation}
+            "craft_refresh_generation":craft_generation,
+            "embellishment_options":embellishment_options}
 
 
 def _positive_total(user,sources):
@@ -425,6 +443,24 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
         if candidate["status"]!="PENDING_CORE_SOURCE_VALIDATION":
             yield candidate
             continue
+        # Exact token/item membership is positive source evidence. Missing
+        # tokens in an explicit registry are unresolved, not unlimited.
+        options=None if sources is None else sources.get("embellishment_options")
+        if options is not None:
+            conflict=None
+            missing=None
+            for row in candidate["controls"]["embellishments"]:
+                token=row["options"].get("embellishment")
+                if token is None:continue
+                entry=options.get(token)
+                if entry is None:
+                    missing="ADDON_A_EMBELLISHMENT_SOURCE_PENDING"
+                elif row["item_id"] not in entry["item_ids"]:
+                    conflict="CURRENT_SEASON_EMBELLISHMENT_WRONG_PHYSICAL_ITEM:"+row["slot"]
+            if conflict or missing:
+                yield {**candidate,"status":("OBSERVED_SOURCE_CONFLICT" if conflict
+                    else "EMBELLISHMENT_SOURCE_PENDING"),"reason":conflict or missing}
+                continue
         payload=LongRunStartRequest.model_validate(
             {**fixed,"controls":candidate["controls"]}).model_dump(mode="json")
         small=len(payload["controls"]["embellishments"])<2
