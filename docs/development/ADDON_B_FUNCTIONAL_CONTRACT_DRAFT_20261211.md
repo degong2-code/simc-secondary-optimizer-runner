@@ -105,3 +105,6 @@ DPS 관측 1순위와 95% 통계적 우위 판정은 구분한다. 기존 A와 �
 
 
 2026-12-13 actual B bounded Windows HTTP/Core Native PASS for Fire rows1/3/17 on71423, verified installed season T3107, 36 DPS Native, 17 environment Native, 6 profile init, new exact cache. Both nominal95 comparisons unresolved; 12-call diagnostic cap not final optimum. Actual user PC and integrated package remain open. See CURRENT and retained receipt for scope.
+
+
+2026-12-13 user request: B common/single/multi target and independent duration override, saved combat context, no ordinary form mutation, no source reclassification. Actual combined REVIEW ZIP and Chrome/Windows launcher PASS; ST Native prior actual, AoE only synthetic Core this turn. CURRENT has exact package receipts and user-PC boundary.
