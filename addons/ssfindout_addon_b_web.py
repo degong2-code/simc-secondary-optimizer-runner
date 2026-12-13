@@ -1,4 +1,4 @@
-"""Explicit combined A+B local extension, API only for B (UI follows).
+"""Explicit combined A+B local extension with shared input and B evidence UI.
 
 Same LocalJobs, token, workspace and A asset. No extra server or background
 scheduler. Run from checkout: python addons/ssfindout_addon_b_web.py.
@@ -8,21 +8,24 @@ import pathlib,re,secrets,shutil,sys
 if __name__=="__main__":
     sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"runner"))
 from fastapi import HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel,ConfigDict,StrictInt,Field
 import v113_local_web_api as web
 import ssfindout_addon_a_web as a_web
 import ssfindout_addon_b as b
+import ssfindout_addon_b_evidence as evidence
 from ssfindout_addon_b_source import admitted_converter
 from ssfindout_talent_conversion import normalized_pairs, InitError
 from ssfindout_addon_a_execution import DB
 
-script_path=a_web.script_path
+script_path="/assets/addon-b.js"
 shared_calculation_lane=True
 PREFIX="/api/v1/addon-b"
 class Selection(BaseModel):
     model_config=ConfigDict(extra="forbid")
     base_request:web.LongRunStartRequest
     selected_pairs:list[list[tuple[StrictInt,StrictInt]]]=Field(min_length=1,max_length=3)
+    evidence_id:str|None=Field(default=None,pattern=r"^[a-f0-9]{64}$")
 
 def _root(jobs,*,create=False):
     root=jobs.root/"_addon_b_campaigns"
@@ -74,18 +77,43 @@ def _public_plan(row):
     # Full fixed snapshot stays in the checkpoint. No binary/local paths.
     return dict(ordinal=row["ordinal"],state=row["state"],session_id=row["session_id"],
                 exact_build_sha256=p["exact_build_sha256"],exact_pairs=p["exact_pairs"],
+                **({"evidence":p["evidence"]} if "evidence" in p else {}),
                 **({"talents":p["controls"]["talents"],"conversion_key":p["conversion_key"]}
                    if "start_request" in p else {"reason":p["reason"]}))
 
 def mount(app,jobs):
     a_web.mount(app,jobs)
     updater=app.state.simc_updates
+    @app.get(script_path)
+    def script():
+        root=pathlib.Path(__file__).parent
+        # Existing v113 supports a single optional asset; preserve exact A
+        # behavior and append B as a separate listener, no inline code/CSP change.
+        return Response((root/"ssfindout_addon_a.js").read_text("utf8")+"\n"+
+                        (root/"ssfindout_addon_b.js").read_text("utf8"),
+                        media_type="text/javascript")
+
+    @app.post(PREFIX+"/evidence")
+    def import_evidence(request:evidence.Evidence):
+        return _call(lambda:evidence.save(jobs,request))
+    @app.get(PREFIX+"/evidence")
+    def list_evidence():
+        return _call(lambda:{"evidence_ids":evidence.list_ids(jobs)})
+    @app.get(PREFIX+"/evidence/{key}")
+    def get_evidence(key:str):
+        return _call(lambda:evidence.get(jobs,key))
+
     @app.post(PREFIX+"/convert")
     def convert(request:Selection):
         def perform():
             rows=_selection(request)
+            bound=evidence.bind(jobs,request.evidence_id,request.base_request,rows)
             jobs.assert_calculation_idle()
             c=admitted_converter(jobs,updater,request.base_request)
+            if bound is not None:
+                from ssfindout_talent_conversion import need
+                need(all(r["source_revision"]==c.identity["source_sha"] for r in bound.values()),
+                     "ADDON_B_EVIDENCE_SCOPE_MISMATCH")
             char=request.base_request.controls
             results=[]
             for pairs in rows:
@@ -115,10 +143,16 @@ def mount(app,jobs):
     def create(request:Selection):
         def perform():
             pairs=_selection(request)
+            bound=evidence.bind(jobs,request.evidence_id,request.base_request,pairs)
             c=admitted_converter(jobs,updater,request.base_request)
+            if bound is not None:
+                from ssfindout_talent_conversion import need
+                need(all(r["source_revision"]==c.identity["source_sha"] for r in bound.values()),
+                     "ADDON_B_EVIDENCE_SCOPE_MISMATCH")
             key=secrets.token_hex(16);folder=_root(jobs,create=True)/key
             try:
-                count=b.create_campaign(folder,request.base_request.model_dump(mode="json"),pairs,converter=c)
+                count=b.create_campaign(folder,request.base_request.model_dump(mode="json"),pairs,converter=c,
+                                        evidence_by_signature=bound)
             except FileExistsError:raise
             except Exception:
                 if folder.is_dir() and not folder.is_symlink():shutil.rmtree(folder)
@@ -150,7 +184,8 @@ def mount(app,jobs):
             # Preserve full core result and candidate identity, not local paths.
             p=saved.pop("plan")
             saved["candidate"]={"exact_pairs":p["exact_pairs"],"conversion_key":p["conversion_key"],
-                                "talents":p["controls"]["talents"]}
+                                "talents":p["controls"]["talents"],
+                                **({"evidence":p["evidence"]} if "evidence" in p else {})}
             return saved
         return _call(perform)
 

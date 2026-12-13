@@ -8,6 +8,7 @@ on:
       - 'runner/ssfindout_talent_conversion.py'
       - 'runner/v229_simc_only_source_seed.py'
       - 'integration_probes/addon_b_campaign_plan_once.py'
+      - 'integration_probes/addon_b_export_evidence.py'
       - 'runner/webui/app.js'
       - '.github/workflows/addon_a_control_plan_offline.yml'
 permissions:
@@ -37,6 +38,7 @@ jobs:
       - name: Check optional and core JavaScript syntax
         run: |
           node --check addons/ssfindout_addon_a.js
+          node --check addons/ssfindout_addon_b.js
           node --check runner/webui/app.js
 
       - name: Actual Chrome optional Addon A click smoke (synthetic source, no Native)
@@ -113,5 +115,42 @@ jobs:
         with:
           name: addon-b-71401-plan-receipt
           path: out/addon-b-plan/receipt.json
+          retention-days: 30
+          if-no-files-found: error
+
+  addon-b-evidence-export:
+    if: contains(github.event.head_commit.message, '[addon-b-evidence-once]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-web-test.txt
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-wcl-shape
+          run-id: 48733924360
+          github-token: ${{ github.token }}
+          path: out/addon-b-sample
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-71401-candidate-research
+          run-id: 49066892969
+          github-token: ${{ github.token }}
+          path: out/addon-b-candidates
+      - name: Export actual preserved observed evidence
+        env:
+          PYTHONPATH: runner:integration_probes:addons
+        run: python integration_probes/addon_b_export_evidence.py --sample out/addon-b-sample/addon-b-wcl-shape.json --analysis out/addon-b-candidates/report.json --out out/addon-b-evidence/ADDON_B_FIRE_OBSERVED_EVIDENCE_20261213.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: addon-b-fire-observed-evidence
+          path: out/addon-b-evidence/
           retention-days: 30
           if-no-files-found: error

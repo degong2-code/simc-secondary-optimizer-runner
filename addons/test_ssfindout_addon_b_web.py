@@ -11,6 +11,22 @@ import ssfindout_talent_conversion as conv
 import test_ssfindout_addon_b as fixture
 from tests.test_ssfindout_talent_conversion import raw_source,PAIRS,ALT
 
+
+def evidence_fixture(request):
+    def row(i,count,pairs,hold=None):
+        return dict(row=i,count=count,pairs=pairs,hero_id=39 if not hold else 41,
+            hero_label="Sunfury" if not hold else "Frostfire",hold=hold,
+            spec_group="b"*64 if not hold else "d"*64,hero_group="c"*64 if not hold else "e"*64,
+            joint_group="a"*64 if not hold else "f"*64)
+    return dict(schema="addon_b_observed_evidence_v1",character_class="mage",spec="fire",
+        mapped_game_build=request["installed_season_game_build"],source_revision=request["revision"],
+        source=dict(provider="Warcraft Logs",observed_at="2026-12-11T07:09:03Z",encounter_id=3421,
+            encounter_name="Fixture encounter",difficulty=5,page=1,partition="provider_default_not_verified",
+            observation_unit="proxy",sample_sha256="1"*64,analysis_sha256="2"*64,
+            period=None,game_build_verified=False,has_more_pages=False),
+        observations=5,builds=[row(1,3,PAIRS),row(2,1,ALT),row(3,1,[[1,1],[2,1],[6,1],[7,1]],"HELD")],
+        proposals={"joint_frequency":[1,2],"distinct_specialization":[1,2]})
+
 class BWeb(unittest.TestCase):
     def setUp(self):
         self.f=fixture.AddonB();self.f.setUp();self.addCleanup(self.f.doCleanups)
@@ -103,6 +119,37 @@ class BWeb(unittest.TestCase):
             self.assertEqual(r.status_code,200,r.text)
             self.assertEqual([x["talents"] for x in r.json()["conversions"]],["ABC","DEF"])
             self.assertEqual(r.json()["new_dps_native_calls"],0)
+
+
+    def test_observed_evidence_import_binding_and_restore(self):
+        from ssfindout_addon_b_evidence import validate
+        from ssfindout_talent_conversion import digest,canonical
+        doc=evidence_fixture(self.f.request)
+        with mock.patch.object(ext,"admitted_converter",return_value=self.f.converter) as provider:
+            bad=copy.deepcopy(doc);bad["observations"]=99
+            self.assertEqual(self.post(ext.PREFIX+"/evidence",bad).status_code,422)
+            r=self.post(ext.PREFIX+"/evidence",doc)
+            self.assertEqual(r.status_code,200,r.text)
+            saved=r.json();key=saved["evidence_id"]
+            self.assertFalse(saved["origin_authenticated"])
+            self.assertEqual(saved["group_counts"]["joint_group"]["a"*64],4)
+            provider.assert_not_called()
+            self.assertEqual(self.get(ext.PREFIX+"/evidence").json()["evidence_ids"],[key])
+            self.assertEqual(self.get(ext.PREFIX+"/evidence/"+key).json(),saved)
+            wrong=copy.deepcopy(self.payload);wrong["evidence_id"]=key
+            wrong["selected_pairs"]=[[[1,1],[2,1],[6,1],[7,1]]]
+            self.assertEqual(self.post(self.prefix,wrong).status_code,422)
+            wrong=copy.deepcopy(self.payload);wrong["evidence_id"]=key
+            wrong["base_request"]["installed_season_game_build"]="12.1.7.99999"
+            self.assertEqual(self.post(self.prefix,wrong).status_code,422)
+            provider.assert_not_called()
+            r=self.post(self.prefix,{**self.payload,"evidence_id":key})
+            self.assertEqual(r.status_code,200,r.text)
+            p=r.json()["plan"]
+            self.assertEqual([x["evidence"]["count"] for x in p],[3,1])
+            self.assertEqual(p[0]["evidence"]["observations"],5)
+            self.assertEqual(p[0]["evidence"]["evidence_id"],key)
+            self.assertEqual(self.get(self.prefix+"/"+r.json()["campaign_id"]+"/plan").json()["plan"],p)
 
 class TraitProvider(unittest.TestCase):
     def test_pinned_source_cache_and_corruption(self):

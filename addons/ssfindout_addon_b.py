@@ -62,8 +62,13 @@ def plan_candidates(base_request,selected_pairs,*,converter):
                           conversion_key=result["key"],conversion_identity=identity))
     return plans
 
-def create_campaign(folder,base_request,selected_pairs,*,converter):
+def create_campaign(folder,base_request,selected_pairs,*,converter,evidence_by_signature=None):
     plans=plan_candidates(base_request,selected_pairs,converter=converter)
+    if evidence_by_signature is not None:
+        for plan in plans:
+            key=plan["exact_build_sha256"]
+            core.need(key in evidence_by_signature,"ADDON_B_EVIDENCE_PLAN_DRIFT")
+            plan["evidence"]=copy.deepcopy(evidence_by_signature[key])
     return lifecycle._create_campaign(folder,plans,mode="talents",schema=SCHEMA)
 
 advance=partial(lifecycle.advance,schema=SCHEMA)
