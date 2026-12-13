@@ -451,6 +451,65 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.longrun_prepare.assert_not_called()
         self.jobs.longrun_launch.assert_not_called()
 
+    def test_research_rank_full_lifecycle_without_skipping_lower_ordinals(self):
+        import sqlite3
+        from fastapi import HTTPException
+        import ssfindout_addon_a_execution as execution
+        schema=execution.A_RESEARCH_SCHEMA
+        rows=craft_pair()+[{"slot":"hands","item_id":103,"ilevel":334,
+                            "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}]
+        self.assertEqual(self.create(self.folder,self.request,[11,22,33],rows,
+                                     research_cross_axis=True),9)
+        # Legacy callers and older product versions must not interpret rank
+        # cursor as an ordinal. Ordinary A/B campaign format stays unchanged.
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_CAMPAIGN_SCHEMA"):
+            self.status(self.folder)
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_RESEARCH_JOINT_ONLY"):
+            self.create(self.folder.with_name("invalid"),self.request,[11,22],
+                        mode="trinkets",research_cross_axis=True)
+        order=[1,5,9,2,3,4,6,7,8]
+        path=self.folder/execution.DB
+        with sqlite3.connect(path) as db:
+            self.assertEqual([r[0] for r in db.execute(
+                "SELECT ordinal FROM candidates ORDER BY research_rank")],order)
+        for rank,ordinal in enumerate(order,1):
+            with self.subTest(rank=rank,ordinal=ordinal):
+                self.assertEqual(execution.campaign_current(self.folder,schema=schema)["ordinal"],ordinal)
+                self.sid=("%020x"%rank)
+                self.jobs.longrun_prepare.return_value={
+                    "session_id":self.sid,"native_attempt_ceiling_cumulative":64,
+                    "new_dps_native_calls":0}
+                self.core_state("NOT_STARTED")
+                if ordinal==9:
+                    # Positive core rejection advances rank, not ordinal.
+                    self.jobs.longrun_prepare.side_effect=HTTPException(
+                        status_code=422,detail={"code":"TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED"})
+                    try:
+                        self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"EXCLUDED")
+                    finally:
+                        self.jobs.longrun_prepare.side_effect=None
+                    continue
+                self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["ordinal"],ordinal)
+                self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"ACTIVE")
+                if ordinal==5:
+                    self.core_state("CHECKPOINTED",active=True,worker="RUNNING",completed=2,attempts=2)
+                    self.assertEqual(self.cancel(self.folder,self.jobs,schema=schema)["state"],"CAMPAIGN_PAUSED")
+                    self.core_state("PAUSED_USER_CANCEL",worker="PAUSED_USER_CANCEL",completed=2,attempts=2)
+                    self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"CAMPAIGN_PAUSED")
+                    self.assertEqual(execution.campaign_current(self.folder,schema=schema)["ordinal"],5)
+                    self.assertEqual(self.advance(self.folder,self.jobs,resume=True,schema=schema)["state"],"ACTIVE")
+                self.complete_core(mean=123456.0+rank)
+                result=self.advance(self.folder,self.jobs,schema=schema)
+                self.assertEqual((result["ordinal"],result["state"]),(ordinal,"COMPLETE"))
+        self.assertEqual(self.advance(self.folder,self.jobs,schema=schema),{"state":"COMPLETE"})
+        self.assertEqual(self.status(self.folder,schema=schema)["counts"],{"COMPLETE":8,"EXCLUDED":1})
+        self.assertEqual(self.jobs.longrun_prepare.call_count,9)
+        self.assertEqual(self.jobs.longrun_launch.call_count,9) # 8 successful + 1 resume
+        self.assertEqual(execution.comparison_report(self.folder,schema=schema)["completed_count"],8)
+        raw=path.read_bytes()
+        self.assertEqual(self.cancel(self.folder,self.jobs,schema=schema),{"state":"COMPLETE"})
+        self.assertEqual(path.read_bytes(),raw)
+
     def test_research_hints_from_earlier_complete_exact_geometry_only(self):
         import json
         import sqlite3
@@ -502,6 +561,26 @@ class AddonAExecution(unittest.TestCase):
                          target_seal=scope)["vectors"],[])
         self.jobs.longrun_launch.assert_not_called()
         self.jobs.longrun_prepare.assert_not_called()
+
+        # In a new research campaign ordinal 5 is actually before ordinal 2.
+        # Future ordinal 3 is deliberately populated to test historical replay
+        # exclusion; it cannot leak into the target's hint list.
+        import ssfindout_addon_a_execution as execution
+        self.folder=self.folder.with_name("cross-axis")
+        rows=craft_pair()+[{"slot":"hands","item_id":103,"ilevel":334,
+                            "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}]
+        self.create(self.folder,self.request,[11,22,33],rows,research_cross_axis=True)
+        source(1,"4"*20,scope,[(v1,100,"precision",320)])
+        source(5,"5"*20,scope,[(v2,200,"precision",320)])
+        source(9,"6"*20,dict(scope,B=3001),[(v3,999,"precision",320)])
+        source(3,"7"*20,scope,[(v3,9999,"precision",320)])
+        selected=research_warm_start_hints(self.folder,self.jobs,2,
+                    target_seal=scope,schema=execution.A_RESEARCH_SCHEMA)
+        self.assertEqual(selected["vectors"],[v2,v1])
+        self.assertEqual([x["ordinal"] for x in selected["origins"]],[5,1])
+        self.assertTrue(selected["proposal_only"])
+        self.assertEqual(research_warm_start_hints(self.folder,self.jobs,1,
+                    target_seal=scope,schema=execution.A_RESEARCH_SCHEMA)["vectors"],[])
 
     def test_local_cache_recent_locator_resolution_bounded_and_ordered(self):
         import os
