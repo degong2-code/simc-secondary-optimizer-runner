@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, StrictInt, StrictBool
 
 import v113_local_web_api as web
 from ssfindout_addon_a_execution import (
-    create_campaign, advance, cancel, campaign_status, comparison_report,
+    create_campaign, advance, cancel, campaign_status, campaign_current, comparison_report,
     read_completed_result, read_excluded_candidate, DB)
 
 script_path="/assets/addon-a.js"
@@ -141,7 +141,7 @@ def mount(app,jobs):
         def perform():
             folder=_folder(jobs,key)
             if jobs.shared_calculation_lane:
-                current=campaign_status(folder)["current"]
+                current=campaign_current(folder)
                 jobs.assert_calculation_idle(except_session=current["session_id"] if current else None)
             return _safe_view(advance(folder,jobs,resume=request.resume))
         return _call(perform)

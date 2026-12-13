@@ -194,7 +194,10 @@ def main():
             wait.until(lambda d:"계산 중 1" in find("addon-b-status").text)
             click("addon-b-cancel")
             wait.until(lambda d:"일시 중지" in find("addon-b-status").text)
-            driver.refresh();ready()
+            driver.refresh()
+            # A saved campaign is reachable directly from the top history
+            # menu; do not open the setup page and launch a second list GET.
+            wait.until(lambda d:d.execute_script("return !!state.token&&state.pollTimer!==null&&!state.busy"))
             driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=history]").click()
             driver.find_element(By.CSS_SELECTOR,"#addon-b-history-panel > summary").click()
             # The actual list endpoint replaces options asynchronously.
@@ -210,6 +213,8 @@ def main():
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
             click("addon-b-run")
             wait.until(lambda d:len(find("addon-b-results").find_elements(By.CSS_SELECTOR,".lab90-b-result"))==2)
+            wait.until(lambda d:not find("addon-b-cancel").is_enabled())
+            assert not find("addon-b-run").is_enabled()
             click("results-nav-btn")
             text=find("addon-b-results").text
             assert "다중 대상 3명 · 240초" in text

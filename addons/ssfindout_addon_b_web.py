@@ -195,7 +195,7 @@ def mount(app,jobs):
     @app.post(PREFIX+"/campaigns/{key}/advance")
     def advance(key:str,request:a_web.AdvanceRequest):
         def perform():
-            folder=_folder(jobs,key);current=b.campaign_status(folder)["current"]
+            folder=_folder(jobs,key);current=b.campaign_current(folder)
             jobs.assert_calculation_idle(except_session=current["session_id"] if current else None)
             return _safe_view(b.advance(folder,jobs,resume=request.resume))
         return _call(perform)

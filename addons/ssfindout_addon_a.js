@@ -287,6 +287,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   mode.addEventListener("change",()=>draw(true));
   const dataUrl=()=>prefix+"/"+campaign;
   function view(s){
+    // Old terminal pause flags are historical metadata, not a live pause.
+    if(s.current===null&&s.paused)s={...s,paused:false};
     knownStatus=s;actionError83="";planSummary.textContent=Number.isInteger(plannedCount83)?"서버 확정 계획 "+plannedCount83+"건 · 조합별 Native 상한 64회":"저장된 조합 계획 · 아래 상태 집계 기준";
     const counts=s.counts||{};
     const parts=Object.entries(counts).map(([k,n])=>({

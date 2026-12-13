@@ -269,6 +269,8 @@ def main():
             with sqlite3.connect(files[0]) as db:
                 complete=db.execute("SELECT state,session_id FROM candidates ORDER BY ordinal").fetchall()
                 assert complete==[("COMPLETE",saved),("COMPLETE","00000000000000000002")]
+            wait.until(lambda d:not d.find_element(By.ID,"addon-a-cancel").is_enabled())
+            assert not driver.find_element(By.ID,"addon-a-run").is_enabled()
             click(driver.find_element(By.ID,"results-nav-btn"))
             text=driver.find_element(By.ID,"addon-a-result-panel").text
             assert "123,456" in text and "123,400" in text and "합계 3,150 rating" in text,text

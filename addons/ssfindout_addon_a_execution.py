@@ -484,6 +484,17 @@ def cancel(folder,jobs,*,schema=A_SCHEMA):
         return _view(row,"CAMPAIGN_PAUSED")
 
 
+def campaign_current(folder,*,schema=A_SCHEMA):
+    """Read only the current candidate for existing shared-lane admission.
+
+    Keep the same schema, cursor and campaign lock. advance() independently
+    opens the campaign again; this projection is not execution authority.
+    """
+    with _open(folder,schema=schema) as db:
+        row=_current(db)
+        return _view(row) if row else None
+
+
 def campaign_status(folder,*,schema=A_SCHEMA):
     """Read-only checkpoint snapshot, no core/Native calls."""
     with _open(folder,schema=schema) as db:

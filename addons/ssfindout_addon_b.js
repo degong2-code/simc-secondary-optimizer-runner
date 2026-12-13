@@ -263,6 +263,8 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(status.textContent!==next)status.textContent=next;
   }
   function view(s){
+    // Preserve saved bytes while presenting terminal campaigns as terminal.
+    if(s.current===null&&s.paused)s={...s,paused:false};
     snapshot=s;progressError="";progressDetailOverride=null;
     renderCampaignStatus(s);
     draw();

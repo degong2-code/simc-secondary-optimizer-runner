@@ -74,6 +74,7 @@ def create_campaign(folder,base_request,selected_pairs,*,converter,evidence_by_s
 advance=partial(lifecycle.advance,schema=SCHEMA)
 cancel=partial(lifecycle.cancel,schema=SCHEMA)
 campaign_status=partial(lifecycle.campaign_status,schema=SCHEMA)
+campaign_current=partial(lifecycle.campaign_current,schema=SCHEMA)
 comparison_report=partial(lifecycle.comparison_report,schema=SCHEMA)
 read_completed_result=partial(lifecycle.read_completed_result,schema=SCHEMA)
 

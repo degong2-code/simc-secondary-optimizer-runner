@@ -1103,6 +1103,37 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.longrun_launch.assert_not_called()
 
 
+    def test_current_projection_equivalence_and_no_aggregate_for_both_schemas(self):
+        import sqlite3
+        import ssfindout_addon_a_execution as execution
+        for schema in (execution.A_SCHEMA,execution.B_SCHEMA):
+            for state in ("PENDING","PREPARING","PREPARED","LAUNCHING","ACTIVE","PAUSED","HELD","COMPLETE","EXCLUDED","UNRESOLVED"):
+                with self.subTest(schema=schema,state=state):
+                    folder=self.folder.parent/("projection-"+schema+"-"+state)
+                    folder.mkdir()
+                    db=sqlite3.connect(folder/execution.DB)
+                    try:
+                        db.executescript("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE candidates(ordinal INTEGER PRIMARY KEY,plan TEXT,state TEXT,session_id TEXT,detail TEXT,result TEXT,effective_user TEXT);")
+                        db.executemany("INSERT INTO meta VALUES (?,?)",[("schema",schema),("paused","0"),("cursor","2")])
+                        db.execute("INSERT INTO candidates VALUES (1,'{}','COMPLETE',NULL,NULL,NULL,NULL)")
+                        db.execute("INSERT INTO candidates VALUES (2,'{}',?,'aaaaaaaaaaaaaaaaaaaa','detail',NULL,NULL)",(state,))
+                        db.commit()
+                    finally:
+                        db.close()
+                    expected=execution.campaign_status(folder,schema=schema)["current"]
+                    raw=(folder/execution.DB).read_bytes()
+                    queries=[]
+                    original=sqlite3.connect
+                    def traced(*args,**kwargs):
+                        conn=original(*args,**kwargs)
+                        conn.set_trace_callback(queries.append)
+                        return conn
+                    with mock.patch.object(execution.sqlite3,"connect",side_effect=traced):
+                        self.assertEqual(execution.campaign_current(folder,schema=schema),expected)
+                    self.assertEqual(sum(q.lstrip().upper().startswith("SELECT") for q in queries),3,queries)
+                    self.assertFalse(any("GROUP BY" in q.upper() for q in queries),queries)
+                    self.assertEqual((folder/execution.DB).read_bytes(),raw)
+
     def test_terminal_cancel_is_read_only_for_both_campaign_schemas(self):
         import sqlite3
         import ssfindout_addon_a_execution as execution
