@@ -624,13 +624,20 @@ class AddonAExecution(unittest.TestCase):
              mock.patch.object(execution,"_verify_launch_source") as verify, \
              mock.patch.object(execution,"_research_warm_start_hints",return_value={
                  "vectors":[],"origins":[],"proposal_only":True}) as choose, \
+             mock.patch.object(execution,"research_archive_hints") as archived, \
              mock.patch.object(durable,"run",return_value={"status":"PAUSED_INVOCATION_NATIVE_BUDGET"}) as run:
             # No previous compatible candidate must not be mislabeled as warm.
             self.assertEqual(execution.run_research_warm_trial(self.folder,self.jobs,1,
                              arm="warm",max_new_native=16)["status"],"NO_COMPATIBLE_HINTS")
             run.assert_not_called()
-            choose.return_value=hints
-            warm=execution.run_research_warm_trial(self.folder,self.jobs,1,arm="warm",max_new_native=16)
+            archive_sha="9"*64
+            origin_path=self.folder/"historical.zip"
+            hints["origins"]=[{"archive_sha256":archive_sha,"case_key":"f"*64,"index":14}]
+            archived.return_value=hints
+            warm=execution.run_research_warm_trial(self.folder,self.jobs,1,arm="warm",max_new_native=16,
+                            historical_origin=(origin_path,archive_sha))
+            archived.assert_called_once()
+            self.assertEqual(archived.call_args.args,(origin_path,archive_sha))
             self.assertEqual(warm["proposal"],hints)
             args=run.call_args
             root=self.folder/"research_warm_trials"/"1"
@@ -648,7 +655,15 @@ class AddonAExecution(unittest.TestCase):
             # Resume pins the previously stored hints, even if the candidate
             # extractor would now return something different.
             choose.side_effect=AssertionError("must not reselect")
-            execution.run_research_warm_trial(self.folder,self.jobs,1,arm="warm",max_new_native=8)
+            archived.side_effect=AssertionError("must not reread archive")
+            with self.assertRaisesRegex(ux.SessionBlocked,"ARCHIVE_RESUME_DRIFT"):
+                execution.run_research_warm_trial(self.folder,self.jobs,1,arm="warm",max_new_native=8,
+                            historical_origin=(origin_path,"8"*64))
+            with self.assertRaisesRegex(ux.SessionBlocked,"ARCHIVE_ARGUMENT"):
+                execution.run_research_warm_trial(self.folder,self.jobs,1,arm="baseline",max_new_native=8,
+                            historical_origin=(origin_path,archive_sha))
+            execution.run_research_warm_trial(self.folder,self.jobs,1,arm="warm",max_new_native=8,
+                            historical_origin=(origin_path,archive_sha))
             self.assertEqual(run.call_args.kwargs["warm_start_vectors"],[vector])
             self.assertEqual(receipt.read_bytes(),raw)
             execution.run_research_warm_trial(self.folder,self.jobs,1,arm="baseline",max_new_native=16)
