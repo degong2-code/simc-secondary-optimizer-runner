@@ -178,14 +178,39 @@ def profile(p,code=None,*,regenerate=True,actor=("mage","fire","human")):
             lines+=["class_talents="+p["options"]["class_talents"].split("/")[0]]
     return "\n".join(lines)+"\n"
 
+class InitError(ValueError):
+    """Keep actual SimC error bytes even for a temporary work directory."""
+    def __init__(self,reason,folder):
+        self.reason=reason
+        self.output={}
+        self.truncated={}
+        for name in ("stdout.log","stderr.log"):
+            path=folder/name
+            if path.is_file():
+                # Preserve complete ordinary error output; bound exceptional huge traces.
+                with path.open("rb") as f:
+                    data=f.read(1_000_001)
+                self.truncated[name]=len(data)>1_000_000
+                if self.truncated[name]:
+                    with path.open("rb") as f:
+                        f.seek(max(0,path.stat().st_size-500_000))
+                        data=data[:500_000]+b"\n[output truncated]\n"+f.read(500_000)
+                self.output[name]=data
+        super().__init__(reason+"\n"+"\n".join(name+":\n"+raw.decode("utf8","replace")
+                                             for name,raw in self.output.items()))
+
 def run_init(exe,out,p,index,receipt,*,code=None,actor=("mage","fire","human")):
     out.mkdir()
     inp=out/"input.simc";inp.write_text(profile(p,code,actor=actor),encoding="utf8")
     receipt["profile_init_attempts"]+=1
-    with (out/"stdout.log").open("wb") as stdout, (out/"stderr.log").open("wb") as stderr:
-        result=subprocess.run([str(exe),inp.name],cwd=out,stdout=stdout,stderr=stderr,
-                              timeout=60,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-    need(result.returncode==0,"SIMC_PROFILE_INIT_EXIT_"+str(result.returncode))
+    try:
+        with (out/"stdout.log").open("wb") as stdout, (out/"stderr.log").open("wb") as stderr:
+            result=subprocess.run([str(exe),inp.name],cwd=out,stdout=stdout,stderr=stderr,
+                                  timeout=60,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    except subprocess.TimeoutExpired as exc:
+        raise InitError("SIMC_PROFILE_INIT_TIMEOUT",out) from exc
+    if result.returncode!=0:
+        raise InitError("SIMC_PROFILE_INIT_EXIT_"+str(result.returncode),out)
     return read_init(out,p,index,code=code,actor=actor)
 
 def read_init(out,p,index,*,code=None,actor=("mage","fire","human"),write=True):
@@ -317,12 +342,17 @@ class Converter:
         return data
 
     def _store(self,db,key,identity,code,manual,replay,origin):
-        need(manual["effective_pairs"]==replay["effective_pairs"],"REPLAY_ACTIVE_TRAITS_DIFF")
+        for proof in (manual,replay):
+            need(normalized_pairs(proof["effective_pairs"])==identity["exact_pairs"] and
+                 proof["talents"]==code,"CONVERSION_PROOF_MISMATCH")
+        need(replay["native_hash_regenerated"] is True and HASH.fullmatch("talents="+code),
+             "CONVERSION_REGEN_REQUIRED")
         data=dict(key=key,identity=identity,status="PASS",talents=code,
                   hero=manual["hero"],manual=manual,replay=replay,origin=origin)
         payload=canonical(data)
         db.execute("INSERT INTO conversions VALUES(?,?,?)",(key,payload,digest(payload.encode())))
-        return data
+        # Return exactly the JSON wire shape read on a subsequent cache hit.
+        return json.loads(payload)
 
     def convert(self,character_class,spec,pairs,*,evidence_dir=None):
         key,identity,index,p,actor=self._prepare(character_class,spec,pairs)

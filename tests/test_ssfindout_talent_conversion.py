@@ -1,5 +1,6 @@
 """Bounded local converter cache and identity tests; fake init only here."""
-import copy, hashlib, json, pathlib, sqlite3, sys, tempfile, unittest
+import pathlib, sqlite3, sys, tempfile, unittest
+from contextlib import closing
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"runner"))
 import ssfindout_talent_conversion as a
@@ -54,7 +55,7 @@ class Cache(unittest.TestCase):
             c=self.make()
             init.side_effect=[("ABC",dict(effective_pairs=PAIRS,hero=39)),ValueError("SIMC_FAILURE")]
             with self.assertRaisesRegex(ValueError,"SIMC_FAILURE"):c.convert("mage","fire",PAIRS)
-            with sqlite3.connect(c.cache) as db:
+            with closing(sqlite3.connect(c.cache)) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM conversions").fetchone()[0],0)
             init.side_effect=fake_init
             self.assertEqual(c.convert("mage","fire",PAIRS)["status"],"PASS")
@@ -70,8 +71,18 @@ class Cache(unittest.TestCase):
     def test_corrupt_cache_not_silent_hit(self):
         with patch.object(a.Converter,"_smoke"),patch.object(a,"run_init",side_effect=fake_init):
             c=self.make();c.convert("mage","fire",PAIRS)
-        with sqlite3.connect(c.cache) as db:db.execute("UPDATE conversions SET result='{}'")
+        with closing(sqlite3.connect(c.cache)) as db:
+            db.execute("UPDATE conversions SET result='{}'")
+            db.commit()
         with self.assertRaisesRegex(ValueError,"CONVERSION_CACHE_CORRUPT"):c.convert("mage","fire",PAIRS)
+    def test_original_cli_error_retained(self):
+        folder=self.root/"failed"
+        folder.mkdir()
+        (folder/"stderr.log").write_bytes(b"Actual SimC error")
+        err=a.InitError("SIMC_PROFILE_INIT_EXIT_1",folder)
+        self.assertEqual(err.output["stderr.log"],b"Actual SimC error")
+        self.assertIn("Actual SimC error",str(err))
+        self.assertFalse(err.truncated["stderr.log"])
     def test_dps26_mapping(self):
         # Existing product owns the supported spec registry.
         import v106_user_session_controller as v106
