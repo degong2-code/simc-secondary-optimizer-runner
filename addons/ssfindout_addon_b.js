@@ -13,6 +13,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const evidenceSelect=node("select");evidenceSelect.id="addon-b-evidence";evidenceSelect.setAttribute("aria-label","저장된 특성 자료");
   const sourceInfo=node("p","관측 특성 자료를 불러오세요.","hint");sourceInfo.id="addon-b-source";
   const chosenInfo=node("p","선택 0/3","hint");chosenInfo.id="addon-b-selected";
+  const selectedBox=node("div");selectedBox.id="addon-b-selected-detail";
   const candidates=node("div");candidates.id="addon-b-candidates";
   const all=node("details","","fold");all.append(node("summary","전체 관측 후보"),candidates);
   const restore=node("select");restore.id="addon-b-restore";restore.setAttribute("aria-label","저장된 특성 비교");
@@ -34,9 +35,34 @@ document.addEventListener("DOMContentLoaded",()=>{
     runBtn.disabled=locked||!campaign||snapshot?.current===null;
     stopBtn.disabled=cancelPending||!campaign||(!running&&busy);
   }
+  function drawSelected(){
+    selectedBox.replaceChildren();
+    chosenInfo.textContent="선택 "+selected.size+"/3";
+    if(!evidence||!selected.size)return;
+    const anchor=[...evidence.builds].sort((a,b)=>b.count-a.count||a.row-b.row)[0];
+    for(const id of selected){
+      const r=evidence.builds.find(x=>x.row===id);
+      const x=new Map(anchor.pairs),y=new Map(r.pairs);
+      const delta=[...new Set([...x.keys(),...y.keys()])].sort((a,b)=>a-b)
+        .filter(k=>(x.get(k)||0)!==(y.get(k)||0));
+      const line=node("div","","alt-row");
+      line.append(node("strong","#"+r.row+" · "+r.hero_label),
+        node("p",r.count+"건 / "+evidence.observations+" · 표본 "+fmt.format(100*r.count/evidence.observations)+"% · 전문화 그룹 "+
+          evidence.group_counts.spec_group[r.spec_group]+"건 · 전문화+영웅 그룹 "+evidence.group_counts.joint_group[r.joint_group]+"건","hint"),
+        node("p",r.row===anchor.row?"최다 관측 전체 특성 (비교 기준)":
+          "기준 #"+anchor.row+" 대비 전문화 "+(r.spec_group===anchor.spec_group?"동일":"변경")+" · 영웅 구성 "+
+          (r.hero_group===anchor.hero_group?"동일":"변경")+" · 변경 특성 ID "+delta.length+"개","hint"));
+      if(delta.length){
+        const detail=node("details","","compact-guidance");
+        detail.append(node("summary","정확한 ID·rank 차이"),node("p",delta.map(k=>k+": "+(x.get(k)||0)+" → "+(y.get(k)||0)).join(" / "),"hint"));
+        line.append(detail);
+      }
+      selectedBox.append(line);
+    }
+  }
   function drawCandidates(){
     candidates.replaceChildren();
-    if(!evidence){chosenInfo.textContent="선택 0/3";draw();return;}
+    if(!evidence){drawSelected();draw();return;}
     const rows=[...evidence.builds].sort((a,b)=>b.count-a.count||a.row-b.row);
     for(const row of rows){
       const label=node("label","","check-row"),input=node("input");
@@ -47,19 +73,18 @@ document.addEventListener("DOMContentLoaded",()=>{
       input.addEventListener("change",()=>{
         if(input.checked&&selected.size>=3){input.checked=false;status.textContent="최대 3개까지 선택할 수 있습니다.";return;}
         if(input.checked)selected.add(row.row);else selected.delete(row.row);
-        chosenInfo.textContent="선택 "+selected.size+"/3 · "+[...selected].map(i=>"#"+i).join(" / ");
-        draw();
+        drawSelected();draw();
       });
       label.append(input,description);candidates.append(label);
     }
-    chosenInfo.textContent="선택 "+selected.size+"/3 · "+[...selected].map(i=>"#"+i).join(" / ");
-    draw();
+    drawSelected();draw();
   }
   function useEvidence(doc){
     evidence=doc;selected.clear();const s=doc.source;
     sourceInfo.textContent=doc.character_class+"/"+doc.spec+" · "+s.encounter_name+" · 난이도 ID "+s.difficulty+
       " · "+s.observed_at+" · "+doc.builds.length+"종 / "+doc.observations+"관측 · "+doc.mapped_game_build+
-      " 특성 데이터 연결 기준. 실제 로그 빌드·파티션·기간 및 모집단 대표성 미확정. 가져온 자료의 출처는 자체 인증되지 않았습니다.";
+      " 특성 데이터 연결 기준 · 조회 페이지 "+s.page+" · 집계 단위 "+s.observation_unit+
+      ". 실제 로그 빌드·파티션·기간 및 모집단 대표성 미확정. 가져온 자료의 출처는 자체 인증되지 않았습니다.";
     drawCandidates();
   }
   async function lists(){
@@ -87,7 +112,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   }));
   function propose(key){
     if(!evidence?.proposals[key])return;
-    selected=new Set(evidence.proposals[key]);all.open=true;drawCandidates();
+    selected=new Set(evidence.proposals[key]);drawCandidates();
     status.textContent="연구 제안 선택 · 계산 전에 후보 구성을 확인하세요.";
   }
   const freqBtn=btn("addon-b-frequency","빈도 중심 제안",()=>propose("joint_frequency"));
@@ -114,8 +139,9 @@ document.addEventListener("DOMContentLoaded",()=>{
   function showPlan(){
     planBox.replaceChildren();
     if(!plan.length)return;
-    planBox.append(node("h3","저장된 실행 계획"),node("p","현재 편집값과 별개 · 후보별 Native DPS 상한 64회 (저장된 기존 계획은 각자의 상한 적용)","hint"));
-    for(const r of plan)planBox.append(node("p","#"+(r.evidence?.row||r.ordinal)+" · "+(r.evidence?.hero_label||"특성")+" · "+(r.evidence?r.evidence.count+"관측 / "+r.evidence.observations+" · ":"")+(stateLabels[r.state]||r.state),"hint"));
+    const ceiling=plan.reduce((n,r)=>n+(r.native_budget||0),0);
+    planBox.append(node("h3","저장된 실행 계획"),node("p","현재 편집값과 별개 · "+plan.length+"개 후보 · 준비 가능한 후보의 DPS Native 상한 합계 "+fmt.format(ceiling)+"회 (실제 신규 호출 수 아님)","hint"));
+    for(const r of plan)planBox.append(node("p","#"+(r.evidence?.row||r.ordinal)+" · "+(r.evidence?.hero_label||"특성")+" · "+(r.evidence?r.evidence.count+"관측 / "+r.evidence.observations+" · ":"")+(stateLabels[r.state]||r.state)+(r.native_budget?" · 상한 "+r.native_budget+"회":""),"hint"));
   }
   async function refreshStatus(){if(campaign){view(await api(url()));plan=(await api(url()+"/plan")).plan;showPlan();}}
   async function compare(){
@@ -171,7 +197,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   restore.addEventListener("change",()=>action(async()=>{if(!restore.value)return;campaign=restore.value;await refreshStatus();await compare();}));
   const actions=(...items)=>{const e=node("div","","actions");e.append(...items);return e;};
   panel.append(node("h3","관측 특성 자료"),file,actions(importBtn),evidenceSelect,actions(loadBtn),
-    sourceInfo,actions(freqBtn,divBtn),chosenInfo,all,actions(convertBtn,createBtn),
+    sourceInfo,actions(freqBtn,divBtn),chosenInfo,selectedBox,all,actions(convertBtn,createBtn),
     node("h3","실행 및 결과"),restore,actions(runBtn,stopBtn,refreshBtn),status,planBox,results);
   host.append(panel);
   const shortcut=btn("addon-b-open","특성별 최적화",()=>{panel.open=true;panel.scrollIntoView({block:"start"});});

@@ -97,6 +97,7 @@ def main():
             click("addon-b-diversity")
             assert find("addon-b-row-1").is_selected() and find("addon-b-row-2").is_selected()
             assert not find("addon-b-row-3").is_enabled()
+            assert "변경 특성 ID" in find("addon-b-selected-detail").text
             for width in (390,1024,1440):
                 driver.set_window_size(width,1000)
                 assert driver.execute_script("const e=document.getElementById('addon-b-panel');return e.scrollWidth<=e.clientWidth+2"),width
@@ -104,6 +105,7 @@ def main():
             wait.until(lambda d:"변환 완료 2개" in find("addon-b-status").text)
             click("addon-b-create")
             wait.until(lambda d:"대기 2" in find("addon-b-status").text)
+            assert "128회" in find("addon-b-plan").text
             files=list((home/"runs"/"_addon_b_campaigns").glob("*/campaign.sqlite3"))
             assert len(files)==1,files
             with closing(sqlite3.connect(files[0])) as db:
