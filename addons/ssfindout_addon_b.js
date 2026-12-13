@@ -13,16 +13,21 @@ document.addEventListener("DOMContentLoaded",()=>{
   const setupTab=btn("addon-b-tab-setup","특성 선택으로 돌아가기",()=>showPane(false));
   function showPane(history){if(history){execution.prepend(status);switchView("history");historyPanel.open=true;historyPanel.scrollIntoView({block:"start"});}else{panel.insertBefore(status,setup);switchView("addon-b");updateCommon();}}
   const common=node("div","","lab90-b-common"),progress=node("div"),sourceDetails=node("details","","fold lab90-source-details");
-  let progressError="";
-  function updateCommon(){const label=id=>document.getElementById(id)?.selectedOptions?.[0]?.textContent||"미확정";const level=document.getElementById("ilevel")?.value||"미확정";
-    common.replaceChildren(node("strong",label("class-choice")+" · "+label("spec")),node("span",label("race")+" · ilvl "+level,"hint"),node("span","현재 일반 장비·강화·예산·시즌 모듈 사용","hint"));
+  let progressError="",progressDetailOverride=null;
+  function updateCommon(){const label=id=>{const el=document.getElementById(id);return el?.value?el.selectedOptions?.[0]?.textContent||"미확정":"미선택";};const level=document.getElementById("ilevel")?.value||"미확정";
+    const manual=document.getElementById("manual-t-mode")?.checked, total=document.getElementById("final_T");
+    const budget=manual?(total?.value&&total.validity.valid?"수동 최종 T "+total.value+" (기름 포함)":"수동 최종 T 미확정"):"목표 ilvl 기준 자동 예산";
+    common.replaceChildren(node("strong",label("class-choice")+" · "+label("spec")),node("span",label("race")+" · ilvl "+level,"hint"),node("span",budget,"hint"),node("span","장신구 1 · "+label("trinket1"),"hint"),node("span","장신구 2 · "+label("trinket2"),"hint"),node("span","현재 편집값 · 일반 장비·강화·시즌 모듈 사용","hint"));
     const a=document.getElementById("lab65-search-trinkets")?.checked||document.getElementById("lab65-search-crafts")?.checked;
     if(a)common.append(node("p","장신구·장식 탐색 후보는 사용하지 않습니다. 일반 선택 장비로 특성만 비교합니다.","hint"));}
-  function updateProgress(){progress.hidden=!snapshot&&!progressError&&!running&&!busy&&!cancelPending;if(!progress.hidden)renderAddonProgress83(progress,{snapshot,planned:plan.length||null,driving:running,stopping:cancelPending,checking:busy,error:progressError,kind:"특성"});}
+  function updateProgress(){progress.hidden=!snapshot&&!progressError&&!running&&!busy&&!cancelPending;
+    const displaySnapshot=progressDetailOverride&&snapshot?.current?{...snapshot,current:{...snapshot.current,detail:progressDetailOverride.detail}}:snapshot;
+    if(!progress.hidden)renderAddonProgress83(progress,{snapshot:displaySnapshot,planned:plan.length||null,driving:running,stopping:cancelPending,checking:busy,error:progressError,kind:"특성"});}
   function section(title,cls=""){const e=node("section","","lab90-section "+cls);e.append(node("h3",title));return e;}
   const sourceHeadline=node("p","관측 자료를 선택하세요.","lab90-source-headline");
   
-  const search=node("input");search.type="search";search.placeholder="특성 번호 · 영웅 특성 검색";search.setAttribute("aria-label","관측 특성 검색");
+  const search=node("input");search.type="search";search.placeholder="후보 번호(#1) · 영웅 특성 검색";search.setAttribute("aria-label","관측 특성 검색");search.setAttribute("aria-controls","addon-b-candidates");
+  const searchCount=node("p","","hint");searchCount.id="addon-b-search-count";searchCount.setAttribute("role","status");searchCount.hidden=true;
 
   const file=node("input");file.type="file";file.accept=".json,application/json";file.id="addon-b-file";file.setAttribute("aria-label","관측 특성 자료 JSON");
   const evidenceSelect=node("select");evidenceSelect.id="addon-b-evidence";evidenceSelect.setAttribute("aria-label","저장된 특성 자료");
@@ -63,6 +68,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const difficultyLabel=id=>id===4?"영웅":id===5?"신화":"난이도 ID "+id;
   let wclScope=null;
   const chosenInfo=node("p","선택 0/3","hint");chosenInfo.id="addon-b-selected";
+  const referenceInfo=node("p","","hint");referenceInfo.id="addon-b-reference";referenceInfo.hidden=true;
   const selectedBox=node("div");selectedBox.id="addon-b-selected-detail";
   const candidates=node("div");candidates.id="addon-b-candidates";
   const all=node("details","","fold lab90-all");all.open=true;all.append(node("summary","전체 관측 후보"),candidates);
@@ -99,8 +105,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   function drawSelected(){
     selectedBox.replaceChildren();
     chosenInfo.textContent="선택 "+selected.size+"/3";
+    referenceInfo.hidden=!evidence||!selected.size;
     if(!evidence||!selected.size)return;
     const anchor=[...evidence.builds].sort((a,b)=>b.count-a.count||a.row-b.row)[0];
+    referenceInfo.textContent="전체 최다 관측 #"+anchor.row+" · "+anchor.hero_label+" 기준"+(selected.has(anchor.row)?"":" (현재 선택 제외)")+" · DPS 기준 아님";
     for(const id of selected){
       const r=evidence.builds.find(x=>x.row===id);
       const x=new Map(anchor.pairs),y=new Map(r.pairs);
@@ -111,25 +119,28 @@ document.addEventListener("DOMContentLoaded",()=>{
       line.append(
         node("p",r.count+"건 / "+evidence.observations+" · 전문화 그룹 "+
           evidence.group_counts.spec_group[r.spec_group]+"건 · 전문화+영웅 그룹 "+evidence.group_counts.joint_group[r.joint_group]+"건","hint"),
-        node("p",r.row===anchor.row?"최다 관측 전체 특성 (비교 기준)":
-          "기준 #"+anchor.row+" 대비 전문화 "+(r.spec_group===anchor.spec_group?"동일":"변경")+" · 영웅 구성 "+
-          (r.hero_group===anchor.hero_group?"동일":"변경")+" · 변경 특성 ID "+delta.length+"개","hint"));
+        node("p",r.row===anchor.row?"관측 비교 기준":
+          "전문화 구성 "+(r.spec_group===anchor.spec_group?"동일":"변경")+" · 영웅 구성 "+
+          (r.hero_group===anchor.hero_group?"동일":"변경"),"hint"));
       if(delta.length){
+        const added=delta.filter(k=>!x.has(k)),removed=delta.filter(k=>!y.has(k)),changed=delta.filter(k=>x.has(k)&&y.has(k));
         const detail=node("details","","compact-guidance");
-        detail.append(node("summary","정확한 ID·rank 차이"),node("p",delta.map(k=>k+": "+(x.get(k)||0)+" → "+(y.get(k)||0)).join(" / "),"hint"));
-        line.append(detail);
+        detail.append(node("summary","추가 "+added.length+" · 제외 "+removed.length+" · 투자 단계 변경 "+changed.length));
+        for(const [name,keys] of [["추가",added],["제외",removed],["투자 단계 변경",changed]])if(keys.length)detail.append(node("p",name+" · "+keys.map(k=>k+": "+(x.get(k)||0)+" → "+(y.get(k)||0)).join(" / "),"hint"));
+        detail.append(node("p","원본 특성 ID 기준 · 이름과 아이콘 미확정","hint"));line.append(detail);
       }
       const remove=btn("addon-b-remove-"+r.row,"×",()=>{if(busy||running||cancelPending)return;selected.delete(r.row);drawCandidates();},"equipment-compact-clear");remove.setAttribute("aria-label","특성 #"+r.row+" 선택 해제");top.append(remove);selectedBox.append(line);
     }
   }
   function drawCandidates(){
     candidates.replaceChildren();
-    search.hidden=!evidence;
+    search.hidden=!evidence;searchCount.hidden=!evidence;
     if(!evidence){candidates.append(node("p","WCL 조회 또는 저장 자료를 선택하면 관측 특성이 표시됩니다.","hint"));drawSelected();draw();return;}
     const rows=[...evidence.builds].sort((a,b)=>b.count-a.count||a.row-b.row);
     for(const row of rows){
       const label=node("label","","lab90-talent"),input=node("input");
       input.type="checkbox";input.checked=selected.has(row.row);input.dataset.held=row.hold?"1":"0";
+      label.dataset.row=String(row.row);label.dataset.hero=row.hero_label.toLowerCase();
       input.id="addon-b-row-"+row.row;input.setAttribute("aria-label","특성 "+row.row);
       const group=evidence.group_counts.joint_group[row.joint_group];
       const description=node("span","","lab90-talent-name");description.append(node("strong","#"+row.row+" · "+row.hero_label),node("small",row.count+"관측 · 구성 그룹 "+group+"관측"+(row.hold?" · 보류":"")));
@@ -143,8 +154,12 @@ document.addEventListener("DOMContentLoaded",()=>{
     }
     drawSelected();filterCandidates();draw();
   }
-  function filterCandidates(){const q=search.value.trim().toLowerCase();for(const label of candidates.children)label.hidden=Boolean(q&&!label.textContent.toLowerCase().includes(q));}
+  function filterCandidates(){if(!evidence)return;const q=search.value.trim().toLowerCase(),number=q.match(/^#?(\d+)$/);let visible=0;
+    for(const label of candidates.children){label.hidden=Boolean(q&&(number?label.dataset.row!==String(Number(number[1])):!label.dataset.hero.includes(q)));if(!label.hidden)visible++;}
+    searchCount.textContent=visible?visible+" / "+evidence.builds.length+"종 표시":"일치하는 후보 없음 · 선택된 특성은 유지됩니다.";
+  }
   search.addEventListener("input",filterCandidates);
+  function sourceLabel(s){return s?.encounter_name? s.encounter_name+" · "+difficultyLabel(s.difficulty)+" · "+s.observed_at:"관측 출처 미기록";}
   function useEvidence(doc){
     evidence=doc;selected.clear();search.value="";const s=doc.source;
     sourceHeadline.textContent=classLabel(doc.character_class)+" · "+specLabel(doc.character_class+"/"+doc.spec)+" / "+s.encounter_name+" · "+difficultyLabel(s.difficulty)+" · "+doc.builds.length+"종 / "+doc.observations+"관측";
@@ -158,11 +173,11 @@ document.addEventListener("DOMContentLoaded",()=>{
   async function lists(){
     const ids=(await api(evRoute)).evidence_ids,cs=(await api(campaigns)).campaign_ids;
     evidenceSelect.replaceChildren(node("option","저장된 자료 선택"));evidenceSelect.options[0].value="";
-    for(const id of ids){const o=node("option",id.slice(0,12));o.value=id;evidenceSelect.append(o);}
+    for(const id of ids){const o=node("option",id.slice(0,12));o.value=id;o.title=id;evidenceSelect.append(o);}
     if(evidence&&ids.includes(evidence.evidence_id))evidenceSelect.value=evidence.evidence_id;
     restore.replaceChildren(node("option","저장된 계산 선택"));restore.options[0].value="";
-    for(const id of cs){const o=node("option",id.slice(0,12));o.value=id;restore.append(o);}
-    if(campaign&&cs.includes(campaign))restore.value=campaign;
+    for(const id of cs){const o=node("option",id.slice(0,12));o.value=id;o.title=id;restore.append(o);}
+    if(campaign&&cs.includes(campaign))restore.value=campaign;labelRestoredPlan();
   }
   async function action(fn,{cancel=false}={}){
     if(busy||(!cancel&&(ordinaryBusy()||running||cancelPending)))return;
@@ -242,16 +257,32 @@ document.addEventListener("DOMContentLoaded",()=>{
     const d=await api(prefix+"/convert",{method:"POST",payload:p});
     status.textContent="변환 완료 "+d.conversions.length+"개 · 기존 캐시 "+d.counters.cache_hits+"회 · 신규 초기화 "+d.counters.profile_init_attempts+"회";
   }));
+  function renderCampaignStatus(s,detail=s?.current?.detail){
+    if(!s)return;
+    const next=(s.paused?"일시 중지 · ":"")+Object.entries(s.counts||{}).map(([k,v])=>(stateLabels[k]||k)+" "+v).join(" / ")+(detail?" · "+detail:"");
+    if(status.textContent!==next)status.textContent=next;
+  }
   function view(s){
-    snapshot=s;progressError="";
-    status.textContent=(s.paused?"일시 중지 · ":"")+Object.entries(s.counts||{}).map(([k,v])=>(stateLabels[k]||k)+" "+v).join(" / ")+(s.current?.detail?" · "+s.current.detail:"");
+    snapshot=s;progressError="";progressDetailOverride=null;
+    renderCampaignStatus(s);
     draw();
+  }
+  function labelRestoredPlan(){
+    const option=Array.from(restore.options).find(o=>o.value===campaign);if(!option||!plan.length)return;
+    const sources=plan.map(r=>r.evidence?.source),first=sources[0];
+    if(first?.encounter_name&&sources.every(s=>s&&s.encounter_id===first.encounter_id&&s.difficulty===first.difficulty&&s.observed_at===first.observed_at&&s.encounter_name===first.encounter_name)){
+      option.textContent=first.encounter_name+" · "+difficultyLabel(first.difficulty)+" · "+campaign.slice(0,12);
+      option.title=sourceLabel(first)+" · "+campaign;
+    }
   }
   function showPlan(){
     planBox.replaceChildren();
     if(!plan.length)return;
+    labelRestoredPlan();
+    const bound=plan.map(r=>r.evidence?.source),source=bound[0];
     const ceiling=plan.reduce((n,r)=>n+(r.native_budget||0),0);
     planBox.append(node("h3","저장된 실행 계획"),node("p",combatLabel(plan.find(r=>r.combat)?.combat),"hint"),node("p","현재 편집값과 별개 · "+plan.length+"개 후보 · 준비 가능한 후보의 DPS Native 상한 합계 "+fmt.format(ceiling)+"회 (실제 신규 호출 수 아님)","hint"));
+    if(source&&bound.every(s=>s&&s.encounter_id===source.encounter_id&&s.difficulty===source.difficulty&&s.observed_at===source.observed_at&&s.encounter_name===source.encounter_name))planBox.append(node("p","저장 관측 출처 · "+sourceLabel(source),"hint"));
     for(const r of plan)planBox.append(node("p","#"+(r.evidence?.row||r.ordinal)+" · "+(r.evidence?.hero_label||"특성")+" · "+(r.evidence?r.evidence.count+"관측 / "+r.evidence.observations+" · ":"")+(stateLabels[r.state]||r.state)+(r.native_budget?" · 상한 "+r.native_budget+"회":""),"hint"));
   }
   async function refreshStatus(){if(campaign){view(await api(url()));plan=(await api(url()+"/plan")).plan;showPlan();}}
@@ -313,7 +344,11 @@ document.addEventListener("DOMContentLoaded",()=>{
         busy=true;draw();const step=await api(url()+"/advance",{method:"POST",payload:{resume}});resume=false;
         const k=step.state+":"+String(step.ordinal??"");
         if(k!==last||terminal.has(step.state))await refreshStatus();last=k;
-        if(step.detail)status.textContent+=" · "+step.detail;
+        // Display the latest step detail once, without growing the live status.
+        // On a state transition refreshStatus owns the current persisted detail.
+        const sameCurrent=snapshot?.current&&snapshot.current.ordinal===step.ordinal&&snapshot.current.state===step.state;
+        if(sameCurrent&&step.detail!=null)progressDetailOverride={detail:step.detail};
+        renderCampaignStatus(snapshot,step.detail??progressDetailOverride?.detail??snapshot?.current?.detail??null);
         busy=false;draw();
         if(terminal.has(step.state)&&!(step.state==="COMPLETE"&&step.ordinal!==undefined))break;
         if(step.state==="ACTIVE"||step.state==="LAUNCHING")await new Promise(r=>setTimeout(r,1500));
@@ -328,13 +363,13 @@ document.addEventListener("DOMContentLoaded",()=>{
     finally{cancelPending=false;draw();}
   });
   const refreshBtn=btn("addon-b-refresh","상태·결과 확인",()=>action(async()=>{await lists();await refreshStatus();await compare();}));
-  restore.addEventListener("change",()=>action(async()=>{if(!restore.value)return;clearComparison();campaign=restore.value;plan=[];snapshot=null;planBox.replaceChildren();await refreshStatus();await compare();}));
+  restore.addEventListener("change",()=>action(async()=>{if(!restore.value)return;clearComparison();campaign=restore.value;plan=[];snapshot=null;progressDetailOverride=null;planBox.replaceChildren();await refreshStatus();await compare();}));
   const actions=(...items)=>{const e=node("div","","actions");e.append(...items);return e;};
   const fallback=node("details","","fold");fallback.append(node("summary","저장 자료 / JSON 가져오기"),evidenceSelect,actions(loadBtn),file,actions(importBtn));
   const left=node("div","","lab90-b-main"),rail=section("측정 조건","lab90-b-rail");
   const src=section("관측 특성 자료"),srcRow=node("div","","lab90-source-row");srcRow.append(scopeBtn,boss,collectWclBtn);src.append(srcRow,wclInfo,fallback);
   sourceDetails.append(node("summary","관측 출처 및 범위"),sourceInfo);src.append(sourceHeadline,sourceDetails);
-  const choice=section("대표 특성");choice.append(actions(freqBtn,divBtn),chosenInfo,selectedBox,all);all.insertBefore(search,candidates);choice.append(node("p","관측 빈도는 SimC DPS 순위가 아닙니다.","hint"));
+  const choice=section("대표 특성");choice.append(actions(freqBtn,divBtn),chosenInfo,referenceInfo,selectedBox,all);all.insertBefore(search,candidates);all.insertBefore(searchCount,candidates);choice.append(node("p","관측 빈도는 SimC DPS 순위가 아닙니다.","hint"));
   const advanced=node("details","","fold");advanced.append(node("summary","특성 변환만 실행"),convertBtn,node("p","계획 생성 시 미변환 특성은 자동 변환합니다. DPS 계산은 별도 시작입니다.","hint"));
   const edit=btn("addon-b-common-edit","공통 설정 수정",()=>switchView("optimizer"));rail.append(common,edit,node("h3","비교 전투 조건"),combatBox,combatHint,createBtn,advanced);
   left.append(src,choice);setup.append(left,rail);

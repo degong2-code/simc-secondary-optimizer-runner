@@ -1,4 +1,5 @@
 /* Lab83: status presentation from existing campaign receipts only. */
+const addonProgressRenderKey92=new WeakMap();
 function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,stopping=false,checking=false,error='',kind='조합'}={}){
  const E=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;};
  const num=n=>Number.isInteger(n)&&n>=0,fmt=n=>num(n)?n.toLocaleString('ko-KR'):'—';
@@ -11,7 +12,12 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
  const active=['ACTIVE','LAUNCHING','PREPARING'].includes(snapshot?.current?.state)||entries.some(([k])=>['ACTIVE','LAUNCHING','PREPARING'].includes(k));
  const finished=validCounts&&total>0&&done===total&&(!num(planned)||planned===total);
  const title=error?'상태 확인 필요':stopping?'중단 요청 중':snapshot?.paused&&active?'현재 '+kind+' 종료 대기':snapshot?.paused?'일시 중지':driving?'순차 계산 중':checking?'상태 확인 중':attention?'확인 필요':finished?kind+' 계산 완료':active?'서버 실행 상태 확인':snapshot?'저장된 실행 상태':'상태 미확인';
- root.replaceChildren();root.classList.add('lab83-progress');root.dataset.tone=error||attention?'attention':finished&&!snapshot?.paused&&!stopping?'complete':'normal';
+ const tone=error||attention?'attention':finished&&!snapshot?.paused&&!stopping?'complete':'normal';
+ // Cache only the actual rendered projection, not the server status or polling.
+ const key=JSON.stringify([kind,title,tone,error,num(planned)?planned:null,total,validCounts,entries,
+   snapshot?.current?.ordinal??null,snapshot?.current?.state??null,snapshot?.current?.detail??null,Boolean(error&&snapshot)]);
+ if(addonProgressRenderKey92.get(root)===key&&root.firstChild)return;
+ root.replaceChildren();root.classList.add('lab83-progress');root.dataset.tone=tone;
  const head=E('div','','lab83-progress-head');head.append(E('strong',kind+' 실행'),E('span',title,'lab83-state'));root.append(head);
  if(error)root.append(E('p',error,'lab83-error'));
  const meta=E('div','','lab83-progress-meta');meta.append(E('span',num(planned)?'확정 계획':'상태 집계'),E('strong',fmt(num(planned)?planned:total)+'개'));root.append(meta);
@@ -24,6 +30,7 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
  if(snapshot?.current?.ordinal!=null){const current=E('div','','lab83-current');current.append(E('span','현재 '+kind),E('strong','#'+String(snapshot.current.ordinal)+' · '+(labels[snapshot.current.state]||snapshot.current.state||'상태 미확인')));root.append(current);}
  if(snapshot?.current?.detail)root.append(E('p',String(snapshot.current.detail),'lab83-detail-text'));
  if(error&&snapshot)root.append(E('p','위 집계는 마지막 확인 기록입니다.','lab83-muted'));
+ addonProgressRenderKey92.set(root,key);
 }
 
 /* Lab82 presentation only: server-owned ranking, no new calculation/selection authority. */
@@ -474,10 +481,9 @@ document.addEventListener("DOMContentLoaded",()=>{
   function normalRows(){return [...document.querySelectorAll('#crafted-rows .gear-row')];}
   const readRow=(row,k)=>row.querySelector(`[data-field="${k}"]`)?.value||'';
   const usedRow=row=>[...row.querySelectorAll('[data-field]')].some(e=>e.value);
-  function decorateNormalRows(){
-    const matrix=craftChoiceMatrix();
-    for(const row of normalRows()){
-      const token=readRow(row,'embellishment'),m=craftMetadata()[token],title=row.querySelector('.gear-row-title');
+  function decorateNormalRows(rows,matrix,metadata){
+    for(const row of rows){
+      const token=readRow(row,'embellishment'),m=metadata[token],title=row.querySelector('.gear-row-title');
       row.dataset.lab68Used=String(usedRow(row));row.dataset.lab68Token=String(Boolean(token));
       for(const [key,label] of [['slot','적용 부위'],['item_id','제작장비 ItemID'],['ilevel','아이템레벨'],['stat_a','스탯 1'],['stat_b','스탯 2']]){const el=row.querySelector(`[data-field=${key}]`),l=el?.closest('label');if(l&&l.firstChild?.nodeType===3){l.title=el.getAttribute('aria-label')||label;l.firstChild.textContent=label;}}
       const slot=row.querySelector('[data-field=slot]'),compatible=new Set([...matrix].filter(([s,opts])=>opts.some(([k])=>k===token)).map(([s])=>s));
@@ -493,10 +499,10 @@ document.addEventListener("DOMContentLoaded",()=>{
       if(title.dataset.lab68Sig!==sig){const clear=row.querySelector('.gear-clear');title.dataset.lab68Sig=sig;title.replaceChildren();if(token)title.append(designEquipmentIcon(m?.material_item_id||m?.item_ids?.[0]||0));title.append(node('span',label));if(incomplete)title.append(node('small','구성 필요','lab68-required'));if(clear)title.append(clear);}
     }
   }
-  function normalAvailable(token){
-    const rows=normalRows(),index=rows.findIndex(row=>!usedRow(row));
+  function normalAvailable(token,context=null){
+    const index=context?context.freeIndex:normalRows().findIndex(row=>!usedRow(row));
     if(index<0)return false;
-    const snap=equipmentLimitSelection();
+    const snap=context?context.snapshot:equipmentLimitSelection();
     return !projectedEquipmentLimits(snap,{craftTokens:snap.craftTokens.map((v,i)=>i===index?token:v)}).embellishmentBlocked;
   }
   function selectNormal(token,slots){
@@ -559,11 +565,15 @@ document.addEventListener("DOMContentLoaded",()=>{
   c.section.dataset.lab68Unified='true';
   let craftSeeded=false,craftImportError='',lastCraftCatalogKey='',lastCraftGear=null;
   function renderCraftCatalog(){
-    const exploring=toggleC.checked;decorateNormalRows();
+    const exploring=toggleC.checked,rows=normalRows(),matrix=craftChoiceMatrix(),metadata=craftMetadata();
+    // Share only within this synchronous pass; never retain selection/source state across events.
+    decorateNormalRows(rows,matrix,metadata);
+    const used=exploring?null:rows.map(usedRow);
+    const context=exploring?null:{freeIndex:used.indexOf(false),snapshot:equipmentLimitSelection()};
     const stale=scope!==null&&scope!==currentScope(),blocked=Boolean(stale||busy||running||cancelPending);
-    const query=craftSearch.value.trim().toLowerCase();const counts=new Map();if(exploring){for(const v of crafts.values()){const token=effectToken(v.value);counts.set(token,(counts.get(token)||0)+1);}for(const d of pendingDrafts.values())counts.set(d.token,(counts.get(d.token)||0)+1);}else for(const row of normalRows()){const token=readRow(row,'embellishment');if(token)counts.set(token,(counts.get(token)||0)+1);}
-    const key=JSON.stringify([currentScope(),exploring,query,[...counts],blocked,pendingDrafts.size,editor.open,editingKey,exploring?null:equipmentLimitSelection().craftTokens,exploring?null:normalRows().map(usedRow),exploring?null:equipmentLimitSelection().specialIds,exploring?null:equipmentLimitSelection().trinketIds,Boolean(state.running||state.busy)]);if(key===lastCraftCatalogKey&&lastCraftGear===state.seasonGear)return;lastCraftCatalogKey=key;lastCraftGear=state.seasonGear;
-    const effects=new Map();for(const [slot,opts] of craftChoiceMatrix())for(const [token,meta] of opts){if(!effects.has(token))effects.set(token,{meta,slots:[]});effects.get(token).slots.push(slot);}
+    const query=craftSearch.value.trim().toLowerCase();const counts=new Map();if(exploring){for(const v of crafts.values()){const token=effectToken(v.value);counts.set(token,(counts.get(token)||0)+1);}for(const d of pendingDrafts.values())counts.set(d.token,(counts.get(d.token)||0)+1);}else for(const row of rows){const token=readRow(row,'embellishment');if(token)counts.set(token,(counts.get(token)||0)+1);}
+    const key=JSON.stringify([currentScope(),exploring,query,[...counts],blocked,pendingDrafts.size,editor.open,editingKey,context?.snapshot.craftTokens??null,used,context?.snapshot.specialIds??null,context?.snapshot.trinketIds??null,Boolean(state.running||state.busy)]);if(key===lastCraftCatalogKey&&lastCraftGear===state.seasonGear)return;lastCraftCatalogKey=key;lastCraftGear=state.seasonGear;
+    const effects=new Map();for(const [slot,opts] of matrix)for(const [token,meta] of opts){if(!effects.has(token))effects.set(token,{meta,slots:[]});effects.get(token).slots.push(slot);}
     craftCatalog.replaceChildren();
     for(const inherent of [false,true]){
       const entries=[...effects].filter(([token,{meta,slots}])=>Boolean(meta.inherent)===inherent&&(!query||[token,meta.official_name_ko,meta.name,meta.material_item_id,...(meta.item_ids||[]),...slots.map(x=>slotNames[x])].some(x=>String(x??'').toLowerCase().includes(query))));
@@ -573,13 +583,13 @@ document.addEventListener("DOMContentLoaded",()=>{
       for(const [token,{meta,slots}] of entries){
         const n=counts.get(token)||0,name=meta.official_name_ko||meta.name||token;
         const locked=Boolean(busy||running||cancelPending||state.running||state.busy);
-        const b=button('',()=>toggleCraftEffect(token,slots),'inline-item lab67-effect');b.dataset.craftToken=token;b.dataset.selected=String(n>0);b.disabled=exploring?blocked||locked:Boolean(locked||(!n&&!normalAvailable(token)));
+        const b=button('',()=>toggleCraftEffect(token,slots),'inline-item lab67-effect');b.dataset.craftToken=token;b.dataset.selected=String(n>0);b.disabled=exploring?blocked||locked:Boolean(locked||(!n&&!normalAvailable(token,context)));
         b.setAttribute('aria-pressed',String(n>0));
         b.setAttribute('aria-label',name+(n?' · 선택 '+n+'개 · 다시 클릭하여 해제':' 선택'));if(n)b.title='다시 클릭하여 해제'+(n>1?' · 마지막 해제 가능한 구성':'');else if(!exploring&&b.disabled)b.title='기존 장식 해제 또는 공유 한도 확인';
         const label=node('span','','inline-item-label');label.append(node('span',name,'inline-item-name'),node('span',inherent?slots.map(x=>slotNames[x]||x).join(' · '):'적용 부위 '+slots.length+'종','inline-item-role'));
         b.append(designEquipmentIcon(meta.material_item_id||meta.item_ids?.[0]||0),label,node('span',n?(n>1?String(n):''):(b.disabled?'':'+'),'inline-item-mark'));
         const cell=node('div','','lab69-effect-cell');cell.dataset.count=String(n);cell.append(b);
-        if(n&&(exploring?!blocked&&!locked:!locked&&normalAvailable(token))){
+        if(n&&(exploring?!blocked&&!locked:!locked&&normalAvailable(token,context))){
           const extra=button('+1',()=>exploring?selectPending(token,slots):selectNormal(token,slots),'lab69-add-variant');extra.setAttribute('aria-label',name+' 다른 구성 추가');extra.title='같은 장식 1개 추가 · 다른 부위 또는 구성 선택';cell.dataset.canAdd='true';cell.append(extra);
         }
         grid.append(cell);

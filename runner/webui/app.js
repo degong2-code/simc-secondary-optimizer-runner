@@ -638,123 +638,135 @@ function designEquipmentSearchMatches(item,query){
 }
 // Lab66: optional presentation adapter; ordinary slots stay core-owned.
 let designAddonATrinketView=null;
-function drawInlineEquipment(){
-  if(equipmentPreviewActive)closeEquipmentPreview(equipmentPreviewActive.card);
+// Search is display-only. Every non-search caller retains the full shared refresh.
+function drawInlineEquipment(searchKind=null){
+  const searchOnly=searchKind==="trinket"||searchKind==="special";
+  const drawTrinkets=searchKind!=="special",drawSpecials=searchKind!=="trinket";
   const trinketGrid=$("equipment-trinket-grid");
   const specialGrid=$("equipment-special-grid");
   if(!trinketGrid||!specialGrid)return;
+  const searchGrid=searchKind==="trinket"?trinketGrid:specialGrid;
+  if(equipmentPreviewActive&&(!searchOnly||searchGrid.contains(equipmentPreviewActive.card)))
+    closeEquipmentPreview(equipmentPreviewActive.card);
   const blank=(parent,message)=>{
     parent.replaceChildren();
     const p=document.createElement("p");p.className="equipment-inline-empty";
     p.textContent=message;parent.appendChild(p);
   };
-  syncTrinketSelectionOrder();
-  designRenderTrinketSummary();
-  const addonView=designAddonATrinketView?.active()?designAddonATrinketView:null;
-  $("design-selected-trinkets").hidden=Boolean(addonView);
   const limits=equipmentLimitSelection();
-  const trinkets=eligibleEquipment("trinket");
-  const tQuery=equipNorm($("equipment-trinket-search").value);
-  const tFiltered=trinkets.filter(x=>designEquipmentSearchMatches(x,tQuery));
-  trinketGrid.replaceChildren();
-  if(!tFiltered.length)blank(trinketGrid,state.seasonGear?
-    "검색 결과가 없습니다.":"시즌 장신구 목록을 불러오지 못했습니다.");
-  const tGroups=groupTrinketAcquisition(tFiltered);
-  const showAcquisition=tGroups.some(g=>g.key!=="unknown");
-  for(const group of tGroups){
-    let first=showAcquisition;
-    for(const item of group.items){
-    const id=String(item.item_id);
-    if(addonView){
-      const selected=addonView.selected(id),locked=addonView.locked(id);
-      const b=inlineEquipmentCard(item,{type:"trinket",selected,disabled:addonView.disabled(id),
-        reason:locked?"고정 후보 · 고정 해제 후 제외":addonView.reason(id),onSelect:()=>addonView.toggle(id)});
-      b.dataset.addonCandidate="true";
-      if(locked){b.dataset.addonLocked="true";b.querySelector(".inline-item-mark").textContent="고정";}
-      appendGroupedEquipmentCard(trinketGrid,b,first?group.label:"");first=false;continue;
+  const addonView=designAddonATrinketView?.active()?designAddonATrinketView:null;
+  if(drawTrinkets){
+    syncTrinketSelectionOrder();
+    if(!searchOnly){
+      designRenderTrinketSummary();
+      $("design-selected-trinkets").hidden=Boolean(addonView);
     }
-    const used1=field("trinket1")===id,used2=field("trinket2")===id;
-    const selected=used1||used2;
-    const target=selected?null:trinketReplacementSlot();
-    const proposed=target&&item.equipment_limit?projectedEquipmentLimits(limits,{
-      trinketIds:limits.trinketIds.map((v,i)=>i===(target==="trinket1"?0:1)?id:v)}):null;
-    const blocked=Boolean(proposed&&(item.equipment_limit.kind==="embellishment"?
-      proposed.embellishmentBlocked:proposed.uniqueConflict));
-    const b=inlineEquipmentCard(item,{type:"trinket",selected,
-      disabled:blocked,
-      reason:blocked?(proposed.embellishmentBlocked?"기존 장식 하나를 해제한 후 선택하세요.":proposed.reason):used1?"장신구 1 선택 · 다시 클릭하여 해제":
-        used2?"장신구 2 선택 · 다시 클릭하여 해제":"",
-      onSelect:()=>{
-        // A second click on an already-selected item must clear the slot
-        // that actually owns that item, regardless of the current focus.
-        const owned=used1?"trinket1":used2?"trinket2":null;
-        const target=owned||trinketReplacementSlot();
-        if(!owned&&item.equipment_limit){
-          const current=equipmentLimitSelection();
-          const proposed=projectedEquipmentLimits(current,{trinketIds:
-            current.trinketIds.map((v,i)=>i===(target==="trinket1"?0:1)?id:v)});
-          if(item.equipment_limit.kind==="embellishment"?proposed.embellishmentBlocked:proposed.uniqueConflict){
-            setNotice(proposed.reason,true,"inline");return;
+    const trinkets=eligibleEquipment("trinket");
+    const tQuery=equipNorm($("equipment-trinket-search").value);
+    const tFiltered=trinkets.filter(x=>designEquipmentSearchMatches(x,tQuery));
+    trinketGrid.replaceChildren();
+    if(!tFiltered.length)blank(trinketGrid,state.seasonGear?
+      "검색 결과가 없습니다.":"시즌 장신구 목록을 불러오지 못했습니다.");
+    const tGroups=groupTrinketAcquisition(tFiltered);
+    const showAcquisition=tGroups.some(g=>g.key!=="unknown");
+    for(const group of tGroups){
+      let first=showAcquisition;
+      for(const item of group.items){
+      const id=String(item.item_id);
+      if(addonView){
+        const selected=addonView.selected(id),locked=addonView.locked(id);
+        const b=inlineEquipmentCard(item,{type:"trinket",selected,disabled:addonView.disabled(id),
+          reason:locked?"고정 후보 · 고정 해제 후 제외":addonView.reason(id),onSelect:()=>addonView.toggle(id)});
+        b.dataset.addonCandidate="true";
+        if(locked){b.dataset.addonLocked="true";b.querySelector(".inline-item-mark").textContent="고정";}
+        appendGroupedEquipmentCard(trinketGrid,b,first?group.label:"");first=false;continue;
+      }
+      const used1=field("trinket1")===id,used2=field("trinket2")===id;
+      const selected=used1||used2;
+      const target=selected?null:trinketReplacementSlot();
+      const proposed=target&&item.equipment_limit?projectedEquipmentLimits(limits,{
+        trinketIds:limits.trinketIds.map((v,i)=>i===(target==="trinket1"?0:1)?id:v)}):null;
+      const blocked=Boolean(proposed&&(item.equipment_limit.kind==="embellishment"?
+        proposed.embellishmentBlocked:proposed.uniqueConflict));
+      const b=inlineEquipmentCard(item,{type:"trinket",selected,
+        disabled:blocked,
+        reason:blocked?(proposed.embellishmentBlocked?"기존 장식 하나를 해제한 후 선택하세요.":proposed.reason):used1?"장신구 1 선택 · 다시 클릭하여 해제":
+          used2?"장신구 2 선택 · 다시 클릭하여 해제":"",
+        onSelect:()=>{
+          // A second click on an already-selected item must clear the slot
+          // that actually owns that item, regardless of the current focus.
+          const owned=used1?"trinket1":used2?"trinket2":null;
+          const target=owned||trinketReplacementSlot();
+          if(!owned&&item.equipment_limit){
+            const current=equipmentLimitSelection();
+            const proposed=projectedEquipmentLimits(current,{trinketIds:
+              current.trinketIds.map((v,i)=>i===(target==="trinket1"?0:1)?id:v)});
+            if(item.equipment_limit.kind==="embellishment"?proposed.embellishmentBlocked:proposed.uniqueConflict){
+              setNotice(proposed.reason,true,"inline");return;
+            }
           }
-        }
-        const node=$(target);
-        node.value=owned?"":id;
-        syncTrinketSelectionOrder();
-        activeTrinketSlot=owned||nextUnapprovedTrinketSlot(target);
-        node.dispatchEvent(new Event("change",{bubbles:true}));
-      }});
-    if(used1)b.dataset.slot="1";
-    if(used2)b.dataset.slot="2";
-    appendGroupedEquipmentCard(trinketGrid,b,first?group.label:"");first=false;
+          const node=$(target);
+          node.value=owned?"":id;
+          syncTrinketSelectionOrder();
+          activeTrinketSlot=owned||nextUnapprovedTrinketSlot(target);
+          node.dispatchEvent(new Event("change",{bubbles:true}));
+        }});
+      if(used1)b.dataset.slot="1";
+      if(used2)b.dataset.slot="2";
+      appendGroupedEquipmentCard(trinketGrid,b,first?group.label:"");first=false;
+      }
     }
+    $("equipment-trinket-status").textContent=state.seasonGear?
+      "장신구 "+(["trinket1","trinket2"].filter(id=>
+        seasonChoice("trinket",field(id))).length)+"/2 현재 시즌 선택"+
+      " · 현재 전문화 후보 "+trinkets.length+"종"+
+      (tQuery?" 중 검색 결과 "+tFiltered.length+"종":"") :
+      "시즌 선택지 미확인";
+
+    if(addonView)$("equipment-trinket-status").textContent=addonView.caption(trinkets.length,tFiltered.length,tQuery);
+
   }
-  $("equipment-trinket-status").textContent=state.seasonGear?
-    "장신구 "+(["trinket1","trinket2"].filter(id=>
-      seasonChoice("trinket",field(id))).length)+"/2 현재 시즌 선택"+
-    " · 현재 전문화 후보 "+trinkets.length+"종"+
-    (tQuery?" 중 검색 결과 "+tFiltered.length+"종":"") :
-    "시즌 선택지 미확인";
-
-  if(addonView)$("equipment-trinket-status").textContent=addonView.caption(trinkets.length,tFiltered.length,tQuery);
-
-  const selectedRows=specialSelectionRows();
-  const selectedIds=new Set(selectedRows.filter(x=>x.select?.value).map(x=>x.select.value));
-  const occupiedSlots=selectedPhysicalSlotRows();
-  const specials=eligibleEquipment("special_effect_gear_candidate");
-  const sQuery=equipNorm($("equipment-special-search").value);
-  const sFiltered=specials.filter(x=>designEquipmentSearchMatches(x,sQuery));
-  specialGrid.replaceChildren();
-  if(!sFiltered.length)blank(specialGrid,state.seasonGear?
-    "검색 결과가 없습니다.":"시즌 특수효과 장비 목록이 없습니다.");
-  for(const group of groupSpecialEquipment(sFiltered)){
-    let first=true;
-    for(const item of group.items){
-    const id=String(item.item_id),selected=selectedIds.has(id);
-    const plan=selected?null:specialSelectionPlan(item,selectedRows,occupiedSlots);
-    const projection=plan&&item.inherent_crafted_input?projectedEquipmentLimits(limits,{
-      specialIds:[...limits.specialIds.filter(x=>x!==plan.entry.select.value),id]}):null;
-    const limitBlocked=Boolean(projection?.embellishmentBlocked);
-    const disabled=!selected&&(!plan||limitBlocked);
-    const reason=selected?"다시 클릭하여 해제":limitBlocked?"기존 장식 하나를 해제한 후 선택하세요.":
-      !plan?"장착 가능 부위 또는 선택 한도 확인 필요":
-      plan.entry.select.value?"같은 부위의 가장 오래된 선택 교체":"";
-    const b=inlineEquipmentCard(item,{type:"special",selected,disabled,reason,
-      onSelect:()=>applyInlineSpecialChoice(item)});
-    appendGroupedEquipmentCard(specialGrid,b,first?group.label:"");first=false;
+  if(drawSpecials){
+    const selectedRows=specialSelectionRows();
+    const selectedIds=new Set(selectedRows.filter(x=>x.select?.value).map(x=>x.select.value));
+    const occupiedSlots=selectedPhysicalSlotRows();
+    const specials=eligibleEquipment("special_effect_gear_candidate");
+    const sQuery=equipNorm($("equipment-special-search").value);
+    const sFiltered=specials.filter(x=>designEquipmentSearchMatches(x,sQuery));
+    specialGrid.replaceChildren();
+    if(!sFiltered.length)blank(specialGrid,state.seasonGear?
+      "검색 결과가 없습니다.":"시즌 특수효과 장비 목록이 없습니다.");
+    for(const group of groupSpecialEquipment(sFiltered)){
+      let first=true;
+      for(const item of group.items){
+      const id=String(item.item_id),selected=selectedIds.has(id);
+      const plan=selected?null:specialSelectionPlan(item,selectedRows,occupiedSlots);
+      const projection=plan&&item.inherent_crafted_input?projectedEquipmentLimits(limits,{
+        specialIds:[...limits.specialIds.filter(x=>x!==plan.entry.select.value),id]}):null;
+      const limitBlocked=Boolean(projection?.embellishmentBlocked);
+      const disabled=!selected&&(!plan||limitBlocked);
+      const reason=selected?"다시 클릭하여 해제":limitBlocked?"기존 장식 하나를 해제한 후 선택하세요.":
+        !plan?"장착 가능 부위 또는 선택 한도 확인 필요":
+        plan.entry.select.value?"같은 부위의 가장 오래된 선택 교체":"";
+      const b=inlineEquipmentCard(item,{type:"special",selected,disabled,reason,
+        onSelect:()=>applyInlineSpecialChoice(item)});
+      appendGroupedEquipmentCard(specialGrid,b,first?group.label:"");first=false;
+      }
     }
+    const complete=state.seasonGear?.full_season_completeness_confirmed===true;
+    $("equipment-special-status").textContent=state.seasonGear?
+      "특수효과 장비 "+selectedIds.size+"개 선택 · 현재 전문화 후보 "+
+      specials.length+"종"+(sQuery?" 중 검색 결과 "+sFiltered.length+"종":"")+
+      (complete?" · 시즌 목록 확인됨":" · 시즌 전체 목록 완성 확인 전"):
+      "시즌 특수효과 장비 후보 검증·설치 필요";
+    // Selected-only controls mirror the existing native row. The catalogue
+    // remains the only picker; no ordinary gear or raw bonus/catalyst editor.
+    if(!searchOnly)renderSelectedSpecialControls(selectedRows);
   }
-  const complete=state.seasonGear?.full_season_completeness_confirmed===true;
-  $("equipment-special-status").textContent=state.seasonGear?
-    "특수효과 장비 "+selectedIds.size+"개 선택 · 현재 전문화 후보 "+
-    specials.length+"종"+(sQuery?" 중 검색 결과 "+sFiltered.length+"종":"")+
-    (complete?" · 시즌 목록 확인됨":" · 시즌 전체 목록 완성 확인 전"):
-    "시즌 특수효과 장비 후보 검증·설치 필요";
-  // Selected-only controls mirror the existing native row. The catalogue
-  // remains the only picker; no ordinary gear or raw bonus/catalyst editor.
-  renderSelectedSpecialControls(selectedRows);
-  if(!addonView)designFilterEquipmentAvailability("trinket");
-  designFilterEquipmentAvailability("special");
+  if(drawTrinkets&&!addonView)designFilterEquipmentAvailability("trinket");
+  if(drawSpecials)designFilterEquipmentAvailability("special");
 }
+
 function renderSelectedSpecialControls(rows){
   const host=$("equipment-selected-specials");
   if(!host)return;
@@ -12299,8 +12311,8 @@ function registerHandlers() {
   $("equipment-diagnostic-copy").addEventListener("click",copyEquipmentDiagnostic);
   $("equipment-prepare-btn")?.addEventListener("click",()=>prepareEquipmentFromStep());
   $("user-guide-action").addEventListener("click",followUserGuide);
-  $("equipment-trinket-search").addEventListener("input",drawInlineEquipment);
-  $("equipment-special-search").addEventListener("input",drawInlineEquipment);
+  $("equipment-trinket-search").addEventListener("input",()=>drawInlineEquipment("trinket"));
+  $("equipment-special-search").addEventListener("input",()=>drawInlineEquipment("special"));
   for(const kind of ["trinket","special"]){
     $("equipment-"+kind+"-available")?.addEventListener("click",event=>{
       const b=event.currentTarget;b.setAttribute("aria-pressed",String(b.getAttribute("aria-pressed")!=="true"));
