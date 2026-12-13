@@ -446,9 +446,9 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
         # Exact token/item membership is positive source evidence. Missing
         # tokens in an explicit registry are unresolved, not unlimited.
         options=None if sources is None else sources.get("embellishment_options")
+        missing=None
         if options is not None:
             conflict=None
-            missing=None
             for row in candidate["controls"]["embellishments"]:
                 token=row["options"].get("embellishment")
                 if token is None:continue
@@ -457,9 +457,8 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                     missing="ADDON_A_EMBELLISHMENT_SOURCE_PENDING"
                 elif row["item_id"] not in entry["item_ids"]:
                     conflict="CURRENT_SEASON_EMBELLISHMENT_WRONG_PHYSICAL_ITEM:"+row["slot"]
-            if conflict or missing:
-                yield {**candidate,"status":("OBSERVED_SOURCE_CONFLICT" if conflict
-                    else "EMBELLISHMENT_SOURCE_PENDING"),"reason":conflict or missing}
+            if conflict:
+                yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT","reason":conflict}
                 continue
         payload=LongRunStartRequest.model_validate(
             {**fixed,"controls":candidate["controls"]}).model_dump(mode="json")
@@ -520,4 +519,9 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                         "positive_total_embellishment_count":2,
                         **({"selected_craft_refresh_generation":sources["craft_refresh_generation"]}
                            if variable else {})}}
+        # An explicit known equipment conflict takes precedence over a
+        # missing effect source. No missing-source candidate gets a start request.
+        if missing:
+            yield {**candidate,"status":"EMBELLISHMENT_SOURCE_PENDING","reason":missing}
+            continue
         yield {**candidate,"start_request":payload}
