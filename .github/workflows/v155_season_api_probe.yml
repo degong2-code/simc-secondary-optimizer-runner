@@ -122,7 +122,7 @@ jobs:
           if-no-files-found: error
 
   addon-b-runtime-wcl:
-    if: vars.SIMC_ALLOW_SEASON_API_PROBE == 'true' && (contains(github.event.head_commit.message, '[addon-b-runtime-wcl-once]') || contains(github.event.head_commit.message, '[addon-b-runtime-wcl-heroic-once]'))
+    if: vars.SIMC_ALLOW_SEASON_API_PROBE == 'true' && (contains(github.event.head_commit.message, '[addon-b-runtime-wcl-once]') || contains(github.event.head_commit.message, '[addon-b-runtime-wcl-heroic-once]') || contains(github.event.head_commit.message, '[addon-b-runtime-wcl-sszorak-once]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -147,12 +147,13 @@ jobs:
           path: out/retained-trait
       - name: One real WCL page through runtime aggregation
         env:
-          DIFFICULTY: ${{ contains(github.event.head_commit.message, '[addon-b-runtime-wcl-heroic-once]') && '4' || '5' }}
-        run: python -u integration_probes/addon_b_runtime_wcl_once.py --trait out/retained-trait/trait_data.inc --out out/runtime-wcl --difficulty "$DIFFICULTY"
+          DIFFICULTY: ${{ (contains(github.event.head_commit.message, '[addon-b-runtime-wcl-heroic-once]') || contains(github.event.head_commit.message, '[addon-b-runtime-wcl-sszorak-once]')) && '4' || '5' }}
+          ENCOUNTER: ${{ contains(github.event.head_commit.message, '[addon-b-runtime-wcl-sszorak-once]') && '3420' || '3421' }}
+        run: python -u integration_probes/addon_b_runtime_wcl_once.py --trait out/retained-trait/trait_data.inc --out out/runtime-wcl --difficulty "$DIFFICULTY" --encounter "$ENCOUNTER"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: ${{ contains(github.event.head_commit.message, '[addon-b-runtime-wcl-heroic-once]') && 'addon-b-runtime-wcl-heroic-observed' || 'addon-b-runtime-wcl-observed' }}
+          name: ${{ contains(github.event.head_commit.message, '[addon-b-runtime-wcl-sszorak-once]') && 'addon-b-runtime-wcl-sszorak-heroic-observed' || contains(github.event.head_commit.message, '[addon-b-runtime-wcl-heroic-once]') && 'addon-b-runtime-wcl-heroic-observed' || 'addon-b-runtime-wcl-observed' }}
           path: out/runtime-wcl/
           retention-days: 30
           if-no-files-found: warn
