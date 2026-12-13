@@ -101,7 +101,7 @@ def _create_campaign(folder,plans,*,mode,schema):
                     locks=plan["locks"]
                 core.need(plan["locks"]==locks,"ADDON_A_LOCK_SCOPE_DRIFT")
                 state=("PENDING" if "start_request" in plan else
-                       "UNRESOLVED" if plan["status"] in ("EXACT_TWO_SOURCE_PENDING","CONVERSION_PENDING") else "EXCLUDED")
+                       "UNRESOLVED" if plan["status"] in ("EXACT_TWO_SOURCE_PENDING","CONVERSION_PENDING","EMBELLISHMENT_SOURCE_PENDING") else "EXCLUDED")
                 db.execute("INSERT INTO candidates VALUES (?,?,?,NULL,NULL,NULL,NULL)",
                            (n,_json(plan),state))
             core.need(n>0,"ADDON_A_EMPTY_CAMPAIGN")
