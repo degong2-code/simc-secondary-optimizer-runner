@@ -59,7 +59,7 @@ def _choose_with_pins(pool,n,pinned):
 def iter_control_candidates(base_controls, trinket_ids=None,
                             embellishment_candidates=None, *, mode="joint",
                             locked_trinket_ids=None, locked_embellishments=None,
-                            _source_counts=None):
+                            _source_counts=None, locked_effect_tokens=None):
     """Yield plans for one explicit independent comparison mode.
 
     trinkets: enumerate pairs, preserve the exact two fixed craft rows.
@@ -116,6 +116,21 @@ def iter_control_candidates(base_controls, trinket_ids=None,
     e_pins=_pin_indices(rows,normalized_locks,row_key,"ADDON_A_LOCKED_EMBELLISHMENTS")
     locks={"trinket_ids":[ids[i] for i in t_pins],
            "embellishments":[copy.deepcopy(rows[i]) for i in e_pins]}
+    # A new effect pin is an inclusion constraint, not a physical row pin.
+    # Preserve all legacy records/requests when this optional field is absent.
+    effect_pins=[] if locked_effect_tokens is None else locked_effect_tokens
+    core.need(type(effect_pins) is list and len(effect_pins)<=2 and
+              all(type(t) is str and t for t in effect_pins) and
+              len(set(effect_pins))==len(effect_pins),
+              "ADDON_A_LOCKED_EFFECT_TOKENS_INVALID")
+    core.need(not effect_pins or mode!="trinkets",
+              "ADDON_A_FIXED_CRAFTS_NO_EFFECT_PINS")
+    def effect_token(row):
+        return row["options"].get("embellishment","inherent_craft_"+str(row["item_id"]))
+    core.need(set(effect_pins)<={effect_token(row) for row in rows},
+              "ADDON_A_LOCKED_EFFECT_TOKENS_NOT_IN_POOL")
+    if effect_pins:locks["effect_tokens"]=list(effect_pins)
+    required_effects=set(effect_pins)
     if mode!="embellishments":
         fixed["trinket_ids"]=ids[:2]
     core.user_scenario(fixed,allow_inherent_variable=True,
@@ -129,6 +144,9 @@ def iter_control_candidates(base_controls, trinket_ids=None,
                     else itertools.chain.from_iterable(
                         _choose_with_pins(rows,n,e_pins) for n in counts))
         for selected in selections:
+            if required_effects and not required_effects.issubset(
+                    effect_token(row) for row in selected):
+                continue
             ordinal+=1
             controls=copy.deepcopy(fixed)
             controls["trinket_ids"]=list(pair)
@@ -360,7 +378,8 @@ def verify_smaller_exact_two(sessions_root,request):
 
 def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
                         *, mode="joint", sessions_root=None,
-                        locked_trinket_ids=None, locked_embellishments=None):
+                        locked_trinket_ids=None, locked_embellishments=None,
+                        locked_effect_tokens=None):
     """Build exact existing v113 request payloads; no HTTP or worker launch.
 
     Base request is an ordinary current-season LongRunStartRequest. Only
@@ -401,7 +420,8 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
             embellishment_candidates,mode=mode,
             locked_trinket_ids=locked_trinket_ids,
             locked_embellishments=locked_embellishments,
-            _source_counts=counts if source_loaded else None):
+            _source_counts=counts if source_loaded else None,
+            locked_effect_tokens=locked_effect_tokens):
         if candidate["status"]!="PENDING_CORE_SOURCE_VALIDATION":
             yield candidate
             continue
