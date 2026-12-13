@@ -11,6 +11,9 @@ on:
       - integration_probes/season_module_trait_source_once.py
       - tests/test_season_module_trait_source_once.py
       - integration_probes/addon_b_talent_conversion_once.py
+      - runner/ssfindout_talent_conversion.py
+      - tests/test_ssfindout_talent_conversion.py
+      - integration_probes/addon_b_reusable_conversion_once.py
       - tests/test_addon_b_talent_conversion_once.py
       - integration_probes/season_module_choice_review_once.py
       - tests/test_season_module_reviewed_choices.py
@@ -719,5 +722,54 @@ jobs:
         with:
           name: addon-b-71401-profile-conversion
           path: out/addon-b-conversion/
+          retention-days: 30
+          if-no-files-found: warn
+
+  addon-b-reusable-conversion:
+    # Explicit research QA; production converter never downloads artifacts.
+    if: contains(github.event.head_commit.message, '[addon-b-reusable-conversion-once]')
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Shared converter and existing research regressions
+        run: python -m unittest tests.test_ssfindout_talent_conversion tests.test_addon_b_talent_conversion_once tests.test_addon_b_candidate_research tests.test_addon_b_wcl_sample_analysis -v
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-wcl-shape
+          run-id: 48733924360
+          github-token: ${{ github.token }}
+          path: out/addon-b-sample
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-71401-profile-conversion
+          run-id: 49066117248
+          github-token: ${{ github.token }}
+          path: out/addon-b-prior
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-71401-candidate-research
+          run-id: 49066892969
+          github-token: ${{ github.token }}
+          path: out/addon-b-candidates
+      - uses: actions/download-artifact@v5
+        with:
+          name: live-update-71401-cli-review
+          run-id: 48728672416
+          github-token: ${{ github.token }}
+          path: out/addon-b-cli
+      - name: Reuse two actual conversions, initialize only row17, reopen exact cache
+        env:
+          PYTHONPATH: runner;integration_probes
+        run: python -u integration_probes/addon_b_reusable_conversion_once.py --sample out/addon-b-sample/addon-b-wcl-shape.json --prior out/addon-b-prior --report out/addon-b-candidates/report.json --cli-zip out/addon-b-cli/simc-win64-cli-8a1213e-12.1.7.71401.zip --out out/addon-b-reusable --scratch out/addon-b-scratch
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: addon-b-71401-reusable-conversion
+          path: out/addon-b-reusable/
           retention-days: 30
           if-no-files-found: warn
