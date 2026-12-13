@@ -206,7 +206,9 @@ def main():
             wait.until(lambda d:"계산은 시작하지 않았습니다" in d.find_element(By.ID,"addon-a-rail-notice").text)
             wait.until(lambda d:primary.is_enabled())
             assert driver.execute_script("return window.addonConfirms")==[]
-            driver.execute_script("window.addonPreparationHalt=false;window.addonPreparationWait=null;window.addonPreparationCalls=[]")
+            driver.execute_script("""
+                window.addonPreparationHalt=false;window.addonPreparationWait=null;window.addonPreparationCalls=[];
+            """)
             click(primary)
             wait.until(lambda d:"계산 시작 취소" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
             assert driver.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None

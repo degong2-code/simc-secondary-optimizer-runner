@@ -230,6 +230,11 @@ document.addEventListener("DOMContentLoaded",()=>{
   function previewCount(){const t=isT()?rawPairs(trinkets,2):1;
     const c=isC()?[0,1,2].reduce((sum,k)=>sum+rawPairs(crafts,k),0):1;
     return {t,c,total:t*c};}
+  function refreshAAdmission(n=previewCount(),enabled=toggleT.checked||toggleC.checked,stale=scope!==null&&scope!==currentScope()){
+    const sharedBlocked=state.busy||state.running||Boolean(state.pendingStartId)||state.executionStatusUncertain||!state.token;
+    createBtn.disabled=busy||running||cancelPending||sharedBlocked||!enabled||stale||Boolean(toggleC.checked&&pendingDrafts.size)||Boolean(toggleT.checked&&trinkets.size<2)||n.total===0;
+    runBtn.disabled=busy||running||cancelPending||sharedBlocked||!campaign||knownStatus?.current===null;
+  }
   function updateCompact(){if(!compactReady)return;
     const enabled=toggleT.checked||toggleC.checked, n=previewCount();
     const countT=rawPairs(trinkets,2),countC=[0,1,2].reduce((sum,k)=>sum+rawPairs(crafts,k),0);
@@ -250,7 +255,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     estimate.textContent=enabled&&toggleC.checked&&pendingDrafts.size?'미완성 후보 제외 · 구성 완료 후 잠정 비용 확인':enabled&&n.total?`잠정 최대 ${n.total.toLocaleString('ko-KR')}조합 · Native 상한 ${(n.total*64).toLocaleString('ko-KR')}회 (실제 비용 아님)`:'후보를 선택하면 잠정 비용을 표시합니다.';
     tDetails.hidden=!toggleT.checked;cDetails.hidden=false;
     coreActions.hidden=enabled||running||cancelPending;planActions.hidden=!enabled;
-    createBtn.disabled=busy||running||cancelPending||state.busy||state.running||Boolean(state.pendingStartId)||state.executionStatusUncertain||!state.token||!enabled||stale||Boolean(toggleC.checked&&pendingDrafts.size)||Boolean(toggleT.checked&&trinkets.size<2)||n.total===0;
+    refreshAAdmission(n,enabled,stale);
     createBtn.textContent=preparationStage83?"준비 중…":running?"계산 중": "최적 조합 찾기";
     for(const row of [...listT.querySelectorAll('.lab63-pool-row'),...listC.querySelectorAll('.lab63-pool-row')]){const pin=row.querySelector('input[type=checkbox]');if(pin)pin.disabled=stale||busy||running||cancelPending;for(const b of row.querySelectorAll('button')){if(stale||busy||running||cancelPending){if(!b.disabled)b.dataset.lab67Busy='1';b.disabled=true;}else if(b.dataset.lab67Busy){b.disabled=false;delete b.dataset.lab67Busy;}}}
     tTop.hidden=!toggleT.checked;
@@ -332,7 +337,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   async function action(fn,{isCancel=false}={}){
     if(busy||(!isCancel&&cancelPending))return;
-    if(!isCancel&&(state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)){error(Error("기존 실행 상태를 먼저 확인하세요."));return;}
+    if(!isCancel&&state.busy){error(Error("다른 요청 처리 중입니다. 완료 후 다시 확인하세요."));return;}
     if(!state.token){status.textContent="로컬 서버 연결을 먼저 확인하세요.";actionError83=status.textContent;updateRail83();return;}
     actionError83="";busy=true;
     try{draw();await fn();}catch(e){error(e);}finally{busy=false;draw();}
@@ -393,7 +398,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
   async function drive(approvedCampaign=null){
     if(!campaign||busy||running||cancelPending||state.busy||state.running||state.pendingStartId||state.executionStatusUncertain){
-      if(approvedCampaign!==null)error(Error("계획은 저장됐지만 기존 실행 상태 때문에 계산을 시작하지 않았습니다. 계산 기록에서 확인 후 시작하세요."));
+      if(campaign&&!busy&&!running&&!cancelPending)error(Error("계획은 저장됐지만 기존 실행 상태 때문에 계산을 시작하지 않았습니다. 계산 기록에서 확인 후 시작하세요."));
       return;
     }
     if(approvedCampaign!==null&&approvedCampaign!==campaign){error(Error("계획이 변경되었습니다. 계산 기록에서 확인하세요."));return;}
@@ -680,6 +685,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   designAddonATrinketView.refreshCraft=()=>{if(!toggleC.checked)renderCraftCatalog();};
   // Read-only restore index is loaded on explicit history expansion, never on refresh.
   panel.addEventListener('toggle',()=>{if(panel.open&&currentView==='history'&&state.token&&!busy&&!running)void action(list);});
+  window.ssfindoutAddonARefreshAdmission=()=>refreshAAdmission();
   // No automatic candidate import, no automatic POST or execution on check.
   draw(true);
 });

@@ -6552,6 +6552,7 @@ function clearUserBlocker(){
 function buttonState(active=false,ready=false) {
   state.running=active;
   const busy=state.busy;
+  window.ssfindoutAddonARefreshAdmission?.();
   window.ssfindoutAddonBRefreshAdmission?.();
   const unresolved=Boolean(state.pendingStartId)||state.executionStatusUncertain;
   const recovery=$("start-recovery-btn");

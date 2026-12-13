@@ -11,7 +11,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   const setup=node("div","","lab90-b-setup"),execution=node("div","","lab90-b-execution");
   const historyPanel=node("details","","panel fold lab65-exec");historyPanel.id="addon-b-history-panel";historyPanel.append(node("summary","특성 비교 계산 기록"),execution);
   const setupTab=btn("addon-b-tab-setup","특성 선택으로 돌아가기",()=>showPane(false));
-  function showPane(history){if(history){execution.prepend(status);switchView("history");historyPanel.open=true;historyPanel.scrollIntoView({block:"start"});}else{panel.insertBefore(status,setup);switchView("addon-b");updateCommon();}}
+  let skipHistoryOpenLoad=false;
+  function showPane(history,{acknowledgedPlan=false}={}){if(history){execution.prepend(status);switchView("history");if(!historyPanel.open&&acknowledgedPlan)skipHistoryOpenLoad=true;historyPanel.open=true;historyPanel.scrollIntoView({block:"start"});}else{panel.insertBefore(status,setup);switchView("addon-b");updateCommon();}}
   const common=node("div","","lab90-b-common"),progress=node("div"),sourceDetails=node("details","","fold lab90-source-details");
   let progressError="",progressDetailOverride=null;
   function updateCommon(){const label=id=>{const el=document.getElementById(id);return el?.value?el.selectedOptions?.[0]?.textContent||"미확정":"미선택";};const level=document.getElementById("ilevel")?.value||"미확정";
@@ -340,7 +341,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(!Array.from(restore.options).some(o=>o.value===campaign)){
       const o=node("option",campaign.slice(0,12));o.value=campaign;o.title=campaign;restore.append(o);
     }
-    restore.value=campaign;view(d.status);showPlan();showPane(true);
+    restore.value=campaign;view(d.status);showPlan();showPane(true,{acknowledgedPlan:true});
     if(d.conversion)status.textContent+=" · 신규 특성 초기화 "+d.conversion.counters.profile_init_attempts+"회";
   }),"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
@@ -386,7 +387,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   left.append(src,choice);setup.append(left,rail);
   const run=section("저장된 특성 비교");run.append(restore,actions(runBtn,stopBtn,refreshBtn),progress,planBox,resultLink,setupTab);execution.append(run);
   document.querySelector("#view-history .history-panel").before(historyPanel);
-  historyPanel.addEventListener("toggle",()=>{if(historyPanel.open&&currentView==="history"){execution.prepend(status);if(state.token&&!busy&&!running)void action(lists);}});
+  historyPanel.addEventListener("toggle",()=>{const skip=skipHistoryOpenLoad;skipHistoryOpenLoad=false;if(historyPanel.open&&currentView==="history"){execution.prepend(status);if(!skip&&state.token&&!busy&&!running)void action(lists);}});
   // One live status node; move it with the view rather than copying messages.
   panel.append(status,setup);home.after(panel);
   const shortcut=btn("addon-b-open","",()=>{switchView("addon-b");updateCombat();showPane(false);if(state.token&&!busy&&!running)void action(lists);},"home-action lab70-b-home");
