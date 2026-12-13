@@ -555,7 +555,7 @@ jobs:
 
   live-update-cli-once:
     # Explicit developer recovery only. No automatic publication or promotion.
-    if: contains(github.event.head_commit.message, '[live-71401-cli-once]')
+    if: contains(github.event.head_commit.message, '[live-71401-cli-once]') || contains(github.event.head_commit.message, '[live-71423-cli-once]')
     runs-on: windows-2022
     timeout-minutes: 75
     steps:
@@ -568,19 +568,24 @@ jobs:
           python-version: '3.12'
       - name: Existing archive verifier dependencies
         run: python -m pip install -r requirements-web.txt
-      - name: Build exact official unmerged Live update once, CLI only
+      - name: Build exact official Live source once, CLI only
         shell: pwsh
         env:
           PYTHONPATH: runner
+          RECOVERY_71423: ${{ contains(github.event.head_commit.message, '[live-71423-cli-once]') }}
         run: |
           @'
-          import hashlib, json, pathlib, re, shutil, subprocess, tempfile, zipfile
+          import hashlib, json, os, pathlib, re, shutil, subprocess, tempfile, zipfile
           import py7zr
           import v193_simc_local_updater as updater
           import v1000_local_simc_source_build as builder
           from v659_simc_self_built_artifact import inspect_artifact
-          sha="8a1213ee4484879044d5f045170de770d44aef7c"
-          build="12.1.7.71401"
+          current=os.environ.get("RECOVERY_71423","").lower()=="true"
+          sha="801e4fd38167bb1e9c0c476e6441c6d6d33f9b4e" if current else "8a1213ee4484879044d5f045170de770d44aef7c"
+          build="12.1.7.71423" if current else "12.1.7.71401"
+          source_branch="midnight" if current else "data-update-live-71401"
+          source_pr=12067 if current else 12040
+          origin="OFFICIAL_MERGED_MIDNIGHT_PIN" if current else "OFFICIAL_LIVE_UPDATE_UNMERGED_POSSIBLE"
           out=pathlib.Path("out/live-update-cli").resolve()
           out.mkdir(parents=True,exist_ok=True)
           log=out/"build.log"
@@ -589,12 +594,38 @@ jobs:
           def stage(name):print("LIVE_UPDATE_CLI_PHASE",name,flush=True)
           # Exact immutable source was independently observed in the official
           # repository. No source mutation and no fork. Reuse existing builder.
+          if current:
+              from v289_retail_live_build_source import discover
+              from v660_simc_one_click_provision import published_candidates
+              stage("CHECK_LIVE_AND_EXISTING_OFFER")
+              live=discover(region="KR")
+              assert live["game_build"]==build,"LIVE_CHANGED_NO_COMPILE"
+              manager=updater.SimCManager(out.parent/"offer-check",platform="win32")
+              offer=manager.check_for_retail_compatibility()
+              compatibility=offer["retail_compatibility"]
+              assert compatibility["kr_game_build"]==build,"LIVE_CHANGED_NO_COMPILE"
+              candidates=published_candidates(build)
+              write(out/"preflight.json",{"game_build":build,"source_sha":sha,
+                  "official_matching_offer":offer.get("direct_install_available"),
+                  "official_index_problem":offer.get("official_index_problem"),
+                  "project_matching_candidates":len(candidates),
+                  "live_build_source_sha256":live.get("source_sha256"),
+                  "compile_attempts":0})
+              if offer.get("direct_install_available") or candidates:
+                  print("LIVE_UPDATE_CLI_EXISTING_OFFER_FOUND_NO_COMPILE",flush=True)
+                  raise SystemExit(0)
+              proof=updater.generated_source_build(sha)
+              assert proof["source_build"]==build and proof["source_headers_checked"]==3
           tools=builder.discover_tools()
           if tools is None:raise RuntimeError("SIMC_LOCAL_TOOLS_NOT_READY")
           with tempfile.TemporaryDirectory(prefix="live-update-cli-") as td:
               scratch=pathlib.Path(td)
               stage("SOURCE")
               env=builder.fetch_source(tools,scratch/"upstream",sha,build,log)
+              if current:
+                  assert discover(region="KR")["game_build"]==build,"LIVE_CHANGED_NO_COMPILE"
+                  preflight=json.loads((out/"preflight.json").read_text("utf8"))
+                  write(out/"preflight.json",{**preflight,"compile_attempts":1})
               exe,parallel=builder.compile_cli(tools,scratch/"upstream",scratch/"build",env,log,stage)
               # Preserve a separately labelled, not-admitted diagnostic binary
               # if post-build validation fails; don't lose the successful build.
@@ -629,8 +660,8 @@ jobs:
               proof={"schema":"p3_v658_source_proof_v1","source_sha":sha,
                   "game_build":build,"source_headers_checked":4,"series":series,
                   "source_verified":True,"binary_verified":False,"environment_ready":False,
-                  "source_branch":"data-update-live-71401","source_pr":12040,
-                  "source_origin":"OFFICIAL_LIVE_UPDATE_UNMERGED_POSSIBLE"}
+                  "source_branch":source_branch,"source_pr":source_pr,
+                  "source_origin":origin}
               receipt={"schema":"p3_v658_windows_cli_build_receipt_v1",
                   "origin":"SELF_BUILT_UPSTREAM_SIMC_NOT_OFFICIAL_BINARY",
                   "source_repo":"simulationcraft/simc","source_sha":sha,
@@ -641,7 +672,7 @@ jobs:
                   "observed_game_build":build,"official_release":False,
                   "season_environment_ready":False,"native_dps_calls":0,
                   "compile_parallel":parallel,"source_branch":proof["source_branch"],
-                  "source_pr":12040}
+                  "source_pr":source_pr}
               result=out/("simc-win64-cli-"+sha[:7]+"-"+build+".zip")
               with zipfile.ZipFile(result,"w",zipfile.ZIP_DEFLATED) as z:
                   z.write(archive,name)
@@ -656,7 +687,8 @@ jobs:
               assert installed["installed"]["source_game_build"]==build
               assert installed["installed"]["sha256"]==receipt["cli_sha256"]
               write(out/"verified.json",{"receipt":receipt,"artifact_sha256":digest(result),
-                  "artifact_bytes":result.stat().st_size,"installer":"PASS","source_pr":12040})
+                  "artifact_bytes":result.stat().st_size,"installer":"PASS","source_pr":source_pr,
+                  **({"live_build_after_build":discover(region="KR")["game_build"]} if current else {})})
               shutil.rmtree(diagnostic)
               print("LIVE_UPDATE_CLI_REVIEW_PASS",json.dumps(receipt,sort_keys=True),flush=True)
           '@ | python -u -
@@ -664,14 +696,14 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: live-update-71401-cli-review
+          name: live-update-${{ contains(github.event.head_commit.message, '[live-71423-cli-once]') && '71423' || '71401' }}-cli-review
           path: out/live-update-cli/
           if-no-files-found: warn
           retention-days: 30
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: live-update-71401-UNVERIFIED-diagnostic-only
+          name: live-update-${{ contains(github.event.head_commit.message, '[live-71423-cli-once]') && '71423' || '71401' }}-UNVERIFIED-diagnostic-only
           path: out/live-update-unverified-cli/
           if-no-files-found: ignore
           retention-days: 3
@@ -781,7 +813,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      SIMC_SOURCE_GITHUB_API_${{ github.token }}: ${{ github.token }}
+      SIMC_SOURCE_GITHUB_API_TOKEN: ${{ github.token }}
       BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
       BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
       WCL_CLIENT_ID: ${{ secrets.WCL_CLIENT_ID }}
