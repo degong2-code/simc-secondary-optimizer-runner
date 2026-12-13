@@ -185,12 +185,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build exact combined REVIEW ZIP
         run: |
-          python integration_probes/v181_windows_beta_packager.py --include-addon-b --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF17_NAV_REVIEW_20261214.zip
+          python integration_probes/v181_windows_beta_packager.py --include-addon-b --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF20_TRACE_REVIEW_20261214.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import hashlib,pathlib; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF17_NAV_REVIEW_20261214.zip'); print('AB_REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size)"
+          python -c "import hashlib,pathlib; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF20_TRACE_REVIEW_20261214.zip'); print('AB_REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size)"
       - uses: actions/upload-artifact@v6
         with:
-          name: ssfindout-ab-perf17-nav-review-20261214
-          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF17_NAV_REVIEW_20261214.zip
+          name: ssfindout-ab-perf20-trace-review-20261214
+          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF20_TRACE_REVIEW_20261214.zip
           if-no-files-found: error
           retention-days: 30
