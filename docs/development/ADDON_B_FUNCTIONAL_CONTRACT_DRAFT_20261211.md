@@ -108,3 +108,6 @@ DPS 관측 1순위와 95% 통계적 우위 판정은 구분한다. 기존 A와 �
 
 
 2026-12-13 user request: B common/single/multi target and independent duration override, saved combat context, no ordinary form mutation, no source reclassification. Actual combined REVIEW ZIP and Chrome/Windows launcher PASS; ST Native prior actual, AoE only synthetic Core this turn. CURRENT has exact package receipts and user-PC boundary.
+
+
+2026-12-13 direct WCL runtime integration: explicit installed-season boss scope, one-page mythic sample, anonymous grouping/proposals, saved JSON fallback. Real Fire API/grouping PASS; latest browser/package checks and initial failures in CURRENT. No actual user-PC end-to-end claim or new Native. See CURRENT.
