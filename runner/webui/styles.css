@@ -825,3 +825,16 @@ body[data-gear-layout=selected] #design-selected-trinkets .selected-trinket:not(
 @media(max-width:1100px){.lab90-b-result-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.lab90-result-head{display:none}.lab90-b-result .lab86-contrast,.lab90-b-result .lab86-composition{grid-column:1/-1}.lab90-result-dps{text-align:right}.lab90-b-setup{gap:16px;grid-template-columns:minmax(0,1fr) minmax(220px,255px)}}
 @media(max-width:800px){.lab90-b-setup{grid-template-columns:minmax(0,1fr)}.lab90-b-rail{position:static}.lab90-source-row{grid-template-columns:repeat(2,minmax(0,1fr))}.lab90-source-row select{grid-column:1/-1;grid-row:2}.lab90-b-rail .combat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lab90-result-dps strong{font-size:19px}}
 @media(max-width:420px){.lab90-b-tabs .btn{padding-inline:10px}.lab90-b-result{padding-inline:5px}.lab90-b-result-grid{gap:10px}.lab90-source-row .btn{white-space:normal}.lab90-b-result .lab82-stat strong{font-size:14px}.lab90-b-rail{padding:12px}.lab90-result-foot{flex-wrap:wrap}.lab90-result-foot>details{flex-basis:100%}}
+
+
+/* P5: shared craft templates have four fields, not five per-effect fields. */
+#addon-a-shared-crafts .lab-shared-actions{display:flex;align-items:center;gap:6px;margin:4px 0}
+#addon-a-shared-crafts .lab-shared-actions select{flex:1;min-width:0}
+#addon-a-shared-crafts .lab-shared-actions button{flex:none;white-space:nowrap}
+#addon-a-shared-crafts .lab-shared-fields.gear-row{grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr));gap:6px;padding:4px 10px}
+#addon-a-shared-crafts .lab-shared-fields :is(input,select){min-width:0;width:100%;box-sizing:border-box}
+#addon-a-shared-crafts [data-shared-slot]>p{margin:2px 10px 6px}
+#addon-a-shared-serialization[hidden]{display:none!important}
+@container lab-craft (max-width:600px){
+ #addon-a-shared-crafts .lab-shared-fields.gear-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
