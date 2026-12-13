@@ -439,6 +439,10 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA):
             _set(db,row["ordinal"],"COMPLETE",result=result)
             return _view(row,"COMPLETE")
         if observed=="ACTIVE":
+            # An externally launched prepared session is not owned by this
+            # campaign. Do not adopt/cancel it while it is still active.
+            if state=="PREPARED" and getattr(jobs,"shared_calculation_lane",False) is True:
+                return {**_view(row,"HELD"),"detail":"CORE_SESSION_ACTIVE_OUTSIDE_CAMPAIGN"}
             # Active polling is normally read-only. Persist only a real
             # state transition or clearing a prior uncertainty diagnostic.
             if state!="ACTIVE" or row["detail"] is not None:
@@ -471,7 +475,9 @@ def cancel(folder,jobs,*,schema=A_SCHEMA):
             return _finished(db)
         if row["session_id"] is not None:
             target=_session(jobs,row)
-            if jobs.is_active(target):
+            owns_active=(row["state"] in ("LAUNCHING","ACTIVE") or
+                         getattr(jobs,"shared_calculation_lane",False) is not True)
+            if owns_active and jobs.is_active(target):
                 jobs.longrun_cancel(target)
         return _view(row,"CAMPAIGN_PAUSED")
 

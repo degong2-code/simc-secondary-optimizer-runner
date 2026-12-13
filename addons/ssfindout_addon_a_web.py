@@ -138,7 +138,13 @@ def mount(app,jobs):
 
     @app.post(PREFIX+"/campaigns/{key}/advance")
     def step(key:str,request:AdvanceRequest):
-        return _call(lambda:_safe_view(advance(_folder(jobs,key),jobs,resume=request.resume)))
+        def perform():
+            folder=_folder(jobs,key)
+            if jobs.shared_calculation_lane:
+                current=campaign_status(folder)["current"]
+                jobs.assert_calculation_idle(except_session=current["session_id"] if current else None)
+            return _safe_view(advance(folder,jobs,resume=request.resume))
+        return _call(perform)
 
     @app.post(PREFIX+"/campaigns/{key}/cancel")
     def stop(key:str,request:EmptyRequest):

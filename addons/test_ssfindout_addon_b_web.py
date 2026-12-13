@@ -69,6 +69,30 @@ class BWeb(unittest.TestCase):
             self.assertEqual(self.post(url+"/advance",{}).json()["state"],"COMPLETE")
             self.assertEqual(self.get(url+"/comparison").json()["rows"][0]["talents"],"ABC")
             provider.assert_called_once()
+    def test_actual_shared_core_launch_guards_and_external_prepared_owner(self):
+        jobs=self.app.state.jobs
+        jobs.root.mkdir(parents=True,exist_ok=True)
+        other=jobs.root/("b"*20);other.mkdir()
+        target=jobs.root/("a"*20);target.mkdir()
+        with mock.patch.object(jobs,"is_active",side_effect=lambda folder:folder==other), \
+             mock.patch.object(jobs,"args_for_existing") as args:
+            with self.assertRaises(web.HTTPException) as caught:
+                jobs.longrun_launch(target,budget=64)
+            self.assertEqual(caught.exception.detail["code"],"LOCAL_CALCULATION_LANE_BUSY")
+            with self.assertRaises(web.HTTPException):
+                jobs.launch(target)
+            args.assert_not_called()
+        # A PREPARED B row can refer to a core session started independently.
+        # It may observe completed results later but must not cancel that worker.
+        import ssfindout_addon_b as b
+        folder=jobs.root/"external"
+        b.create_campaign(folder,self.f.request,[PAIRS],converter=self.f.converter)
+        mock_jobs=self.f.jobs;mock_jobs.shared_calculation_lane=True
+        self.assertEqual(b.advance(folder,mock_jobs)["state"],"PREPARED")
+        self.f.core_state("CHECKPOINTED",active=True,worker="RUNNING",completed=2,attempts=2)
+        self.assertEqual(b.advance(folder,mock_jobs)["detail"],"CORE_SESSION_ACTIVE_OUTSIDE_CAMPAIGN")
+        b.cancel(folder,mock_jobs)
+        mock_jobs.longrun_cancel.assert_not_called()
     def test_duplicate_input_and_explicit_cached_conversion(self):
         with mock.patch.object(ext,"admitted_converter",return_value=self.f.converter) as provider, \
              mock.patch.object(conv.Converter,"convert",side_effect=AssertionError("repeat init")):

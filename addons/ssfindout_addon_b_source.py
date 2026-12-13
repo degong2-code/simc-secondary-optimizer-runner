@@ -4,13 +4,20 @@ No WCL calls, season rebuild, arbitrary path upload or historical artifact
 dependency. Reuse existing v212 read-only admission and v229 pinned acquisition.
 """
 from __future__ import annotations
-import json, pathlib, re, urllib.request
+import json, os, pathlib, tempfile, urllib.request
 import v113_local_web_api as web
 import v229_simc_only_source_seed as source
 from ssfindout_talent_conversion import Converter, git_blob, digest, need
 
 def _atomic(path,raw):
-    web.LocalJobs._write_atomic(path,raw)
+    # Exact Git bytes, not the core's text writer (Windows newline translation).
+    fd,temp=tempfile.mkstemp(prefix=".trait-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(raw);stream.flush();os.fsync(stream.fileno())
+        os.replace(temp,path)
+    finally:
+        if os.path.exists(temp):os.unlink(temp)
 
 def _safe_dir(path):
     path=pathlib.Path(path)
@@ -44,6 +51,7 @@ def trait_bytes(root,revision,build,*,transport=urllib.request.urlopen):
     row=source.discover_generated_tree(revision,transport=transport,talent_only=True)[source.OPTIONAL_TALENT_FILE]
     raw=source.fetch_generated_blob(revision=revision,name=source.OPTIONAL_TALENT_FILE,
               expected_sha=row["sha"],expected_size=row["size"],transport=transport,timeout=30)
+    need(len(raw)==row["size"],"ADDON_B_TRAIT_SOURCE_SIZE_MISMATCH")
     identity=dict(schema="addon_b_trait_source_v1",source_sha=revision,game_build=build,
                   git_blob=row["sha"],size=row["size"],sha256=digest(raw))
     result=verify(raw,identity)
