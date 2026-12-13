@@ -381,7 +381,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(!campaign)return;
     const requested=campaign;const doc=await api(dataUrl()+"/comparison");if(requested!==campaign)return;
     if(Number.isInteger(doc.planned_count))plannedCount83=doc.planned_count;
-    renderAddonComparison82(tableWrap,doc,{itemName,craftName,craftLabel:r=>effectLabel(r)+' · '+(slotNames[r.slot]||r.slot),craftIcon:r=>effectMeta(r)?.material_item_id||r.item_id,openDetail:id=>{void openHistoryResult(id);}});
+    renderAddonComparison82(tableWrap,doc,{itemName,craftName,craftLabel:r=>effectLabel(r)+' · '+(slotNames[r.slot]||r.slot),craftIcon:r=>effectMeta(r)?.material_item_id||r.item_id,openDetail:id=>{void openHistoryResult(id,{scrollToDetail:true});}});
     observedComparison=Array.isArray(doc.rows)&&doc.rows.length>0;
     comparePanel.hidden=!observedComparison;compareLink.hidden=!observedComparison;refreshResultNavigation();
   }
@@ -463,7 +463,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(approvedCampaign!==null&&approvedCampaign!==campaign){error(Error("계획이 변경되었습니다. 계산 기록에서 확인하세요."));return;}
     if(approvedCampaign===null&&!window.confirm("저장된 조합을 현재 PC에서 계산할까요? 조합별 Native 상한 64회입니다. 탭을 닫으면 다음 조합은 자동 시작되지 않습니다."))return;
     actionError83="";preparationNotice83="";liveStep83=null;running=true;stopRequested=false;draw();
-    let resume=true,lastStep=null;
+    let resume=true,lastStep=null,completedCampaign=false;
     try{
       while(!stopRequested){
         if(state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)
@@ -479,10 +479,20 @@ document.addEventListener("DOMContentLoaded",()=>{
         if(step.detail==="ADDON_A_CANCEL_SETTLING")
           status.textContent="일시 중지 요청 · 현재 계산이 종료된 후 다시 재개하세요.";
         busy=false;drawLiveStatus();
-        if(terminal.has(step.state)&&!(step.state==="COMPLETE"&&step.ordinal!==undefined))break;
+        if(terminal.has(step.state)&&!(step.state==="COMPLETE"&&step.ordinal!==undefined)){
+          completedCampaign=step.state==="COMPLETE"&&knownStatus?.current===null&&
+            (knownStatus.counts?.COMPLETE||0)>0&&!(knownStatus.counts?.UNRESOLVED||0);
+          break;
+        }
         if(step.state==="ACTIVE"||step.state==="LAUNCHING")await new Promise(resolve=>setTimeout(resolve,1500));
       }
-      if(!stopRequested&&lastStep!=="CAMPAIGN_PAUSED:"+String(knownStatus?.current?.ordinal??""))await renderComparison();
+      if(!stopRequested&&lastStep!=="CAMPAIGN_PAUSED:"+String(knownStatus?.current?.ordinal??"")){
+        await renderComparison();
+        if(completedCampaign&&!stopRequested&&!cancelPending&&observedComparison){
+          switchView("results");
+          comparePanel.scrollIntoView({block:"start"});
+        }
+      }
     }catch(e){error(e);}
     finally{running=false;busy=false;liveStep83=null;draw();}
   }
