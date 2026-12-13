@@ -434,7 +434,6 @@ def _verify_launch_source(jobs,row,request,folder):
         if binding is not None:
             _verify_prepared_refresh_binding(folder,row["session_id"],binding,
                                              json.loads(row["effective_user"]),request)
-    
 
 def _launch(db,jobs,row,request,*,admit=None,timing=None):
     if admit is not None:admit(row)
@@ -746,8 +745,8 @@ def _research_warm_start_hints(db,jobs,ordinal,*,target_seal,schema):
                                 "case_key":key})
                 if len(vectors)==warm.MAX_HINTS:
                     return {"vectors":vectors,"origins":origins,"proposal_only":True}
-            except (OSError,ValueError,TypeError,KeyError,AttributeError):
-                continue
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            continue
     return {"vectors":vectors,"origins":origins,"proposal_only":True}
 
 
@@ -809,7 +808,14 @@ def run_research_warm_trial(folder,jobs,ordinal,*,arm,max_new_native,
             jobs.assert_calculation_idle(except_session=sf.name)
             core.need(not jobs.is_active(sf),"ADDON_A_RESEARCH_TRIAL_WORKER_ACTIVE")
             with core.worker_lock(sf):
-                jobs.args_for_existing(sf)
+                environment=jobs._read_environment_summary(sf)
+                core.need(type(environment) is dict and
+                          environment.get("fresh_v212_installed_manifest_sha256")==
+                            request.installed_manifest_sha256 and
+                          environment.get("game_build")==request.installed_season_game_build and
+                          request.installed_manifest_sha256 is not None,
+                          "WEB_PRIMARY_VERIFIED_SEASON_INSTALL_REQUIRED")
+                jobs.args_for_existing(sf,environment_summary=environment)
                 _verify_launch_source(jobs,row,request,sf)
                 saved=lr.config(sf)
                 core.need(saved is not None and saved["native_budget"]==budget,
@@ -830,6 +836,16 @@ def run_research_warm_trial(folder,jobs,ordinal,*,arm,max_new_native,
                 binding={"schema":"addon_a_warm_trial_v1","ordinal":ordinal,
                          "arm":arm,"session_id":sf.name,"research_rank":row["research_rank"],
                          "target_seal":seal}
+                other=root.parent/("baseline" if arm=="warm" else "warm")
+                other_receipt=other/"proposal.json"
+                core.need(not other.is_symlink() and not other_receipt.is_symlink(),
+                          "ADDON_A_RESEARCH_TRIAL_SYMLINK")
+                if other_receipt.exists():
+                    other_doc=durable.read_json(other_receipt)
+                    core.need(type(other_doc) is dict and
+                              all(other_doc.get(k)==v for k,v in binding.items() if k!="arm") and
+                              other_doc.get("arm")!=arm,
+                              "ADDON_A_RESEARCH_TRIAL_PAIRED_SCOPE_DRIFT")
                 if receipt.exists():
                     doc=durable.read_json(receipt)
                     core.need(type(doc) is dict and set(doc)==set(binding)|{"hints"} and
