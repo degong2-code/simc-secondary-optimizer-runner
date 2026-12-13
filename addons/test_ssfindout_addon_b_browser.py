@@ -23,10 +23,13 @@ def server(home):
     (home/"evidence.json").write_text(json.dumps(web_fixture.evidence_fixture(f.request)))
     app=web.create_app(root=home/"runs",optional_web_extension=ext)
     jobs=app.state.jobs;ext.admitted_converter=lambda *a,**k:f.converter
-    ext.wcl.season_scope=lambda jobs,req:dict(raid_name="Fixture raid",encounters=[dict(id=3421,name="Fixture encounter")])
+    ext.wcl.season_scope=lambda jobs,req:dict(raid_name="Fixture raid",encounters=[dict(id=3421,name="Fixture encounter")],difficulty=req.difficulty)
     def observed(jobs,updater,req):
         assert req.encounter_id==3421 and req.character_class=="mage" and req.spec=="fire"
-        saved=ext.evidence.save(jobs,web_fixture.evidence_fixture(f.request))
+        assert req.difficulty==4
+        doc=web_fixture.evidence_fixture(f.request)
+        doc["source"]["difficulty"]=req.difficulty
+        saved=ext.evidence.save(jobs,doc)
         return dict(evidence=saved,diagnostics=dict(ranking_rows=5,mapped_observations=5,unmapped_observations=0,held_observations=1))
     ext.wcl.collect=observed
     prepares=0;launches=0
@@ -113,13 +116,15 @@ def main():
             click("addon-b-wcl-scope")
             wait.until(lambda d:"Fixture raid" in find("addon-b-panel").text or "확인 필요" in find("addon-b-status").text)
             assert "Fixture raid" in find("addon-b-panel").text,find("addon-b-status").text
+            assert "영웅" in find("addon-b-panel").text
             click("addon-b-wcl-collect")
             wait.until(lambda d:"조회 완료" in find("addon-b-status").text or "확인 필요" in find("addon-b-status").text)
             assert "조회 완료" in find("addon-b-status").text,find("addon-b-status").text
             assert "3종 / 5관측" in find("addon-b-source").text
+            assert "난이도 ID 4 (영웅)" in find("addon-b-source").text
             find("addon-b-file").send_keys(str(home/"evidence.json"))
             click("addon-b-import")
-            wait.until(lambda d:"3종 / 5관측" in find("addon-b-source").text)
+            wait.until(lambda d:"난이도 ID 5 (신화)" in find("addon-b-source").text)
             assert "미확정" in find("addon-b-source").text
             assert "선택 0/3" in find("addon-b-selected").text
             click("addon-b-diversity")

@@ -29,6 +29,7 @@ class Wcl(unittest.TestCase):
         doc,diag=w.compile_sample(summary,{"raw_response_sha256":"b"*64,"raw_response_bytes":42},
             self.scope,self.boss,"c"*40,self.idx)
         self.assertEqual(doc["observations"],21)
+        self.assertEqual(doc["source"]["difficulty"],4)
         self.assertEqual(doc["proposals"]["joint_frequency"],[1,3,4])
         self.assertTrue(doc["source"]["has_more_pages"])
         self.assertNotIn("Private",json.dumps(doc))
@@ -40,6 +41,7 @@ class Wcl(unittest.TestCase):
         def transport(url,**kw):
             kw["source_proof"].update(raw_response_sha256="b"*64,raw_response_bytes=42)
             self.assertEqual(json.loads(kw["data"])["variables"]["specName"],"Fire")
+            self.assertEqual(json.loads(kw["data"])["variables"]["difficulty"],4)
             return reply
         with mock.patch.object(w.provider,"oauth_token",return_value="secret") as token, \
              mock.patch.object(w.provider,"request_json",side_effect=transport) as request:
@@ -48,6 +50,26 @@ class Wcl(unittest.TestCase):
             token.assert_called_once();request.assert_called_once()
             with self.assertRaisesRegex(ValueError,"ENCOUNTER_DRIFT"):
                 w.fetch_sample(self.scope,{"id":2,"name":"Other"},"id","secret")
+    def test_explicit_mythic_replay_and_distinct_evidence_identity(self):
+        from pydantic import ValidationError
+        req=w.Collect(**{**self.scope.model_dump(),"difficulty":5})
+        for invalid in (3,6,"4",4.0,True):
+            with self.assertRaises(ValidationError):
+                w.Collect(**{**self.scope.model_dump(),"difficulty":invalid})
+        reply={"data":{"worldData":{"encounter":{"id":1,"name":"Test",
+            "characterRankings":{"rankings":self.rows(),"page":1}}}}}
+        def transport(url,**kw):
+            self.assertEqual(json.loads(kw["data"])["variables"]["difficulty"],5)
+            kw["source_proof"].update(raw_response_sha256="b"*64,raw_response_bytes=42)
+            return reply
+        with mock.patch.object(w.provider,"oauth_token",return_value="secret"), \
+             mock.patch.object(w.provider,"request_json",side_effect=transport):
+            summary,proof=w.fetch_sample(req,self.boss,"id","secret")
+        docs=[w.compile_sample(summary,proof,r,self.boss,"c"*40,self.idx,
+            observed_at="2026-12-13T00:00:00Z")[0] for r in (self.scope,req)]
+        self.assertEqual([d["source"]["difficulty"] for d in docs],[4,5])
+        self.assertNotEqual(w.digest(w.canonical(docs[0]).encode()),w.digest(w.canonical(docs[1]).encode()))
+
     def test_mismatch_and_held(self):
         rows=self.rows()
         rows.append({"class":"Mage","spec":"Fire","name":"Other","server":{"id":2},
@@ -89,7 +111,11 @@ class Wcl(unittest.TestCase):
                 execute=lambda:write(root/rel,linked))
             with mock.patch.object(w.manifest,"verify_fresh_installed_environment"), \
                  mock.patch.object(w.season,"reuse_complete",return_value={"source_report_path":str(report)}):
-                self.assertEqual(w.season_scope(jobs,self.scope)["encounters"],[self.boss])
+                resolved=w.season_scope(jobs,self.scope)
+                self.assertEqual(resolved["encounters"],[self.boss])
+                self.assertEqual(resolved["difficulty"],4)
+                mythic=w.Collect(**{**self.scope.model_dump(),"difficulty":5})
+                self.assertEqual(w.season_scope(jobs,mythic)["difficulty"],5)
                 wrong=self.scope.model_copy(update={"encounter_id":999})
                 with mock.patch.object(w,"credentials",side_effect=AssertionError("unexpected credential read")):
                     with self.assertRaisesRegex(ValueError,"ENCOUNTER_NOT_IN_SCOPE"):

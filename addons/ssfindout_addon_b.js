@@ -44,7 +44,8 @@ document.addEventListener("DOMContentLoaded",()=>{
     el?.addEventListener("input",updateCombat);el?.addEventListener("change",updateCombat);
   }
   const boss=node("select");boss.id="addon-b-wcl-boss";boss.setAttribute("aria-label","WCL 보스");
-  const wclInfo=node("p","현재 설치 시즌의 공격대 · 신화 · 랭킹 1페이지","hint");
+  const wclInfo=node("p","현재 설치 시즌의 공격대 · 랭킹 1페이지","hint");
+  const difficultyLabel=id=>id===4?"영웅":id===5?"신화":"난이도 ID "+id;
   let wclScope=null;
   const chosenInfo=node("p","선택 0/3","hint");chosenInfo.id="addon-b-selected";
   const selectedBox=node("div");selectedBox.id="addon-b-selected-detail";
@@ -116,7 +117,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   function useEvidence(doc){
     evidence=doc;selected.clear();const s=doc.source;
-    sourceInfo.textContent=doc.character_class+"/"+doc.spec+" · "+s.encounter_name+" · 난이도 ID "+s.difficulty+
+    sourceInfo.textContent=doc.character_class+"/"+doc.spec+" · "+s.encounter_name+" · 난이도 ID "+s.difficulty+" ("+difficultyLabel(s.difficulty)+")"+
       " · "+s.observed_at+" · "+doc.builds.length+"종 / "+doc.observations+"관측 · "+doc.mapped_game_build+
       " 특성 데이터 연결 기준 · 조회 페이지 "+s.page+" · 집계 단위 "+s.observation_unit+
       (s.has_more_pages===true?" · 추가 페이지 있음":s.has_more_pages===false?" · 추가 페이지 없음":" · 추가 페이지 여부 미확인")+
@@ -150,17 +151,19 @@ document.addEventListener("DOMContentLoaded",()=>{
   const scopeBtn=btn("addon-b-wcl-scope","시즌 보스 확인",()=>action(async()=>{
     wclScope=null;boss.replaceChildren();
     const req=sourceRequest(),data=await api(prefix+"/wcl/scope",{method:"POST",payload:req});
-    wclScope=req;
+    if(![4,5].includes(data.difficulty))throw Error("WCL 난이도 범위를 확인하세요.");
+    wclScope={request:req,difficulty:data.difficulty};
     for(const e of data.encounters){const o=node("option",e.name);o.value=String(e.id);boss.append(o);}
-    wclInfo.textContent=data.raid_name+" · 신화 · 랭킹 1페이지 · 보스 선택";
+    wclInfo.textContent=data.raid_name+" · "+difficultyLabel(data.difficulty)+" · 랭킹 1페이지 · 보스 선택";
     status.textContent="조회할 보스를 선택하세요.";
   }));
   const collectWclBtn=btn("addon-b-wcl-collect","WCL 특성 조회",()=>action(async()=>{
     const req=sourceRequest();
-    if(!wclScope||JSON.stringify(req)!==JSON.stringify(wclScope))throw Error("시즌 보스 확인을 다시 실행하세요.");
+    if(!wclScope||JSON.stringify(req)!==JSON.stringify(wclScope.request))throw Error("시즌 보스 확인을 다시 실행하세요.");
     if(!boss.value)return;
     status.textContent="WCL 관측 자료 조회 중";
-    const d=await api(prefix+"/wcl/collect",{method:"POST",payload:{...req,encounter_id:Number(boss.value)}});
+    const d=await api(prefix+"/wcl/collect",{method:"POST",payload:{...req,difficulty:wclScope.difficulty,encounter_id:Number(boss.value)}});
+    if(d.evidence.source.difficulty!==wclScope.difficulty)throw Error("WCL 조회 난이도와 자료 출처가 일치하지 않습니다.");
     useEvidence(d.evidence);await lists();
     const a=d.diagnostics;
     status.textContent="조회 완료 · 랭킹 "+a.ranking_rows+"행 · 매핑 "+a.mapped_observations+"관측 · 미매핑 "+a.unmapped_observations+" · 보류 "+a.held_observations+" · 후보를 직접 선택하세요.";

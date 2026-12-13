@@ -28,6 +28,8 @@ $specName:String!,$page:Int!) {
  } }
 }"""
 
+DEFAULT_DIFFICULTY=4  # Heroic; explicit Mythic remains available for historical replay.
+
 class Scope(BaseModel):
     model_config=ConfigDict(extra="forbid")
     character_class:str=Field(min_length=1,max_length=32)
@@ -35,6 +37,7 @@ class Scope(BaseModel):
     game_build:str=Field(pattern=r"^\d+\.\d+\.\d+\.\d{5,6}$")
     manifest_sha256:str=Field(pattern=r"^[a-f0-9]{64}$")
     target_ilevel:StrictInt=Field(ge=1,le=1000)
+    difficulty:StrictInt=Field(default=DEFAULT_DIFFICULTY,ge=4,le=5)
 class Collect(Scope):
     encounter_id:StrictInt=Field(gt=0)
 
@@ -80,7 +83,7 @@ def season_scope(jobs,request):
     bosses=[dict(id=e["wcl_encounter_id"],name=e["name"]) for e in raid["encounters"]]
     need(0<len(bosses)<=80 and len({e["id"] for e in bosses})==len(bosses),"ADDON_B_WCL_BOSS_SCOPE")
     return dict(raid_id=raid["zone_id"],raid_name=raid["zone_name"],encounters=bosses,
-                difficulty=5,page=1,partition="provider_default_not_verified")
+                difficulty=request.difficulty,page=1,partition="provider_default_not_verified")
 
 def credentials(jobs):
     saved=jobs.source_credential_store.load()
@@ -92,7 +95,7 @@ def credentials(jobs):
 
 def fetch_sample(request,encounter,ident,secret,*,transport=urllib.request.urlopen):
     cls,spec=names(request.character_class,request.spec)
-    variables=dict(encounter=encounter["id"],difficulty=5,className=cls,specName=spec,page=1)
+    variables=dict(encounter=encounter["id"],difficulty=request.difficulty,className=cls,specName=spec,page=1)
     proof={}
     try:
         token=provider.oauth_token(provider.WCL_BASE+"/oauth/token",ident,secret,transport=transport)
@@ -155,7 +158,7 @@ def compile_sample(summary,proof,request,encounter,revision,index,*,observed_at=
     doc=dict(schema="addon_b_observed_evidence_v1",character_class=request.character_class,spec=request.spec,
         mapped_game_build=request.game_build,source_revision=revision,
         source=dict(provider="Warcraft Logs",observed_at=observed_at or datetime.datetime.now(datetime.timezone.utc).isoformat(),
-          encounter_id=encounter["id"],encounter_name=encounter["name"],difficulty=5,page=1,
+          encounter_id=encounter["id"],encounter_name=encounter["name"],difficulty=request.difficulty,page=1,
           partition="provider_default_not_verified",observation_unit=summary["identity_kind"],
           sample_sha256=digest(canonical(summary).encode()),
           analysis_sha256=digest(canonical(dict(report=report,diagnostics=diagnostics)).encode()),
@@ -194,7 +197,8 @@ def collect(jobs,updater,request):
     # Separate anonymous receipt; old evidence canonical bytes stay unchanged.
     audit=dict(schema="addon_b_wcl_collection_receipt_v1",evidence_id=saved["evidence_id"],
                source_revision=revision,game_build=request.game_build,
-               encounter_id=enc["id"],diagnostics=diagnostics,anonymous_sample=summary)
+               encounter_id=enc["id"],difficulty=doc["source"]["difficulty"],
+               diagnostics=diagnostics,anonymous_sample=summary)
     root=_safe_dir(jobs.root/"_addon_b_wcl_receipts")
     path=root/(saved["evidence_id"]+".json")
     need(not path.is_symlink(),"ADDON_B_WCL_RECEIPT_PATH")
