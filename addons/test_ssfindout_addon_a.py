@@ -438,7 +438,7 @@ class AddonAExecution(unittest.TestCase):
                 lines.append(json.dumps({"index":i,"target":v,"dps_mean":mean,
                     "phase":phase,"iterations":iters,"source":"NEW_NATIVE",
                     "case_key":hashlib.sha256((sid+str(i)).encode()).hexdigest()}))
-            (out/"V291_JOURNAL.jsonl").write_text("\\n".join(lines)+"\\n")
+            (out/"V291_JOURNAL.jsonl").write_text("\n".join(lines)+"\n")
             with sqlite3.connect(self.folder/"campaign.sqlite3") as db:
                 db.execute("UPDATE candidates SET state='COMPLETE',session_id=?,result=? WHERE ordinal=?",
                     (sid,json.dumps({"session_id":sid,"status":"BUDGET_EXHAUSTED",
