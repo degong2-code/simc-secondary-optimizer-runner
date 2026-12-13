@@ -226,6 +226,11 @@ def main():
             assert "저장 관측 출처 · Fixture encounter · 신화" in find("addon-b-plan").text
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
             click("addon-b-run")
+            # Reload intentionally restores the real confirmation dialog.
+            from selenium.webdriver.support import expected_conditions as EC
+            confirmation=wait.until(EC.alert_is_present())
+            assert "저장된 계획을 순차 계산할까요?" in confirmation.text
+            confirmation.accept()
             wait.until(lambda d:len(find("addon-b-results").find_elements(By.CSS_SELECTOR,".lab90-b-result"))==2)
             wait.until(lambda d:not find("addon-b-cancel").is_enabled())
             assert not find("addon-b-run").is_enabled()
