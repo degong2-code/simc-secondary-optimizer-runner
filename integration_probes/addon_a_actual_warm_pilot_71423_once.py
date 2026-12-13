@@ -28,6 +28,7 @@ from ssfindout_talent_conversion import file_sha, write_json
 B_RECEIPT_SHA="306b46e5b229473a84020191255ce40484da1a4a1b4aadfb48f101568eb44a60"
 CAP=64
 CHECKPOINTS=(16,24)
+ARCHIVED_ORIGIN_SHA="279126d7a60ade58f10cda7bdca9446969641286429ecf9bd5da8a1ffc0c8baf"
 
 
 def retain_native(output,archive):
@@ -91,10 +92,121 @@ def selected_pool(catalog,options,gear,stage_root):
     return [*first,third],pair
 
 
+
+def archived_preflight(directory):
+    """Verify original pilot proposal evidence before any new Native."""
+    prior=json.loads((directory/"receipt.json").read_bytes())
+    need(prior["status"]=="PASS_ACTUAL_A_PAIRED_CHECKPOINT_PILOT" and
+         prior["binary_sha256"]==CLI_SHA and prior["source_revision"]==PIN and
+         prior["origin_evidence"]["sha256"]==ARCHIVED_ORIGIN_SHA,
+         "PILOT_PREVIOUS_A_RECEIPT_SCOPE")
+    origin=directory/"origin-native.zip"
+    previous=directory/"target-baseline-24.zip"
+    with zipfile.ZipFile(previous) as z:
+        seal=json.loads(z.read("V291_SESSION.json"))
+    expected=next(x["proposal"]["vectors"] for x in prior["trials"] if x["arm"]=="warm")
+    actual=execution.research_archive_hints(origin,ARCHIVED_ORIGIN_SHA,target_seal=seal)
+    need(actual["vectors"]==expected and actual["proposal_only"] is True,
+         "PILOT_ARCHIVED_HINTS_REPLAY_DRIFT")
+    # Same source and different geometry must never be transferred.
+    with zipfile.ZipFile(origin) as z:
+        original_seal=json.loads(z.read("V291_SESSION.json"))
+    need(not execution.research_archive_hints(origin,ARCHIVED_ORIGIN_SHA,
+                target_seal=original_seal)["vectors"],"PILOT_ARCHIVE_SAME_PROFILE")
+    need(not execution.research_archive_hints(origin,ARCHIVED_ORIGIN_SHA,
+                target_seal=dict(seal,B=seal["B"]+1))["vectors"],"PILOT_ARCHIVE_GEOMETRY")
+    try:
+        execution.research_archive_hints(origin,"0"*64,target_seal=seal)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("PILOT_ARCHIVE_WRONG_SHA_ACCEPTED")
+    return prior,origin
+
+
+def archived_targets(*,prior,options,gear):
+    """Choose changed effect before any target DPS, same physical slots/IDs."""
+    crafts=json.loads(json.dumps(prior["selected_crafts"]))
+    tokens={r["options"]["embellishment"] for r in crafts}
+    choices={r["item_id"]:r for r in gear["choices"]["selectable_stat_craft"]}
+    need(all(r["item_id"] in choices and
+             "mage/fire" in choices[r["item_id"]]["compatible_dps_specs"] and
+             r["item_id"] in options[r["options"]["embellishment"]]["item_ids"]
+             for r in crafts),"PILOT_ARCHIVED_PHYSICAL_SCOPE_CHANGED")
+    change=next(((i,token) for i,r in enumerate(crafts) for token,e in sorted(options.items())
+                  if token not in tokens and r["item_id"] in e["item_ids"]),None)
+    need(change is not None,"PILOT_NO_DISTINCT_REGISTERED_EFFECT")
+    i,token=change;crafts[i]["options"]["embellishment"]=token
+    a,b,c=prior["selected_trinket_pool"]
+    return [("craft_change",[a,b],crafts,(16,32,64)),
+            ("craft_and_trinket_change",[a,c],crafts,(16,32))]
+
+
+def run_archived_targets(*,prior,origin,options,gear,controls,req,workspace,jobs,root,out,rec,save,phase):
+    targets=archived_targets(prior=prior,options=options,gear=gear)
+    rec["target_plans"]=[{"name":name,"trinkets":ids,"crafts":crafts,"checkpoints":list(points)}
+                         for name,ids,crafts,points in targets]
+    rec["planned_dps_native_ceiling"]=sum(2*points[-1] for _,_,_,points in targets)
+    save()
+    schema=execution.A_RESEARCH_SCHEMA
+    for target_index,(name,ids,crafts,points) in enumerate(targets):
+        folder=workspace/name
+        typed=dict(req,controls=dict(controls,trinket_ids=ids,embellishments=crafts))
+        phase(name.upper()+"_PREPARE")
+        execution.create_campaign(folder,typed,ids,crafts,sessions_root=root,
+                                  locked_trinket_ids=ids,research_cross_axis=True)
+        need(execution.campaign_status(folder,schema=schema)["counts"].get("PENDING")==1,
+             "PILOT_ARCHIVE_TARGET_PLAN")
+        target=execution.advance(folder,jobs,schema=schema,check_lane=True,measure_timing=True)
+        need(target["state"]=="PREPARED","PILOT_ARCHIVE_TARGET_PREPARE")
+        timing=folder/"V_ADDON_A_PHASE_TIMINGS.jsonl"
+        rec.setdefault("preparations",[]).append({"name":name,"session_id":target["session_id"],
+                      "timing":[json.loads(line) for line in timing.read_text().splitlines()]})
+        save()
+        previous=0
+        for checkpoint_index,checkpoint in enumerate(points):
+            # Alternate first arm by target/checkpoint; preserve identical budgets.
+            arms=("warm","baseline") if (target_index+checkpoint_index)%2==0 else ("baseline","warm")
+            for arm in arms:
+                phase(name.upper()+"_"+arm.upper()+"_"+str(checkpoint))
+                start=time.monotonic()
+                trial=execution.run_research_warm_trial(folder,jobs,target["ordinal"],arm=arm,
+                            max_new_native=checkpoint-previous,max_elapsed_seconds=900,
+                            **({"historical_origin":(origin,ARCHIVED_ORIGIN_SHA)} if arm=="warm" else {}))
+                elapsed=time.monotonic()-start
+                need(trial.get("status")!="NO_COMPATIBLE_HINTS","PILOT_ARCHIVE_NO_COMPATIBLE_HINTS")
+                result=trial["result"]
+                rec["trials"].append({"target":name,"arm":arm,"checkpoint":checkpoint,
+                    "elapsed_seconds":elapsed,"proposal":trial["proposal"],"status":result["status"],
+                    "completed_cases":result["completed_cases"],
+                    "native_attempts_cumulative":result["native_attempts_cumulative"],
+                    "new_native_this_invocation":result["new_native_this_invocation"],
+                    "summary":result["summary"],
+                    "confirmed_selected_pair_95":result["confirmed_selected_pair_95"]})
+                save()
+                need(result["native_attempts_cumulative"]==checkpoint and
+                     result["completed_cases"]==checkpoint and
+                     result["new_native_this_invocation"]==checkpoint-previous,
+                     "PILOT_ARCHIVE_CHECKPOINT_NOT_REACHED")
+                if checkpoint==points[-1]:
+                    arm_root=folder/"research_warm_trials"/str(target["ordinal"])/arm
+                    rec["trials"][-1]["evidence"]=retain_native(arm_root/"simc_results",
+                                     out/(name+"-"+arm+".zip"))
+                    save()
+            previous=checkpoint
+    rec["status"]="PASS_ACTUAL_A_ARCHIVED_ORIGIN_DIVERSE_PILOT"
+    rec["dps_native_attempts"]=sum(x["new_native_this_invocation"] for x in rec["trials"])
+    save()
+    print("A_WARM_ARCHIVE_PASS",json.dumps({"origin_new_native":0,
+        "dps_native_attempts":rec["dps_native_attempts"],
+        "environment_native_calls":rec["environment_native_calls"]},sort_keys=True),flush=True)
+
+
 def main():
     p=argparse.ArgumentParser()
     for n in ("cli-zip","prior-receipt","workspace","out"):
         p.add_argument("--"+n,type=pathlib.Path,required=True)
+    p.add_argument("--prior-a-pilot",type=pathlib.Path)
     a=p.parse_args()
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     workspace=a.workspace.resolve();workspace.mkdir(parents=True,exist_ok=False)
@@ -112,6 +224,14 @@ def main():
     app=None;sf=None
     save()
     try:
+        if a.prior_a_pilot is not None:
+            phase("ARCHIVED_ORIGIN_PREFLIGHT")
+            prior_a,archived_origin=archived_preflight(a.prior_a_pilot)
+            rec["archived_origin_sha256"]=ARCHIVED_ORIGIN_SHA
+            rec["origin_new_native"]=0
+            rec["scope"]="NEW_DIVERSE_A_PILOT_ARCHIVED_PROPOSALS_ONLY"
+            rec["planned_dps_native_ceiling"]=192
+            save()
         phase("EXACT_LIVE_AND_ARTIFACT")
         live=retail.discover(region="KR")
         rec["observed_live_build"]=live["game_build"];save()
@@ -170,7 +290,10 @@ def main():
             save();options=refresh.get("options")
         need(bool(options),"PILOT_VERIFIED_EMBELLISHMENTS_UNAVAILABLE")
         gear=gear_adapter.public_installed_v213_candidates(catalog,installed_manifest_sha256=sha)
-        ids,crafts=selected_pool(catalog,options,gear,stage)
+        if a.prior_a_pilot is not None:
+            ids,crafts=prior_a["selected_trinket_pool"],prior_a["selected_crafts"]
+        else:
+            ids,crafts=selected_pool(catalog,options,gear,stage)
         rec["selected_trinket_pool"]=ids;rec["selected_crafts"]=crafts;save()
         controls=core.standard_controls(("mage","fire"))
         controls.update(race="human",talents=talents,ilevel=334,final_T=None,
@@ -180,6 +303,11 @@ def main():
                  installed_season_game_build=BUILD,installed_manifest_sha256=sha,
                  user_socket_total=4,max_native_calls=CAP,max_new_native_this_invocation=4,
                  max_elapsed_seconds=900,continuous=True)
+        if a.prior_a_pilot is not None:
+            run_archived_targets(prior=prior_a,origin=archived_origin,options=options,gear=gear,
+                 controls=controls,req=req,workspace=workspace,jobs=jobs,root=root,out=out,
+                 rec=rec,save=save,phase=phase)
+            return
         folder=workspace/"research-campaign"
         schema=execution.A_RESEARCH_SCHEMA
         execution.create_campaign(folder,req,ids,crafts,sessions_root=root,
