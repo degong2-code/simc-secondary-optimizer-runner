@@ -81,3 +81,6 @@ DPS 관측 1순위와 95% 통계적 우위 판정은 구분한다. 기존 A와 �
 ## 2026-12-13 연구 진척 보충 (설계 초안 지위 유지)
 
 위 문서 작성 시점의 미구현 상태와 이후 연구 진척을 구분한다. 실제 WCL 보존 표본 49종/72관측, 공식 71401 trait 연결 및 실제 SimC init-only 변환 3종 PASS, 대표 그룹 분류 및 두 연구 제안 PASS는 [기존 연구 정본](ADDON_B_WCL_SOURCE_RESEARCH_20261211.md)과 CURRENT에 기록했다. 연구 구현은 제품 B API/실행/UI 구현이 아니다. 연구용 첫 비교 제안은 전문화 구성 우선 1/3/17이며 영웅 특성/선택 차이도 보존한다. 사용자 승인된 고정 선정 정책이나 새로운 Gate가 아니며, 그룹 빈도와 개별 빌드 빈도 및 SimC DPS를 구별한다. 다음 reusable conversion 및 기존 B-only 실행 경로 연계. 실제 설치 환경/생산 통합 미검증, V1117 유지.
+
+
+2026-12-13 later research implementation: shared exact installed-CLI/source converter and per-candidate SQLite cache implemented and actual Fire/71401 three proposed codes verified (2 prior reuses +1 new; reopen3/3). Production source admission/provider binding, B request planner/campaign/UI and actual DPS comparison not yet wired. See CURRENT and research note; no new product authority or default selection policy.
