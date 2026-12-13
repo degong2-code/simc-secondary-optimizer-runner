@@ -185,12 +185,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build exact combined REVIEW ZIP
         run: |
-          python integration_probes/v181_windows_beta_packager.py --include-addon-b --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_LAB98_REVIEW_20261213.zip
+          python integration_probes/v181_windows_beta_packager.py --include-addon-b --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_P5_SHARED_CRAFT_REVIEW_20261213.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import hashlib,pathlib; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_LAB98_REVIEW_20261213.zip'); print('AB_REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size)"
+          python -c "import hashlib,pathlib; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_P5_SHARED_CRAFT_REVIEW_20261213.zip'); print('AB_REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size)"
       - uses: actions/upload-artifact@v6
         with:
-          name: ssfindout-ab-lab98-review-20261213
-          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_LAB98_REVIEW_20261213.zip
+          name: ssfindout-ab-p5-shared-craft-review-20261213
+          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_P5_SHARED_CRAFT_REVIEW_20261213.zip
           if-no-files-found: error
           retention-days: 30
