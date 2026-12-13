@@ -90,7 +90,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   mode.value="joint";
   const trinketBox=node("div"),craftBox=node("div");
   const trinkets=new Map(),crafts=new Map();
-  const sharedSlots=new Map(),sharedEffects=new Set();
+  const sharedSlots=new Map(),sharedEffects=new Set(),sharedEffectLocks=new Set();
   let sharedRows=[],sharedIssue='',sharedSignature='',sharedGear=null;
   let scope=null,campaign=null,running=false,busy=false,stopRequested=false;
   let knownStatus=null,driverTask=null,cancelPending=false;
@@ -247,11 +247,11 @@ document.addEventListener("DOMContentLoaded",()=>{
     tSummary.title="기준 장신구 두 슬롯은 변경하지 않습니다. 목록을 클릭하여 후보 추가·제외합니다.";
     tStatus.textContent=stale?"전문화·목표 레벨·시즌이 변경되었습니다. 기존 후보 초기화 후 다시 선택하세요.":"";
     updateSharedEffectNote();
-    infoC.textContent=toggleC.checked?`공용 제작부위 ${sharedSlots.size}개 · 장식 효과 ${sharedEffects.size}개 · 물리 후보 ${combinedCraftPool().size}개 · 잠정 최대 ${countC}조합`:'장식 선택';
+    infoC.textContent=toggleC.checked?`공용 제작부위 ${sharedSlots.size}개 · 장식 효과 ${sharedEffects.size}개 (고정 ${sharedEffectLocks.size}) · 물리 후보 ${combinedCraftPool().size}개 · 잠정 최대 ${countC}조합`:'장식 선택';
     c.section.dataset.craftExplore=String(toggleC.checked);
     craftReset.hidden=!stale&&!crafts.size&&!pendingDrafts.size&&!sharedSlots.size&&!sharedEffects.size;craftReset.disabled=busy||running||cancelPending;
     craftNotice.textContent=toggleC.checked?(stale?'조건 변경 · 후보 초기화 필요':sharedIssue||craftImportError||(!sharedEffects.size&&!crafts.size?'공용 제작부위를 설정하고 장식 효과를 선택하세요.':'')):'';
-    sharedRoot.hidden=!toggleC.checked;syncSharedLocks();
+    sharedRoot.hidden=!toggleC.checked;if(toggleC.checked)syncSharedLocks();
     craftHeader.hidden=!toggleC.checked;craftSelected.hidden=!toggleC.checked||!crafts.size;pendingRoot.hidden=!toggleC.checked;editRoot.hidden=!toggleC.checked;syncDraftLocks();
     renderCraftCatalog();
     mini.textContent=enabled?(toggleC.checked&&pendingDrafts.size?`장식 ${pendingDrafts.size}개 구성 필요 · 계획 생성 전 확인`:stale?'조건 변경 · 후보 초기화 필요':n.total?`후보 조합 최대 ${n.total.toLocaleString('ko-KR')}개 · 계산 시간 증가`:'후보 추가 필요'):' ';
@@ -371,7 +371,8 @@ document.addEventListener("DOMContentLoaded",()=>{
       mode:mode.value,trinket_ids:isT()?[...trinkets.keys()]:null,
       embellishment_candidates:isC()?[...combinedCraftPool().values()].map(x=>x.value):null,
       locked_trinket_ids:isT()?[...trinkets.values()].filter(x=>x.lock).map(x=>x.value):null,
-      locked_embellishments:isC()?[...crafts.values()].filter(x=>x.lock).map(x=>x.value):null};
+      locked_embellishments:isC()?[...crafts.values()].filter(x=>x.lock).map(x=>x.value):null,
+      locked_effect_tokens:isC()&&sharedEffectLocks.size?[...sharedEffectLocks]:null};
     // The existing server plans and saves candidates without launching DPS.
     // The sole execution consent uses actual server counts, not the draft bound.
     stage("실제 조합 생성 및 저장");
@@ -485,7 +486,7 @@ document.addEventListener("DOMContentLoaded",()=>{
       const incomplete=stale||missing||toggleT.checked&&trinkets.size<2;
       rows.push(row('잠정 조합 상한',incomplete?'미확정':n.total.toLocaleString('ko-KR')+'개'));
       if(!incomplete&&n.total>0)rows.push(node('p','Native 최대 '+(n.total*64).toLocaleString('ko-KR')+'회 · 실제 비용 아님','lab83-muted'));
-      else rows.push(node('p',stale?'조건 변경 · 후보 초기화 필요':missing?'장식 '+missing+'개 구성 필요':toggleT.checked&&trinkets.size<2?'장신구 후보 2개 이상 선택':'현재 잠정 조합 없음','lab83-error'));
+      else rows.push(node('p',stale?'조건 변경 · 후보 초기화 필요':toggleC.checked&&sharedIssue?sharedIssue:missing?'장식 '+missing+'개 구성 필요':toggleT.checked&&trinkets.size<2?'장신구 후보 2개 이상 선택':'현재 잠정 조합 없음','lab83-error'));
       draftRail83.replaceChildren(...rows);
     }
     const active=Boolean(campaign&&(running||cancelPending||["ACTIVE","LAUNCHING","PREPARING"].includes(knownStatus?.current?.state)));
@@ -513,7 +514,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const pendingDrafts=new Map();let draftSequence=0;
   const editRoot=node('div','','lab71-edit-root');
   cDetails.insertBefore(editRoot,craftSearch);
-  function discardPending(){sharedSlots.clear();sharedEffects.clear();sharedRows=[];sharedIssue='';sharedSignature='';sharedSlotList.replaceChildren();pendingDrafts.clear();pendingRoot.replaceChildren();editor.open=false;editingKey=null;editorScope=null;editRoot.replaceChildren();}
+  function discardPending(){sharedSlots.clear();sharedEffects.clear();sharedEffectLocks.clear();sharedRows=[];sharedIssue='';sharedSignature='';sharedSlotList.replaceChildren();pendingDrafts.clear();pendingRoot.replaceChildren();editor.open=false;editingKey=null;editorScope=null;editRoot.replaceChildren();}
   function removeDraft(id){const d=pendingDrafts.get(id);if(!d)return;pendingDrafts.delete(id);d.card.remove();draw(true);}
   function draftLocked(){return busy||running||cancelPending||state.running||state.busy||scope!==null&&scope!==currentScope();}
 
@@ -577,7 +578,7 @@ document.addEventListener("DOMContentLoaded",()=>{
       [...sharedSlots].map(([s,t])=>[s,t.item.value,t.level.value,t.a.value,t.b.value]),currentCraftedDefaultIlevel()]);
     if(!force&&signature===sharedSignature&&sharedGear===state.seasonGear)return;
     sharedSignature=signature;sharedGear=state.seasonGear;sharedRows=[];sharedIssue='';
-    if(scope!==null&&scope!==currentScope())return;
+    if(scope!==null&&scope!==currentScope()||(!sharedSlots.size&&!sharedEffects.size))return;
     const metadata=craftMetadata(),matrix=craftChoiceMatrix(),matched=new Set(),seen=new Set();
     // The scratch row is never a common-form input or a saved template.
     const scratch=node('div','','gear-row'),inputs={};
@@ -654,7 +655,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(busy||running||cancelPending||state.running||state.busy)return;
     if(toggleC.checked){
       if(scope!==null&&scope!==currentScope())return;
-      try{bindScope();if(sharedEffects.has(token))sharedEffects.delete(token);else sharedEffects.add(token);draw(true);}catch(e){craftNotice.textContent=e.message;}
+      try{bindScope();if(sharedEffectLocks.has(token)){craftNotice.textContent='효과 고정을 해제한 후 제외하세요.';return;}if(sharedEffects.has(token))sharedEffects.delete(token);else sharedEffects.add(token);draw(true);}catch(e){craftNotice.textContent=e.message;}
     }else{
       const matches=normalRows().filter(row=>readRow(row,'embellishment')===token);
       if(matches.length){matches.at(-1).querySelector('.gear-clear').click();renderCraftCatalog();return;}
@@ -698,7 +699,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     const context=exploring?null:{freeIndex:used.indexOf(false),snapshot:equipmentLimitSelection()};
     const stale=scope!==null&&scope!==currentScope(),blocked=Boolean(stale||busy||running||cancelPending);
     const query=craftSearch.value.trim().toLowerCase();const counts=new Map();if(exploring){for(const token of sharedEffects)counts.set(token,1);}else for(const row of rows){const token=readRow(row,'embellishment');if(token)counts.set(token,(counts.get(token)||0)+1);}
-    const key=JSON.stringify([currentScope(),exploring,query,[...counts],blocked,pendingDrafts.size,editor.open,editingKey,context?.snapshot.craftTokens??null,used,context?.snapshot.specialIds??null,context?.snapshot.trinketIds??null,Boolean(state.running||state.busy)]);if(key===lastCraftCatalogKey&&lastCraftGear===state.seasonGear)return;lastCraftCatalogKey=key;lastCraftGear=state.seasonGear;
+    const key=JSON.stringify([currentScope(),exploring,query,[...counts],[...sharedEffectLocks],blocked,pendingDrafts.size,editor.open,editingKey,context?.snapshot.craftTokens??null,used,context?.snapshot.specialIds??null,context?.snapshot.trinketIds??null,Boolean(state.running||state.busy)]);if(key===lastCraftCatalogKey&&lastCraftGear===state.seasonGear)return;lastCraftCatalogKey=key;lastCraftGear=state.seasonGear;
     const effects=new Map();for(const [slot,opts] of matrix)for(const [token,meta] of opts){if(!effects.has(token))effects.set(token,{meta,slots:[]});effects.get(token).slots.push(slot);}
     craftCatalog.replaceChildren();
     for(const inherent of [false,true]){
@@ -715,6 +716,18 @@ document.addEventListener("DOMContentLoaded",()=>{
         const label=node('span','','inline-item-label');label.append(node('span',name,'inline-item-name'),node('span',inherent?slots.map(x=>slotNames[x]||x).join(' · '):'적용 부위 '+slots.length+'종','inline-item-role'));
         b.append(designEquipmentIcon(meta.material_item_id||meta.item_ids?.[0]||0),label,node('span',n?(n>1?String(n):''):(b.disabled?'':'+'),'inline-item-mark'));
         const cell=node('div','','lab69-effect-cell');cell.dataset.count=String(n);cell.append(b);
+        if(n&&exploring){
+          const pinned=sharedEffectLocks.has(token);
+          const pin=button(pinned?'고정 해제':'고정',()=>{
+            if(draftLocked())return;
+            if(sharedEffectLocks.has(token))sharedEffectLocks.delete(token);
+            else if(sharedEffectLocks.size<2)sharedEffectLocks.add(token);
+            else{craftNotice.textContent='장식 효과 고정은 최대 2종입니다.';return;}
+            draw(true);
+          },'lab69-add-variant');
+          pin.disabled=blocked||locked;pin.setAttribute('aria-label',name+' 효과 '+(pinned?'고정 해제':'고정'));pin.setAttribute('aria-pressed',String(pinned));
+          cell.dataset.canAdd='true';cell.append(pin);
+        }
         if(n&&!exploring&&!locked&&normalAvailable(token,context)){
           const extra=button('+1',()=>selectNormal(token,slots),'lab69-add-variant');extra.setAttribute('aria-label',name+' 다른 구성 추가');extra.title='같은 장식 1개 추가 · 다른 부위 또는 구성 선택';cell.dataset.canAdd='true';cell.append(extra);
         }
