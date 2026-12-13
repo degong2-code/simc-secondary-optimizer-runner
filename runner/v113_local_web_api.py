@@ -1661,6 +1661,9 @@ class LocalJobs:
             else local_source_keys.WindowsSourceCredentialStore())
         self.lock = threading.Lock()
         self.children = {}
+        # Optional combined addon app uses the same one-worker lane.
+        # Ordinary-only and existing A-only apps retain previous behavior.
+        self.shared_calculation_lane = False
         self.static_lock = threading.Lock()
         self.profile_stage_lock = threading.Lock()
         self.season_source_lock = threading.Lock()
@@ -4666,6 +4669,15 @@ class LocalJobs:
         except Exception as exc:
             raise blocked(exc) from None
 
+    def assert_calculation_idle(self, *, except_session=None):
+        """Existing active child/worker-lock evidence, including restart survivors."""
+        folders={self.root/sid for sid in tuple(self.children)}
+        if self.root.is_dir():
+            folders.update(p for p in self.root.iterdir()
+                           if KEY.fullmatch(p.name) and p.is_dir() and not p.is_symlink())
+        if any(p.name!=except_session and self.is_active(p) for p in folders):
+            raise HTTPException(409,detail={"code":"LOCAL_CALCULATION_LANE_BUSY"})
+
     def is_active(self, folder):
         key = folder.name
         child = self.children.get(key)
@@ -4804,6 +4816,7 @@ class LocalJobs:
 
     def launch(self, folder, *, cache_only=False):
         with self.lock:
+            if self.shared_calculation_lane:self.assert_calculation_idle(except_session=folder.name)
             if self.is_active(folder):
                 raise HTTPException(409,detail={"code":"SESSION_ALREADY_RUNNING"})
             try:
@@ -4863,6 +4876,7 @@ class LocalJobs:
                        cache_only=False, archive=None, sha=None, continuous=False,
                        expected_environment=None, progress=None):
         with self.lock:
+            if self.shared_calculation_lane:self.assert_calculation_idle(except_session=folder.name)
             if self.is_active(folder):
                 raise HTTPException(409,detail={"code":"SESSION_ALREADY_RUNNING"})
             queued_for_spawn=False
@@ -5261,12 +5275,22 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         mutation=request.method in ("POST","PUT","PATCH","DELETE")
         is_workspace=mutation and workspace_manager is not None and request.url.path==workspace_route
         is_prepare=mutation and request.url.path=="/api/v1/simc-updates/prepare-auto"
-        exclusive=is_workspace or is_prepare
+        # Opt-in combined app: serialize calculation-mutating HTTP operations
+        # against each other and workspace switching. GET and cancel stay usable.
+        # No new scheduler or separate worker lock.
+        lane_mutation=(mutation and jobs.shared_calculation_lane and
+            (request.url.path.startswith(("/api/v1/addon-a/","/api/v1/addon-b/",
+                                          "/api/v1/longrun/","/api/v1/sessions/")))
+            and not request.url.path.endswith("/cancel"))
+        exclusive=is_workspace or is_prepare or lane_mutation
         if mutation:
             with workspace_lock:
                 if workspace_pending:
                     return JSONResponse({"detail":{"code":"WORKSPACE_RESTART_REQUIRED"}},409)
                 if workspace_reserved or (exclusive and workspace_mutations):
+                    # Ordinary workspace/installation reservation retains its
+                    # existing semantics; simultaneous calculation requests
+                    # must retry rather than launch another worker.
                     return JSONResponse({"detail":{"code":"WORKSPACE_CHANGE_BUSY"}},409)
                 if exclusive:
                     workspace_reserved=True
@@ -7160,6 +7184,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     def result(session_id: str):
         return jobs.result(jobs.folder(session_id))
     if optional_web_extension is not None:
+        jobs.shared_calculation_lane=getattr(optional_web_extension,"shared_calculation_lane",False) is True
         optional_web_extension.mount(app,jobs)
     return app
 

@@ -1,0 +1,115 @@
+"""Actual combined local auth, source cache and B HTTP; no Native."""
+import copy,json,pathlib,sys,tempfile,unittest
+from unittest import mock
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/"runner"),str(ROOT)]
+from fastapi.testclient import TestClient
+import v113_local_web_api as web
+import ssfindout_addon_b_web as ext
+import ssfindout_addon_b_source as source
+import ssfindout_talent_conversion as conv
+import test_ssfindout_addon_b as fixture
+from tests.test_ssfindout_talent_conversion import raw_source,PAIRS,ALT
+
+class BWeb(unittest.TestCase):
+    def setUp(self):
+        self.f=fixture.AddonB();self.f.setUp();self.addCleanup(self.f.doCleanups)
+        self.root=self.f.folder.parent/"runs"
+        self.app=web.create_app(root=self.root,token="fixture-token",optional_web_extension=ext)
+        self.client=TestClient(self.app,base_url="http://127.0.0.1:8765")
+        self.headers={"x-simc-local-token":"fixture-token"}
+        self.prefix=ext.PREFIX+"/campaigns"
+        self.payload={"base_request":self.f.request,"selected_pairs":[PAIRS,ALT]}
+    def get(self,url):return self.client.get(url,headers=self.headers)
+    def post(self,url,data):return self.client.post(url,json=data,headers=self.headers)
+    def test_opt_in_and_auth_no_source_on_get(self):
+        plain=TestClient(web.create_app(root=self.root,token="fixture-token"),base_url="http://127.0.0.1:8765")
+        self.assertEqual(plain.get(self.prefix,headers=self.headers).status_code,404)
+        self.assertFalse(plain.app.state.jobs.shared_calculation_lane)
+        self.assertTrue(self.app.state.jobs.shared_calculation_lane)
+        self.assertEqual(self.client.get(self.prefix).status_code,403)
+        self.assertEqual(self.client.get(self.prefix,headers={**self.headers,"origin":"https://foreign.invalid"}).status_code,403)
+        with mock.patch.object(ext,"admitted_converter",side_effect=AssertionError("GET source")):
+            self.assertEqual(self.get(self.prefix).json(),{"campaign_ids":[]})
+            self.assertEqual(self.get("/api/v1/addon-a/campaigns").status_code,200)
+        self.assertFalse(self.root.exists())
+    def test_exact_plan_lifecycle_restart_and_busy_lane(self):
+        jobs=self.app.state.jobs
+        def prepare(request):
+            folder=jobs.root/self.f.sid;folder.mkdir(parents=True,exist_ok=True)
+            (folder/"V106_SESSION_IDENTITY.json").write_text("{}")
+            return self.f.jobs.longrun_prepare(request)
+        with mock.patch.object(ext,"admitted_converter",return_value=self.f.converter) as provider, \
+             mock.patch.object(jobs,"longrun_prepare",side_effect=prepare) as prep, \
+             mock.patch.object(jobs,"inputs",side_effect=self.f.jobs.inputs), \
+             mock.patch.object(jobs,"longrun_status",side_effect=self.f.jobs.longrun_status), \
+             mock.patch.object(jobs,"longrun_launch",side_effect=self.f.jobs.longrun_launch) as launch, \
+             mock.patch.object(jobs,"is_active",side_effect=lambda folder: folder.name=="b"*20), \
+             mock.patch.object(jobs,"longrun_result",side_effect=self.f.jobs.longrun_result), \
+             mock.patch.object(jobs,"longrun_result_context",side_effect=self.f.jobs.longrun_result_context):
+            result=self.post(self.prefix,self.payload)
+            self.assertEqual(result.status_code,200,result.text)
+            doc=result.json();url=self.prefix+"/"+doc["campaign_id"]
+            self.assertEqual(doc["planned_count"],2)
+            self.assertNotIn("binary",str(doc["plan"]))
+            provider.assert_called_once()
+            self.assertEqual(self.get(url+"/plan").status_code,200)
+            prep.assert_not_called();launch.assert_not_called()
+            other=jobs.root/("b"*20);other.mkdir()
+            blocked=self.post(url+"/advance",{})
+            self.assertEqual(blocked.status_code,409,blocked.text)
+            prep.assert_not_called()
+            other.rmdir()
+            self.assertEqual(self.post(url+"/advance",{}).json()["state"],"PREPARED")
+            self.assertEqual(self.post(url+"/advance",{}).json()["state"],"ACTIVE")
+            restored=TestClient(web.create_app(root=self.root,token="fixture-token",optional_web_extension=ext),
+                                 base_url="http://127.0.0.1:8765")
+            self.assertEqual(restored.get(url,headers=self.headers).json()["current"]["state"],"ACTIVE")
+            self.f.complete_core()
+            self.assertEqual(self.post(url+"/advance",{}).json()["state"],"COMPLETE")
+            self.assertEqual(self.get(url+"/comparison").json()["rows"][0]["talents"],"ABC")
+            provider.assert_called_once()
+    def test_duplicate_input_and_explicit_cached_conversion(self):
+        with mock.patch.object(ext,"admitted_converter",return_value=self.f.converter) as provider, \
+             mock.patch.object(conv.Converter,"convert",side_effect=AssertionError("repeat init")):
+            duplicate={**self.payload,"selected_pairs":[PAIRS,PAIRS[::-1]]}
+            self.assertEqual(self.post(self.prefix,duplicate).status_code,422)
+            provider.assert_not_called()
+            r=self.post(ext.PREFIX+"/convert",self.payload)
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual([x["talents"] for x in r.json()["conversions"]],["ABC","DEF"])
+            self.assertEqual(r.json()["new_dps_native_calls"],0)
+
+class TraitProvider(unittest.TestCase):
+    def test_pinned_source_cache_and_corruption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)/"sources";raw=raw_source();rev="a"*40;build="12.1.7.71401"
+            blob=conv.git_blob(raw)
+            with mock.patch.object(source.source,"discover_generated_tree",return_value={"trait_data.inc":{"sha":blob,"size":len(raw)}}) as tree, \
+                 mock.patch.object(source.source,"fetch_generated_blob",return_value=raw) as fetch:
+                self.assertEqual(source.trait_bytes(root,rev,build),(raw,blob))
+                self.assertEqual(source.trait_bytes(root,rev,build),(raw,blob))
+                tree.assert_called_once();fetch.assert_called_once()
+                (root/rev/"trait_data.inc").write_bytes(raw+b"changed")
+                with self.assertRaisesRegex(ValueError,"TRAIT_SOURCE_CACHE_INVALID"):
+                    source.trait_bytes(root,rev,build)
+    def test_managed_binding_and_existing_season_admission(self):
+        f=fixture.AddonB();f.setUp();self.addCleanup(f.doCleanups)
+        app=web.create_app(root=f.folder.parent/"runs",token="fixture-token")
+        jobs=app.state.jobs;updater=app.state.simc_updates
+        req=web.LongRunStartRequest.model_validate(f.request)
+        active=dict(source_revision_full=req.revision,revision_short=req.revision[:7],
+                    source_game_build=req.installed_season_game_build,sha256=conv.file_sha(f.exe))
+        raw=raw_source()
+        with mock.patch.object(web,"_v680_exact_installed_optional_document",return_value={"fixture":True}) as admission, \
+             mock.patch.object(updater,"_read",return_value={"active":active}), \
+             mock.patch.object(updater,"_binary",return_value=str(f.exe)), \
+             mock.patch.object(source,"trait_bytes",return_value=(raw,conv.git_blob(raw))) as trait:
+            c=source.admitted_converter(jobs,updater,req)
+            self.assertEqual(c.identity["binary_sha256"],active["sha256"])
+            admission.assert_called_once();trait.assert_called_once()
+            active["source_game_build"]="12.1.7.99999"
+            with self.assertRaisesRegex(ValueError,"MANAGED_SIMC_BUILD_UNVERIFIED"):
+                source.admitted_converter(jobs,updater,req)
+            trait.assert_called_once()
+if __name__=="__main__":unittest.main()

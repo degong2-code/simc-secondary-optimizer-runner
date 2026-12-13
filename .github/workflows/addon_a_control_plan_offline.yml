@@ -6,6 +6,7 @@ on:
       - 'addons/**'
       - 'runner/v113_local_web_api.py'
       - 'runner/ssfindout_talent_conversion.py'
+      - 'runner/v229_simc_only_source_seed.py'
       - 'integration_probes/addon_b_campaign_plan_once.py'
       - 'runner/webui/app.js'
       - '.github/workflows/addon_a_control_plan_offline.yml'
@@ -31,6 +32,8 @@ jobs:
 
       - name: Optional Addon A authenticated HTTP and checkpoint tests (no Native)
         run: python -u addons/test_ssfindout_addon_a_web.py -v
+      - name: Combined A/B local API and installed-source binding tests (no Native)
+        run: python -u addons/test_ssfindout_addon_b_web.py -v
       - name: Check optional and core JavaScript syntax
         run: |
           node --check addons/ssfindout_addon_a.js
