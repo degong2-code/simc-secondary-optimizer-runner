@@ -422,18 +422,25 @@ class AddonAExecution(unittest.TestCase):
            "options":{"crafted_stats":"32/36","embellishment":"unresolved_effect"}}
         rows=[a,b,c,d]
         trinkets=[{"item_id":i,"category":"trinket"} for i in (11,22)]
-        catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets}}}}
+        catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets,
+            "finger":[{"item_id":i,"category":"selectable_stat_craft"}
+                      for i in (103,104)]}}}}
         installed={"installed_embellishments":{"options":{
             "test_effect":{"item_ids":[103]}}}}
         root=self.folder.parent
+        proof={103:{"kind":"unique_equipped","limit_category_id":71,
+                    "equipment_quantity":2}}
         with mock.patch.object(owner,"find_verified_installed_season_environment",
                                return_value=(installed,catalog)), \
-             mock.patch.object(owner,"read_trinket_equipment_limits",return_value={}), \
+             mock.patch.object(owner,"read_trinket_equipment_limits",return_value=proof) as reader, \
              mock.patch.object(emb,"effective_installed_options",
                                wraps=effective_installed_options) as registry:
             plans=list(iter_start_requests(self.request,embellishment_candidates=rows,
                 mode="embellishments",sessions_root=root))
             registry.assert_called_once()
+            reader.assert_called_once()
+            self.assertEqual(reader.call_args.kwargs["item_ids"],{11,22,103})
+            self.assertEqual(reader.call_args.kwargs["crafted_ids"],{103})
             self.assertEqual(registry.call_args.args[0],
                 root/"_fresh_season_sources"/"wago_12.1.7.71319"/"fresh_source"/
                 ("v212_installed_"+"b"*20+".json"))
@@ -461,6 +468,68 @@ class AddonAExecution(unittest.TestCase):
                     "WHERE state='UNRESOLVED'").fetchone()[0],2)
             self.jobs.longrun_prepare.assert_not_called()
             self.jobs.longrun_launch.assert_not_called()
+
+    def test_added_reagent_repeat_vs_physical_item_repeat(self):
+        from ssfindout_addon_a import iter_start_requests
+        import v216_environment_build_coordinator as owner
+        self.request["controls"].update(trinket_ids=[11,22],embellishments=[])
+        a={"slot":"finger1","item_id":103,"ilevel":334,
+           "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}
+        b={**copy.deepcopy(a),"slot":"finger2"}
+        c={**copy.deepcopy(b),"item_id":104}
+        d={**copy.deepcopy(c),"item_id":105}
+        d["options"]["embellishment"]="other_effect"
+        catalog={"catalog":{"gear":{"slot_groups":{
+            "trinket":[{"item_id":i,"category":"trinket"} for i in (11,22)],
+            "finger":[{"item_id":i,"category":"selectable_stat_craft"}
+                      for i in (103,104,105)]}}}}
+        installed={"installed_embellishments":{"options":{
+            "test_effect":{"item_ids":[103,104]},
+            "other_effect":{"item_ids":[105]}}}}
+        def plans(limits):
+            with mock.patch.object(owner,"find_verified_installed_season_environment",
+                                   return_value=(installed,catalog)), \
+                 mock.patch.object(owner,"read_trinket_equipment_limits",
+                                   return_value=limits) as reader:
+                result=list(iter_start_requests(self.request,
+                    embellishment_candidates=[a,b,c,d],mode="embellishments",
+                    sessions_root=self.folder.parent))
+            reader.assert_called_once()
+            self.assertEqual(reader.call_args.kwargs["item_ids"],{11,22,103,104,105})
+            self.assertEqual(reader.call_args.kwargs["crafted_ids"],{103,104,105})
+            return result
+        def pair(result,x,y):
+            return next(p for p in result if p["controls"]["embellishments"]==[x,y])
+        missing=plans({})
+        self.assertEqual(pair(missing,a,b)["reason"],
+                         "ADDON_A_REPEAT_PHYSICAL_ITEM_SOURCE_PENDING")
+        self.assertNotIn("start_request",pair(missing,a,b))
+        self.assertEqual(pair(missing,a,b)["status"],"EMBELLISHMENT_SOURCE_PENDING")
+        # Different exact ItemIDs, even with the same token, are not held
+        # for a made-up per-effect quantity or proc certificate.
+        self.assertIn("start_request",pair(missing,a,c))
+        self.assertIn("start_request",pair(missing,a,d))
+        cap=lambda qty:{"kind":"unique_equipped","limit_category_id":71,
+                        "equipment_quantity":qty}
+        limited=plans({103:cap(1),104:cap(1)})
+        self.assertEqual(pair(limited,a,b)["reason"],
+                         "ADDON_A_CRAFT_UNIQUE_EQUIPPED_LIMIT_EXCEEDED")
+        self.assertEqual(pair(limited,a,c)["status"],"OBSERVED_SOURCE_CONFLICT")
+        self.assertIn("start_request",pair(limited,a,d))
+        permitted=plans({103:cap(2),104:cap(2)})
+        self.assertIn("start_request",pair(permitted,a,b))
+        self.assertEqual(pair(permitted,a,b)["source_check"]
+                         ["observed_craft_limit_item_ids"],[103])
+        cross=plans({103:cap(1),11:cap(1)})
+        self.assertEqual(pair(cross,a,d)["reason"],
+                         "ADDON_A_CRAFT_UNIQUE_EQUIPPED_LIMIT_EXCEEDED")
+        shared=plans({103:{"kind":"embellishment","limit_category_id":9,
+                           "equipment_quantity":2}})
+        self.assertIn("start_request",pair(shared,a,b))
+        self.assertEqual(pair(shared,a,b)["source_check"]
+                         ["positive_total_embellishment_count"],2)
+        self.jobs.longrun_prepare.assert_not_called()
+        self.jobs.longrun_launch.assert_not_called()
 
     def test_positive_trinket_conflict_precedes_missing_added_effect_source(self):
         from ssfindout_addon_a import iter_start_requests
