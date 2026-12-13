@@ -93,3 +93,6 @@ DPS 관측 1순위와 95% 통계적 우위 판정은 구분한다. 기존 A와 �
 
 
 2026-12-13 later implementation: explicit compact evidence import + actual optional B UI REVIEW, exact saved candidate provenance and observed counts, source/representativeness uncertainty, selected group/ID-rank difference, saved budgets, existing browser campaign lifecycle and observed comparison. 45 focused tests and initial real Chrome synthetic core PASS; latest polish verification per CURRENT. Actual Fire compact JSON exported and independently matched, no real B Native or user PC; not official UI/package promotion. No live WCL/automatic representative policy; exact input compatibility and managed-source provider required.
+
+
+2026-12-13 later actual attempt: real Windows B installed-season Native one-shot (12/candidate,36 combined diagnostic ceiling) stopped before environment build at exact Live mismatch71401→71423. Actual compatibility discovery matched official71423 source only; TLS error accessing official nightly, no matching project cache. No new profile init/DPS/compile/WCL. Prior WCL and converted codes remain historical evidence; 3437 Live trait records unchanged in compared71401/71423 source, but new binary/season execution identity must be verified. See CURRENT for actual receipts and recovery priority; not actual B acceptance or release approval.
