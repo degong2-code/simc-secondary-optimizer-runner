@@ -1,5 +1,5 @@
 """Pure transport and diagnostic checks, no network or CLI."""
-import pathlib,sys,unittest
+import pathlib,sys,unittest,tempfile
 sys.path[:0]=[str(pathlib.Path(__file__).resolve().parents[1]/p) for p in ("runner","integration_probes")]
 import addon_b_talent_conversion_once as a
 def trait(entry,tree,*,hero=0,node=None,kind=0,rank=1,grant=False):
@@ -24,7 +24,7 @@ class Conversion(unittest.TestCase):
     def test_manual_replay_trace(self):
         common="\n".join(f"adding x (node={i} entry={i} rank=1/1)" for i in (1,2,3))
         common+="\nactivating sub tree Sunfury (id=39)\ngranted free hero x (node=5 entry=5)\ngranted free hero x (node=6 entry=6)\n"
-        manual=common+"adding spec tier (node=8 entry=8 rank=1/1)\nadding spec tier (node=8 entry=9 rank=2/2)"
+        manual=common.replace("(id=39)","(39)")+"adding spec tier (node=8 entry=8 rank=1/1)\nadding spec tier (node=8 entry=9 rank=2/2)"
         replay=common+"adding selection x (node=4 entry=4 rank=1/1)\nadding spec tier (node=8 entry=8 rank=3/1)"
         self.assertEqual(a.observed_trace(manual,self.idx,self.p,replay=False)["effective_pairs"],
                          a.observed_trace(replay,self.idx,self.p,replay=True)["effective_pairs"])
@@ -34,4 +34,15 @@ class Conversion(unittest.TestCase):
             a.observed_trace(replay.replace("id=39","id=41"),self.idx,self.p,replay=True)
         with self.assertRaisesRegex(ValueError,"TRACE_EFFECTIVE_DIFF"):
             a.observed_trace(replay.replace("adding selection x (node=4 entry=4 rank=1/1)",""),self.idx,self.p,replay=True)
+    def test_saved_profile_decoding_actual_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d=pathlib.Path(tmp)
+            (d/"input.simc").write_text(a.profile(self.p),encoding="utf-8")
+            (d/"generated.simc").write_text("talents=ABC\n",encoding="utf-8-sig")
+            common="\n".join(f"adding x (node={i} entry={i} rank=1/1)" for i in (1,2,3))
+            common+="\nactivating sub tree Sunfury (39)\ngranted free hero x (node=5 entry=5)\ngranted free hero x (node=6 entry=6)\n"
+            common+="adding spec tier (node=8 entry=8 rank=1/1)\nadding spec tier (node=8 entry=9 rank=2/2)"
+            (d/"stdout.log").write_text(common,encoding="utf-8")
+            (d/"stderr.log").write_bytes(b"")
+            self.assertEqual(a.read_init(d,self.p,self.idx)[0],"ABC")
 if __name__=="__main__": unittest.main()

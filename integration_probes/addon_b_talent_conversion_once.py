@@ -16,7 +16,7 @@ CLASS,SPEC=8,63
 TAIL=re.compile(r',\s*"[^"]*"\s*,\s*\{([^}]*)\}\s*,\s*\{([^}]*)\}\s*,\s*(\d+)\s*,\s*(\d+)\s*\},\s*$')
 ADD=re.compile(r"\badding .*?\(node=(\d+) entry=(\d+) rank=(\d+)/(\d+)\)")
 GRANT=re.compile(r"\bgranted free .*?\(node=(\d+) entry=(\d+)\)")
-HERO=re.compile(r"\bactivating sub tree .*?\(id=(\d+)\)")
+HERO=re.compile(r"\bactivating sub tree .*?\((?:id=)?(\d+)\)")
 HASH=re.compile(r"^talents=([A-Za-z0-9+/]+)\s*$",re.M)
 
 def need(ok,reason):
@@ -131,14 +131,44 @@ def run_init(exe,out,p,index,receipt,*,code=None):
     (out/"stdout.log").write_bytes(result.stdout)
     (out/"stderr.log").write_bytes(result.stderr)
     need(result.returncode==0,"SIMC_PROFILE_INIT_EXIT_"+str(result.returncode))
-    raw=(out/"generated.simc").read_text(encoding="utf8-sig")
+    return read_init(out,p,index,code=code)
+
+def read_init(out,p,index,*,code=None):
+    inp=out/"input.simc"
+    need(inp.read_text(encoding="utf-8")==profile(p,code),"INIT_INPUT_CHANGED")
+    raw=(out/"generated.simc").read_text(encoding="utf-8-sig")
     hashes=HASH.findall(raw);need(len(hashes)==1,"GENERATED_HASH_MISSING_OR_AMBIGUOUS")
     if code is not None: need(hashes[0]==code,"REIMPORT_HASH_CHANGED")
-    proof=observed_trace((result.stdout+result.stderr).decode("utf8","replace"),index,p,replay=code is not None)
+    proof=observed_trace(((out/"stdout.log").read_bytes()+(out/"stderr.log").read_bytes()).decode("utf8","replace"),index,p,replay=code is not None)
     proof.update(talents=hashes[0],input_sha256=file_sha(inp),generated_sha256=file_sha(out/"generated.simc"),
                  stdout_sha256=file_sha(out/"stdout.log"),stderr_sha256=file_sha(out/"stderr.log"))
     write_json(out/"proof.json",proof)
     return hashes[0],proof
+
+# Exact bytes from failed validation run 49065772434 / artifact16655578327.
+# Its first SimC process returned 0 and saved the profile; only Python
+# decoding failed. Reuse the sealed files instead of repeating that process.
+PRIOR_FILES={
+    "input.simc":"65bc42e8e3204c7392d2ebaefea7ad2a0c34b18f3684f1958f5f3e2b3abdf143",
+    "generated.simc":"4efa4f0df1eb0357bc6253dfdbda1cfea255081ce51477e8b2ba6340690aea5a",
+    "stdout.log":"f8f63efcd89e29298a1013faf5c6766faec8f8bbc137ee6524325a83e19bf428",
+    "stderr.log":"7b820924f264f319ee5b68ac3e46e32c8a39a42e486c08e5fdb6e89d006f0cb8",
+}
+PRIOR_RECEIPT="4d30096c6787065f8b986686c345d4686d7c460e35b1484fe8499afda9aaaac2"
+
+def reuse_first(prior,out,p,index,receipt):
+    need(file_sha(prior/"receipt.json")==PRIOR_RECEIPT,"PRIOR_RECEIPT_MISMATCH")
+    previous=json.loads((prior/"receipt.json").read_bytes())
+    need(previous["source_sha"]==PIN and previous["binary_sha256"]==CLI_SHA and
+         previous["sample_json_sha256"]==SAMPLE_SHA and previous["profile_init_attempts"]==1 and
+         previous["cases"][0]["pairs_sha256"]==ROWS[1],"PRIOR_IDENTITY_MISMATCH")
+    src=prior/"row1"/"manual"
+    for name,sha in PRIOR_FILES.items(): need(file_sha(src/name)==sha,"PRIOR_FILE_MISMATCH "+name)
+    out.mkdir()
+    for name in PRIOR_FILES: shutil.copyfile(src/name,out/name)
+    code,proof=read_init(out,p,index)
+    receipt["reused_profile_initializations"]+=1
+    return code,proof
 
 def get_cli(zip_path,scratch):
     need(file_sha(zip_path)==CLI_ZIP_SHA,"CLI_ZIP_SHA_MISMATCH")
@@ -158,12 +188,13 @@ def get_cli(zip_path,scratch):
 def main():
     p=argparse.ArgumentParser()
     for k in ("sample","cli-zip","out","scratch"): p.add_argument("--"+k,type=pathlib.Path,required=True)
+    p.add_argument("--prior",type=pathlib.Path)
     a=p.parse_args()
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     scratch=a.scratch.resolve();scratch.mkdir(parents=True,exist_ok=False)
     receipt=dict(status="STARTED",source_sha=PIN,game_build=BUILD,sample_json_sha256=SAMPLE_SHA,
                  cli_zip_sha256=CLI_ZIP_SHA,binary_sha256=CLI_SHA,trait_git_blob=TRAIT_BLOB,
-                 profile_init_attempts=0,compile_attempts=0,wcl_requests=0,native_dps_calls=0,
+                 profile_init_attempts=0,reused_profile_initializations=0,compile_attempts=0,wcl_requests=0,native_dps_calls=0,
                  cases=[],representative_selection_verified=False,production_changed=False)
     try:
         raw=a.sample.read_bytes();need(digest(raw)==SAMPLE_SHA,"SAMPLE_SHA_MISMATCH")
@@ -187,7 +218,10 @@ def main():
             rec=dict(row=number,count=builds[number-1]["count"],pairs_sha256=ROWS[number],
                      status="STARTED",selected_hero=projection["hero"],observed_pairs=sorted(projection["observed"].items()))
             receipt["cases"].append(rec);write_json(out/"receipt.json",receipt)
-            code,manual=run_init(exe,case/"manual",projection,index,receipt)
+            if number==1 and a.prior:
+                code,manual=reuse_first(a.prior,case/"manual",projection,index,receipt)
+            else:
+                code,manual=run_init(exe,case/"manual",projection,index,receipt)
             _,replay=run_init(exe,case/"replay",projection,index,receipt,code=code)
             need(manual["effective_pairs"]==replay["effective_pairs"],"REPLAY_ACTIVE_TRAITS_DIFF")
             rec.update(status="PASS",talents=code,manual=manual,replay=replay)
