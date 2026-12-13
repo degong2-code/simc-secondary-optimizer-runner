@@ -500,6 +500,16 @@ class AddonAExecution(unittest.TestCase):
             return result
         def pair(result,x,y):
             return next(p for p in result if p["controls"]["embellishments"]==[x,y])
+        # A new installed-source search must also hold a duplicate ItemID
+        # if its exact installed registry is missing, without holding distinct IDs.
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=None):
+            absent=list(iter_start_requests(self.request,
+                embellishment_candidates=[a,b,c,d],mode="embellishments",
+                sessions_root=self.folder.parent))
+        self.assertEqual(pair(absent,a,b)["reason"],
+                         "ADDON_A_REPEAT_PHYSICAL_ITEM_SOURCE_PENDING")
+        self.assertIn("start_request",pair(absent,a,c))
         missing=plans({})
         self.assertEqual(pair(missing,a,b)["reason"],
                          "ADDON_A_REPEAT_PHYSICAL_ITEM_SOURCE_PENDING")
