@@ -262,6 +262,9 @@ await tree.find(e=>e.tagName==="BUTTON"&&e.textContent==="입력 모델 만들�
 assert.equal(localCalls,1);
 assert.deepEqual(seasonModuleDraft(),[manual]); // registration is not selection
 let localRow=node("season-module-list").children.find(r=>flatten(r).some(e=>e.textContent==="Future input"));
+const moduleStatus=row=>row.querySelector(".lab88-module-state");
+assert.equal(moduleStatus(localRow).dataset.state,"off");
+assert.equal(moduleStatus(localRow).getAttribute("role"),"status");
 tree=flatten(localRow);
 const localInput=tree.find(e=>e.tagName==="TEXTAREA");
 const examples=tree.find(e=>e.tagName==="SELECT");examples.value="1";examples.listeners.change[0]();
@@ -300,6 +303,7 @@ assert.throws(()=>buildRequest(),err=>err.localInputCode==="USER_SEASON_MODULE_E
 assert.deepEqual(seasonModuleDraft(),[manual]);
 await refreshSeasonModules();
 localRow=node("season-module-list").children.find(r=>flatten(r).some(e=>e.textContent==="Future input"));
+assert.equal(moduleStatus(localRow).dataset.state,"pending");
 tree=flatten(localRow);
 assert.equal(tree.find(e=>e.tagName==="TEXTAREA").value,"42:7|33:1|new:9");
 assert.deepEqual(seasonModuleDraft(),[manual]);
@@ -308,6 +312,8 @@ tree.find(e=>e.tagName==="BUTTON"&&e.textContent==="입력 적용").listeners.cl
 requireAppliedSeasonModuleInputs();
 const localRef=seasonModuleDraft().find(r=>r.definition_id===localDoc.definition_id);
 assert.equal(localRef.manual_assignments.future_option,"42:7|33:1|new:9");
+const appliedRow=node("season-module-list").children.find(r=>flatten(r).some(e=>e.textContent==="Future input"));
+assert.equal(moduleStatus(appliedRow).dataset.state,"applied");
 assert.equal(seasonModuleDraft().length,2);
 assert.deepEqual(JSON.parse(JSON.stringify(buildRequest().controls.season_modules)),seasonModuleDraft());
 localRow=node("season-module-list").children.find(r=>flatten(r).some(e=>e.textContent==="Future input"));
