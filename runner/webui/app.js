@@ -10001,7 +10001,7 @@ function clearHistoryView(){
   resetSelectiveDraftControls();
   refreshHistoryControls();
 }
-async function openHistoryResult(id){
+async function openHistoryResult(id,{scrollToDetail=false}={}){
   if(state.busy)return;
   const epoch=++state.historyEpoch;
   try{
@@ -10020,6 +10020,13 @@ async function openHistoryResult(id){
     refreshResultNavigation();refreshHistoryControls();
     switchView("results");
     setNotice("계산 기록 열람 · 현재 입력 및 실행 대상 유지 · 새 Native 0회");
+    if(scrollToDetail&&snapshot.result&&!$("filled-result").hidden){
+      // The result view resets scroll on entry. Move only after the
+      // requested, non-stale saved result is actually rendered.
+      const detail=$("result-panel"),header=document.querySelector(".topbar");
+      const offset=(header?.getBoundingClientRect().bottom||0)+12;
+      window.scrollTo({top:Math.max(0,window.scrollY+detail.getBoundingClientRect().top-offset),behavior:"auto"});
+    }
   }catch(error){
     if(epoch===state.historyEpoch)
       setNotice("계산 기록 조회 실패: "+error.message,true,"inline");
