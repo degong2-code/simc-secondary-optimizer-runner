@@ -347,10 +347,16 @@ def _added_craft_physical_check(controls,sources):
     Do not assert unrestricted equip from a missing record. Explicit bonus
     variants cannot borrow a default physical proof.
     """
-    options=sources.get("embellishment_options")
-    if options is None:return None,None,[],2
-    limits=sources.get("added_craft_physical_limits",{})
     rows=controls["embellishments"]
+    options=(sources or {}).get("embellishment_options")
+    if options is None:
+        # Old saved campaigns and source-free structural unit planning stay
+        # untouched. A new installed-source search may not treat missing
+        # registry evidence as approval to duplicate a physical ItemID.
+        repeated=len({r["item_id"] for r in rows})<len(rows)
+        return None,("ADDON_A_REPEAT_PHYSICAL_ITEM_SOURCE_PENDING"
+                     if repeated else None),[],2
+    limits=sources.get("added_craft_physical_limits",{})
     ids={}
     groups={}
     observed=[]
@@ -534,7 +540,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                 yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT","reason":conflict}
                 continue
         physical_ids=[];craft_cap=2
-        if sources is not None and mode!="trinkets":
+        if source_loaded and mode!="trinkets":
             conflict,repeat_pending,physical_ids,craft_cap=_added_craft_physical_check(
                 candidate["controls"],sources)
             if conflict:
