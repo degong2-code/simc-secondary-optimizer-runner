@@ -348,7 +348,7 @@ def _added_craft_physical_check(controls,sources):
     variants cannot borrow a default physical proof.
     """
     options=sources.get("embellishment_options")
-    if options is None:return None,None,[]
+    if options is None:return None,None,[],2
     limits=sources.get("added_craft_physical_limits",{})
     rows=controls["embellishments"]
     ids={}
@@ -358,9 +358,6 @@ def _added_craft_physical_check(controls,sources):
         cid=proof["limit_category_id"];quantity=proof["equipment_quantity"]
         n,cap=groups.get(cid,(0,quantity))
         groups[cid]=(n+1,min(cap,quantity))
-    for iid in controls["trinket_ids"]:
-        proof=sources["limits"].get(iid)
-        if proof is not None and proof["kind"]=="unique_equipped":add(proof)
     cap=2
     for row in rows:
         iid=row["item_id"];raw=row["options"]
@@ -376,18 +373,24 @@ def _added_craft_physical_check(controls,sources):
             # These crafted rows already consume one each; never count
             # their limit-category observations as extra effects.
             cap=min(cap,proof["equipment_quantity"])
+    # Only cross-category groups that actually include a craft here.
+    # Pure trinket conflicts keep their existing validator and reason.
+    for iid in controls["trinket_ids"]:
+        proof=sources["limits"].get(iid)
+        if (proof is not None and proof["kind"]=="unique_equipped" and
+                proof["limit_category_id"] in groups):add(proof)
     if any(n>q for n,q in groups.values()):
-        return "ADDON_A_CRAFT_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",None,sorted(set(observed))
+        return "ADDON_A_CRAFT_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",None,sorted(set(observed)),cap
     if len(rows)>cap:
-        return "V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED",None,sorted(set(observed))
+        return "V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED",None,sorted(set(observed)),cap
     for iid,copies in ids.items():
         if len(copies)<2:continue
         if not all("embellishment" in r["options"] and
                    "bonus_id" not in r["options"] and
                    iid in options.get(r["options"]["embellishment"],{}).get("item_ids",[])
                    for r in copies) or iid not in limits:
-            return None,"ADDON_A_REPEAT_PHYSICAL_ITEM_SOURCE_PENDING",sorted(set(observed))
-    return None,None,sorted(set(observed))
+            return None,"ADDON_A_REPEAT_PHYSICAL_ITEM_SOURCE_PENDING",sorted(set(observed)),cap
+    return None,None,sorted(set(observed)),cap
 
 
 def _positive_total(user,sources):
@@ -530,9 +533,9 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
             if conflict:
                 yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT","reason":conflict}
                 continue
-        physical_ids=[]
+        physical_ids=[];craft_cap=2
         if sources is not None and mode!="trinkets":
-            conflict,repeat_pending,physical_ids=_added_craft_physical_check(
+            conflict,repeat_pending,physical_ids,craft_cap=_added_craft_physical_check(
                 candidate["controls"],sources)
             if conflict:
                 yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT",
@@ -588,6 +591,10 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                         yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT","reason":reason}
                         continue
                     count=None
+                if count is not None and count>craft_cap:
+                    yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT",
+                           "reason":"V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"}
+                    continue
                 if small and count!=2:
                     yield {**candidate,"status":"EXACT_TWO_SOURCE_PENDING",
                            "reason":"ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING"}
