@@ -933,7 +933,11 @@ const apply=Function("state","$","field","valueInt",
         self.assertIn('gear-section gear-trinkets',gear)
         self.assertIn('gear-section gear-special',gear)
         profile=form.split('<section class="panel profile-panel"',1)[1].split('</section>',1)[0]
-        craft=form.split('id="design-task-enhance"',1)[1].split('<section class="panel conditions-panel"',1)[0]
+        # Lab90: crafted embellishments belong to the character/equipment pane.
+        character=form.split('id="design-task-character"',1)[1].split('id="design-task-enhance"',1)[0]
+        craft=character.split('<section class="panel craft-panel"',1)[1].split('</section>',1)[0]
+        self.assertNotIn('id="crafted-rows"',form.split('id="design-task-enhance"',1)[1])
+        self.assertEqual(form.count('id="crafted-rows"'),1)
         self.assertIn('gear-section gear-embellishments profile-embellishments',craft)
         for ident in ('targets','duration'):
             self.assertIn('id="'+ident+'"',profile)

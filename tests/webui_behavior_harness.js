@@ -31,6 +31,7 @@ function element(tag="div") {
     get selectedOptions(){return this.options.filter(o=>o.value===this.value);},
     options:[], listeners:{},
     append(...items){
+      for(const item of items)if(item&&typeof item==="object"&&item.parentNode)item.remove();
       this.children.push(...items);
       for(const item of items)if(item&&typeof item==="object")item.parentNode=this;
       for(const item of items){
@@ -39,6 +40,13 @@ function element(tag="div") {
       }
     },
     appendChild(item){this.append(item);return item;},
+    before(...items){
+      const parent=this.parentNode;if(!parent)return;
+      for(const item of items)if(item&&typeof item==="object"&&item.parentNode)item.remove();
+      const index=parent.children.indexOf(this);if(index<0)return;
+      parent.children.splice(index,0,...items);
+      for(const item of items)if(item&&typeof item==="object")item.parentNode=parent;
+    },
     remove(){
       if(this.parentNode){
         this.parentNode.children=this.parentNode.children.filter(x=>x!==this);
@@ -46,7 +54,16 @@ function element(tag="div") {
       }
     },
     replaceChildren(...items){this._text="";this.children=[];this.options=[];this.append(...items);},
-    querySelector(key){if(!selectors.has(key))selectors.set(key,element());return selectors.get(key);},
+    querySelector(key){
+      // Lab88 moves the real direct-child heading into a new header. Model
+      // this DOM relation, not a detached synthetic selector placeholder.
+      if(key===":scope > label")return this.children.find(c=>c?.tagName==="LABEL")??null;
+      if(key===".lab88-module-state"){
+        const search=n=>{for(const c of n.children??[]){if(c?.matches?.(key))return c;const found=c&&typeof c==="object"?search(c):null;if(found)return found;}return null;};
+        return search(this);
+      }
+      if(!selectors.has(key))selectors.set(key,element());return selectors.get(key);
+    },
     querySelectorAll(){return [];},
     addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);},
     setAttribute(key,value){(this.attributes??={})[key]=String(value);},

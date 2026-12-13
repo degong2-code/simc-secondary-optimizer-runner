@@ -22,18 +22,18 @@ class OptionsEditorial(unittest.TestCase):
         self.assertEqual(html.count('id="crafted-rows"'),1)
         self.assertEqual(html.count('id="special-rows"'),1)
         form=html.split('<form id="optimizer-form"',1)[1].split('</form>',1)[0]
-        # Lab50O relocates the existing crafted controls into enhancement.
-        # Keep single form ownership and ensure special equipment is not moved.
+        # Lab90 places crafted controls with character/equipment.
+        # Keep single form ownership and preserve both exact control IDs.
         character=form.split('id="design-task-character"',1)[1].split('id="design-task-enhance"',1)[0]
         enhance=form.split('id="design-task-enhance"',1)[1]
         self.assertIn('id="input-title"',character)
         self.assertIn('id="equipment-title"',character)
         self.assertIn('id="special-rows"',character)
-        self.assertNotIn('id="crafted-rows"',character)
-        self.assertIn('id="crafted-rows"',enhance)
-        self.assertIn('profile-embellishments',enhance)
+        self.assertIn('id="crafted-rows"',character)
+        self.assertNotIn('id="crafted-rows"',enhance)
+        self.assertIn('profile-embellishments',character)
         self.assertNotIn('id="special-rows"',enhance)
-        self.assertLess(enhance.index('id="crafted-rows"'),enhance.index('id="conditions-title"'))
+        self.assertLess(form.index('id="crafted-rows"'),form.index('id="conditions-title"'))
         self.assertLess(form.index('id="conditions-title"'),form.index('id="start-btn"'))
 
     def test_source_identifier_and_optional_icon_routes_are_non_authoritative(self):
