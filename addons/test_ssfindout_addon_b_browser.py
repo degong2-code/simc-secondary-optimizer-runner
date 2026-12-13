@@ -23,6 +23,12 @@ def server(home):
     (home/"evidence.json").write_text(json.dumps(web_fixture.evidence_fixture(f.request)))
     app=web.create_app(root=home/"runs",optional_web_extension=ext)
     jobs=app.state.jobs;ext.admitted_converter=lambda *a,**k:f.converter
+    ext.wcl.season_scope=lambda jobs,req:dict(raid_name="Fixture raid",encounters=[dict(id=3421,name="Fixture encounter")])
+    def observed(jobs,updater,req):
+        assert req.encounter_id==3421 and req.character_class=="mage" and req.spec=="fire"
+        saved=ext.evidence.save(jobs,web_fixture.evidence_fixture(f.request))
+        return dict(evidence=saved,diagnostics=dict(ranking_rows=5,mapped_observations=5,unmapped_observations=0,held_observations=1))
+    ext.wcl.collect=observed
     prepares=0;launches=0
     def prepare(request):
         nonlocal prepares,launches
@@ -90,6 +96,18 @@ def main():
                 assert find("addon-a-panel")
             driver.get(url);ready()
             driver.execute_script("document.getElementById('addon-b-file').closest('details').open=true")
+            driver.execute_script("""
+                document.getElementById('spec').value='mage/fire';
+                document.getElementById('season-game-build').value=arguments[0].installed_season_game_build;
+                state.verifiedInstalledBuildFromThisPage=arguments[0].installed_season_game_build;
+                state.seasonGear={...state.seasonGear,installed_manifest_sha256:arguments[0].installed_manifest_sha256};
+                verifiedInstalledGearScopeMatchesRun=()=>true;
+            """,request)
+            click("addon-b-wcl-scope")
+            wait.until(lambda d:"Fixture raid" in find("addon-b-panel").text)
+            click("addon-b-wcl-collect")
+            wait.until(lambda d:"조회 완료" in find("addon-b-status").text)
+            assert "3종 / 5관측" in find("addon-b-source").text
             find("addon-b-file").send_keys(str(home/"evidence.json"))
             click("addon-b-import")
             wait.until(lambda d:"3종 / 5관측" in find("addon-b-source").text)

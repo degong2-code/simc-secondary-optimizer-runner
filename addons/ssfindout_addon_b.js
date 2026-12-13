@@ -20,12 +20,12 @@ document.addEventListener("DOMContentLoaded",()=>{
   combatTargets.min="2";combatTargets.max="40";combatTargets.step="1";combatTargets.value="3";
   const combatDuration=node("input");combatDuration.id="addon-b-duration";combatDuration.type="number";
   combatDuration.min="1";combatDuration.max="3600";combatDuration.step="1";combatDuration.placeholder="공통 설정";
-  function field(label,input){
+  function combatField(label,input){
     const box=node("div","","field"),l=node("label",label);l.htmlFor=input.id;box.append(l,input);return box;
   }
-  const targetField=field("대상 수",combatTargets);targetField.hidden=true;
+  const targetField=combatField("대상 수",combatTargets);targetField.hidden=true;
   const combatBox=node("div","","combat-grid");
-  combatBox.append(field("전투 유형",combatMode),targetField,field("전투 시간 (초)",combatDuration));
+  combatBox.append(combatField("전투 유형",combatMode),targetField,combatField("전투 시간 (초)",combatDuration));
   const combatHint=node("p","","hint");combatHint.id="addon-b-combat-hint";
   function combatLabel(c){
     return c&&Number.isInteger(c.targets)&&Number.isInteger(c.duration_seconds)?
@@ -119,7 +119,8 @@ document.addEventListener("DOMContentLoaded",()=>{
     sourceInfo.textContent=doc.character_class+"/"+doc.spec+" · "+s.encounter_name+" · 난이도 ID "+s.difficulty+
       " · "+s.observed_at+" · "+doc.builds.length+"종 / "+doc.observations+"관측 · "+doc.mapped_game_build+
       " 특성 데이터 연결 기준 · 조회 페이지 "+s.page+" · 집계 단위 "+s.observation_unit+
-      ". 실제 로그 빌드·파티션·기간 및 모집단 대표성 미확정. 가져온 자료의 출처는 자체 인증되지 않았습니다.";
+      (s.has_more_pages===true?" · 추가 페이지 있음":s.has_more_pages===false?" · 추가 페이지 없음":" · 추가 페이지 여부 미확인")+
+      ". 실제 로그 빌드·파티션·기간 및 모집단 대표성 미확정. 저장 자료의 출처는 독립 인증되지 않았습니다.";
     drawCandidates();
   }
   async function lists(){

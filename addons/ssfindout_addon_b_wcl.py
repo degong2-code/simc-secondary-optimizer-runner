@@ -14,7 +14,7 @@ import v242_authenticated_season_source_stage as season
 import v212_environment_manifest as manifest
 import v229_simc_only_source_seed as simc_source
 from ssfindout_talent_conversion import ACTORS,source_metadata,project,canonical,digest,need
-from ssfindout_addon_b_source import trait_bytes
+from ssfindout_addon_b_source import trait_bytes,_safe_dir,_atomic
 from ssfindout_wcl_observed_sample import summarize
 from ssfindout_observed_groups import analyze
 import ssfindout_addon_b_evidence as evidence
@@ -180,4 +180,12 @@ def collect(jobs,updater,request):
     summary,proof=fetch_sample(request,enc,ident,secret)
     doc,diagnostics=compile_sample(summary,proof,request,enc,revision,index,hero_labels=labels)
     saved=evidence.save(jobs,doc)
+    # Separate anonymous receipt; old evidence canonical bytes stay unchanged.
+    audit=dict(schema="addon_b_wcl_collection_receipt_v1",evidence_id=saved["evidence_id"],
+               source_revision=revision,game_build=request.game_build,
+               encounter_id=enc["id"],diagnostics=diagnostics,anonymous_sample=summary)
+    root=_safe_dir(jobs.root/"_addon_b_wcl_receipts")
+    path=root/(saved["evidence_id"]+".json")
+    need(not path.is_symlink(),"ADDON_B_WCL_RECEIPT_PATH")
+    _atomic(path,canonical(audit).encode())
     return dict(evidence=saved,diagnostics=diagnostics)
