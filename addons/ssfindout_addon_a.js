@@ -236,14 +236,22 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(pins.length>2||pins.some(x=>!eligible.includes(x)))return 0;
     const valid=items=>pins.every(x=>items.includes(x))&&
       required.every(token=>items.some(x=>effectToken(x.value)===token));
-    let n=valid([])?1:0; // zero/one rows require positive inherent-source evidence on server
-    for(let i=0;i<eligible.length;i++){
-      const a=eligible[i];if(valid([a]))n++;
-      for(let j=i+1;j<eligible.length;j++){
-        const b=eligible[j];if(a.value.slot!==b.value.slot&&valid([a,b]))n++;
-      }
+    // Count, do not materialize a Cartesian product during every UI draw.
+    // Zero/one rows are only possible on positive inherent evidence at server.
+    let n=Number(valid([]));
+    if(pins.length===2)return Number(pins[0].value.slot!==pins[1].value.slot&&valid(pins));
+    if(pins.length===1){
+      n+=Number(valid(pins));
+      for(const x of eligible)if(x.value.slot!==pins[0].value.slot&&valid([pins[0],x]))n++;
+      return n;
     }
-    return n;
+    const counts=list=>{const by=new Map();for(const x of list)by.set(x.value.slot,(by.get(x.value.slot)||0)+1);return by;};
+    const pairs=list=>choose(list.length,2)-[...counts(list).values()].reduce((sum,k)=>sum+choose(k,2),0);
+    if(!required.length)return n+eligible.length+pairs(eligible);
+    const a=eligible.filter(x=>effectToken(x.value)===required[0]);
+    if(required.length===1)return n+a.length+pairs(eligible)-pairs(eligible.filter(x=>effectToken(x.value)!==required[0]));
+    const b=eligible.filter(x=>effectToken(x.value)===required[1]),ac=counts(a),bc=counts(b);
+    return a.length*b.length-[...ac].reduce((sum,[slot,k])=>sum+k*(bc.get(slot)||0),0);
   }
   function previewCount(pool=combinedCraftPool()){const t=isT()?rawPairs(trinkets,2):1;
     const c=isC()?craftPreviewCount(pool):1;
@@ -408,7 +416,7 @@ document.addEventListener("DOMContentLoaded",()=>{
       status.textContent=preparationNotice83;return;
     }
     stage("계산 시작 확인");
-    const message="서버 확인 조합 "+doc.planned_count+"개 중 계산 대기 "+pending+"개 · 제외 "+excluded+"개 · 원본 확인 필요 "+unresolved+"개.\n\nNative 최대 "+(pending*64).toLocaleString("ko-KR")+"회 (실제 비용 아님). 이 PC에서 계산을 시작할까요? 중단할 수 있으며 탭을 닫으면 다음 조합은 시작되지 않습니다. 취소하면 계산하지 않고 저장된 계획만 남깁니다.";
+    const message="서버 확인 조합 "+doc.planned_count+"개 중 계산 대기 "+pending+"개 · 제외 "+excluded+"개 · 원본 확인 필요 "+unresolved+"개.\n\nNative 최대 "+(pending*64).toLocaleString("ko-KR")+"회 (실제 비용 아님). 계산 대기는 최종 프로필 검증 전 상태입니다. 이 PC에서 계산을 시작할까요? 중단할 수 있으며 탭을 닫으면 다음 조합은 시작되지 않습니다. 취소하면 계산하지 않고 저장된 계획만 남깁니다.";
     if(window.confirm(message))approvedCampaign=campaign;
     else {preparationNotice83="계산 시작 취소 · 계산 기록에서 다시 시작할 수 있습니다.";status.textContent=preparationNotice83;setNotice(status.textContent,false,"inline");}
     });}finally{
@@ -548,10 +556,19 @@ document.addEventListener("DOMContentLoaded",()=>{
   const sharedSerialization=node('div');sharedSerialization.id='addon-a-shared-serialization';sharedSerialization.hidden=true;
   sharedRoot.append(sharedTitle,sharedHint,sharedActions,sharedSlotList,sharedSerialization);
   cDetails.insertBefore(sharedRoot,craftSelected);
+  function craftRowKey(r){
+    // Property insertion order is not a physical item difference.
+    // Preserve exact options and absence of explicit level; no slot equivalence.
+    return JSON.stringify([r.slot,r.item_id,Object.hasOwn(r,'ilevel')?[r.ilevel]:[],
+      Object.entries(r.options).sort(([a],[b])=>a.localeCompare(b))]);
+  }
   function combinedCraftPool(){
-    // Exact row identity only; legacy locks retain priority on an identical row.
-    const pool=new Map(crafts);
-    for(const r of sharedRows){const k=JSON.stringify(r);if(!pool.has(k))pool.set(k,{value:r,lock:false});}
+    const pool=new Map();
+    for(const v of crafts.values()){
+      const k=craftRowKey(v.value);
+      if(!pool.has(k)||v.lock)pool.set(k,v);
+    }
+    for(const r of sharedRows){const k=craftRowKey(r);if(!pool.has(k))pool.set(k,{value:r,lock:false});}
     return pool;
   }
   function sharedOccupied(){return new Set(selectedPhysicalSlotRows().filter(x=>!x.craft).map(x=>x.slot));}
@@ -575,10 +592,14 @@ document.addEventListener("DOMContentLoaded",()=>{
       function add(k,label,tag='select'){const l=node('label',label,'lab64-field'),e=node(tag);e.dataset.field=k;e.setAttribute('form','addon-a-candidate-input-scope');e.setAttribute('aria-label',(slotNames[slot]||slot)+' '+label);l.append(e);body.append(l);return e;}
       const item=add('item_id','제작장비'),level=add('ilevel','아이템레벨','input'),a=add('stat_a','스탯 1'),b=add('stat_b','스탯 2');
       level.type='number';level.min='1';level.max='1000';level.step='1';level.placeholder=craftedLevelPlaceholder(currentCraftedDefaultIlevel());
-      setOpts(item,sharedItems(slot,matrix,metadata).map(x=>[x.item_id,namedItem(x.item_id)+' · #'+x.item_id]),'제작장비 선택');
+      const choices=sharedItems(slot,matrix,metadata).map(x=>[x.item_id,namedItem(x.item_id)+' · #'+x.item_id]);
+      setOpts(item,choices,'제작장비 선택');item.dataset.sharedChoices=JSON.stringify(choices);
       for(const el of [a,b])setOpts(el,Object.entries(statNames),'스탯 선택');
       const note=node('p','','hint');card.append(note);
-      sharedSlots.set(slot,{card,item,level,a,b,note});sharedSlotList.append(card);
+      sharedSlots.set(slot,{card,item,level,a,b,note,choiceGear:state.seasonGear,
+        choiceItems:state.seasonGear?.choices?.selectable_stat_craft,
+        choiceEffects:state.seasonGear?.embellishments??state.options?.embellishments,
+        choiceScope:currentScope()});sharedSlotList.append(card);
       body.addEventListener('change',()=>updateCompact());draw(true);
     }catch(e){craftNotice.textContent=e.message;}
   }
@@ -590,11 +611,17 @@ document.addEventListener("DOMContentLoaded",()=>{
     sharedSlotSelect.disabled=locked||!available.length;sharedAdd.disabled=locked||!available.length;
     for(const [slot,t] of sharedSlots){
       // Retain an unavailable explicit choice instead of silently replacing it.
-      const choices=sharedItems(slot,matrix,metadata).map(x=>[x.item_id,namedItem(x.item_id)+' · #'+x.item_id]);
-      const desired=t.item.value;
-      if(desired&&!choices.some(([id])=>String(id)===desired))choices.push([desired,'기존 선택 #'+desired+' · 원본 확인 필요']);
-      const sig=JSON.stringify(choices);
-      if(t.item.dataset.sharedChoices!==sig){setOpts(t.item,choices,'제작장비 선택',desired);t.item.dataset.sharedChoices=sig;}
+      const items=state.seasonGear?.choices?.selectable_stat_craft,
+        effects=state.seasonGear?.embellishments??state.options?.embellishments,now=currentScope();
+      if(t.choiceGear!==state.seasonGear||t.choiceItems!==items||t.choiceEffects!==effects||t.choiceScope!==now){
+        const choices=sharedItems(slot,matrix,metadata).map(x=>[x.item_id,namedItem(x.item_id)+' · #'+x.item_id]);
+        const desired=t.item.value;
+        if(desired&&!choices.some(([id])=>String(id)===desired))choices.push([desired,'기존 선택 #'+desired+' · 원본 확인 필요']);
+        const sig=JSON.stringify(choices);
+        if(t.item.dataset.sharedChoices!==sig){setOpts(t.item,choices,'제작장비 선택',desired);t.item.dataset.sharedChoices=sig;}
+        // Presentation identity only; final serializer rechecks live source.
+        Object.assign(t,{choiceGear:state.seasonGear,choiceItems:items,choiceEffects:effects,choiceScope:now});
+      }
       for(const e of t.card.querySelectorAll('input,select,button'))e.disabled=locked;
     }
   }
@@ -625,7 +652,7 @@ document.addEventListener("DOMContentLoaded",()=>{
           for(const [k,v] of Object.entries(fields))inputs[k].value=v;
           const [row]=selectedGear(sharedSerialization.id,'embellishments');
           if(!row)throw Error('공용 제작장비의 정확한 구성을 확인할 수 없습니다.');
-          const key=JSON.stringify(row);
+          const key=craftRowKey(row);
           if(!seen.has(key)){seen.add(key);sharedRows.push(row);}
           matched.add(token);count++;
         }
