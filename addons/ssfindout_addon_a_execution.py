@@ -67,12 +67,14 @@ def _open(folder, *, schema=A_SCHEMA):
 
 def create_campaign(folder, base_request, trinket_ids=None,
                     embellishment_candidates=None, *, mode="joint", sessions_root=None,
-                    locked_trinket_ids=None, locked_embellishments=None):
+                    locked_trinket_ids=None, locked_embellishments=None,
+                    locked_effect_tokens=None):
     """Explicit local creation, lazy plan consumption, no preparation/Native."""
     plans=iter_start_requests(base_request,trinket_ids,
         embellishment_candidates,mode=mode,sessions_root=sessions_root,
         locked_trinket_ids=locked_trinket_ids,
-        locked_embellishments=locked_embellishments)
+        locked_embellishments=locked_embellishments,
+        locked_effect_tokens=locked_effect_tokens)
     return _create_campaign(folder,plans,mode=mode,schema=A_SCHEMA)
 
 
