@@ -229,8 +229,24 @@ document.addEventListener("DOMContentLoaded",()=>{
   // Lab65 presentation: theoretical candidate bound, not admitted plan or actual calls.
   function choose(n,k){if(k<0||n<k)return 0;if(k===0)return 1;if(k===1)return n;if(k===2)return n*(n-1)/2;return 0;}
   function rawPairs(map,k){const pins=[...map.values()].filter(v=>v.lock).length;return choose(map.size-pins,k-pins);}
-  function previewCount(){const t=isT()?rawPairs(trinkets,2):1;
-    const c=isC()?[0,1,2].reduce((sum,k)=>sum+rawPairs(combinedCraftPool(),k),0):1;
+  function craftPreviewCount(pool){
+    const rows=[...pool.values()],occupied=sharedOccupied();
+    const pins=rows.filter(x=>x.lock),required=[...sharedEffectLocks];
+    const eligible=rows.filter(x=>!occupied.has(x.value.slot));
+    if(pins.length>2||pins.some(x=>!eligible.includes(x)))return 0;
+    const valid=items=>pins.every(x=>items.includes(x))&&
+      required.every(token=>items.some(x=>effectToken(x.value)===token));
+    let n=valid([])?1:0; // zero/one rows require positive inherent-source evidence on server
+    for(let i=0;i<eligible.length;i++){
+      const a=eligible[i];if(valid([a]))n++;
+      for(let j=i+1;j<eligible.length;j++){
+        const b=eligible[j];if(a.value.slot!==b.value.slot&&valid([a,b]))n++;
+      }
+    }
+    return n;
+  }
+  function previewCount(pool=combinedCraftPool()){const t=isT()?rawPairs(trinkets,2):1;
+    const c=isC()?craftPreviewCount(pool):1;
     return {t,c,total:t*c};}
   function refreshAAdmission(n=previewCount(),enabled=toggleT.checked||toggleC.checked,stale=scope!==null&&scope!==currentScope()){
     const sharedBlocked=state.busy||state.running||Boolean(state.pendingStartId)||state.executionStatusUncertain||!state.token;
@@ -238,22 +254,24 @@ document.addEventListener("DOMContentLoaded",()=>{
     runBtn.disabled=busy||running||cancelPending||sharedBlocked||!campaign||knownStatus?.current===null;
   }
   function updateCompact(){if(!compactReady)return;
-    if(toggleC.checked)refreshSharedRows();
-    const enabled=toggleT.checked||toggleC.checked, n=previewCount();
-    const countT=rawPairs(trinkets,2),countC=[0,1,2].reduce((sum,k)=>sum+rawPairs(combinedCraftPool(),k),0);
+    const metadata=craftMetadata(),matrix=craftChoiceMatrix();
+    if(toggleC.checked)refreshSharedRows(false,{metadata,matrix});
+    const pool=combinedCraftPool();
+    const enabled=toggleT.checked||toggleC.checked, n=previewCount(pool);
+    const countT=rawPairs(trinkets,2),countC=isC()?n.c:0;
     infoT.textContent=`고정 ${[...trinkets.values()].filter(v=>v.lock).length}/2`;
     const stale=scope!==null&&scope!==currentScope();
     tSummary.textContent=stale?"조건 변경 · 후보 초기화 필요":`후보 ${trinkets.size}개 · 잠정 ${countT.toLocaleString("ko-KR")}조합`;
     tSummary.title="기준 장신구 두 슬롯은 변경하지 않습니다. 목록을 클릭하여 후보 추가·제외합니다.";
     tStatus.textContent=stale?"전문화·목표 레벨·시즌이 변경되었습니다. 기존 후보 초기화 후 다시 선택하세요.":"";
     updateSharedEffectNote();
-    infoC.textContent=toggleC.checked?`공용 제작부위 ${sharedSlots.size}개 · 장식 효과 ${sharedEffects.size}개 (고정 ${sharedEffectLocks.size}) · 물리 후보 ${combinedCraftPool().size}개 · 잠정 최대 ${countC}조합`:'장식 선택';
+    infoC.textContent=toggleC.checked?`공용 제작부위 ${sharedSlots.size}개 · 장식 효과 ${sharedEffects.size}개 (고정 ${sharedEffectLocks.size}) · 물리 후보 ${pool.size}개 · 부위 충돌 제외 최대 ${countC}조합`:'장식 선택';
     c.section.dataset.craftExplore=String(toggleC.checked);
     craftReset.hidden=!stale&&!crafts.size&&!pendingDrafts.size&&!sharedSlots.size&&!sharedEffects.size;craftReset.disabled=busy||running||cancelPending;
     craftNotice.textContent=toggleC.checked?(stale?'조건 변경 · 후보 초기화 필요':sharedIssue||craftImportError||(!sharedEffects.size&&!crafts.size?'공용 제작부위를 설정하고 장식 효과를 선택하세요.':'')):'';
-    sharedRoot.hidden=!toggleC.checked;if(toggleC.checked)syncSharedLocks();
+    sharedRoot.hidden=!toggleC.checked;if(toggleC.checked)syncSharedLocks(matrix,metadata);
     craftHeader.hidden=!toggleC.checked;craftSelected.hidden=!toggleC.checked||!crafts.size;pendingRoot.hidden=!toggleC.checked;editRoot.hidden=!toggleC.checked;syncDraftLocks();
-    renderCraftCatalog();
+    renderCraftCatalog({matrix,metadata});
     mini.textContent=enabled?(toggleC.checked&&pendingDrafts.size?`장식 ${pendingDrafts.size}개 구성 필요 · 계획 생성 전 확인`:stale?'조건 변경 · 후보 초기화 필요':n.total?`후보 조합 최대 ${n.total.toLocaleString('ko-KR')}개 · 계산 시간 증가`:'후보 추가 필요'):' ';
     mini.title='선택 후보와 고정을 기준으로 한 조합 상한. 고유 장식·부위·원본 검증 후 실제 계획이 달라집니다. 현재 정책의 조합별 최대 64 Native는 실제 실행 횟수가 아닙니다.';
     estimate.textContent=enabled&&toggleC.checked&&pendingDrafts.size?'미완성 후보 제외 · 구성 완료 후 잠정 비용 확인':enabled&&n.total?`잠정 최대 ${n.total.toLocaleString('ko-KR')}조합 · Native 상한 ${(n.total*64).toLocaleString('ko-KR')}회 (실제 비용 아님)`:'후보를 선택하면 잠정 비용을 표시합니다.';
@@ -266,7 +284,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     document.getElementById("equipment-trinket-available").hidden=toggleT.checked;
     for(const b of document.querySelectorAll("#equipment-trinket-grid [data-addon-candidate]")) {const id=Number(b.dataset.itemId);b.disabled=Boolean(stale||busy||running||cancelPending);const pin=trinkets.get(id)?.lock===true;b.dataset.addonLocked=String(pin);b.querySelector(".inline-item-mark").textContent=pin?"고정":trinkets.has(id)?"":"+";} 
     toggleT.disabled=toggleC.disabled=busy||running||cancelPending;
-    updateRail83();
+    updateRail83(n,pool.size);
   }
   function draw(refreshPools=false){panel.dataset.lab63Search=mode.value;
     if(refreshPools){
@@ -475,16 +493,16 @@ document.addEventListener("DOMContentLoaded",()=>{
     railNotice.hidden=!enabled||!text;
     if(railNotice.textContent!==text)railNotice.textContent=text;
   }
-  function updateRail83(){
+  function updateRail83(preview=null,poolSize=null){
     if(!compactReady)return;
     const enabled=toggleT.checked||toggleC.checked;draftRail83.hidden=!enabled;
-    if(enabled){const n=previewCount(),stale=scope!==null&&scope!==currentScope(),missing=toggleC.checked?(pendingDrafts.size+(sharedIssue?1:0)):0;
+    if(enabled){const n=preview||previewCount(),stale=scope!==null&&scope!==currentScope(),missing=toggleC.checked?(pendingDrafts.size+(sharedIssue?1:0)):0;
       const head=node('div','','lab83-progress-head');head.append(node('strong','탐색 설정'),node('small','현재 선택'));
       const rows=[head];const row=(label,value)=>{const e=node('div','','lab83-progress-meta');e.append(node('span',label),node('strong',value));return e;};
       if(toggleT.checked)rows.push(row('장신구 후보',trinkets.size+'개'));
-      if(toggleC.checked){rows.push(row('공용 제작부위',sharedSlots.size+'개'));rows.push(row('장식 효과',sharedEffects.size+'개'));rows.push(row('물리 후보',combinedCraftPool().size+'개'));}
+      if(toggleC.checked){rows.push(row('공용 제작부위',sharedSlots.size+'개'));rows.push(row('장식 효과',sharedEffects.size+'개'));rows.push(row('물리 후보',(poolSize??combinedCraftPool().size)+'개'));}
       const incomplete=stale||missing||toggleT.checked&&trinkets.size<2;
-      rows.push(row('잠정 조합 상한',incomplete?'미확정':n.total.toLocaleString('ko-KR')+'개'));
+      rows.push(row('부위 충돌 제외 상한',incomplete?'미확정':n.total.toLocaleString('ko-KR')+'개'));
       if(!incomplete&&n.total>0)rows.push(node('p','Native 최대 '+(n.total*64).toLocaleString('ko-KR')+'회 · 실제 비용 아님','lab83-muted'));
       else rows.push(node('p',stale?'조건 변경 · 후보 초기화 필요':toggleC.checked&&sharedIssue?sharedIssue:missing?'장식 '+missing+'개 구성 필요':toggleT.checked&&trinkets.size<2?'장신구 후보 2개 이상 선택':'현재 잠정 조합 없음','lab83-error'));
       draftRail83.replaceChildren(...rows);
@@ -525,7 +543,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const sharedSlotList=node('div','','lab68-pending');
   const sharedSlotSelect=node('select');sharedSlotSelect.id='addon-a-shared-slot';sharedSlotSelect.setAttribute('aria-label','공용 제작부위');
   const sharedAdd=button('부위 추가',()=>addSharedSlot(sharedSlotSelect.value));
-  const sharedActions=node('div','','actions');sharedActions.append(sharedSlotSelect,sharedAdd);
+  const sharedActions=node('div','','actions lab-shared-actions');sharedActions.append(sharedSlotSelect,sharedAdd);
   const sharedHint=node('p','부위별 장비·레벨·스탯을 한 번 지정하고 아래에서 비교할 장식 효과를 선택하세요.','hint');
   const sharedSerialization=node('div');sharedSerialization.id='addon-a-shared-serialization';sharedSerialization.hidden=true;
   sharedRoot.append(sharedTitle,sharedHint,sharedActions,sharedSlotList,sharedSerialization);
@@ -553,7 +571,7 @@ document.addEventListener("DOMContentLoaded",()=>{
       const remove=button('×',()=>{if(draftLocked())return;sharedSlots.delete(slot);card.remove();draw(true);},'equipment-compact-clear');
       remove.setAttribute('aria-label',(slotNames[slot]||slot)+' 공용 제작부위 해제');
       head.append(node('strong',slotNames[slot]||slot),remove);card.append(head);
-      const body=node('div','','gear-row lab64-fields');card.append(body);
+      const body=node('div','','gear-row lab64-fields lab-shared-fields');card.append(body);
       function add(k,label,tag='select'){const l=node('label',label,'lab64-field'),e=node(tag);e.dataset.field=k;e.setAttribute('form','addon-a-candidate-input-scope');e.setAttribute('aria-label',(slotNames[slot]||slot)+' '+label);l.append(e);body.append(l);return e;}
       const item=add('item_id','제작장비'),level=add('ilevel','아이템레벨','input'),a=add('stat_a','스탯 1'),b=add('stat_b','스탯 2');
       level.type='number';level.min='1';level.max='1000';level.step='1';level.placeholder=craftedLevelPlaceholder(currentCraftedDefaultIlevel());
@@ -561,25 +579,33 @@ document.addEventListener("DOMContentLoaded",()=>{
       for(const el of [a,b])setOpts(el,Object.entries(statNames),'스탯 선택');
       const note=node('p','','hint');card.append(note);
       sharedSlots.set(slot,{card,item,level,a,b,note});sharedSlotList.append(card);
-      body.addEventListener('change',()=>draw(true));draw(true);
+      body.addEventListener('change',()=>updateCompact());draw(true);
     }catch(e){craftNotice.textContent=e.message;}
   }
-  function syncSharedLocks(){
-    const occupied=sharedOccupied(),matrix=craftChoiceMatrix(),locked=draftLocked();
+  function syncSharedLocks(matrix,metadata){
+    const occupied=sharedOccupied(),locked=draftLocked();
     const available=[...matrix.keys()].filter(s=>!occupied.has(s)&&!sharedSlots.has(s));
     const key=JSON.stringify(available);
     if(sharedSlotSelect.dataset.slotKey!==key){const old=sharedSlotSelect.value;setOpts(sharedSlotSelect,available.map(s=>[s,slotNames[s]||s]),'부위 선택',old);sharedSlotSelect.dataset.slotKey=key;}
     sharedSlotSelect.disabled=locked||!available.length;sharedAdd.disabled=locked||!available.length;
-    for(const t of sharedSlots.values())for(const e of t.card.querySelectorAll('input,select,button'))e.disabled=locked;
+    for(const [slot,t] of sharedSlots){
+      // Retain an unavailable explicit choice instead of silently replacing it.
+      const choices=sharedItems(slot,matrix,metadata).map(x=>[x.item_id,namedItem(x.item_id)+' · #'+x.item_id]);
+      const desired=t.item.value;
+      if(desired&&!choices.some(([id])=>String(id)===desired))choices.push([desired,'기존 선택 #'+desired+' · 원본 확인 필요']);
+      const sig=JSON.stringify(choices);
+      if(t.item.dataset.sharedChoices!==sig){setOpts(t.item,choices,'제작장비 선택',desired);t.item.dataset.sharedChoices=sig;}
+      for(const e of t.card.querySelectorAll('input,select,button'))e.disabled=locked;
+    }
   }
-  function refreshSharedRows(force=false){
+  function refreshSharedRows(force=false,context=null){
     const occupied=sharedOccupied();
     const signature=JSON.stringify([currentScope(),[...occupied].sort(),[...sharedEffects],
       [...sharedSlots].map(([s,t])=>[s,t.item.value,t.level.value,t.a.value,t.b.value]),currentCraftedDefaultIlevel()]);
     if(!force&&signature===sharedSignature&&sharedGear===state.seasonGear)return;
     sharedSignature=signature;sharedGear=state.seasonGear;sharedRows=[];sharedIssue='';
     if(scope!==null&&scope!==currentScope()||(!sharedSlots.size&&!sharedEffects.size))return;
-    const metadata=craftMetadata(),matrix=craftChoiceMatrix(),matched=new Set(),seen=new Set();
+    const metadata=context?.metadata||craftMetadata(),matrix=context?.matrix||craftChoiceMatrix(),matched=new Set(),seen=new Set();
     // The scratch row is never a common-form input or a saved template.
     const scratch=node('div','','gear-row'),inputs={};
     for(const k of ['slot','item_id','ilevel','stat_a','stat_b','embellishment']){
@@ -691,8 +717,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   function placeEditEditor(){editRoot.replaceChildren(editor);cEffect.closest('label').hidden=false;editorTitle.hidden=false;saveCraft.hidden=false;cancelEdit.hidden=false;}
   c.section.dataset.lab68Unified='true';
   let craftSeeded=false,craftImportError='',lastCraftCatalogKey='',lastCraftGear=null;
-  function renderCraftCatalog(){
-    const exploring=toggleC.checked,rows=normalRows(),matrix=craftChoiceMatrix(),metadata=craftMetadata();
+  function renderCraftCatalog(contextInput=null){
+    const exploring=toggleC.checked,rows=normalRows(),matrix=contextInput?.matrix||craftChoiceMatrix(),metadata=contextInput?.metadata||craftMetadata();
     // Share only within this synchronous pass; never retain selection/source state across events.
     decorateNormalRows(rows,matrix,metadata);
     const used=exploring?null:rows.map(usedRow);
@@ -718,14 +744,14 @@ document.addEventListener("DOMContentLoaded",()=>{
         const cell=node('div','','lab69-effect-cell');cell.dataset.count=String(n);cell.append(b);
         if(n&&exploring){
           const pinned=sharedEffectLocks.has(token);
-          const pin=button(pinned?'고정 해제':'고정',()=>{
+          const pin=button(pinned?'해제':'고정',()=>{
             if(draftLocked())return;
             if(sharedEffectLocks.has(token))sharedEffectLocks.delete(token);
             else if(sharedEffectLocks.size<2)sharedEffectLocks.add(token);
             else{craftNotice.textContent='장식 효과 고정은 최대 2종입니다.';return;}
             draw(true);
           },'lab69-add-variant');
-          pin.disabled=blocked||locked;pin.setAttribute('aria-label',name+' 효과 '+(pinned?'고정 해제':'고정'));pin.setAttribute('aria-pressed',String(pinned));
+          pin.disabled=blocked||locked;pin.title=pinned?'이 효과 고정 해제':'이 효과를 한 번 이상 포함';pin.setAttribute('aria-label',name+' 효과 '+(pinned?'고정 해제':'고정'));pin.setAttribute('aria-pressed',String(pinned));
           cell.dataset.canAdd='true';cell.append(pin);
         }
         if(n&&!exploring&&!locked&&normalAvailable(token,context)){
