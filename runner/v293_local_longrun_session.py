@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import sys
@@ -236,7 +237,8 @@ def state(folder, status, *, reason=None, native_calls=None, failure_stage=None)
 
 def run_worker(folder, budget, batch, *, cache_only=False,
                portable_archive=None, portable_sha256=None,
-               max_elapsed_seconds=900, continuous=False):
+               max_elapsed_seconds=900, continuous=False,
+               case_timing_trace=False):
     folder = pathlib.Path(folder).resolve(strict=True)
     need(type(batch) is int and 0 <= batch <= 32,
          "V293_NATIVE_BATCH_LIMIT")
@@ -282,7 +284,8 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     recover_verified_partial=False,
                     recover_verified_journal_tail=True,
                     local_reuse_root=folder.parent if not cache_only else None,
-                    open_folder=False)
+                    open_folder=False,
+                    **({"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
             state(folder, result["status"],
                   native_calls=result["new_native_this_invocation"])
             return 0
@@ -715,11 +718,17 @@ def main(argv=None):
     p.add_argument("--portable-archive")
     p.add_argument("--portable-sha256")
     x=p.parse_args(argv)
+    # Developer measurement only. The existing launcher passes its environment
+    # to this child; no change to source seals, budgets or ordinary defaults.
+    # Cache-only/import paths retain their existing behavior.
+    trace=(os.environ.get("SSFINDOUT_CASE_TIMING_TRACE")=="1" and
+           not x.cache_only and not x.portable_archive)
     return run_worker(x.session,x.max_native_calls,x.batch,
                       cache_only=x.cache_only,
                       portable_archive=x.portable_archive,
                       portable_sha256=x.portable_sha256,
-                      max_elapsed_seconds=x.max_elapsed_seconds,continuous=x.continuous)
+                      max_elapsed_seconds=x.max_elapsed_seconds,continuous=x.continuous,
+                      **({"case_timing_trace":True} if trace else {}))
 
 
 if __name__=="__main__":
