@@ -38,15 +38,16 @@ def main():
         root=pathlib.Path(directory)
         normal=root/"normal.zip"
         optional=root/"optional.zip"
+        combined="--combined" in sys.argv
         a=pack.build(normal)
-        b=pack.build(optional,include_addon_a=True)
+        b=pack.build(optional,include_addon_a=True,include_addon_b=combined)
         verify(normal,a);verify(optional,b)
         originals={row["path"]:row for row in a["files"]}
         extended={row["path"]:row for row in b["files"]}
-        assert set(extended)-set(originals)==set(pack.ADDON_A_FILES)
+        assert set(extended)-set(originals)==set(pack.ADDON_A_FILES+(pack.ADDON_B_FILES if combined else ()))
         assert all(extended[name]==row for name,row in originals.items())
         assert "optional_extensions" not in a
-        assert b["optional_extensions"]==["addon_a"]
+        assert b["optional_extensions"]==(["addon_a","addon_b"] if combined else ["addon_a"])
         assert not any(name.startswith("addons/test_") or "campaign.sqlite" in name
                        for name in extended)
         print("ADDON_A_PACKAGE_SHA_PASS shared="+str(len(originals))+
@@ -69,7 +70,7 @@ def main():
             result=subprocess.run(["cmd","/d","/c","START_HERE_AUTO_SETUP_AND_RUN.bat","--check"],cwd=app,
                 env=env,capture_output=True,text=True,timeout=40)
             assert result.returncode==0 and "[READY]" in result.stdout, result.stdout+result.stderr
-            assert "Addon A included in the unified app" in result.stdout,result.stdout
+            assert ("Addon A and B included" if combined else "Addon A included in the unified app") in result.stdout,result.stdout
             print("ADDON_A_WINDOWS_UNIFIED_SETUP_CHECK_PASS",flush=True)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",8765 if os.name=="nt" else 0))
@@ -78,7 +79,7 @@ def main():
         # Actual user-facing Windows BAT, not a separate Addon launcher or
         # direct Python shortcut. The CI user runtime already exists.
         cmd=(["cmd","/d","/c","START_HERE_AUTO_SETUP_AND_RUN.bat"] if os.name=="nt" else
-             [python,"-u",str(app/"addons/ssfindout_addon_a_web.py"),"--port",str(port)])
+             [python,"-u",str(app/("addons/ssfindout_addon_b_web.py" if combined else "addons/ssfindout_addon_a_web.py")),"--port",str(port)])
         server=subprocess.Popen(cmd,cwd=app,env=env,
                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
@@ -90,9 +91,20 @@ def main():
                 except OSError:time.sleep(.1)
             else:raise AssertionError("extracted server not ready")
             with urlopen(base+"/") as response:
-                assert b"/assets/addon-a.js" in response.read()
-            with urlopen(base+"/assets/addon-a.js") as response:
-                assert b"/api/v1/addon-a/campaigns" in response.read()
+                asset="/assets/addon-b.js" if combined else "/assets/addon-a.js"
+                assert asset.encode() in response.read()
+            with urlopen(base+asset) as response:
+                script=response.read()
+                assert b"/api/v1/addon-a/campaigns" in script
+                if combined:
+                    assert b"/api/v1/addon-b" in script and b"addon-b-combat-mode" in script
+            if combined:
+                from urllib.error import HTTPError
+                try:
+                    urlopen(base+"/api/v1/addon-b/campaigns")
+                    raise AssertionError("B route missing authentication")
+                except HTTPError as error:
+                    assert error.code==403,error.code
             assert not list(home.rglob("campaign.sqlite3"))
             print("ADDON_A_EXTRACTED_LOOPBACK_PASS Native=0",flush=True)
             if os.name=="nt":print("ADDON_A_ACTUAL_UNIFIED_BAT_LOOPBACK_PASS",flush=True)

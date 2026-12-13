@@ -16,6 +16,7 @@ if not exist "requirements-web.txt" (
 set "APP_ENTRY=runner\v113_local_web_api.py"
 rem One user entry: a bundled Addon A is automatically mounted in the same app.
 if exist "addons\ssfindout_addon_a_web.py" set "APP_ENTRY=addons\ssfindout_addon_a_web.py"
+if exist "addons\ssfindout_addon_b_web.py" set "APP_ENTRY=addons\ssfindout_addon_b_web.py"
 if /I "%~1"=="--addon-a" (
   if not exist "addons\ssfindout_addon_a_web.py" (
     echo [ERROR] This package does not include the optional Addon A runtime.
@@ -101,6 +102,11 @@ echo.
 
 :start_app
 if /I "%~1"=="--check" (
+  if /I "%APP_ENTRY%"=="addons\ssfindout_addon_b_web.py" (
+    "%VENV_PY%" -c "import sys; sys.path.insert(0,'runner'); sys.path.insert(0,'addons'); import ssfindout_addon_b_web"
+    if errorlevel 1 goto :app_failed
+    echo [READY] Addon A and B included in the unified app.
+  )
   if /I "%APP_ENTRY%"=="addons\ssfindout_addon_a_web.py" (
     "%VENV_PY%" -c "import sys; sys.path.insert(0,'runner'); sys.path.insert(0,'addons'); import ssfindout_addon_a_web"
     if errorlevel 1 goto :app_failed

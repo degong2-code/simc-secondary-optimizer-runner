@@ -101,12 +101,34 @@ def main():
             for width in (390,1024,1440):
                 driver.set_window_size(width,1000)
                 assert driver.execute_script("const e=document.getElementById('addon-b-panel');return e.scrollWidth<=e.clientWidth+2"),width
+            mode=Select(find("addon-b-combat-mode"))
+            mode.select_by_value("single")
+            assert not find("addon-b-targets").is_displayed()
+            mode.select_by_value("multi")
+            assert find("addon-b-targets").is_displayed()
+            find("addon-b-targets").clear();find("addon-b-targets").send_keys("3")
+            find("addon-b-duration").clear();find("addon-b-duration").send_keys("240")
+            # Verify an explicit different B plan without launching it.
+            mode.select_by_value("single")
+            find("addon-b-duration").clear();find("addon-b-duration").send_keys("180")
+            click("addon-b-create")
+            wait.until(lambda d:"단일 대상 · 180초" in find("addon-b-plan").text)
+            first=list((home/"runs"/"_addon_b_campaigns").glob("*/campaign.sqlite3"))
+            assert len(first)==1
+            with closing(sqlite3.connect(first[0])) as db:
+                for (raw,) in db.execute("SELECT plan FROM candidates"):
+                    c=json.loads(raw)["start_request"]["controls"]
+                    assert c==dict(request["controls"],talents=c["talents"],targets=1,duration_seconds=180)
+            mode.select_by_value("multi")
+            find("addon-b-duration").clear();find("addon-b-duration").send_keys("240")
             click("addon-b-convert")
             wait.until(lambda d:"변환 완료 2개" in find("addon-b-status").text)
             click("addon-b-create")
             wait.until(lambda d:"대기 2" in find("addon-b-status").text)
+            wait.until(lambda d:"다중 대상 3명 · 240초" in find("addon-b-plan").text)
             assert "128회" in find("addon-b-plan").text
             files=list((home/"runs"/"_addon_b_campaigns").glob("*/campaign.sqlite3"))
+            files=[p for p in files if p!=first[0]]
             assert len(files)==1,files
             with closing(sqlite3.connect(files[0])) as db:
                 plans=[json.loads(x[0]) for x in db.execute("SELECT plan FROM candidates ORDER BY ordinal")]
@@ -125,10 +147,12 @@ def main():
             wait.until(lambda d:any(o.get_attribute("value")==key for o in restore.options))
             restore.select_by_value(key)
             wait.until(lambda d:"일시 중지" in find("addon-b-status").text)
+            assert "다중 대상 3명 · 240초" in find("addon-b-plan").text
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
             click("addon-b-run")
             wait.until(lambda d:len(find("addon-b-results").find_elements(By.CSS_SELECTOR,".alt-row"))==2)
             text=find("addon-b-results").text
+            assert "다중 대상 3명 · 240초" in text
             assert "123,456" in text and "123,000" in text and "T 3200" in text and "관측 1순위" in text,text
             with closing(sqlite3.connect(files[0])) as db:
                 assert db.execute("SELECT state,session_id FROM candidates ORDER BY ordinal").fetchall()==[

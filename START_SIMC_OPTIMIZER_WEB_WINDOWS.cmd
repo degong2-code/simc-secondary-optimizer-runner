@@ -10,6 +10,7 @@ pushd "%~dp0" || (
 if not exist "runner\v113_local_web_api.py" goto :missing_project
 set "APP_ENTRY=runner\v113_local_web_api.py"
 if exist "addons\ssfindout_addon_a_web.py" set "APP_ENTRY=addons\ssfindout_addon_a_web.py"
+if exist "addons\ssfindout_addon_b_web.py" set "APP_ENTRY=addons\ssfindout_addon_b_web.py"
 
 rem Relative sibling location supports a portable home/work project+batch ZIP.
 rem The default user home is the original Windows Native v147 location.

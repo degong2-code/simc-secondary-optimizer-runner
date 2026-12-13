@@ -8,10 +8,41 @@ document.addEventListener("DOMContentLoaded",()=>{
   const btn=(id,label,fn,cls="btn secondary")=>{const n=node("button",label,cls);n.id=id;n.type="button";n.addEventListener("click",fn);return n;};
   const panel=node("details","","panel fold");panel.id="addon-b-panel";
   panel.append(node("summary","특성별 보조능력치 최적화 (Addon B)"),
-    node("p","현재 일반 설정을 유지하고 특성만 변경해 독립 비교합니다. 사용 빈도는 DPS 우위가 아닙니다.","hint"));
+    node("p","장비·예산 등 공통 설정을 유지하고 같은 전투 조건에서 특성별로 독립 비교합니다. 사용 빈도는 DPS 우위가 아닙니다.","hint"));
   const file=node("input");file.type="file";file.accept=".json,application/json";file.id="addon-b-file";file.setAttribute("aria-label","관측 특성 자료 JSON");
   const evidenceSelect=node("select");evidenceSelect.id="addon-b-evidence";evidenceSelect.setAttribute("aria-label","저장된 특성 자료");
   const sourceInfo=node("p","관측 특성 자료를 불러오세요.","hint");sourceInfo.id="addon-b-source";
+  const combatMode=node("select");combatMode.id="addon-b-combat-mode";
+  for(const [value,label] of [["common","공통 설정 사용"],["single","단일 대상"],["multi","다중 대상"]]){
+    const o=node("option",label);o.value=value;combatMode.append(o);
+  }
+  const combatTargets=node("input");combatTargets.id="addon-b-targets";combatTargets.type="number";
+  combatTargets.min="2";combatTargets.max="40";combatTargets.step="1";combatTargets.value="3";
+  const combatDuration=node("input");combatDuration.id="addon-b-duration";combatDuration.type="number";
+  combatDuration.min="1";combatDuration.max="3600";combatDuration.step="1";combatDuration.placeholder="공통 설정";
+  function field(label,input){
+    const box=node("div","","field"),l=node("label",label);l.htmlFor=input.id;box.append(l,input);return box;
+  }
+  const targetField=field("대상 수",combatTargets);targetField.hidden=true;
+  const combatBox=node("div","","combat-grid");
+  combatBox.append(field("전투 유형",combatMode),targetField,field("전투 시간 (초)",combatDuration));
+  const combatHint=node("p","","hint");combatHint.id="addon-b-combat-hint";
+  function combatLabel(c){
+    return c&&Number.isInteger(c.targets)&&Number.isInteger(c.duration_seconds)?
+      (c.targets===1?"단일 대상":"다중 대상 "+c.targets+"명")+" · "+c.duration_seconds+"초":"전투 조건 미기록";
+  }
+  function updateCombat(){
+    targetField.hidden=combatMode.value!=="multi";
+    const commonTargets=document.getElementById("targets")?.value;
+    const commonDuration=document.getElementById("duration")?.value;
+    combatDuration.placeholder=commonDuration?commonDuration+"초 (공통)":"공통 설정";
+    const n=combatMode.value==="single"?1:combatMode.value==="multi"?Number(combatTargets.value):Number(commonTargets);
+    const seconds=combatDuration.value===""?Number(commonDuration):Number(combatDuration.value);
+    combatHint.textContent=combatLabel({targets:n,duration_seconds:seconds})+" · 모든 비교 후보에 동일 적용. 관측 자료의 전투 유형을 새로 분류하지 않습니다.";
+  }
+  for(const el of [combatMode,combatTargets,combatDuration,document.getElementById("targets"),document.getElementById("duration")]){
+    el?.addEventListener("input",updateCombat);el?.addEventListener("change",updateCombat);
+  }
   const chosenInfo=node("p","선택 0/3","hint");chosenInfo.id="addon-b-selected";
   const selectedBox=node("div");selectedBox.id="addon-b-selected-detail";
   const candidates=node("div");candidates.id="addon-b-candidates";
@@ -28,7 +59,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   function showError(e){status.textContent="확인 필요 · "+e.message;}
   function draw(){
     const locked=busy||running||cancelPending;
-    for(const n of [file,evidenceSelect,restore,importBtn,loadBtn,refreshBtn])n.disabled=locked;
+    for(const n of [file,evidenceSelect,restore,importBtn,loadBtn,refreshBtn,combatMode,combatTargets,combatDuration])n.disabled=locked;
     for(const n of candidates.querySelectorAll("input"))n.disabled=locked||n.dataset.held==="1";
     for(const n of [freqBtn,divBtn])n.disabled=locked||!evidence?.proposals[n===freqBtn?"joint_frequency":"distinct_specialization"];
     convertBtn.disabled=createBtn.disabled=locked||!evidence||!selected.size;
@@ -122,7 +153,12 @@ document.addEventListener("DOMContentLoaded",()=>{
     const req=buildRequest();
     if(req.controls.class!==evidence.character_class||req.controls.spec!==evidence.spec||
        req.installed_season_game_build!==evidence.mapped_game_build)throw Error("공통 입력의 전문화·시즌과 자료가 다릅니다.");
-    return {base_request:{...req,max_native_calls:64,continuous:true},
+    const targets=combatMode.value==="single"?1:combatMode.value==="multi"?Number(combatTargets.value):req.controls.targets;
+    const duration=combatDuration.value===""?req.controls.duration_seconds:Number(combatDuration.value);
+    if(!Number.isInteger(targets)||targets<1||targets>40||
+       (combatMode.value==="multi"&&targets<2)||!Number.isInteger(duration)||duration<1||duration>3600)
+      throw Error("대상 수 1~40명 (다중 2명 이상), 전투 시간 1~3600초를 확인하세요.");
+    return {base_request:{...req,controls:{...req.controls,targets,duration_seconds:duration},max_native_calls:64,continuous:true},
       evidence_id:evidence.evidence_id,selected_pairs:[...selected].map(i=>evidence.builds.find(r=>r.row===i).pairs)};
   }
   const convertBtn=btn("addon-b-convert","선택 특성 변환",()=>action(async()=>{
@@ -140,14 +176,14 @@ document.addEventListener("DOMContentLoaded",()=>{
     planBox.replaceChildren();
     if(!plan.length)return;
     const ceiling=plan.reduce((n,r)=>n+(r.native_budget||0),0);
-    planBox.append(node("h3","저장된 실행 계획"),node("p","현재 편집값과 별개 · "+plan.length+"개 후보 · 준비 가능한 후보의 DPS Native 상한 합계 "+fmt.format(ceiling)+"회 (실제 신규 호출 수 아님)","hint"));
+    planBox.append(node("h3","저장된 실행 계획"),node("p",combatLabel(plan.find(r=>r.combat)?.combat),"hint"),node("p","현재 편집값과 별개 · "+plan.length+"개 후보 · 준비 가능한 후보의 DPS Native 상한 합계 "+fmt.format(ceiling)+"회 (실제 신규 호출 수 아님)","hint"));
     for(const r of plan)planBox.append(node("p","#"+(r.evidence?.row||r.ordinal)+" · "+(r.evidence?.hero_label||"특성")+" · "+(r.evidence?r.evidence.count+"관측 / "+r.evidence.observations+" · ":"")+(stateLabels[r.state]||r.state)+(r.native_budget?" · 상한 "+r.native_budget+"회":""),"hint"));
   }
   async function refreshStatus(){if(campaign){view(await api(url()));plan=(await api(url()+"/plan")).plan;showPlan();}}
   async function compare(){
     if(!campaign)return;
     const doc=await api(url()+"/comparison");results.replaceChildren();
-    results.append(node("h3","특성별 관측 결과"),node("p",(doc.state==="COMPLETE"?"완료":"부분 결과")+" · "+doc.unique_observed_sessions+"개 관측 · 미완료 "+doc.outstanding_count,"hint"));
+    results.append(node("h3","특성별 관측 결과"),node("p",combatLabel(plan.find(r=>r.combat)?.combat),"hint"),node("p",(doc.state==="COMPLETE"?"완료":"부분 결과")+" · "+doc.unique_observed_sessions+"개 관측 · 미완료 "+doc.outstanding_count,"hint"));
     for(const r of doc.rows){
       const p=plan.find(x=>x.ordinal===r.ordinal);
       const card=node("div","","alt-row");
@@ -165,7 +201,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(doc.rows.length)results.append(node("p","95%는 독립 평균 가정의 명목 비교입니다. 독립성·다중 비교 보정·전역 최적해는 입증되지 않았습니다.","hint"));
   }
   const createBtn=btn("addon-b-create","비교 계획 만들기",()=>action(async()=>{
-    const p=payload();if(!window.confirm("공통 설정과 선택한 특성을 저장할까요? DPS 계산은 실행하지 않습니다."))return;
+    const p=payload();if(!window.confirm(combatLabel(p.base_request.controls)+" · 공통 설정과 선택 특성을 저장할까요? DPS 계산은 실행하지 않습니다."))return;
     const d=await api(campaigns,{method:"POST",payload:p});campaign=d.campaign_id;plan=d.plan;view(d.status);showPlan();await lists();await compare();
   }),"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
@@ -197,12 +233,12 @@ document.addEventListener("DOMContentLoaded",()=>{
   restore.addEventListener("change",()=>action(async()=>{if(!restore.value)return;campaign=restore.value;await refreshStatus();await compare();}));
   const actions=(...items)=>{const e=node("div","","actions");e.append(...items);return e;};
   panel.append(node("h3","관측 특성 자료"),file,actions(importBtn),evidenceSelect,actions(loadBtn),
-    sourceInfo,actions(freqBtn,divBtn),chosenInfo,selectedBox,all,actions(convertBtn,createBtn),
+    sourceInfo,actions(freqBtn,divBtn),chosenInfo,selectedBox,all,node("h3","비교 전투 조건"),combatBox,combatHint,actions(convertBtn,createBtn),
     node("h3","실행 및 결과"),restore,actions(runBtn,stopBtn,refreshBtn),status,planBox,results);
   host.append(panel);
   const shortcut=btn("addon-b-open","특성별 최적화",()=>{panel.open=true;panel.scrollIntoView({block:"start"});});
   const rail=document.getElementById("addon-a-open")||document.getElementById("start-btn")?.closest(".actions");
   if(rail)rail.after(shortcut);else submit.append(shortcut);
-  panel.addEventListener("toggle",()=>{if(panel.open&&state.token&&!busy&&!running)void action(lists);});
-  draw();
+  panel.addEventListener("toggle",()=>{if(panel.open){updateCombat();if(state.token&&!busy&&!running)void action(lists);}});
+  updateCombat();draw();
 });

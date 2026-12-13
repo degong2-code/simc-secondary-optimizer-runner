@@ -155,3 +155,33 @@ jobs:
           path: out/addon-b-evidence/
           retention-days: 30
           if-no-files-found: error
+
+  package-ab-review:
+    if: contains(github.event.head_commit.message, '[addon-ab-package-once]')
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-web.txt
+      - name: Existing A-only and combined A+B Windows extracted launcher checks
+        run: |
+          python -u addons/test_ssfindout_addon_a_package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -u addons/test_ssfindout_addon_a_package.py --combined
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build exact combined REVIEW ZIP
+        run: |
+          python integration_probes/v181_windows_beta_packager.py --include-addon-b --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_REVIEW_20261213.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import hashlib,pathlib; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_REVIEW_20261213.zip'); print('AB_REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size)"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ssfindout-ab-unified-review-20261213
+          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_REVIEW_20261213.zip
+          if-no-files-found: error
+          retention-days: 30

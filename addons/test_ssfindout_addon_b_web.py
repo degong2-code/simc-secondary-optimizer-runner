@@ -149,6 +149,7 @@ class BWeb(unittest.TestCase):
             self.assertEqual([x["evidence"]["count"] for x in p],[3,1])
             self.assertEqual(p[0]["evidence"]["observations"],5)
             self.assertEqual(p[0]["native_budget"],64)
+            self.assertEqual(p[0]["combat"],{"targets":3,"duration_seconds":240})
             self.assertEqual(p[0]["evidence"]["evidence_id"],key)
             self.assertEqual(self.get(self.prefix+"/"+r.json()["campaign_id"]+"/plan").json()["plan"],p)
 

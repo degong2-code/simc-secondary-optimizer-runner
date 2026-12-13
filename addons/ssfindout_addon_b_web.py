@@ -79,7 +79,8 @@ def _public_plan(row):
                 exact_build_sha256=p["exact_build_sha256"],exact_pairs=p["exact_pairs"],
                 **({"evidence":p["evidence"]} if "evidence" in p else {}),
                 **({"talents":p["controls"]["talents"],"conversion_key":p["conversion_key"],
-                    "native_budget":p["start_request"]["max_native_calls"]}
+                    "native_budget":p["start_request"]["max_native_calls"],
+                    "combat":{k:p["controls"][k] for k in ("targets","duration_seconds")}}
                    if "start_request" in p else {"reason":p["reason"]}))
 
 def mount(app,jobs):
