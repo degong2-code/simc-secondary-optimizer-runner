@@ -179,7 +179,8 @@ const number = (value,decimals=0) =>
 let currentView="optimizer";
 let guideSettingsIntent="season";
 function resultsAvailable(){
-  return Boolean(state.session||state.viewedSession)||$("recent-session-id").options.length>1;
+  return Boolean(state.session||state.viewedSession)||$("recent-session-id").options.length>1||
+    Boolean(window.ssfindoutAddonResultAvailable?.());
 }
 function switchView(view) {
   if(!["home","optimizer","settings","results","history","addon-b"].includes(view))return;

@@ -8,9 +8,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   const btn=(id,label,fn,cls="btn secondary")=>{const n=node("button",label,cls);n.id=id;n.type="button";n.addEventListener("click",fn);return n;};
   const panel=node("section","","lab84 lab90-b");panel.id="addon-b-panel";panel.dataset.viewPanel="addon-b";panel.hidden=true;
   const header=node("div","","view-intro lab90-b-heading");header.append(node("h1","전문화별 최적 스탯/DPS 측정"));panel.append(header);
-  const setup=node("div","","lab90-b-setup"),execution=node("div","","lab90-b-execution");execution.hidden=true;
-  const tabs=node("div","","lab90-b-tabs");const setupTab=btn("addon-b-tab-setup","측정 설정",()=>showPane(false));const historyTab=btn("addon-b-tab-history","실행 · 계산 기록",()=>{showPane(true);if(!busy&&!running&&state.token)void action(lists);});tabs.append(setupTab,historyTab);panel.append(tabs);
-  function showPane(history){setup.hidden=history;execution.hidden=!history;setupTab.setAttribute("aria-pressed",String(!history));historyTab.setAttribute("aria-pressed",String(history));if(!history)updateCommon();}
+  const setup=node("div","","lab90-b-setup"),execution=node("div","","lab90-b-execution");
+  const historyPanel=node("details","","panel fold lab65-exec");historyPanel.id="addon-b-history-panel";historyPanel.append(node("summary","특성 비교 계산 기록"),execution);
+  const setupTab=btn("addon-b-tab-setup","특성 선택으로 돌아가기",()=>showPane(false));
+  function showPane(history){if(history){execution.prepend(status);switchView("history");historyPanel.open=true;historyPanel.scrollIntoView({block:"start"});}else{panel.insertBefore(status,setup);switchView("addon-b");updateCommon();}}
   const common=node("div","","lab90-b-common"),progress=node("div"),sourceDetails=node("details","","fold lab90-source-details");
   let progressError="";
   function updateCommon(){const label=id=>document.getElementById(id)?.selectedOptions?.[0]?.textContent||"미확정";const level=document.getElementById("ilevel")?.value||"미확정";
@@ -69,6 +70,14 @@ document.addEventListener("DOMContentLoaded",()=>{
   const status=node("p","특성 자료와 공통 설정을 확인하세요.","hint");status.id="addon-b-status";status.setAttribute("role","status");status.setAttribute("aria-live","polite");
   const planBox=node("div");planBox.id="addon-b-plan";
   const results=node("div");results.id="addon-b-results";
+  const resultPanel=node("section","","panel lab82-result-panel lab90-b");resultPanel.id="addon-b-result-panel";resultPanel.hidden=true;
+  let observedComparison=false;
+  const previousResultAvailable=window.ssfindoutAddonResultAvailable;
+  window.ssfindoutAddonResultAvailable=()=>observedComparison||Boolean(previousResultAvailable?.());
+  const resultLink=btn("addon-b-result-link","특성 비교 결과 보기",()=>{if(observedComparison){switchView("results");resultPanel.scrollIntoView({block:"start"});}});resultLink.hidden=true;
+  resultPanel.append(btn("addon-b-result-back","특성 비교 계산 기록",()=>showPane(true)),results);
+  document.querySelector("#view-results .result-workspace")?.before(resultPanel);
+  function clearComparison(){observedComparison=false;resultPanel.hidden=true;resultLink.hidden=true;results.replaceChildren();refreshResultNavigation();}
   let evidence=null,selected=new Set(),campaign=null,plan=[],snapshot=null,busy=false,running=false,stopRequested=false,driver=null,cancelPending=false;
   const stateLabels={PENDING:"대기",PREPARING:"준비 중",PREPARED:"준비 완료",ACTIVE:"계산 중",LAUNCHING:"실행 확인 중",PAUSED:"일시 중지",HELD:"확인 필요",UNRESOLVED:"변환 필요",EXCLUDED:"제외",COMPLETE:"완료"};
   const fmt=new Intl.NumberFormat("ko-KR",{maximumFractionDigits:1});
@@ -249,6 +258,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   async function compare(){
     if(!campaign)return;
     const requested=campaign,doc=await api(url()+"/comparison");if(requested!==campaign)return;results.replaceChildren();
+    observedComparison=Array.isArray(doc.rows)&&doc.rows.length>0;resultPanel.hidden=!observedComparison;resultLink.hidden=!observedComparison;refreshResultNavigation();
     results.append(node("h3","특성별 관측 결과"),node("p",combatLabel(plan.find(r=>r.combat)?.combat),"hint"),node("p",(doc.state==="COMPLETE"?"완료":doc.state==="NO_ELIGIBLE_CANDIDATES"?"유효한 관측 결과 없음":"부분 결과")+" · "+doc.unique_observed_sessions+"개 관측 · 미완료 "+doc.outstanding_count,"hint"));
     const rows=doc.rows,valid=v=>typeof v==="number"&&Number.isFinite(v),ratingKeys=["crit_rating","haste_rating","mastery_rating","versatility_rating"],labels=["치명","가속","특화","유연"];
     const number=(v,d=1)=>valid(v)?v.toLocaleString("ko-KR",{minimumFractionDigits:d,maximumFractionDigits:d}):"—";
@@ -289,7 +299,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const createBtn=btn("addon-b-create","특성 변환 및 비교 계획 만들기",()=>action(async()=>{
     const p=await payload();if(!p)return;if(!window.confirm(combatLabel(p.base_request.controls)+" · 선택 특성 "+p.selected_pairs.length+"개를 확인하고 미변환 특성만 변환한 후 비교 계획을 저장할까요? DPS 계산은 실행하지 않습니다."))return;
     progressError="";status.textContent="특성 변환 확인 및 비교 계획 준비 중";
-    const d=await api(campaigns,{method:"POST",payload:{...p,convert_missing:true}});campaign=d.campaign_id;plan=d.plan;view(d.status);showPlan();await lists();await compare();showPane(true);
+    const d=await api(campaigns,{method:"POST",payload:{...p,convert_missing:true}});clearComparison();campaign=d.campaign_id;plan=d.plan;view(d.status);showPlan();await lists();await compare();showPane(true);
     if(d.conversion)status.textContent+=" · 신규 특성 초기화 "+d.conversion.counters.profile_init_attempts+"회";
   }),"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
@@ -318,7 +328,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     finally{cancelPending=false;draw();}
   });
   const refreshBtn=btn("addon-b-refresh","상태·결과 확인",()=>action(async()=>{await lists();await refreshStatus();await compare();}));
-  restore.addEventListener("change",()=>action(async()=>{if(!restore.value)return;campaign=restore.value;plan=[];snapshot=null;planBox.replaceChildren();results.replaceChildren();await refreshStatus();await compare();}));
+  restore.addEventListener("change",()=>action(async()=>{if(!restore.value)return;clearComparison();campaign=restore.value;plan=[];snapshot=null;planBox.replaceChildren();await refreshStatus();await compare();}));
   const actions=(...items)=>{const e=node("div","","actions");e.append(...items);return e;};
   const fallback=node("details","","fold");fallback.append(node("summary","저장 자료 / JSON 가져오기"),evidenceSelect,actions(loadBtn),file,actions(importBtn));
   const left=node("div","","lab90-b-main"),rail=section("측정 조건","lab90-b-rail");
@@ -328,12 +338,14 @@ document.addEventListener("DOMContentLoaded",()=>{
   const advanced=node("details","","fold");advanced.append(node("summary","특성 변환만 실행"),convertBtn,node("p","계획 생성 시 미변환 특성은 자동 변환합니다. DPS 계산은 별도 시작입니다.","hint"));
   const edit=btn("addon-b-common-edit","공통 설정 수정",()=>switchView("optimizer"));rail.append(common,edit,node("h3","비교 전투 조건"),combatBox,combatHint,createBtn,advanced);
   left.append(src,choice);setup.append(left,rail);
-  const run=section("실행 · 계산 기록");run.append(restore,actions(runBtn,stopBtn,refreshBtn),progress,planBox);execution.append(run,results);
+  const run=section("저장된 특성 비교");run.append(restore,actions(runBtn,stopBtn,refreshBtn),progress,planBox,resultLink,setupTab);execution.append(run);
+  document.querySelector("#view-history .history-panel").before(historyPanel);
+  historyPanel.addEventListener("toggle",()=>{if(historyPanel.open&&currentView==="history"){execution.prepend(status);if(state.token&&!busy&&!running)void action(lists);}});
   // One live status node; move it with the view rather than copying messages.
-  panel.append(status,setup,execution);home.after(panel);
+  panel.append(status,setup);home.after(panel);
   const shortcut=btn("addon-b-open","",()=>{switchView("addon-b");updateCombat();showPane(false);if(state.token&&!busy&&!running)void action(lists);},"home-action lab70-b-home");
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");for(const [k,v] of Object.entries({class:"home-action-icon",viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":"1.6","stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true"}))svg.setAttribute(k,v);
   const path=document.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d","M12 8v4m0 0H5v3m7-3h7v3M9 3h6v5H9zM2 15h6v6H2zM16 15h6v6h-6z");svg.append(path);const title=node("span","","lab70-b-label");title.append(node("strong","전문화별 최적 스탯/DPS 측정"),node("small","레이드 대표 특성 별 최적 스탯 탐색"));shortcut.append(svg,title);home.querySelector(".home-actions").append(shortcut);
-  const guide=node("div","","guide-local");guide.id="lab61-guide-addon-b";panel.insertBefore(guide,tabs);
-  showPane(false);updateCombat();drawCandidates();
+  const guide=node("div","","guide-local");guide.id="lab61-guide-addon-b";panel.insertBefore(guide,status);
+  updateCommon();updateCombat();drawCandidates();
 });

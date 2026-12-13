@@ -234,7 +234,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     updateSharedEffectNote();
     infoC.textContent=toggleC.checked?`후보 ${crafts.size+pendingDrafts.size}개 · 고정 ${[...crafts.values()].filter(v=>v.lock).length+[...pendingDrafts.values()].filter(v=>v.pin.checked).length}/2${pendingDrafts.size?' · 구성 필요 '+pendingDrafts.size+'개':''} · 구성 완료 기준 잠정 최대 ${countC}조합`:'장식 선택';
     c.section.dataset.craftExplore=String(toggleC.checked);
-    craftReset.hidden=!stale;craftReset.disabled=busy||running||cancelPending;
+    craftReset.hidden=!stale&&!crafts.size&&!pendingDrafts.size;craftReset.disabled=busy||running||cancelPending;
     craftNotice.textContent=toggleC.checked?(stale?'조건 변경 · 후보 초기화 필요':craftImportError||(pendingDrafts.size?'선택한 후보의 부위·스탯을 완성하세요.':(!crafts.size?'목록에서 장식을 선택하세요.':''))):'';
     craftHeader.hidden=!toggleC.checked;craftSelected.hidden=!toggleC.checked||!crafts.size;pendingRoot.hidden=!toggleC.checked;editRoot.hidden=!toggleC.checked;syncDraftLocks();
     renderCraftCatalog();
@@ -242,8 +242,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     mini.title='선택 후보와 고정을 기준으로 한 조합 상한. 고유 장식·부위·원본 검증 후 실제 계획이 달라집니다. 현재 정책의 조합별 최대 64 Native는 실제 실행 횟수가 아닙니다.';
     estimate.textContent=enabled&&toggleC.checked&&pendingDrafts.size?'미완성 후보 제외 · 구성 완료 후 잠정 비용 확인':enabled&&n.total?`잠정 최대 ${n.total.toLocaleString('ko-KR')}조합 · Native 상한 ${(n.total*64).toLocaleString('ko-KR')}회 (실제 비용 아님)`:'후보를 선택하면 잠정 비용을 표시합니다.';
     tDetails.hidden=!toggleT.checked;cDetails.hidden=false;
-    const own=Boolean(campaign||running||busy||cancelPending||historyOpen);panel.hidden=!enabled&&!own;
-    coreActions.hidden=enabled||running||cancelPending;planActions.hidden=!enabled;oldShortcut.hidden=enabled;
+    coreActions.hidden=enabled||running||cancelPending;planActions.hidden=!enabled;
     createBtn.disabled=busy||running||cancelPending||state.busy||state.running||Boolean(state.pendingStartId)||state.executionStatusUncertain||!state.token||!enabled||stale||Boolean(toggleC.checked&&pendingDrafts.size)||Boolean(toggleT.checked&&trinkets.size<2)||n.total===0;
     createBtn.textContent=busy&&!running?"준비 중…":"최적 조합 찾기";
     for(const row of [...listT.querySelectorAll('.lab63-pool-row'),...listC.querySelectorAll('.lab63-pool-row')]){const pin=row.querySelector('input[type=checkbox]');if(pin)pin.disabled=stale||busy||running||cancelPending;for(const b of row.querySelectorAll('button')){if(stale||busy||running||cancelPending){if(!b.disabled)b.dataset.lab67Busy='1';b.disabled=true;}else if(b.dataset.lab67Busy){b.disabled=false;delete b.dataset.lab67Busy;}}}
@@ -277,9 +276,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   craftBox.append(node("h3","장식 후보"),node("p","공통 장비는 그대로 유지하고 후보별 구성을 지정합니다.","hint"),
     button("새 후보 구성",()=>openCraftEditor()),editor,listC);
   trinketBox.className="lab63-pool";craftBox.className="lab63-pool"; const pools=node("div","","lab63-pools");pools.append(trinketBox,craftBox);
-  const modeLine=node("div","","lab63-mode-line");const ml=node("label","탐색 범위");ml.htmlFor=mode.id;modeLine.append(ml,mode,poolSummary);panel.append(modeLine,pools,button("후보 초기화",()=>{
-    if(busy||running||cancelPending)return;trinkets.clear();crafts.clear();scope=null;craftSeeded=false;craftImportError='';discardPending();draw(true);refreshCandidateCards();
-  }));
+  const modeLine=node("div","","lab63-mode-line");const ml=node("label","탐색 범위");ml.htmlFor=mode.id;modeLine.append(ml,mode,poolSummary);panel.append(modeLine,pools);
   mode.addEventListener("change",()=>draw(true));
   const dataUrl=()=>prefix+"/"+campaign;
   function view(s){
@@ -295,24 +292,27 @@ document.addEventListener("DOMContentLoaded",()=>{
     draw();
   }
   async function refreshStatus(){if(campaign)view(await api(dataUrl()));}
-  // Move the single comparison node only on explicit navigation. No new campaign owner.
+  // One saved campaign and one comparison node, owned by the existing menus.
+  const historyHost=document.getElementById("view-history");
   const resultHost=document.querySelector('#view-results .result-workspace');
-  const comparePanel=node('section','','panel lab82-result-panel');comparePanel.hidden=true;
-  const compareBack=button('개별 계산 결과',()=>closeComparison());compareBack.classList.add('lab82-return');
-  comparePanel.append(compareBack);resultHost?.before(comparePanel);
+  const comparePanel=node('section','','panel lab82-result-panel');comparePanel.id='addon-a-result-panel';comparePanel.hidden=true;
+  const compareBack=button('조합 계산 기록',()=>{switchView('history');panel.open=true;panel.scrollIntoView({block:'start'});});
+  compareBack.classList.add('lab82-return');
+  comparePanel.append(compareBack,tableWrap);resultHost?.before(comparePanel);
+  let observedComparison=false;
+  const previousResultAvailable=window.ssfindoutAddonResultAvailable;
+  window.ssfindoutAddonResultAvailable=()=>observedComparison||Boolean(previousResultAvailable?.());
+  function closeComparison(){observedComparison=false;comparePanel.hidden=true;refreshResultNavigation();}
   const compareLink=button('조합 결과 보기',()=>{
-    if(resultHost&&resultsAvailable()){comparePanel.hidden=false;comparePanel.append(tableWrap);switchView('results');comparePanel.scrollIntoView({block:'start'});}
-    else {panel.open=true;tableWrap.scrollIntoView({block:'start'});}
+    if(observedComparison){switchView('results');comparePanel.scrollIntoView({block:'start'});}
   });compareLink.id='lab82-open-comparison';compareLink.hidden=true;
-  function closeComparison(){comparePanel.hidden=true;panel.append(tableWrap);}
-  // General result navigation and individual history opening keep original ownership.
-  document.querySelectorAll('[data-view=results]').forEach(b=>b.addEventListener('click',closeComparison));
   async function renderComparison(){
     if(!campaign)return;
     const requested=campaign;const doc=await api(dataUrl()+"/comparison");if(requested!==campaign)return;
     if(Number.isInteger(doc.planned_count))plannedCount83=doc.planned_count;
-    renderAddonComparison82(tableWrap,doc,{itemName,craftName,craftLabel:r=>effectLabel(r)+' · '+(slotNames[r.slot]||r.slot),craftIcon:r=>effectMeta(r)?.material_item_id||r.item_id,openDetail:id=>{closeComparison();void openHistoryResult(id);}});
-    compareLink.hidden=false;
+    renderAddonComparison82(tableWrap,doc,{itemName,craftName,craftLabel:r=>effectLabel(r)+' · '+(slotNames[r.slot]||r.slot),craftIcon:r=>effectMeta(r)?.material_item_id||r.item_id,openDetail:id=>{void openHistoryResult(id);}});
+    observedComparison=Array.isArray(doc.rows)&&doc.rows.length>0;
+    comparePanel.hidden=!observedComparison;compareLink.hidden=!observedComparison;refreshResultNavigation();
   }
   async function list(){
     const ids=(await api(prefix)).campaign_ids;
@@ -351,12 +351,12 @@ document.addEventListener("DOMContentLoaded",()=>{
     status.textContent="실제 조합 확인 중";
     const doc=await api(prefix,{method:"POST",payload});
     closeComparison();compareLink.hidden=true;tableWrap.replaceChildren();campaign=doc.campaign_id;plannedCount83=doc.planned_count;knownStatus=null;
-    panel.hidden=false;panel.open=true;view(doc.status);await list();await renderComparison();
+    panel.open=true;view(doc.status);await list();await renderComparison();
     const counts=doc.status?.counts||{},pending=counts.PENDING||0,excluded=counts.EXCLUDED||0,unresolved=counts.UNRESOLVED||0;
     if(!pending){status.textContent="현재 계산 가능한 조합이 없습니다. 제외 "+excluded+"개 · 원본 확인 필요 "+unresolved+"개";return;}
     const message="서버 확인 조합 "+doc.planned_count+"개 중 계산 대기 "+pending+"개 · 제외 "+excluded+"개 · 원본 확인 필요 "+unresolved+"개.\n\nNative 최대 "+(pending*64).toLocaleString("ko-KR")+"회 (실제 비용 아님). 이 PC에서 계산을 시작할까요? 중단할 수 있으며 탭을 닫으면 다음 조합은 시작되지 않습니다. 취소하면 계산하지 않고 저장된 계획만 남깁니다.";
     if(window.confirm(message))approvedCampaign=campaign;
-    else status.textContent="계산 시작 취소 · 저장된 계산에서 다시 시작할 수 있습니다.";
+    else {status.textContent="계산 시작 취소 · 계산 기록에서 다시 시작할 수 있습니다.";setNotice(status.textContent,false,"inline");}
     });
     // Release the preparation lock before handing off to the existing driver.
     // The approval is only for this new, unchanged campaign; never reused.
@@ -410,23 +410,23 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(!restore.value)return;closeComparison();compareLink.hidden=true;tableWrap.replaceChildren();campaign=restore.value;knownStatus=null;plannedCount83=null;planSummary.textContent="저장된 조합 계획 · 상태 확인 중";
     await refreshStatus();await renderComparison();
   }));
-  const execTitle=node("h3","계획 · 실행 · 비교");execTitle.className="lab63-exec-title";
-  panel.append(execTitle,planSummary,restore,status,compareLink,tableWrap);
+  panel.append(planSummary,restore,status,compareLink);
   tableWrap.append(node("p","저장된 조합을 선택하거나 계산을 시작하면 관측 결과를 표시합니다.","hint"));
   createBtn.id="addon-a-create";runBtn.id="addon-a-run";cancelBtn.id="addon-a-cancel";refreshBtn.id="addon-a-refresh";
   const controls=node("div","","actions");controls.append(runBtn,cancelBtn,refreshBtn);
   panel.insertBefore(controls,status);
-  host.append(panel);
-  panel.classList.add('lab63-a','lab65-exec');panel.querySelector('summary').textContent='조합 계획 · 실행 및 결과';
+  historyHost.querySelector(".history-panel").before(panel);
+  panel.classList.add('lab63-a','lab65-exec');panel.querySelector('summary').textContent='장신구 · 장식 조합 계산 기록';
   panel.querySelector(':scope>p')?.remove(); modeLine.hidden=true; pools.hidden=true;
   // One canonical A pool per dimension; move existing nodes, never duplicate inputs.
   const coreActions=document.getElementById('start-btn').closest('.actions');
   const planActions=node('div','','actions lab65-plan-actions');const mini=node('p','','hint lab65-mini');
-  const estimate=node('p','','hint lab65-estimate');const showPlan=button('계획 및 결과 보기',()=>{panel.hidden=false;panel.open=true;panel.scrollIntoView({block:'start'});});
+  const estimate=node('p','','hint lab65-estimate');
   planActions.append(mini,createBtn);coreActions.after(planActions);planActions.hidden=true;
   const campaignRail83=node('section','','lab83-campaign-rail');campaignRail83.hidden=true;
-  const campaignProgress83=node('div');const campaignLink83=button('실행 관리 보기',()=>{panel.hidden=false;panel.open=true;panel.scrollIntoView({block:'start'});});campaignLink83.classList.add('lab83-manage-link');
-  campaignRail83.append(campaignProgress83,campaignLink83);planActions.before(campaignRail83);
+  const campaignProgress83=node('div');const railStop=button('계산 중단',()=>cancelBtn.click());railStop.id="addon-a-rail-stop";
+  const railNotice=node("p","","hint lab83-error");railNotice.id="addon-a-rail-notice";railNotice.setAttribute("role","status");railNotice.hidden=true;
+  campaignRail83.append(campaignProgress83,railStop);planActions.before(campaignRail83);planActions.append(railNotice);
   const draftRail83=node('div','','lab83-draft');mini.before(draftRail83);mini.classList.add('lab83-legacy-estimate');
   function updateRail83(){
     if(!compactReady)return;
@@ -442,12 +442,14 @@ document.addEventListener("DOMContentLoaded",()=>{
       else rows.push(node('p',stale?'조건 변경 · 후보 초기화 필요':missing?'장식 '+missing+'개 구성 필요':toggleT.checked&&trinkets.size<2?'장신구 후보 2개 이상 선택':'현재 잠정 조합 없음','lab83-error'));
       draftRail83.replaceChildren(...rows);
     }
-    campaignRail83.hidden=!campaign&&!actionError83;
-    if(!campaignRail83.hidden)renderAddonProgress83(campaignProgress83,{snapshot:knownStatus,planned:plannedCount83,driving:running,stopping:cancelPending,checking:busy,error:actionError83});
-    campaignLink83.hidden=!(campaign&&(running||cancelPending||["ACTIVE","LAUNCHING","PREPARING"].includes(knownStatus?.current?.state)));
+    const active=Boolean(campaign&&(running||cancelPending||["ACTIVE","LAUNCHING","PREPARING"].includes(knownStatus?.current?.state)));
+    campaignRail83.hidden=!active;
+    if(active)renderAddonProgress83(campaignProgress83,{snapshot:knownStatus,planned:plannedCount83,driving:running,stopping:cancelPending,checking:busy,error:actionError83});
+    railStop.disabled=cancelBtn.disabled;railStop.textContent=cancelPending?"중단 요청 중":"계산 중단";
+    railNotice.hidden=!enabled||!actionError83;railNotice.textContent=actionError83;
   }
 
-  planSummary.before(estimate);panel.insertBefore(showPlan,restore);showPlan.hidden=true;
+  mini.after(estimate);estimate.hidden=true;
   const buildToggle=(selector,label)=>{const section=document.querySelector(selector);const heading=section.querySelector('.gear-section-heading');const l=node('label','','lab65-toggle');const input=node('input');input.type='checkbox';input.setAttribute('role','switch');input.setAttribute('aria-label',label);l.append(node('span',label),input);heading.append(l);return {section,input};};
   const t=buildToggle('.gear-trinkets','최적 장신구 탐색'),c=buildToggle('.gear-embellishments','최적 장식 탐색');
   const toggleT=t.input,toggleC=c.input;toggleT.id='lab65-search-trinkets';toggleC.id='lab65-search-crafts';
@@ -598,7 +600,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   craftBox.querySelector('h3')?.remove();craftBox.querySelector(':scope>p')?.remove();
   const sharedNote=node('p','','hint lab66-shared');sharedNote.hidden=true;cDetails.before(sharedNote);
   const scopeReset=button('후보 초기화',()=>{if(busy||running||cancelPending)return;trinkets.clear();crafts.clear();scope=null;craftSeeded=false;craftImportError='';discardPending();draw(true);refreshCandidateCards();});scopeReset.classList.add('lab66-small');tTop.append(scopeReset);scopeReset.hidden=true;
-  let compactReady=true,historyOpen=false;
+  let compactReady=true;
   function updateSharedEffectNote(){
     const snap=equipmentLimitSelection();
     const special=snap.specialIds.map(id=>snap.bySpecial.get(id));
@@ -608,7 +610,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     sharedNote.hidden=!toggleC.checked&&!toggleT.checked;
     sharedNote.textContent="고유 장식 포함 총 2효과 기준 · 특수효과 장비 고정"+(fixed.inherent?` · 현재 고정 장비에서 확인된 ${fixed.inherent}효과`:"")+(pending?" · 일부 원본 확인 필요":"")+(toggleT.checked?" · 장신구 조합에 따라 제작 장식 수 달라짐":"");
     sharedNote.title="내재 장식·제작 장식·장신구의 실제 효과 한도는 기존 서버 계획에서 판정합니다. 특수효과 장비 자체는 이 버전의 탐색 대상이 아닙니다.";
-    scopeReset.hidden=scope===null||scope===currentScope();
+    scopeReset.hidden=!trinkets.size&&(scope===null||scope===currentScope());
   }
   function refreshCandidateCards(id=null){
     const grid=document.getElementById('equipment-trinket-grid'),y=grid.scrollTop;
@@ -637,9 +639,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   // Existing common input events refresh only the advisory label, never the pool.
   document.getElementById('optimizer-form').addEventListener('change',()=>updateCompact());
   designAddonATrinketView.refreshCraft=()=>{if(!toggleC.checked)renderCraftCatalog();};
-  // Retain access to saved campaigns even when no new search is selected.
-  const oldShortcut=button('조합 계산 기록',()=>{historyOpen=true;panel.hidden=false;panel.open=true;panel.scrollIntoView({block:'start'});});oldShortcut.id='addon-a-open';coreActions.after(oldShortcut);
-  panel.addEventListener('toggle',()=>{if(panel.open&&state.token&&!busy&&!running)void action(list);});
+  // Read-only restore index is loaded on explicit history expansion, never on refresh.
+  panel.addEventListener('toggle',()=>{if(panel.open&&currentView==='history'&&state.token&&!busy&&!running)void action(list);});
   // No automatic candidate import, no automatic POST or execution on check.
   draw(true);
 });

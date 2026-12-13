@@ -106,7 +106,7 @@ def main():
                 click("addon-b-open")
                 wait.until(lambda d:find("addon-b-import").is_enabled())
                 assert find("addon-a-panel")
-                assert find("addon-b-tab-setup").get_attribute("aria-pressed")=="true"
+                assert find("addon-b-panel").is_displayed()
             driver.get(url);ready()
             driver.execute_script("document.getElementById('addon-b-file').closest('details').open=true")
             driver.execute_script("""
@@ -167,7 +167,7 @@ def main():
                 for (raw,) in db.execute("SELECT plan FROM candidates"):
                     c=json.loads(raw)["start_request"]["controls"]
                     assert c==dict(request["controls"],talents=c["talents"],targets=1,duration_seconds=180)
-            assert find("addon-b-tab-history").get_attribute("aria-pressed")=="true"
+            assert find("addon-b-history-panel").is_displayed()
             click("addon-b-tab-setup")
             mode.select_by_value("multi")
             find("addon-b-duration").clear();find("addon-b-duration").send_keys("240")
@@ -195,7 +195,8 @@ def main():
             click("addon-b-cancel")
             wait.until(lambda d:"일시 중지" in find("addon-b-status").text)
             driver.refresh();ready()
-            click("addon-b-tab-history")
+            driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=history]").click()
+            driver.find_element(By.CSS_SELECTOR,"#addon-b-history-panel > summary").click()
             restore=Select(find("addon-b-restore"))
             wait.until(lambda d:any(o.get_attribute("value")==key for o in restore.options))
             restore.select_by_value(key)
@@ -204,6 +205,7 @@ def main():
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
             click("addon-b-run")
             wait.until(lambda d:len(find("addon-b-results").find_elements(By.CSS_SELECTOR,".lab90-b-result"))==2)
+            click("results-nav-btn")
             text=find("addon-b-results").text
             assert "다중 대상 3명 · 240초" in text
             assert "123,456" in text and "123,000" in text and "합계 3,200 rating" in text and "관측 1위" in text,text

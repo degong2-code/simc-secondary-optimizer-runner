@@ -146,7 +146,8 @@ def main():
             panel=ready()
             # The base mode must expose the saved-campaign entry without
             # enabling a new search or replacing the ordinary Start action.
-            assert driver.find_element(By.ID,"addon-a-open").is_displayed()
+            assert not driver.find_elements(By.ID,"addon-a-open")
+            assert driver.execute_script("return !!document.querySelector('#view-history #addon-a-panel')")
             assert driver.find_element(By.ID,"start-btn").is_displayed()
             assert not driver.find_element(By.CSS_SELECTOR,".lab65-plan-actions").is_displayed()
             # Exact existing season selection ownership is tested elsewhere.
@@ -179,7 +180,7 @@ def main():
             # Lab90: toggle the real shared gear catalogue, seeded once from
             # the two ordinary slots. Select a third item without changing them.
             click(driver.find_element(By.ID,"lab65-search-trinkets"))
-            assert not driver.find_element(By.ID,"addon-a-open").is_displayed()
+            assert not driver.find_elements(By.ID,"addon-a-open")
             assert not driver.find_element(By.ID,"start-btn").is_displayed()
             assert driver.find_element(By.CSS_SELECTOR,".lab65-plan-actions").is_displayed()
             card=wait.until(lambda d:d.find_element(By.CSS_SELECTOR,
@@ -194,7 +195,7 @@ def main():
             assert primary.find_element(By.XPATH,"ancestor::div[contains(@class, 'lab65-plan-actions')]")
             assert not driver.find_elements(By.XPATH,"//button[normalize-space()='조합 계획 만들기' or normalize-space()='탐색 계획 확인']")
             click(primary)
-            wait.until(lambda d:"계산 시작 취소" in d.find_element(By.ID,"addon-a-status").text)
+            wait.until(lambda d:"계산 시작 취소" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
             assert driver.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None
             prompts=driver.execute_script("return window.addonConfirms")
             assert len(prompts)==1 and "계산 대기 2개" in prompts[0] and "128회" in prompts[0],prompts
@@ -215,6 +216,7 @@ def main():
                 assert plan["start_request"]["controls"]==expected
                 assert plan["locks"]["trinket_ids"]==[33]
             key=files[0].parent.name
+            click(driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=history]"))
             click(driver.find_element(By.ID,"addon-a-cancel"))
             wait.until(lambda d:"일시 중지" in d.find_element(By.ID,"addon-a-status").text)
             assert driver.execute_script("""
@@ -224,14 +226,16 @@ def main():
             # New one-action entry: explicit consent starts the existing driver
             # exactly once, with no second confirmation or manual plan button.
             driver.execute_script("window.addonConsent=true")
+            click(driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=optimizer]"))
             click(driver.find_element(By.ID,"addon-a-create"))
-            wait.until(lambda d:"계산 중 1" in d.find_element(By.ID,"addon-a-status").text)
+            wait.until(lambda d:"계산 중 1" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
             prompts=driver.execute_script("return window.addonConfirms")
             assert len(prompts)==2 and "계산 대기 2개" in prompts[1],prompts
             second=[p for p in pathlib.Path(home).rglob("campaign.sqlite3") if p!=files[0]]
             assert len(second)==1,second
             files=second;key=files[0].parent.name
-            click(driver.find_element(By.ID,"addon-a-cancel"))
+            click(driver.find_element(By.ID,"addon-a-rail-stop"))
+            click(driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=history]"))
             wait.until(lambda d:"일시 중지" in d.find_element(By.ID,"addon-a-status").text)
             wait.until(lambda d:d.find_element(By.ID,"addon-a-run").is_enabled())
             with sqlite3.connect(files[0]) as db:
@@ -244,8 +248,8 @@ def main():
             assert not driver.find_element(By.ID,"lab65-search-crafts").is_selected()
             assert driver.find_element(By.ID,"start-btn").is_displayed()
             assert not driver.find_element(By.CSS_SELECTOR,".lab65-plan-actions").is_displayed()
-            history_entry=wait.until(lambda d: (e if (e:=d.find_element(By.ID,"addon-a-open")).is_displayed() else False))
-            click(history_entry)
+            click(driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=history]"))
+            click(driver.find_element(By.CSS_SELECTOR,"#addon-a-panel > summary"))
             wait.until(lambda d:d.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None)
             restore=Select(driver.find_element(By.ID,"addon-a-restore"))
             wait.until(lambda d:any(o.get_attribute("value")==key for o in restore.options))
@@ -261,11 +265,12 @@ def main():
             driver.execute_script("window.confirm=()=>true")
             click(driver.find_element(By.ID,"addon-a-run"))
             wait.until(lambda d:len(d.find_elements(By.CSS_SELECTOR,
-                "#addon-a-panel .lab82-row:not(.lab82-head)"))==2)
+                "#addon-a-result-panel .lab82-row:not(.lab82-head)"))==2)
             with sqlite3.connect(files[0]) as db:
                 complete=db.execute("SELECT state,session_id FROM candidates ORDER BY ordinal").fetchall()
                 assert complete==[("COMPLETE",saved),("COMPLETE","00000000000000000002")]
-            text=driver.find_element(By.ID,"addon-a-panel").text
+            click(driver.find_element(By.ID,"results-nav-btn"))
+            text=driver.find_element(By.ID,"addon-a-result-panel").text
             assert "123,456" in text and "123,400" in text and "합계 3,150 rating" in text,text
             assert "명목 95% 미확정" in text and "관측 1순위" in text,text
             assert "NaN" not in text,text
@@ -273,7 +278,7 @@ def main():
             # change; no new job or automatic resume.
             driver.set_window_size(390,844)
             wait.until(lambda d:d.execute_script("return innerWidth<=500"))
-            assert driver.find_element(By.ID,"addon-a-panel").is_displayed()
+            assert driver.find_element(By.ID,"addon-a-result-panel").is_displayed()
             print("ADDON_A_ACTUAL_CHROME_ACTIVE_CANCEL_RESUME_RESULT_PASS synthetic_core=1 Native=0")
         finally:
             if driver is not None:driver.quit()
