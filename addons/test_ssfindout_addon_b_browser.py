@@ -143,7 +143,16 @@ def main():
             click("addon-b-diversity")
             assert find("addon-b-row-1").is_selected() and find("addon-b-row-2").is_selected()
             assert not find("addon-b-row-3").is_enabled()
-            assert "변경 특성 ID" in find("addon-b-selected-detail").text
+            assert "전체 최다 관측 #1" in find("addon-b-reference").text
+            assert "추가 1 · 제외 1 · 투자 단계 변경 0" in find("addon-b-selected-detail").text
+            search=driver.find_element(By.CSS_SELECTOR,'input[aria-label="관측 특성 검색"]')
+            driver.execute_script("arguments[0].closest('details').open=true",search)
+            search.send_keys("#2")
+            assert find("addon-b-search-count").text=="1 / 3종 표시"
+            assert find("addon-b-row-2").is_displayed() and not find("addon-b-row-1").is_displayed()
+            assert find("addon-b-row-1").is_selected() and find("addon-b-row-2").is_selected()
+            search.clear()
+            assert find("addon-b-search-count").text=="3 / 3종 표시"
             for width in (390,1024,1440):
                 driver.set_window_size(width,1000)
                 assert driver.execute_script("const e=document.getElementById('addon-b-panel');return e.scrollWidth<=e.clientWidth+2"),width
@@ -210,6 +219,7 @@ def main():
             Select(find("addon-b-restore")).select_by_value(key)
             wait.until(lambda d:"일시 중지" in find("addon-b-status").text)
             assert "다중 대상 3명 · 240초" in find("addon-b-plan").text
+            assert "저장 관측 출처 · Fixture encounter · 신화" in find("addon-b-plan").text
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
             click("addon-b-run")
             wait.until(lambda d:len(find("addon-b-results").find_elements(By.CSS_SELECTOR,".lab90-b-result"))==2)

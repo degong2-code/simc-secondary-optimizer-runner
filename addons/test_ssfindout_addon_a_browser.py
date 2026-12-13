@@ -251,9 +251,11 @@ def main():
             click(driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=history]"))
             click(driver.find_element(By.CSS_SELECTOR,"#addon-a-panel > summary"))
             wait.until(lambda d:d.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None)
-            restore=Select(driver.find_element(By.ID,"addon-a-restore"))
-            wait.until(lambda d:any(o.get_attribute("value")==key for o in restore.options))
-            restore.select_by_value(key)
+            wait.until(lambda d:d.execute_script("""
+                const e=document.getElementById("addon-a-restore");
+                return !e.disabled&&Array.from(e.options).some(o=>o.value===arguments[0]);
+            """,key))
+            Select(driver.find_element(By.ID,"addon-a-restore")).select_by_value(key)
             wait.until(lambda d:"일시 중지" in d.find_element(By.ID,"addon-a-status").text)
             assert driver.execute_script("""
                 return performance.getEntriesByType('resource').filter(e=>

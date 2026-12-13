@@ -1159,8 +1159,10 @@ assert.equal(acquisitionLabel(gear.choices.trinket[0]),"레이드 · 제작");
 assert.match(card.getAttribute("aria-label"),/레이드 · 제작/);
 const details=card.children[1].children[1];
 assert.equal(details.textContent,"레이드 · 제작");
+const otherGrid=node("equipment-special-grid"),otherChildren=otherGrid.children;
 node("equipment-trinket-search").value="B";
-drawInlineEquipment();assert.deepEqual(sequence(),["쐐기","2"]);
+drawInlineEquipment("trinket");assert.deepEqual(sequence(),["쐐기","2"]);
+assert.equal(otherGrid.children,otherChildren);
 assert.equal(gear.choices.trinket.length,6);
 const special=inlineEquipmentCard({item_id:7,name:"Special",acquisition_categories:["delve"]},
  {type:"special",selected:false,disabled:false,onSelect:()=>{}});
@@ -1195,8 +1197,10 @@ assert.deepEqual(Array.from(children.filter(x=>x.className==="equipment-group-ma
  ["고유 장식","머리","가슴","반지","무기"]);
 assert.deepEqual(Array.from(children,x=>x.dataset.itemId||x.textContent),
  ["고유 장식","104","머리","105","가슴","103","반지","102","무기","101"]);
+const trinketGrid=node("equipment-trinket-grid"),trinketChildren=trinketGrid.children;
 node("equipment-special-search").value="C";
-drawInlineEquipment();
+drawInlineEquipment("special");
+assert.equal(trinketGrid.children,trinketChildren);
 const only=Array.from(node("equipment-special-grid").children);
 assert.equal(only.length,2);
 assert.equal(only[0].className,"equipment-group-marker");
@@ -1474,7 +1478,9 @@ assert.equal(host.hidden,true);assert.equal(host.children.length,0);
                       "equipment-trinket-search","equipment-special-search",
                       "equipment-trinket-status","equipment-special-status"):
             self.assertIn('id="'+ident+'"',page)
-        self.assertIn('function drawInlineEquipment()',js)
+        self.assertIn('function drawInlineEquipment(searchKind=null)',js)
+        self.assertIn('()=>drawInlineEquipment("trinket")',js)
+        self.assertIn('()=>drawInlineEquipment("special")',js)
         self.assertIn('function inlineEquipmentCard(item,',js)
         self.assertIn('inline-equipment-grid',css)
         self.assertIn('activeTrinketSlot',js)
