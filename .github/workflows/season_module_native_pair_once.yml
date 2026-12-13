@@ -976,6 +976,8 @@ jobs:
       SIMC_SOURCE_GITHUB_API_TOKEN: ${{ github.token }}
       BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
       BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      WCL_CLIENT_ID: ${{ secrets.WCL_CLIENT_ID }}
+      WCL_CLIENT_SECRET: ${{ secrets.WCL_CLIENT_SECRET }}
       PYTHONPATH: runner;integration_probes;addons;.
     steps:
       - run: git config --global core.autocrlf false
