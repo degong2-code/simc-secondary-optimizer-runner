@@ -462,6 +462,27 @@ class AddonAExecution(unittest.TestCase):
             self.jobs.longrun_prepare.assert_not_called()
             self.jobs.longrun_launch.assert_not_called()
 
+    def test_positive_trinket_conflict_precedes_missing_added_effect_source(self):
+        from ssfindout_addon_a import iter_start_requests
+        import v216_environment_build_coordinator as owner
+        self.request["controls"].update(trinket_ids=[11,22],embellishments=[])
+        trinkets=[{"item_id":i,"category":"trinket"} for i in (11,22)]
+        catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets}}}}
+        installed={"installed_embellishments":{"options":{}}}
+        limits={i:{"kind":"unique_equipped","limit_category_id":9,
+                   "equipment_quantity":1} for i in (11,22)}
+        with mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=(installed,catalog)), \
+             mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits):
+            plans=list(iter_start_requests(self.request,
+                embellishment_candidates=craft_pair(),mode="embellishments",
+                sessions_root=self.folder.parent))
+        self.assertEqual(len(plans),1)
+        self.assertEqual(plans[0]["status"],"OBSERVED_SOURCE_CONFLICT")
+        self.assertEqual(plans[0]["reason"],
+                         "V106_TRINKET_UNIQUE_EQUIPPED_LIMIT_EXCEEDED")
+        self.assertNotIn("start_request",plans[0])
+
     def test_shared_distinct_slots_and_fast_structural_exclusions(self):
         from ssfindout_addon_a import iter_control_candidates
         base=ux.standard_controls()
