@@ -302,7 +302,9 @@ def _inspect(jobs,row,request):
     recorded=p.get("status")
     if worker.get("status")==recorded and recorded in TERMINAL:
         core.need(status.get("result_ready") is True,"ADDON_A_TERMINAL_RESULT_MISSING")
-        result=jobs.longrun_result(folder)
+        # One locked report snapshot supplies both the public result and
+        # the existing receipt-bound context; no second JSON/config read.
+        result,context=jobs.longrun_result_context(folder,include_result=True)
         core.need(result.get("session_id")==row["session_id"] and
                   result.get("status")==recorded and
                   result.get("completed_cases")==p.get("completed_jobs") and
@@ -312,7 +314,6 @@ def _inspect(jobs,row,request):
                   "ADDON_A_CORE_RESULT_DRIFT")
         # Existing raw best-case input/receipt/context verification. Bind
         # the result to the same saved observation and physical selection.
-        context=jobs.longrun_result_context(folder)
         expected=json.loads(row["effective_user"])
         actual=context["user"]
         core.need(context.get("session_id")==row["session_id"] and
