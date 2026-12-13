@@ -1,4 +1,4 @@
-"""Independent Addon A sequential campaign checkpoint, using existing LocalJobs.
+"""Shared sequential campaign checkpoint for A and B, using existing LocalJobs.
 
 No solver, budget/effect calculation, parallel worker manager or web route.
 One explicit advance at a time. The core owns all source preparation, actual
@@ -21,6 +21,8 @@ TERMINAL={"BUDGET_EXHAUSTED","NO_NEW_FEASIBLE_POLICY_CANDIDATE"}
 PAUSED={"PAUSED_USER_CANCEL","PAUSED_ELAPSED_BUDGET",
         "PAUSED_INVOCATION_NATIVE_BUDGET","PAUSED_CACHE_ONLY"}
 DB="campaign.sqlite3"
+A_SCHEMA="addon_a_campaign_v2"
+B_SCHEMA="addon_b_campaign_v1"
 # Exact positive physical constraints emitted by v101 via v098.need and
 # v113.blocked. Not a list of all possible 422s. Missing/ambiguous evidence,
 # source drift, build mismatch, budget/static preparation and launch errors
@@ -48,7 +50,7 @@ def _json(value):
 
 
 @contextlib.contextmanager
-def _open(folder):
+def _open(folder, *, schema=A_SCHEMA):
     folder=pathlib.Path(folder).resolve(strict=True)
     with core.worker_lock(folder):
         path=folder/DB
@@ -56,6 +58,8 @@ def _open(folder):
         db=sqlite3.connect(path)
         db.row_factory=sqlite3.Row
         try:
+            found=db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
+            core.need(found is not None and found[0]==schema,"ADDON_A_CAMPAIGN_SCHEMA")
             yield db
         finally:
             db.close()
@@ -65,6 +69,17 @@ def create_campaign(folder, base_request, trinket_ids=None,
                     embellishment_candidates=None, *, mode="joint", sessions_root=None,
                     locked_trinket_ids=None, locked_embellishments=None):
     """Explicit local creation, lazy plan consumption, no preparation/Native."""
+    plans=iter_start_requests(base_request,trinket_ids,
+        embellishment_candidates,mode=mode,sessions_root=sessions_root,
+        locked_trinket_ids=locked_trinket_ids,
+        locked_embellishments=locked_embellishments)
+    return _create_campaign(folder,plans,mode=mode,schema=A_SCHEMA)
+
+
+def _create_campaign(folder,plans,*,mode,schema):
+    """Shared checkpoint storage. A and B keep separate schema/mode contracts."""
+    core.need((schema==A_SCHEMA and mode in ("joint","trinkets","embellishments"))
+              or (schema==B_SCHEMA and mode=="talents"),"ADDON_CAMPAIGN_MODE")
     folder=pathlib.Path(folder)
     folder.mkdir(parents=True,exist_ok=False)
     with core.worker_lock(folder):
@@ -77,22 +92,19 @@ def create_campaign(folder, base_request, trinket_ids=None,
                 effective_user TEXT)""")
             n=0
             locks=None
-            for plan in iter_start_requests(base_request,trinket_ids,
-                    embellishment_candidates,mode=mode,sessions_root=sessions_root,
-                    locked_trinket_ids=locked_trinket_ids,
-                    locked_embellishments=locked_embellishments):
+            for plan in plans:
                 n+=1
                 core.need(plan["ordinal"]==n,"ADDON_A_PLAN_ORDINAL_DRIFT")
                 if locks is None:
                     locks=plan["locks"]
                 core.need(plan["locks"]==locks,"ADDON_A_LOCK_SCOPE_DRIFT")
                 state=("PENDING" if "start_request" in plan else
-                       "UNRESOLVED" if plan["status"]=="EXACT_TWO_SOURCE_PENDING" else "EXCLUDED")
+                       "UNRESOLVED" if plan["status"] in ("EXACT_TWO_SOURCE_PENDING","CONVERSION_PENDING") else "EXCLUDED")
                 db.execute("INSERT INTO candidates VALUES (?,?,?,NULL,NULL,NULL,NULL)",
                            (n,_json(plan),state))
             core.need(n>0,"ADDON_A_EMPTY_CAMPAIGN")
             db.executemany("INSERT INTO meta VALUES (?,?)",[
-                ("schema","addon_a_campaign_v2"),("mode",mode),
+                ("schema",schema),("mode",mode),
                 ("count",str(n)),("paused","0"),("cursor","1"),("locks",_json(locks))])
             db.commit()
         finally:
@@ -111,7 +123,7 @@ def _set(db, ordinal, state, *, sid=None, detail=None, result=None):
 
 def _current(db):
     meta=dict(db.execute("SELECT key,value FROM meta"))
-    core.need(meta.get("schema")=="addon_a_campaign_v2","ADDON_A_CAMPAIGN_SCHEMA")
+    core.need(meta.get("schema") in (A_SCHEMA,B_SCHEMA),"ADDON_A_CAMPAIGN_SCHEMA")
     cursor=int(meta["cursor"])
     return db.execute("""SELECT * FROM candidates WHERE ordinal>=? AND state NOT IN
                       ('COMPLETE','EXCLUDED','UNRESOLVED') ORDER BY ordinal LIMIT 1""",
@@ -200,6 +212,8 @@ def _record_prepared(db,row,sid,actual,oils,*,exact_two=None):
         del fixed["trinkets"]
     if mode in ("embellishments","joint"):
         del fixed["embellishments"]
+    if mode=="talents":
+        del fixed["character"]["talents"]
     scope=_json({"user":fixed,"verified_oils":oils})
     prior=db.execute("SELECT value FROM meta WHERE key='effective_fixed_scope'").fetchone()
     core.need(prior is None or prior[0]==scope,"ADDON_A_FIXED_EFFECTIVE_SCOPE_DRIFT")
@@ -264,6 +278,8 @@ def _inspect(jobs,row,request):
 
 
 def _needs_exact_two_source(plan,request):
+    if plan["mode"]=="talents":
+        return False
     check=plan.get("source_check") or {}
     return (len(request.controls.get("embellishments",[]))<2 or
             check.get("positive_total_embellishment_count")==2 and
@@ -309,9 +325,23 @@ def _verify_prepared_refresh_binding(folder,sid,expected,user,request):
               "ADDON_A_PREPARED_REFRESH_BINDING_DRIFT")
 
 
+def _check_talent_binary(plan,request):
+    if plan["mode"]!="talents":
+        return
+    # Only at prepare/launch, never during ordinary status polling.
+    from ssfindout_talent_conversion import file_sha
+    identity=plan["conversion_identity"]
+    core.need(identity["source_sha"].startswith(request.revision.lower()) and
+              identity["game_build"]==request.installed_season_game_build and
+              plan["controls"]["talents"]==request.controls["talents"] and
+              file_sha(pathlib.Path(request.binary))==identity["binary_sha256"],
+              "ADDON_B_CONVERSION_BINARY_OR_BUILD_DRIFT")
+
+
 def _launch(db,jobs,row,request):
     folder=_session(jobs,row)
     plan=json.loads(row["plan"])
+    _check_talent_binary(plan,request)
     prepared=plan.get("prepared_exact_two")
     if prepared is not None or _needs_exact_two_source(plan,request):
         pinned=(prepared or {}).get("selected_refresh_binding")
@@ -332,13 +362,13 @@ def _launch(db,jobs,row,request):
     return _view(row,"ACTIVE")
 
 
-def advance(folder,jobs,*,resume=False):
+def advance(folder,jobs,*,resume=False,schema=A_SCHEMA):
     """One explicit step. No background loop, no implicit retry or next launch
     while a previous row is active/paused/held. Use the same LocalJobs owner
     (or its restart-aware lock status) as the local core product.
     """
     from v113_local_web_api import LongRunStartRequest
-    with _open(folder) as db:
+    with _open(folder,schema=schema) as db:
         row=_current(db)
         if row is None:
             return _finished(db)
@@ -365,6 +395,7 @@ def advance(folder,jobs,*,resume=False):
             # A crash before the session ID is recorded is intentionally held.
             try:
                 exact_two=None
+                _check_talent_binary(plan,request)
                 if _needs_exact_two_source(plan,request):
                     binding=verify_exact_two(jobs.root,request)
                     exact_two={"selected_refresh_binding":binding}
@@ -374,7 +405,7 @@ def advance(folder,jobs,*,resume=False):
                         core.need(binding is not None,"ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING")
                 prepared=jobs.longrun_prepare(request)
             except Exception as exc:
-                reason=_prepare_conflict(exc)
+                reason=_prepare_conflict(exc) if schema==A_SCHEMA else None
                 if reason is not None:
                     # Core has positively rejected this equipment scenario.
                     # No worker was started. Keep original plan and code.
@@ -392,6 +423,7 @@ def advance(folder,jobs,*,resume=False):
                           and prepared.get("new_dps_native_calls")==0,
                           "ADDON_A_CORE_PREPARE_RECEIPT_DRIFT")
                 actual,oils=_prepared_input(jobs,sid,request)
+                _check_talent_binary(plan,request)
                 if exact_two is not None and exact_two["selected_refresh_binding"] is not None:
                     _verify_prepared_refresh_binding(jobs.folder(sid),sid,
                         exact_two["selected_refresh_binding"],actual,request)
@@ -429,9 +461,9 @@ def advance(folder,jobs,*,resume=False):
         return {**_view(row,"HELD"),"detail":"CORE_STATE_UNCONFIRMED:"+observed}
 
 
-def cancel(folder,jobs):
+def cancel(folder,jobs,*,schema=A_SCHEMA):
     """Stop campaign progression and request ordinary after-current-case cancel."""
-    with _open(folder) as db:
+    with _open(folder,schema=schema) as db:
         row=_current(db)
         db.execute("UPDATE meta SET value='1' WHERE key='paused'")
         db.commit()
@@ -444,21 +476,21 @@ def cancel(folder,jobs):
         return _view(row,"CAMPAIGN_PAUSED")
 
 
-def campaign_status(folder):
+def campaign_status(folder,*,schema=A_SCHEMA):
     """Read-only checkpoint snapshot, no core/Native calls."""
-    with _open(folder) as db:
+    with _open(folder,schema=schema) as db:
         counts=dict(db.execute("SELECT state,COUNT(*) FROM candidates GROUP BY state"))
         row=_current(db)
         return {"counts":counts,"current":_view(row) if row else None,
                 "paused":db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1"}
 
 
-def read_completed_result(folder, ordinal):
+def read_completed_result(folder, ordinal,*,schema=A_SCHEMA):
     """One saved comparison row, with the original plan and core session ID.
     No core reexecution, ranking, or unobserved DPS inference.
     """
     core.need(type(ordinal) is int and ordinal>0,"ADDON_A_RESULT_ORDINAL_REQUIRED")
-    with _open(folder) as db:
+    with _open(folder,schema=schema) as db:
         row=db.execute("SELECT * FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
         core.need(row is not None and row["state"]=="COMPLETE" and row["result"] is not None,
                   "ADDON_A_COMPLETED_RESULT_REQUIRED")
@@ -466,10 +498,10 @@ def read_completed_result(folder, ordinal):
                 "result":json.loads(row["result"])}
 
 
-def read_excluded_candidate(folder, ordinal):
+def read_excluded_candidate(folder, ordinal,*,schema=A_SCHEMA):
     """Original candidate and positive exclusion reason; no core calls."""
     core.need(type(ordinal) is int and ordinal>0,"ADDON_A_RESULT_ORDINAL_REQUIRED")
-    with _open(folder) as db:
+    with _open(folder,schema=schema) as db:
         row=db.execute("SELECT * FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
         core.need(row is not None and row["state"]=="EXCLUDED",
                   "ADDON_A_EXCLUDED_CANDIDATE_REQUIRED")
@@ -479,7 +511,7 @@ def read_excluded_candidate(folder, ordinal):
                 "stage":("CORE_PREPARE" if row["detail"] else "PLAN")}
 
 
-def comparison_report(folder):
+def comparison_report(folder,*,schema=A_SCHEMA):
     """Rank completed, receipt-bound snapshots; no new core or Native calls.
 
     The same session is one observation, not independent replications.
@@ -501,7 +533,7 @@ def comparison_report(folder):
         return (type(value) is dict and set(value)==set(STATS) and
                 all(type(v) is int and v>=0 for v in value.values()))
 
-    with _open(folder) as db:
+    with _open(folder,schema=schema) as db:
         _current(db)  # existing campaign schema check
         counts=dict(db.execute("SELECT state,COUNT(*) FROM candidates GROUP BY state"))
         meta=dict(db.execute("SELECT key,value FROM meta"))
@@ -512,7 +544,7 @@ def comparison_report(folder):
         outstanding=total-completed-excluded
         rows=[]
         seen={}
-        for row in db.execute("""SELECT ordinal,session_id,result,effective_user
+        for row in db.execute("""SELECT ordinal,session_id,result,effective_user,plan
                                  FROM candidates WHERE state='COMPLETE'
                                  ORDER BY ordinal"""):
             sid=row["session_id"]
@@ -556,6 +588,13 @@ def comparison_report(folder):
                    "native_calls_cumulative":result["native_calls_cumulative"],
                    "observed_unique_candidates":u["observed_unique_candidates"],
                    "material_near_rating_alternative_count":len(u["material_near_alternatives"])}
+            if schema==B_SCHEMA:
+                plan=json.loads(row["plan"])
+                core.need(user["character"]["talents"]==plan["controls"]["talents"],
+                          "ADDON_B_RESULT_TALENT_DRIFT")
+                entry.update(talents=user["character"]["talents"],
+                             conversion_key=plan["conversion_key"],
+                             exact_pairs=plan["conversion_identity"]["exact_pairs"])
             rows.append(entry)
             seen[sid]=(entry,snapshot)
         rows.sort(key=lambda v:(-v["observed_dps_mean"],v["ordinal"]))
@@ -584,11 +623,11 @@ def comparison_report(folder):
                              "OBSERVED_UNRESOLVED_AT_NOMINAL_95")}
                 if not lower:
                     unresolved.append(row["ordinal"])
-        return {"schema":"addon_a_observed_comparison_v1","mode":meta["mode"],
+        return {"schema":("addon_b_observed_comparison_v1" if schema==B_SCHEMA else "addon_a_observed_comparison_v1"),"mode":meta["mode"],
                 "state":("PARTIAL" if outstanding else
                          "COMPLETE" if rows else "NO_ELIGIBLE_CANDIDATES"),
                 "locks":json.loads(meta.get("locks",'{"trinket_ids":[],"embellishments":[]}')),
-                "coverage":"EXPLICIT_TWO_ROWS_AND_POSITIVE_INHERENT_EXTENSIONS_ONLY",
+                "coverage":("EXPLICIT_SELECTED_EXACT_TALENT_BUILDS_ONLY" if schema==B_SCHEMA else "EXPLICIT_TWO_ROWS_AND_POSITIVE_INHERENT_EXTENSIONS_ONLY"),
                 "unresolved_source_count":counts.get("UNRESOLVED",0),
                 "planned_count":total,"completed_count":completed,
                 "excluded_count":excluded,"outstanding_count":outstanding,

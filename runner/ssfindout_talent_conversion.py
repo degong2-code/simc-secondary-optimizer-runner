@@ -354,6 +354,16 @@ class Converter:
         # Return exactly the JSON wire shape read on a subsequent cache hit.
         return json.loads(payload)
 
+    def lookup(self,character_class,spec,pairs):
+        """Read a complete exact cached conversion, never launch SimC."""
+        key,identity,_,_,_=self._prepare(character_class,spec,pairs)
+        self._check_binary()
+        with self._db() as db:
+            data=self._read(db,key,identity)
+        if data is not None:
+            self.counters["cache_hits"]+=1
+        return data
+
     def convert(self,character_class,spec,pairs,*,evidence_dir=None):
         key,identity,index,p,actor=self._prepare(character_class,spec,pairs)
         self._check_binary()

@@ -5,6 +5,8 @@ on:
     paths:
       - 'addons/**'
       - 'runner/v113_local_web_api.py'
+      - 'runner/ssfindout_talent_conversion.py'
+      - 'integration_probes/addon_b_campaign_plan_once.py'
       - 'runner/webui/app.js'
       - '.github/workflows/addon_a_control_plan_offline.yml'
 permissions:
@@ -23,6 +25,9 @@ jobs:
         run: python -m pip install -r requirements-web-test.txt
       - name: Independent Addon A planning tests (no Native)
         run: python -u addons/test_ssfindout_addon_a.py -v
+
+      - name: Addon B planning and shared lifecycle tests (no Native)
+        run: python -u addons/test_ssfindout_addon_b.py -v
 
       - name: Optional Addon A authenticated HTTP and checkpoint tests (no Native)
         run: python -u addons/test_ssfindout_addon_a_web.py -v
@@ -64,3 +69,46 @@ jobs:
           path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_V1117_REVIEW.zip
           if-no-files-found: error
           retention-days: 30
+
+  addon-b-actual-plan:
+    if: contains(github.event.head_commit.message, '[addon-b-plan-once]')
+    runs-on: windows-2022
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-web-test.txt
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-wcl-shape
+          run-id: 48733924360
+          github-token: ${{ github.token }}
+          path: out/addon-b-sample
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-71401-reusable-conversion
+          run-id: 49067657467
+          github-token: ${{ github.token }}
+          path: out/addon-b-prior
+      - uses: actions/download-artifact@v5
+        with:
+          name: live-update-71401-cli-review
+          run-id: 48728672416
+          github-token: ${{ github.token }}
+          path: out/addon-b-cli
+      - name: Three exact retained codes into B plan, no profile init or DPS
+        env:
+          PYTHONPATH: runner;integration_probes;addons
+        run: python -u integration_probes/addon_b_campaign_plan_once.py --sample out/addon-b-sample/addon-b-wcl-shape.json --prior out/addon-b-prior --cli-zip out/addon-b-cli/simc-win64-cli-8a1213e-12.1.7.71401.zip --out out/addon-b-plan --scratch out/addon-b-scratch
+      - uses: actions/upload-artifact@v6
+        with:
+          name: addon-b-71401-plan-receipt
+          path: out/addon-b-plan/receipt.json
+          retention-days: 30
+          if-no-files-found: error
