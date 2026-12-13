@@ -38,6 +38,7 @@ class CreateRequest(BaseModel):
     embellishment_candidates:list[dict]|None=None
     locked_trinket_ids:list[StrictInt]|None=None
     locked_embellishments:list[dict]|None=None
+    locked_effect_tokens:list[str]|None=None
 
 
 class AdvanceRequest(BaseModel):
@@ -123,7 +124,8 @@ def mount(app,jobs):
                     request.trinket_ids,request.embellishment_candidates,
                     mode=request.mode,sessions_root=jobs.root,
                     locked_trinket_ids=request.locked_trinket_ids,
-                    locked_embellishments=request.locked_embellishments)
+                    locked_embellishments=request.locked_embellishments,
+                    locked_effect_tokens=request.locked_effect_tokens)
             except FileExistsError:raise
             except Exception:
                 if folder.is_dir() and not folder.is_symlink():shutil.rmtree(folder)
