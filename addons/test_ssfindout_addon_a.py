@@ -406,6 +406,51 @@ class AddonAExecution(unittest.TestCase):
             "user":self.prepared_inputs(pathlib.Path(self.sid))["user"]}
         return result
 
+    def test_research_cross_axis_wave_exact_geometry_and_read_only(self):
+        import sqlite3
+        from itertools import combinations
+        import ssfindout_addon_a_execution as execution
+        pairs=list(combinations(range(11,17),2))
+        def plans():
+            for i,pair in enumerate(pairs):
+                for j in range(105):
+                    craft=craft_pair()
+                    craft[0]["item_id"]+=1000+j
+                    # Same effect token, distinct exact physical layouts.
+                    yield {"ordinal":i*105+j+1,"locks":{},"mode":"joint",
+                           "controls":{"trinket_ids":list(pair),
+                                       "embellishments":craft},
+                           "start_request":{}}
+        self.assertEqual(execution._create_campaign(self.folder,plans(),
+                         mode="joint",schema=execution.A_SCHEMA),1575)
+        path=self.folder/execution.DB
+        raw=path.read_bytes()
+        wave=execution.research_cross_axis_wave(self.folder)
+        self.assertEqual(wave,[1+106*i for i in range(15)])
+        self.assertEqual(execution.research_cross_axis_wave(self.folder,limit=3),
+                         wave[:3])
+        self.assertEqual(path.read_bytes(),raw)
+        # Model the historical 11 completions in one axis, plus a sparse
+        # selection with active, excluded and unresolved rows. These are
+        # artificial statuses, not reused actual PC DPS observations.
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE candidates SET state='COMPLETE' WHERE ordinal<=11")
+            db.execute("UPDATE candidates SET state='EXCLUDED' WHERE ordinal=117")
+            db.execute("UPDATE candidates SET state='ACTIVE' WHERE ordinal=118")
+            db.execute("UPDATE candidates SET state='UNRESOLVED' WHERE ordinal=119")
+        raw=path.read_bytes()
+        wave=execution.research_cross_axis_wave(self.folder)
+        self.assertEqual(len(wave),15)
+        self.assertEqual(len({(n-1)//105 for n in wave}),15)
+        self.assertEqual(len({(n-1)%105 for n in wave}),15)
+        self.assertTrue(all((n-1)%105>=11 for n in wave))
+        self.assertEqual((wave[-1]-1)//105,0)
+        self.assertTrue(set(wave).isdisjoint(set(range(1,12))|{117,118,119}))
+        self.assertEqual(execution.research_cross_axis_wave(self.folder),wave)
+        self.assertEqual(path.read_bytes(),raw)
+        self.jobs.longrun_prepare.assert_not_called()
+        self.jobs.longrun_launch.assert_not_called()
+
     def test_research_hints_from_earlier_complete_exact_geometry_only(self):
         import json
         import sqlite3
