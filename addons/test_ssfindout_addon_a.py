@@ -326,6 +326,47 @@ class AddonAControlPlan(unittest.TestCase):
                             "start_request" not in p for p in plans))
 
 
+class LocalWorkerTimingOptIn(unittest.TestCase):
+    def test_explicit_environment_enables_only_native_worker(self):
+        import os
+        import v293_local_longrun_session as lr
+        args=["--session","fixture","--max-native-calls","64","--continuous"]
+        for value,extra,expected in (
+                ("",[],False),("true",[],False),("1",[],True),
+                ("1",["--cache-only"],False),
+                ("1",["--portable-archive","fixture.zip"],False)):
+            with self.subTest(value=value,extra=extra), \
+                 mock.patch.dict(os.environ,{"SSFINDOUT_CASE_TIMING_TRACE":value}), \
+                 mock.patch.object(lr,"run_worker",return_value=0) as worker:
+                self.assertEqual(lr.main(args+extra),0)
+                self.assertEqual(worker.call_args.kwargs.get("case_timing_trace",False),expected)
+                if not expected:
+                    self.assertNotIn("case_timing_trace",worker.call_args.kwargs)
+
+    def test_worker_forwards_opt_in_without_changing_native_budget(self):
+        import tempfile
+        import v293_local_longrun_session as lr
+        with tempfile.TemporaryDirectory() as root:
+            folder=pathlib.Path(root)
+            prepared={"context":{"fixture":True},"flask":{},
+                      "paths":{"output_dir":folder/"out","native_binary":folder/"simc",
+                               "cancel_file":folder/"CANCEL"}}
+            with mock.patch.object(lr,"config",return_value={"native_budget":64}), \
+                 mock.patch.object(lr,"prepare",return_value=prepared), \
+                 mock.patch.object(lr,"state"), \
+                 mock.patch.object(lr.durable,"run",return_value={
+                     "status":"BUDGET_EXHAUSTED","new_native_this_invocation":0}) as run:
+                self.assertEqual(lr.run_worker(folder,64,4,continuous=True),0)
+                baseline=run.call_args
+                self.assertNotIn("case_timing_trace",baseline.kwargs)
+                self.assertEqual(lr.run_worker(folder,64,4,continuous=True,case_timing_trace=True),0)
+                self.assertEqual(run.call_args.args,baseline.args)
+                self.assertEqual(run.call_args.kwargs,{**baseline.kwargs,"case_timing_trace":True})
+                self.assertEqual(lr.run_worker(folder,64,0,cache_only=True,case_timing_trace=True),0)
+                self.assertNotIn("case_timing_trace",run.call_args.kwargs)
+                self.assertEqual(run.call_args.kwargs["max_new_native_this_invocation"],0)
+
+
 class AddonAExecution(unittest.TestCase):
     """Actual campaign DB/lock and request schema, synthetic core I/O only."""
     def setUp(self):
