@@ -166,6 +166,11 @@ class AddonAWeb(unittest.TestCase):
             launch.assert_called_once()
             self.fixture.core_state("CHECKPOINTED",active=True,worker="RUNNING",
                                     completed=2,attempts=2)
+            r=self.post(url+"/advance",{})
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(r.json()["native_progress"],{"completed_cases":2,
+                "native_attempts":2,"native_budget":64,"worker_running":True})
+            prepare.assert_called_once();launch.assert_called_once()
             r=self.post(url+"/cancel",{})
             self.assertEqual(r.status_code,200,r.text)
             self.assertEqual(r.json()["state"],"CAMPAIGN_PAUSED")

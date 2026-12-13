@@ -144,7 +144,7 @@ def mount(app,jobs):
             folder=_folder(jobs,key)
             return _safe_view(advance(folder,jobs,resume=request.resume,
                 defer_worker_validation=True,check_lane=jobs.shared_calculation_lane,
-                measure_timing=True))
+                measure_timing=True,include_progress=True))
         return _call(perform)
 
     @app.post(PREFIX+"/campaigns/{key}/cancel")

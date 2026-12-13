@@ -257,7 +257,19 @@ def _inspect(jobs,row,request):
               and status.get("native_budget")==request.max_native_calls,
               "ADDON_A_CORE_SESSION_STATUS_DRIFT")
     if status.get("active") is True:
-        return "ACTIVE",None
+        # Presentation only: reuse the existing core status, never parse a
+        # second result or expose raw worker diagnostics/local paths.
+        p=status.get("progress") or {}
+        budget=status["native_budget"]
+        completed,attempts=p.get("completed_jobs"),p.get("native_attempts")
+        worker=p.get("worker") or {}
+        progress=None
+        if (type(completed) is int and type(attempts) is int and
+                0<=completed<=attempts<=budget):
+            progress={"completed_cases":completed,"native_attempts":attempts,
+                      "native_budget":budget,
+                      "worker_running":worker.get("status")=="RUNNING"}
+        return "ACTIVE",progress
     core.need(status.get("active") is False,"ADDON_A_CORE_ACTIVITY_UNKNOWN")
     p=status["progress"]
     worker=p.get("worker") or {}
@@ -416,7 +428,8 @@ def _launch(db,jobs,row,request,*,admit=None,timing=None):
 
 
 def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
-            defer_worker_validation=False,check_lane=False,measure_timing=False):
+            defer_worker_validation=False,check_lane=False,measure_timing=False,
+            include_progress=False):
     """One explicit step. No background loop, no implicit retry or next launch
     while a previous row is active/paused/held. Use the same LocalJobs owner
     (or its restart-aware lock status) as the local core product.
@@ -535,7 +548,9 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
             # state transition or clearing a prior uncertainty diagnostic.
             if state!="ACTIVE" or row["detail"] is not None:
                 _set(db,row["ordinal"],"ACTIVE")
-            return _view(row,"ACTIVE")
+            return {**_view(row,"ACTIVE"),
+                    **({"native_progress":result}
+                       if include_progress and schema==A_SCHEMA and result is not None else {})}
         if observed=="PAUSED":
             _set(db,row["ordinal"],"PAUSED")
             return _launch(db,jobs,row,request,admit=admit,timing=timing) if resume else _view(row,"PAUSED")

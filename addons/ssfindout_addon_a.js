@@ -13,9 +13,13 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
  const finished=validCounts&&total>0&&done===total&&(!num(planned)||planned===total);
  const title=error?'상태 확인 필요':stopping?'중단 요청 중':snapshot?.paused&&active?'현재 '+kind+' 종료 대기':snapshot?.paused?'일시 중지':driving?'순차 계산 중':checking?'상태 확인 중':attention?'확인 필요':finished?kind+' 계산 완료':active?'서버 실행 상태 확인':snapshot?'저장된 실행 상태':'상태 미확인';
  const tone=error||attention?'attention':finished&&!snapshot?.paused&&!stopping?'complete':'normal';
+ const p=snapshot?.current?.native_progress;
+ const live=kind==='조합'&&p&&num(p.completed_cases)&&num(p.native_attempts)&&num(p.native_budget)&&
+   p.completed_cases<=p.native_attempts&&p.native_attempts<=p.native_budget&&p.native_budget>0?p:null;
+ const eligible=validCounts?total-(counts.EXCLUDED??0)-(counts.UNRESOLVED??0):null;
  // Cache only the actual rendered projection, not the server status or polling.
  const key=JSON.stringify([kind,title,tone,error,num(planned)?planned:null,total,validCounts,entries,
-   snapshot?.current?.ordinal??null,snapshot?.current?.state??null,snapshot?.current?.detail??null,Boolean(error&&snapshot)]);
+   snapshot?.current?.ordinal??null,snapshot?.current?.state??null,snapshot?.current?.detail??null,Boolean(error&&snapshot),live]);
  if(addonProgressRenderKey92.get(root)===key&&root.firstChild)return;
  root.replaceChildren();root.classList.add('lab83-progress');root.dataset.tone=tone;
  const head=E('div','','lab83-progress-head');head.append(E('strong',kind+' 실행'),E('span',title,'lab83-state'));root.append(head);
@@ -28,6 +32,17 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
    if(num(planned)&&planned!==total)root.append(E('p','계획 수와 상태 집계가 다릅니다.','lab83-muted'));
  }else root.append(E('p',kind+' 상태 집계 미확인','lab83-muted'));
  if(snapshot?.current?.ordinal!=null){const current=E('div','','lab83-current');current.append(E('span','현재 '+kind),E('strong','#'+String(snapshot.current.ordinal)+' · '+(labels[snapshot.current.state]||snapshot.current.state||'상태 미확인')));root.append(current);}
+ if(kind==='조합'&&validCounts&&eligible>0){
+   const coverage=E('div','','lab83-progress-meta');
+   coverage.append(E('span','현재 계산 대상 완료'),E('strong',fmt(done)+' / '+fmt(eligible)+'개'));
+   root.append(coverage);
+ }
+ if(live){
+   const label=live.worker_running?'탐색 작업자 실행 중':'작업자 실행 확인 중';
+   const line=E('div','','lab83-progress-meta');line.append(E('span',label),E('strong',fmt(live.completed_cases)+' / '+fmt(live.native_budget)+' 사례'));
+   root.append(line);
+   root.append(E('p','Native 시도 '+fmt(live.native_attempts)+'회 · 상한 기준, 마지막 확인 기록','lab83-muted'));
+ }
  if(snapshot?.current?.detail)root.append(E('p',String(snapshot.current.detail),'lab83-detail-text'));
  if(error&&snapshot)root.append(E('p','위 집계는 마지막 확인 기록입니다.','lab83-muted'));
  addonProgressRenderKey92.set(root,key);
@@ -93,7 +108,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const sharedSlots=new Map(),sharedEffects=new Set(),sharedEffectLocks=new Set();
   let sharedRows=[],sharedIssue='',sharedSignature='',sharedGear=null;
   let scope=null,campaign=null,running=false,busy=false,stopRequested=false;
-  let knownStatus=null,driverTask=null,cancelPending=false;
+  let knownStatus=null,driverTask=null,cancelPending=false,liveStep83=null;
   let plannedCount83=null,actionError83="",preparationStage83="",preparationStarted83=0,preparationNotice83="";
   const status=node("p","후보를 선택한 후 최적 조합 찾기를 실행하세요.","hint");status.id="addon-a-status";
   status.setAttribute("role","status");status.setAttribute("aria-live","polite");
@@ -301,13 +316,25 @@ document.addEventListener("DOMContentLoaded",()=>{
     }
     const locked=busy||running||cancelPending;
     for(const el of editor.querySelectorAll('button,input,select')) {if(locked){if(!el.disabled)el.dataset.lab64Busy='1';el.disabled=true;}else if(el.dataset.lab64Busy){el.disabled=false;delete el.dataset.lab64Busy;}}
+    drawExecutionControls();
+    updateCompact();
+  }
+  function drawExecutionControls(){
     runBtn.textContent=knownStatus?.paused?"계산 재개":"저장된 계산 시작";
     runBtn.disabled=busy||running||cancelPending||!campaign||knownStatus?.paused===false&&
       knownStatus?.current===null;
     cancelBtn.disabled=cancelPending||(!running&&busy)||!campaign||knownStatus?.current===null;
     refreshBtn.disabled=busy||running||cancelPending;
     restore.disabled=busy||running||cancelPending;
-    updateCompact();
+  }
+  function drawLiveStatus(){
+    // The editor remains locked for the whole driver invocation. Only
+    // actual input/scope events and start/end transitions rebuild choices.
+    drawExecutionControls();
+    if(compactReady){
+      createBtn.textContent=preparationStage83?"준비 중…":running?"계산 중":"최적 조합 찾기";
+      updateCampaignRail83();
+    }
   }
   trinketBox.append(node("h3","장신구 후보"),node("p","공통 설정은 그대로 두고 탐색 후보를 선택합니다.","hint"),
     button("현재 선택한 장신구 추가",()=>{try{bindScope();
@@ -333,7 +360,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     const settling=s.paused&&["ACTIVE","LAUNCHING"].includes(s.current?.state);
     status.textContent=(settling?"일시 중지 요청 · 현재 계산 종료 대기 · ":s.paused?"일시 중지 · ":"")+parts.join(" / ")+
       (s.current?.detail?" · "+s.current.detail:"");
-    draw();
+    if(running)drawLiveStatus();else draw();
   }
   async function refreshStatus(){if(campaign)view(await api(dataUrl()));}
   // One saved campaign and one comparison node, owned by the existing menus.
@@ -435,15 +462,15 @@ document.addEventListener("DOMContentLoaded",()=>{
     }
     if(approvedCampaign!==null&&approvedCampaign!==campaign){error(Error("계획이 변경되었습니다. 계산 기록에서 확인하세요."));return;}
     if(approvedCampaign===null&&!window.confirm("저장된 조합을 현재 PC에서 계산할까요? 조합별 Native 상한 64회입니다. 탭을 닫으면 다음 조합은 자동 시작되지 않습니다."))return;
-    actionError83="";preparationNotice83="";running=true;stopRequested=false;draw();
+    actionError83="";preparationNotice83="";liveStep83=null;running=true;stopRequested=false;draw();
     let resume=true,lastStep=null;
     try{
       while(!stopRequested){
         if(state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)
           throw Error("일반 실행 상태와 충돌합니다. 캠페인 상태를 확인하고 재개하세요.");
-        busy=true;draw();
+        busy=true;drawLiveStatus();
         const step=await api(dataUrl()+"/advance",{method:"POST",payload:{resume}});
-        resume=false;
+        resume=false;liveStep83=step;
         const stepKey=step.state+":"+String(step.ordinal??"");
         // Repeated ACTIVE polling does not rescan the SQLite queue or
         // re-render the entire comparison. Refresh on state transition.
@@ -451,13 +478,13 @@ document.addEventListener("DOMContentLoaded",()=>{
         lastStep=stepKey;
         if(step.detail==="ADDON_A_CANCEL_SETTLING")
           status.textContent="일시 중지 요청 · 현재 계산이 종료된 후 다시 재개하세요.";
-        busy=false;draw();
+        busy=false;drawLiveStatus();
         if(terminal.has(step.state)&&!(step.state==="COMPLETE"&&step.ordinal!==undefined))break;
         if(step.state==="ACTIVE"||step.state==="LAUNCHING")await new Promise(resolve=>setTimeout(resolve,1500));
       }
       if(!stopRequested&&lastStep!=="CAMPAIGN_PAUSED:"+String(knownStatus?.current?.ordinal??""))await renderComparison();
     }catch(e){error(e);}
-    finally{running=false;busy=false;draw();}
+    finally{running=false;busy=false;liveStep83=null;draw();}
   }
   const runBtn=button("순차 계산 시작 / 재개",()=>{driverTask=drive();},"btn primary");
   const cancelBtn=button("중단",async()=>{
@@ -515,9 +542,17 @@ document.addEventListener("DOMContentLoaded",()=>{
       else rows.push(node('p',stale?'조건 변경 · 후보 초기화 필요':toggleC.checked&&sharedIssue?sharedIssue:missing?'장식 '+missing+'개 구성 필요':toggleT.checked&&trinkets.size<2?'장신구 후보 2개 이상 선택':'현재 잠정 조합 없음','lab83-error'));
       draftRail83.replaceChildren(...rows);
     }
+    updateCampaignRail83();
+  }
+  function updateCampaignRail83(){
+    if(!compactReady)return;
     const active=Boolean(campaign&&(running||cancelPending||["ACTIVE","LAUNCHING","PREPARING"].includes(knownStatus?.current?.state)));
     campaignRail83.hidden=!active;
-    if(active)renderAddonProgress83(campaignProgress83,{snapshot:knownStatus,planned:plannedCount83,driving:running,stopping:cancelPending,checking:busy,error:actionError83});
+    const matching=running&&liveStep83?.state==="ACTIVE"&&
+      knownStatus?.current?.state==="ACTIVE"&&liveStep83.ordinal===knownStatus.current.ordinal&&
+      liveStep83.session_id===knownStatus.current.session_id;
+    const snapshot=matching?{...knownStatus,current:{...knownStatus.current,native_progress:liveStep83.native_progress}}:knownStatus;
+    if(active)renderAddonProgress83(campaignProgress83,{snapshot,planned:plannedCount83,driving:running,stopping:cancelPending,checking:busy,error:actionError83});
     railStop.disabled=cancelBtn.disabled;railStop.textContent=cancelPending?"중단 요청 중":"계산 중단";
     updatePreparationNotice83();
   }

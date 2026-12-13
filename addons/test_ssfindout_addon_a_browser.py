@@ -248,6 +248,23 @@ def main():
             click(driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=optimizer]"))
             click(driver.find_element(By.ID,"addon-a-create"))
             wait.until(lambda d:"계산 중 1" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
+            # Active polls expose real core counts without rebuilding locked
+            # input/catalog DOM. Check two more real HTTP polls.
+            wait.until(lambda d:"2 / 64 사례" in d.find_element(By.CSS_SELECTOR,
+                ".lab83-progress").text)
+            before=driver.execute_script("""
+                window.savedDraftRail=document.querySelector('.lab83-draft').firstChild;
+                window.savedCraftCatalog=document.querySelector('.lab67-craft-catalog').firstChild;
+                return performance.getEntriesByType('resource').filter(e=>e.name.endsWith('/advance')).length;
+            """)
+            wait.until(lambda d:d.execute_script("""
+                return performance.getEntriesByType('resource').filter(e=>e.name.endsWith('/advance')).length;
+            """)>=before+2)
+            assert driver.execute_script("""
+                return window.savedDraftRail===document.querySelector('.lab83-draft').firstChild &&
+                    window.savedCraftCatalog===document.querySelector('.lab67-craft-catalog').firstChild;
+            """)
+            print("ADDON_A_ACTIVE_POLL_LIVE_CORE_COUNTS_NO_DRAFT_REBUILD_PASS")
             prompts=driver.execute_script("return window.addonConfirms")
             assert len(prompts)==2 and "계산 대기 2개" in prompts[1],prompts
             second=[p for p in pathlib.Path(home).rglob("campaign.sqlite3") if p!=files[0]]
