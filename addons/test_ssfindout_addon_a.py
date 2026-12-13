@@ -343,6 +343,7 @@ class AddonAExecution(unittest.TestCase):
                      installed_manifest_sha256="b"*64,max_native_calls=64,
                      continuous=True,max_elapsed_seconds=1800)
         self.jobs=mock.Mock()
+        self.jobs.assert_calculation_idle=mock.Mock()
         self.sid="a"*20
         self.jobs.folder.side_effect=lambda sid: pathlib.Path(tmp.name)/sid
         self.jobs.longrun_prepare.return_value={
