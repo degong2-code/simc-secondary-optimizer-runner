@@ -620,6 +620,98 @@ def read_completed_result(folder, ordinal,*,schema=A_SCHEMA):
                 "result":json.loads(row["result"])}
 
 
+def research_warm_start_hints(folder,jobs,ordinal,*,target_seal):
+    """Read-only A research: earlier completed rows, exact geometry only.
+
+    The caller supplies the target's actual prepared v291 geometry. This
+    function is NOT invoked by ordinary campaign advance. Journal numbers
+    are proposal-ranking hints, not new admission evidence or copied DPS.
+    No target outcome is read. Missing/invalid optional origins are skipped.
+    """
+    import math
+    import v290_warm_start_proposals as warm
+    import v292_portable_native_case_cache as portable
+    import v293_local_longrun_session as longrun
+    import v291_durable_multiscale_native_runner as durable
+    stats=warm.base.STATS
+    def scope(seal):
+        ident=seal["context"]
+        env=ident["admitted_season_environment_identity"]
+        return (seal["schema"],seal["policy_sha256"],seal["B"],
+                seal["lower"],seal["upper"],seal["flask_F"],
+                seal["scout_iterations"],seal["confirm_iterations"],
+                ident["base_B"],ident["approved_final_T"],ident["oil_vector"],
+                ident["binary_sha256"],ident["revision"],ident["threads"],
+                env["source_catalog_artifact_sha256"])
+    core.need(type(ordinal) is int and ordinal>0,"ADDON_A_HINT_ORDINAL")
+    target_scope=scope(target_seal)
+    total=target_seal["B"]
+    low=tuple(target_seal["lower"][k] for k in stats)
+    high=tuple(target_seal["upper"][k] for k in stats)
+    core.need(target_scope[0]==durable.SCHEMA and
+              target_seal["statistical_confidence"]==0.95 and
+              target_seal["max_native_calls"] in range(warm.MIN_BUDGET,warm.MAX_BUDGET+1),
+              "ADDON_A_HINT_TARGET_SCOPE")
+    vectors=[];origins=[];seen=set()
+    with _open(folder) as db:
+        target=db.execute("SELECT ordinal FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
+        core.need(target is not None,"ADDON_A_HINT_TARGET_NOT_FOUND")
+        # Bounded lookback, same campaign, strictly earlier ordinals.
+        prior=db.execute("""SELECT ordinal,session_id,result FROM candidates
+            WHERE ordinal<? AND state='COMPLETE' AND result IS NOT NULL
+            ORDER BY ordinal DESC LIMIT 8""",(ordinal,)).fetchall()
+        for source in prior:
+            try:
+                saved=json.loads(source["result"])
+                if (saved["session_id"]!=source["session_id"] or
+                    saved["status"] not in TERMINAL or
+                    saved["global_optimum_proven"] is not False or
+                    saved["user_result"]["confidence_level"]!=0.95):
+                    continue
+                sf=_session(jobs,source)
+                root=sf.parent.resolve()
+                if sf.is_symlink() or sf.resolve()!=sf:
+                    continue
+                cfg=longrun.config(sf)
+                if cfg is None:continue
+                out=longrun.stage_path(sf,cfg["native_budget"])/"simc_results"
+                seal=json.loads(portable._local_read(root,out/"V291_SESSION.json",262144))
+                if scope(seal)!=target_scope:continue
+                raw=portable._local_read(root,out/"V291_JOURNAL.jsonl",1048576)
+                rows=[json.loads(line) for line in raw.splitlines()]
+                if not (len(rows)==saved["completed_cases"]<=cfg["native_budget"]<=64 and
+                        all(r["index"]==i for i,r in enumerate(rows))):
+                    continue
+                # Confirmed observations only; never rank DPS across different
+                # equipment profiles. Prefer the newest compatible source.
+                options=[]
+                for r in rows:
+                    if (r["phase"]!="precision" or
+                        r["iterations"]!=seal["confirm_iterations"] or
+                        r["source"] not in ("NEW_NATIVE","CACHED_VERIFIED_NATIVE","PORTABLE_REVALIDATED_NATIVE") or
+                        not re.fullmatch(r"[0-9a-f]{64}",r["case_key"]) or
+                        type(r["dps_mean"]) not in (int,float) or
+                        not math.isfinite(r["dps_mean"]) or r["dps_mean"]<0):
+                        continue
+                    try:
+                        vector=warm.validate([r["target"]],total,low,high,
+                                             target_seal["max_native_calls"])[0]
+                    except ValueError:
+                        continue
+                    options.append((r["dps_mean"],r["case_key"],vector))
+                for _,key,v in sorted(options,key=lambda x:(-x[0],x[1])):
+                    identity=tuple(v[k] for k in stats)
+                    if identity in seen:continue
+                    seen.add(identity);vectors.append(v)
+                    origins.append({"ordinal":source["ordinal"],"session_id":source["session_id"],
+                                    "case_key":key})
+                    if len(vectors)==warm.MAX_HINTS:
+                        return {"vectors":vectors,"origins":origins,"proposal_only":True}
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                continue
+    return {"vectors":vectors,"origins":origins,"proposal_only":True}
+
+
 def read_excluded_candidate(folder, ordinal,*,schema=A_SCHEMA):
     """Original candidate and positive exclusion reason; no core calls."""
     core.need(type(ordinal) is int and ordinal>0,"ADDON_A_RESULT_ORDINAL_REQUIRED")

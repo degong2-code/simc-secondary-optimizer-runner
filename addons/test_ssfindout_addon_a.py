@@ -406,6 +406,58 @@ class AddonAExecution(unittest.TestCase):
             "user":self.prepared_inputs(pathlib.Path(self.sid))["user"]}
         return result
 
+    def test_research_hints_from_earlier_complete_exact_geometry_only(self):
+        import json
+        import sqlite3
+        import hashlib
+        from ssfindout_addon_a_execution import research_warm_start_hints
+        import v293_local_longrun_session as lr
+        import v291_durable_multiscale_native_runner as durable
+        from v061_scenario_contract import STATS
+        self.create(self.folder,self.request,[11,22,33],mode="trinkets")
+        low=dict(zip(STATS,(0,0,0,0)));high=dict(zip(STATS,(2000,)*4))
+        oil=dict(zip(STATS,(16,16,0,0)))
+        scope={"schema":durable.SCHEMA,"policy_sha256":"a"*64,"B":3000,
+               "lower":low,"upper":high,"flask_F":low,"scout_iterations":56,
+               "confirm_iterations":320,"max_native_calls":64,"statistical_confidence":0.95,
+               "context":{"base_B":3000,"approved_final_T":3032,"oil_vector":oil,
+                   "binary_sha256":"b"*64,"revision":"c"*40,"threads":1,
+                   "admitted_season_environment_identity":{"source_catalog_artifact_sha256":"d"*64}}}
+        v1=dict(zip(STATS,(200,1400,700,700)))
+        v2=dict(zip(STATS,(300,1300,700,700)))
+        v3=dict(zip(STATS,(400,1200,700,700)))
+        def source(ordinal,sid,seal,rows):
+            sf=self.jobs.folder(sid);out=lr.stage_path(sf,64)/"simc_results"
+            out.mkdir(parents=True)
+            (sf/"generated"/"manifest.json").write_text("{}")
+            durable.atomic(lr.config_path(sf),{"schema":lr.SCHEMA,"native_budget":64,
+                "manifest_sha256":lr.source_identity(sf),"scout_iterations":56})
+            durable.atomic(out/"V291_SESSION.json",seal)
+            lines=[]
+            for i,(v,mean,phase,iters) in enumerate(rows):
+                lines.append(json.dumps({"index":i,"target":v,"dps_mean":mean,
+                    "phase":phase,"iterations":iters,"source":"NEW_NATIVE",
+                    "case_key":hashlib.sha256((sid+str(i)).encode()).hexdigest()}))
+            (out/"V291_JOURNAL.jsonl").write_text("\\n".join(lines)+"\\n")
+            with sqlite3.connect(self.folder/"campaign.sqlite3") as db:
+                db.execute("UPDATE candidates SET state='COMPLETE',session_id=?,result=? WHERE ordinal=?",
+                    (sid,json.dumps({"session_id":sid,"status":"BUDGET_EXHAUSTED",
+                       "global_optimum_proven":False,"completed_cases":len(rows),
+                       "user_result":{"confidence_level":0.95}}),ordinal))
+        source(1,"1"*20,scope,[(v1,100,"precision",320),(v2,200,"precision",320),
+                               (v3,999,"scout",56),(v2,199,"precision",320)])
+        source(2,"2"*20,dict(scope,B=3001),[(v3,999,"precision",320)])
+        source(3,"3"*20,scope,[(v3,9999,"precision",320)])
+        selected=research_warm_start_hints(self.folder,self.jobs,3,target_seal=scope)
+        self.assertEqual(selected["vectors"],[v2,v1])
+        self.assertEqual([x["ordinal"] for x in selected["origins"]],[1,1])
+        self.assertTrue(selected["proposal_only"])
+        self.assertNotIn("dps_mean",str(selected))
+        self.assertEqual(research_warm_start_hints(self.folder,self.jobs,1,
+                         target_seal=scope)["vectors"],[])
+        self.jobs.longrun_launch.assert_not_called()
+        self.jobs.longrun_prepare.assert_not_called()
+
     def test_local_cache_recent_locator_resolution_bounded_and_ordered(self):
         import os
         import v292_portable_native_case_cache as portable
