@@ -469,10 +469,12 @@ def cancel(folder,jobs,*,schema=A_SCHEMA):
     """Stop campaign progression and request ordinary after-current-case cancel."""
     with _open(folder,schema=schema) as db:
         row=_current(db)
-        db.execute("UPDATE meta SET value='1' WHERE key='paused'")
-        db.commit()
+        # A terminal campaign has no remaining executable candidate. Do not
+        # rewrite its saved pause flag on an obsolete/repeated stop request.
         if row is None:
             return _finished(db)
+        db.execute("UPDATE meta SET value='1' WHERE key='paused'")
+        db.commit()
         if row["session_id"] is not None:
             target=_session(jobs,row)
             owns_active=(row["state"] in ("LAUNCHING","ACTIVE") or

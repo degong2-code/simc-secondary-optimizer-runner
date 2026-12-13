@@ -262,7 +262,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     runBtn.textContent=knownStatus?.paused?"계산 재개":"저장된 계산 시작";
     runBtn.disabled=busy||running||cancelPending||!campaign||knownStatus?.paused===false&&
       knownStatus?.current===null;
-    cancelBtn.disabled=cancelPending||(!running&&busy)||!campaign;
+    cancelBtn.disabled=cancelPending||(!running&&busy)||!campaign||knownStatus?.current===null;
     refreshBtn.disabled=busy||running||cancelPending;
     restore.disabled=busy||running||cancelPending;
     updateCompact();
@@ -396,7 +396,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const cancelBtn=button("중단",async()=>{
     // Never race a mutation against the campaign's own lock. Stop the
     // browser driver first; explicit retry is required if network fails.
-    if(cancelPending||!campaign)return;
+    if(cancelPending||!campaign||knownStatus?.current===null)return;
     cancelPending=true;stopRequested=true;draw();
     try{
       // Wait only for the current in-flight request; no next candidate

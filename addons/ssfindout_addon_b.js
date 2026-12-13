@@ -93,7 +93,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     for(const n of [freqBtn,divBtn])n.disabled=locked||!evidence?.proposals[n===freqBtn?"joint_frequency":"distinct_specialization"];
     convertBtn.disabled=createBtn.disabled=locked||!evidence||!selected.size;
     runBtn.disabled=locked||!campaign||snapshot?.current===null;
-    stopBtn.disabled=cancelPending||!campaign||(!running&&busy);
+    stopBtn.disabled=cancelPending||!campaign||(!running&&busy)||snapshot?.current===null;
     updateProgress();
   }
   function drawSelected(){
@@ -323,7 +323,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   const runBtn=btn("addon-b-run","순차 계산 시작 / 재개",()=>{driver=drive();},"btn primary");
   const stopBtn=btn("addon-b-cancel","중단",async()=>{
-    if(cancelPending||!campaign)return;cancelPending=true;stopRequested=true;draw();
+    if(cancelPending||!campaign||snapshot?.current===null)return;cancelPending=true;stopRequested=true;draw();
     try{if(driver)await driver;await action(async()=>{await api(url()+"/cancel",{method:"POST",payload:{}});await refreshStatus();await compare();},{cancel:true});}
     finally{cancelPending=false;draw();}
   });

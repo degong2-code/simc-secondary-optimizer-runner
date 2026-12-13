@@ -1103,4 +1103,31 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.longrun_launch.assert_not_called()
 
 
+    def test_terminal_cancel_is_read_only_for_both_campaign_schemas(self):
+        import sqlite3
+        import ssfindout_addon_a_execution as execution
+        for schema in (execution.A_SCHEMA,execution.B_SCHEMA):
+            for terminal,expected in (("COMPLETE","COMPLETE"),
+                                      ("EXCLUDED","NO_ELIGIBLE_CANDIDATES"),
+                                      ("UNRESOLVED","PARTIAL_SOURCE_PENDING")):
+                for paused in ("0","1"):
+                    with self.subTest(schema=schema,terminal=terminal,paused=paused):
+                        folder=self.folder.parent/("terminal-"+schema+"-"+terminal+"-"+paused)
+                        folder.mkdir()
+                        db=sqlite3.connect(folder/execution.DB)
+                        try:
+                            db.executescript("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE candidates(ordinal INTEGER PRIMARY KEY,plan TEXT,state TEXT,session_id TEXT,detail TEXT,result TEXT,effective_user TEXT);")
+                            db.executemany("INSERT INTO meta VALUES (?,?)",[("schema",schema),("paused",paused),("cursor","1")])
+                            db.execute("INSERT INTO candidates VALUES (1,'{}',?,NULL,NULL,NULL,NULL)",(terminal,))
+                            db.commit()
+                        finally:
+                            db.close()
+                        before=execution.campaign_status(folder,schema=schema)
+                        raw=(folder/execution.DB).read_bytes()
+                        self.assertIsNone(before["current"])
+                        for _ in range(2):
+                            self.assertEqual(execution.cancel(folder,object(),schema=schema),{"state":expected})
+                            self.assertEqual(execution.campaign_status(folder,schema=schema),before)
+                        self.assertEqual((folder/execution.DB).read_bytes(),raw)
+
 if __name__=="__main__":unittest.main()
