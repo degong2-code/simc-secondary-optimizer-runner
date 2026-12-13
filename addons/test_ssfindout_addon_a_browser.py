@@ -309,11 +309,27 @@ def main():
                 assert complete==[("COMPLETE",saved),("COMPLETE","00000000000000000002")]
             wait.until(lambda d:not d.find_element(By.ID,"addon-a-cancel").is_enabled())
             assert not driver.find_element(By.ID,"addon-a-run").is_enabled()
-            click(driver.find_element(By.ID,"results-nav-btn"))
+            # Natural terminal campaign completion opens results without
+            # an extra click; an individual completed row never does.
+            wait.until(lambda d:d.find_element(By.ID,"addon-a-result-panel").is_displayed())
+            assert driver.execute_script("return currentView==='results'")
             text=driver.find_element(By.ID,"addon-a-result-panel").text
             assert "123,456" in text and "123,400" in text and "합계 3,150 rating" in text,text
             assert "명목 95% 미확정" in text and "관측 1순위" in text,text
             assert "NaN" not in text,text
+            # Use the last fixture session (the actual mock core owner).
+            click(driver.find_element(By.CSS_SELECTOR,
+                "#addon-a-result-panel button[aria-label='조합 2 상세 결과']"))
+            wait.until(lambda d:d.execute_script("""
+                const p=document.getElementById('result-panel');
+                const h=document.querySelector('.topbar');
+                const y=p.getBoundingClientRect().top;
+                return state.viewedSession==='00000000000000000002' &&
+                    !document.getElementById('filled-result').hidden &&
+                    y>=h.getBoundingClientRect().bottom-2 && y<=h.getBoundingClientRect().bottom+60;
+            """))
+            assert "123,400" in driver.find_element(By.ID,"dps").text
+            print("ADDON_A_ACTUAL_CHROME_AUTO_RESULT_DETAIL_SCROLL_PASS Native=0")
             # Completed comparison should remain readable after viewport
             # change; no new job or automatic resume.
             driver.set_window_size(390,844)
