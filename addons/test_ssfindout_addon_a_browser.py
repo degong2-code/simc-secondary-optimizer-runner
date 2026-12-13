@@ -144,6 +144,11 @@ def main():
                 return p
             driver.get(url)
             panel=ready()
+            # The base mode must expose the saved-campaign entry without
+            # enabling a new search or replacing the ordinary Start action.
+            assert driver.find_element(By.ID,"addon-a-open").is_displayed()
+            assert driver.find_element(By.ID,"start-btn").is_displayed()
+            assert not driver.find_element(By.CSS_SELECTOR,".lab65-plan-actions").is_displayed()
             # Exact existing season selection ownership is tested elsewhere.
             # Here supply a synthetic catalogue and typed request, while the
             # actual addon browser code, API, token and SQLite are unchanged.
@@ -166,6 +171,9 @@ def main():
             # Lab90: toggle the real shared gear catalogue, seeded once from
             # the two ordinary slots. Select a third item without changing them.
             click(driver.find_element(By.ID,"lab65-search-trinkets"))
+            assert not driver.find_element(By.ID,"addon-a-open").is_displayed()
+            assert not driver.find_element(By.ID,"start-btn").is_displayed()
+            assert driver.find_element(By.CSS_SELECTOR,".lab65-plan-actions").is_displayed()
             card=wait.until(lambda d:d.find_element(By.CSS_SELECTOR,
                 '#equipment-trinket-grid [data-addon-candidate][data-item-id="33"]'))
             click(card)
@@ -202,7 +210,13 @@ def main():
             """)==0
             driver.refresh()
             panel=ready()
-            click(driver.find_element(By.ID,"addon-a-open"))
+            assert not driver.find_element(By.ID,"lab65-search-trinkets").is_selected()
+            assert not driver.find_element(By.ID,"lab65-search-crafts").is_selected()
+            assert driver.find_element(By.ID,"start-btn").is_displayed()
+            assert not driver.find_element(By.CSS_SELECTOR,".lab65-plan-actions").is_displayed()
+            history_entry=wait.until(lambda d: (e if (e:=d.find_element(By.ID,"addon-a-open")).is_displayed() else False))
+            click(history_entry)
+            wait.until(lambda d:d.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None)
             restore=Select(driver.find_element(By.ID,"addon-a-restore"))
             wait.until(lambda d:any(o.get_attribute("value")==key for o in restore.options))
             restore.select_by_value(key)
