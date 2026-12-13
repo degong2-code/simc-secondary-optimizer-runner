@@ -15,6 +15,7 @@ from urllib.request import urlopen
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"runner"))
 from selenium import webdriver
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select, WebDriverWait
@@ -110,13 +111,31 @@ def main():
             driver=webdriver.Chrome(options=options)
             wait=WebDriverWait(driver,40)
             def click(element):
-                driver.execute_script("arguments[0].scrollIntoView({block:'center',inline:'nearest'})",element)
-                wait.until(lambda d:d.execute_script("""
+                # A tall sticky rail can be only partly in the viewport after
+                # scrollIntoView. Try normal scroll positions, never JS-click.
+                probe="""
                     const e=arguments[0],r=e.getBoundingClientRect();
-                    const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
-                    return hit&&(hit===e||e.contains(hit));
-                """,element))
-                element.click()
+                    const l=Math.max(0,r.left),t=Math.max(0,r.top);
+                    const right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom);
+                    const hit=right>l&&bottom>t?document.elementFromPoint((l+right)/2,(t+bottom)/2):null;
+                    return {ok:!!hit&&(hit===e||e.contains(hit)),rect:r.toJSON(),
+                      viewport:[innerWidth,innerHeight],scrollY,hit:hit?.outerHTML.slice(0,240),
+                      hidden:!!e.closest('[hidden]'),disabled:!!e.disabled};
+                """
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})",element)
+                for where in ("center","end","bottom"):
+                    if where=="end":
+                        driver.execute_script("arguments[0].scrollIntoView({block:'end',inline:'nearest',behavior:'instant'})",element)
+                    elif where=="bottom":
+                        driver.execute_script("window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'})")
+                    try:
+                        WebDriverWait(driver,3).until(lambda d:d.execute_script(probe,element)["ok"])
+                        element.click()
+                        return
+                    except TimeoutException:
+                        continue
+                raise AssertionError("Actual click target unreachable: "+json.dumps(
+                    driver.execute_script(probe,element),ensure_ascii=False))
             def ready():
                 wait.until(lambda d:d.execute_script(
                     "return !!state.token&&state.pollTimer!==null&&!state.busy"))
@@ -155,6 +174,7 @@ def main():
             assert lock.is_selected()
             assert driver.execute_script("return [field('trinket1'),field('trinket2')]")==["11","22"]
             click(driver.find_element(By.XPATH,"//button[normalize-space()='탐색 계획 확인']"))
+            wait.until(lambda d:d.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None)
             wait.until(lambda d:d.find_element(By.ID,"addon-a-create").is_displayed())
             click(driver.find_element(By.ID,"addon-a-create"))
             wait.until(lambda d:"대기 2" in d.find_element(By.ID,"addon-a-status").text)
