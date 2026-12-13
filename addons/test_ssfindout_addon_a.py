@@ -582,6 +582,97 @@ class AddonAExecution(unittest.TestCase):
         self.assertEqual(research_warm_start_hints(self.folder,self.jobs,1,
                     target_seal=scope,schema=execution.A_RESEARCH_SCHEMA)["vectors"],[])
 
+    def test_research_trial_isolated_arms_pinned_hints_and_resume(self):
+        import hashlib
+        import json
+        import sqlite3
+        import threading
+        import ssfindout_addon_a_execution as execution
+        import v291_durable_multiscale_native_runner as durable
+        import v293_local_longrun_session as lr
+        from v061_scenario_contract import STATS
+        schema=execution.A_RESEARCH_SCHEMA
+        rows=craft_pair()+[{"slot":"hands","item_id":103,"ilevel":334,
+                            "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}]
+        self.create(self.folder,self.request,[11,22,33],rows,research_cross_axis=True)
+        self.jobs.lock=threading.Lock()
+        self.jobs.is_active.return_value=False
+        self.jobs._read_environment_summary.return_value={
+            "fresh_v212_installed_manifest_sha256":self.request["installed_manifest_sha256"],
+            "game_build":self.request["installed_season_game_build"]}
+        low=dict(zip(STATS,(0,0,0,0)));high=dict(zip(STATS,(2000,)*4))
+        oil=dict(zip(STATS,(16,16,0,0)))
+        identity={"base_B":3000,"approved_final_T":3032,"oil_vector":oil,
+                  "binary_sha256":"b"*64,"revision":"c"*40,"threads":1,
+                  "scout_iterations":56,"confirm_iterations":320,
+                  "admitted_season_environment_identity":{"source_catalog_artifact_sha256":"d"*64}}
+        context={"identity":identity,"bundle":{"prepared":{"scenario":{}}}}
+        prepared={"context":context,"flask":low,"paths":{"native_binary":pathlib.Path("fixture/simc")}}
+        vector=dict(zip(STATS,(300,1300,700,700)))
+        hints={"vectors":[vector],"origins":[{"ordinal":1,"session_id":"1"*20,
+                "case_key":"f"*64}],"proposal_only":True}
+        sid="a"*20
+        sf=self.jobs.folder(sid);sf.mkdir()
+        path=self.folder/execution.DB
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE candidates SET state='PREPARED',session_id=? WHERE ordinal=1",(sid,))
+        before=path.read_bytes()
+        with mock.patch.object(lr,"config",return_value={"native_budget":64}), \
+             mock.patch.object(lr,"prepare",return_value=prepared), \
+             mock.patch.object(durable.adaptive,"feasible_budget",return_value={}), \
+             mock.patch.object(durable.constraints,"bounds",return_value=(3000,tuple(low.values()),tuple(high.values()))), \
+             mock.patch.object(execution,"_verify_launch_source") as verify, \
+             mock.patch.object(execution,"_research_warm_start_hints",return_value={
+                 "vectors":[],"origins":[],"proposal_only":True}) as choose, \
+             mock.patch.object(durable,"run",return_value={"status":"PAUSED_INVOCATION_NATIVE_BUDGET"}) as run:
+            # No previous compatible candidate must not be mislabeled as warm.
+            self.assertEqual(execution.run_research_warm_trial(self.folder,self.jobs,1,
+                             arm="warm",max_new_native=16)["status"],"NO_COMPATIBLE_HINTS")
+            run.assert_not_called()
+            choose.return_value=hints
+            warm=execution.run_research_warm_trial(self.folder,self.jobs,1,arm="warm",max_new_native=16)
+            self.assertEqual(warm["proposal"],hints)
+            args=run.call_args
+            root=self.folder/"research_warm_trials"/"1"
+            self.assertEqual(args.args[3],root/"warm"/"simc_results")
+            self.assertEqual(args.kwargs["warm_start_vectors"],[vector])
+            self.assertEqual(args.kwargs["max_native_calls"],64)
+            self.assertEqual(args.kwargs["max_new_native_this_invocation"],16)
+            self.assertNotIn("local_reuse_root",args.kwargs)
+            receipt=root/"warm"/"proposal.json"
+            raw=receipt.read_bytes()
+            doc=json.loads(raw)
+            self.assertEqual(doc["target_seal"]["policy_sha256"],
+                             hashlib.sha256(pathlib.Path(durable.search.__file__).read_bytes()).hexdigest())
+            self.assertEqual(doc["target_seal"]["context"],identity)
+            # Resume pins the previously stored hints, even if the candidate
+            # extractor would now return something different.
+            choose.side_effect=AssertionError("must not reselect")
+            execution.run_research_warm_trial(self.folder,self.jobs,1,arm="warm",max_new_native=8)
+            self.assertEqual(run.call_args.kwargs["warm_start_vectors"],[vector])
+            self.assertEqual(receipt.read_bytes(),raw)
+            execution.run_research_warm_trial(self.folder,self.jobs,1,arm="baseline",max_new_native=16)
+            self.assertEqual(run.call_args.args[3],root/"baseline"/"simc_results")
+            self.assertIsNone(run.call_args.kwargs["warm_start_vectors"])
+            self.assertEqual(json.loads((root/"baseline"/"proposal.json").read_bytes())["target_seal"],
+                             doc["target_seal"])
+            changed=dict(identity,binary_sha256="e"*64)
+            context["identity"]=changed
+            with self.assertRaisesRegex(ux.SessionBlocked,"PAIRED_SCOPE_DRIFT"):
+                execution.run_research_warm_trial(self.folder,self.jobs,1,arm="warm",max_new_native=8)
+            context["identity"]=identity
+            with self.assertRaisesRegex(ux.SessionBlocked,"NEEDS_CURRENT_PREPARED"):
+                execution.run_research_warm_trial(self.folder,self.jobs,5,arm="baseline",max_new_native=8)
+            self.jobs.is_active.return_value=True
+            with self.assertRaisesRegex(ux.SessionBlocked,"WORKER_ACTIVE"):
+                execution.run_research_warm_trial(self.folder,self.jobs,1,arm="warm",max_new_native=8)
+            self.assertEqual(run.call_count,3)
+            self.assertGreaterEqual(verify.call_count,4)
+        self.assertEqual(path.read_bytes(),before)
+        self.assertFalse((lr.stage_path(sf,64)/"simc_results").exists())
+        self.jobs.longrun_launch.assert_not_called()
+        self.jobs.longrun_prepare.assert_not_called()
+
     def test_local_cache_recent_locator_resolution_bounded_and_ordered(self):
         import os
         import v292_portable_native_case_cache as portable
