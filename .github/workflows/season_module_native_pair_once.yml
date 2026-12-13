@@ -15,6 +15,7 @@ on:
       - tests/test_ssfindout_talent_conversion.py
       - integration_probes/addon_b_reusable_conversion_once.py
       - integration_probes/addon_b_actual_native_once.py
+      - integration_probes/addon_b_live_compatibility_once.py
       - tests/test_addon_b_talent_conversion_once.py
       - integration_probes/season_module_choice_review_once.py
       - tests/test_season_module_reviewed_choices.py
@@ -821,5 +822,27 @@ jobs:
         with:
           name: addon-b-71401-actual-native
           path: out/addon-b-actual-native/
+          retention-days: 30
+          if-no-files-found: warn
+
+  addon-b-live-compatibility:
+    if: contains(github.event.head_commit.message, '[addon-b-live-compatibility-once]')
+    runs-on: windows-2022
+    timeout-minutes: 5
+    env:
+      PYTHONPATH: runner
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Actual normal compatible download/source discovery, no compile or install
+        run: python -u integration_probes/addon_b_live_compatibility_once.py --out out/addon-b-live-compatibility
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: addon-b-live-compatibility
+          path: out/addon-b-live-compatibility/receipt.json
           retention-days: 30
           if-no-files-found: warn
