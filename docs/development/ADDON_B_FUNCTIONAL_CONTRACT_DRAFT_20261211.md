@@ -96,3 +96,6 @@ DPS 관측 1순위와 95% 통계적 우위 판정은 구분한다. 기존 A와 �
 
 
 2026-12-13 later actual attempt: real Windows B installed-season Native one-shot (12/candidate,36 combined diagnostic ceiling) stopped before environment build at exact Live mismatch71401→71423. Actual compatibility discovery matched official71423 source only; TLS error accessing official nightly, no matching project cache. No new profile init/DPS/compile/WCL. Prior WCL and converted codes remain historical evidence; 3437 Live trait records unchanged in compared71401/71423 source, but new binary/season execution identity must be verified. See CURRENT for actual receipts and recovery priority; not actual B acceptance or release approval.
+
+
+2026-12-13 recovery progress: actual 71423 historical observation rebind PASS (same Live trait records and Mage metadata, original observation source/counts/pairs unchanged). Separate derived source mapping artifact and original retained; no new binary conversion or DPS. 71423 CLI actual recovery run49071847828 still in progress at documentation observation, no terminal package. Use exact current verified binary and environment before actual B Native; no cross-binary cache reuse. See CURRENT.
