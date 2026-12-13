@@ -149,10 +149,14 @@ def main():
             driver.execute_script("arguments[0].closest('details').open=true",search)
             search.send_keys("#2")
             assert find("addon-b-search-count").text=="1 / 3종 표시"
-            assert find("addon-b-row-2").is_displayed() and not find("addon-b-row-1").is_displayed()
+            # Checkbox inputs are intentionally transparent. Verify visible
+            # card labels rather than Selenium visibility of the raw input.
+            assert find("addon-b-row-2").find_element(By.XPATH,"..").is_displayed()
+            assert not find("addon-b-row-1").find_element(By.XPATH,"..").is_displayed()
             assert find("addon-b-row-1").is_selected() and find("addon-b-row-2").is_selected()
-            search.clear()
-            assert find("addon-b-search-count").text=="3 / 3종 표시"
+            from selenium.webdriver.common.keys import Keys
+            search.send_keys(Keys.CONTROL,"a",Keys.BACKSPACE)
+            wait.until(lambda d:find("addon-b-search-count").text=="3 / 3종 표시")
             for width in (390,1024,1440):
                 driver.set_window_size(width,1000)
                 assert driver.execute_script("const e=document.getElementById('addon-b-panel');return e.scrollWidth<=e.clientWidth+2"),width
