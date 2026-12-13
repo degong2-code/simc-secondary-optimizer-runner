@@ -90,3 +90,6 @@ DPS 관측 1순위와 95% 통계적 우위 판정은 구분한다. 기존 A와 �
 
 
 2026-12-13 later implementation: optional combined A+B same-local-app API and managed source provider integrated, 44/44 focused offline and existing A Chrome PASS. Managed-only first B admission; source bytes pinned and cached, no WCL dependency or season rebuild. B UI/source evidence ingestion/actual installed Windows B comparison remain unimplemented/unverified. Opt-in common single-worker lane is developer proposal with same-session re-resume/independent process ownership limits; no permanent concurrency policy approval. CURRENT and existing detailed research remain authoritative for progress.
+
+
+2026-12-13 later implementation: explicit compact evidence import + actual optional B UI REVIEW, exact saved candidate provenance and observed counts, source/representativeness uncertainty, selected group/ID-rank difference, saved budgets, existing browser campaign lifecycle and observed comparison. 45 focused tests and initial real Chrome synthetic core PASS; latest polish verification per CURRENT. Actual Fire compact JSON exported and independently matched, no real B Native or user PC; not official UI/package promotion. No live WCL/automatic representative policy; exact input compatibility and managed-source provider required.
