@@ -9,6 +9,16 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"runner"))
 import v106_user_session_controller as ux
 
+import v848_embellishment_recipe_source as emb_source
+
+# Existing tests inject the verified-install and sealed-gear readers, not
+# a real installed manifest/workspace. Explicitly model the legacy registry
+# absence at that same source boundary. Never use malformed {} as proof
+# of a legitimate legacy install (the production reader treats it as pending).
+LEGACY_INSTALL={"game_build":"12.1.7.71319","simc_revision":"a"*40,
+    "source_catalog_manifest_sha256":"c"*64,
+    "source_catalog_artifact_sha256":"d"*64}
+
 def craft_pair():
     return [
         {"slot":"wrists","item_id":101,"ilevel":334,
@@ -191,8 +201,9 @@ class AddonAControlPlan(unittest.TestCase):
                 22:{"kind":"unique","limit_category_id":1,"equipment_quantity":1},
                 33:{"kind":"embellishment","limit_category_id":2,"equipment_quantity":2}}
         with tempfile.TemporaryDirectory() as root:
-            with mock.patch.object(owner,"find_verified_installed_season_environment",
-                                   return_value=({},catalog)) as installed, \
+            with mock.patch.object(emb_source,"read_installed_attachment",return_value=None), \
+                 mock.patch.object(owner,"find_verified_installed_season_environment",
+                                   return_value=(LEGACY_INSTALL,catalog)) as installed, \
                  mock.patch.object(owner,"read_trinket_equipment_limits",
                                    return_value=limits) as reader, \
                  mock.patch.object(ux.bootstrap,"build",side_effect=AssertionError("NO_BUILD")), \
@@ -299,8 +310,9 @@ class AddonAControlPlan(unittest.TestCase):
                 for i in (55,11)}
         rows=craft_pair()+[{"slot":"back","item_id":103,"ilevel":334,
              "options":{"crafted_stats":"49/36","embellishment":"test_effect"}}]
-        with mock.patch.object(owner,"find_verified_installed_season_environment",
-                               return_value=({},catalog)) as installed, \
+        with mock.patch.object(emb_source,"read_installed_attachment",return_value=None), \
+             mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=(LEGACY_INSTALL,catalog)) as installed, \
              mock.patch.object(owner,"read_trinket_equipment_limits",
                                return_value=limits) as reader:
             plans=list(iter_start_requests(request,embellishment_candidates=rows,
@@ -834,8 +846,9 @@ class AddonAExecution(unittest.TestCase):
             special_items=[{"slot":"back","item_id":88,"ilevel":334,"options":{}}],
             trinket_ids=[11,22],embellishments=craft_pair()[:1])
         original=copy.deepcopy(self.request)
-        with mock.patch.object(owner,"find_verified_installed_season_environment",
-                               return_value=({},catalog)), \
+        with mock.patch.object(emb_source,"read_installed_attachment",return_value=None), \
+             mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=(LEGACY_INSTALL,catalog)), \
              mock.patch.object(addon,"_installed_original_gear",return_value={
                  "season_build":"12.1.7.71319","db2_display_season_id":1,
                  "expansion_id":11,"items":[fixed,*trinkets]}), \
@@ -877,8 +890,9 @@ class AddonAExecution(unittest.TestCase):
             special_items=[{"slot":"back","item_id":88,"ilevel":334,"options":{}}],
             trinket_ids=[],embellishments=[])
         original=copy.deepcopy(self.request)
-        with mock.patch.object(owner,"find_verified_installed_season_environment",
-                               return_value=({},catalog)), \
+        with mock.patch.object(emb_source,"read_installed_attachment",return_value=None), \
+             mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=(LEGACY_INSTALL,catalog)), \
              mock.patch.object(addon,"_installed_original_gear",return_value=gear), \
              mock.patch.object(owner,"read_sealed_selectable_gear_generation",return_value=sealed) as refresh, \
              mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits) as reader:
@@ -938,8 +952,9 @@ class AddonAExecution(unittest.TestCase):
         new={**variable,"slot":"hands","item_id":103}
         pool=[variable,added,ordinary,new]
         untouched=copy.deepcopy(self.request)
-        with mock.patch.object(owner,"find_verified_installed_season_environment",
-                               return_value=({},catalog)), \
+        with mock.patch.object(emb_source,"read_installed_attachment",return_value=None), \
+             mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=(LEGACY_INSTALL,catalog)), \
              mock.patch.object(addon,"_installed_original_gear",return_value=gear), \
              mock.patch.object(owner,"read_sealed_selectable_gear_generation",return_value=sealed) as refresh, \
              mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits) as reader:
@@ -1014,8 +1029,9 @@ class AddonAExecution(unittest.TestCase):
             write_replay(expected)
             return self.jobs.longrun_prepare.return_value
         self.jobs.longrun_prepare.side_effect=prepare
-        with mock.patch.object(owner,"find_verified_installed_season_environment",
-                               return_value=({},catalog)), \
+        with mock.patch.object(emb_source,"read_installed_attachment",return_value=None), \
+             mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=(LEGACY_INSTALL,catalog)), \
              mock.patch.object(addon,"_installed_original_gear",return_value=gear), \
              mock.patch.object(owner,"read_sealed_selectable_gear_generation",return_value=sealed) as refresh, \
              mock.patch.object(owner,"read_trinket_equipment_limits",return_value={}):
@@ -1107,8 +1123,9 @@ class AddonAExecution(unittest.TestCase):
         limits={11:{"kind":"embellishment","limit_category_id":9,"equipment_quantity":2}}
         self.request["controls"]["embellishments"]=craft_pair()[:1]
         self.jobs.root=self.folder.parent
-        with mock.patch.object(owner,"find_verified_installed_season_environment",
-                               return_value=({},catalog)), \
+        with mock.patch.object(emb_source,"read_installed_attachment",return_value=None), \
+             mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=(LEGACY_INSTALL,catalog)), \
              mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits) as reader:
             self.create(self.folder,self.request,[11,22],mode="trinkets",sessions_root=self.jobs.root)
             self.assertEqual(self.advance(self.folder,self.jobs)["state"],"PREPARED")
@@ -1190,8 +1207,9 @@ class AddonAExecution(unittest.TestCase):
         catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets}}}}
         limits={33:{"kind":"embellishment","limit_category_id":9,"equipment_quantity":2}}
         self.jobs.root=self.folder.parent
-        with mock.patch.object(owner,"find_verified_installed_season_environment",
-                               return_value=({},catalog)), \
+        with mock.patch.object(emb_source,"read_installed_attachment",return_value=None), \
+             mock.patch.object(owner,"find_verified_installed_season_environment",
+                               return_value=(LEGACY_INSTALL,catalog)), \
              mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits):
             plans=list(iter_start_requests(self.request,ids,rows,
                 sessions_root=self.jobs.root,locked_trinket_ids=[33],
