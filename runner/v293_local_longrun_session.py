@@ -405,13 +405,18 @@ def read_result(folder):
     path = stage_path(folder,saved["native_budget"])/"simc_results"/"V291_RESULT.json"
     need(path.is_file(), "V293_RESULT_NOT_READY")
     report = durable.read_json(path)
+    return _result_projection(folder,saved,report,user_result(report))
+
+
+def _result_projection(folder,saved,report,result):
+    """Project a single already-read report for either saved-result consumer."""
     return {"session_id":pathlib.Path(folder).name,
             "status":report["status"],
             "completed_cases":report.get("completed_cases"),
             "native_calls_cumulative":report["native_attempts_cumulative"],
             "cache_hits_this_run":report["verified_cache_cases_this_invocation"],
             "scout_iterations_per_CHMV":selected_scout_iterations(saved),
-            "user_result":user_result(report),
+            "user_result":result,
             "confirmed_selected_pair_95":report.get("confirmed_selected_pair_95"),
             "selected_from_multiple_candidates":True,
             "global_optimum_proven":False}
@@ -569,7 +574,8 @@ def _accepted_best(folder):
     return folder,saved,report,result,row,case,native,raw,identity,user
 
 
-def result_context(folder):
+def result_context(folder, *, include_result=False):
+    """When requested, project result and context from one verified snapshot."""
     folder,saved,report,result,row,case,native,raw,identity,user=_accepted_best(folder)
     profile_fields=("race","spec","talents","level","role","fight_style",
         "desired_targets","max_time","vary_combat_length","fixed_time",
@@ -624,7 +630,7 @@ def result_context(folder):
                            for t in candidate]
             except (OSError,ValueError,KeyError,TypeError,AttributeError):
                 pass
-    return {"schema":"v959_saved_result_context_v1",
+    context={"schema":"v959_saved_result_context_v1",
         "session_id":folder.name,"native_calls_cumulative":report["native_attempts_cumulative"],
         "user_result":result,"user":user,
         "revision":identity["simc_revision"],
@@ -646,6 +652,9 @@ def result_context(folder):
            if "external_trinkets" in native else {}),
         "native_calls_now":0,"network_calls_now":0,
         "saved_receipt_only":True,"independent_effect_verification":False}
+    if include_result:
+        return _result_projection(folder,saved,report,result),context
+    return context
 
 
 def export_best(folder,expected_case_key,expected_native_calls):
