@@ -5032,25 +5032,28 @@ function validateOptimizerPreparationInput({equipmentOnly=false,searchTrinkets=f
     throw Object.assign(Error("SimulationCraft를 먼저 준비하세요. 자동 설치 또는 기존 설치 직접 연결을 이용할 수 있습니다."),{localInputCode:"USER_SIMC_CONNECTION_REQUIRED"});
   }
 }
-async function prepareCommonOptimizerRequest(options={}, {markPhase=()=>{},onOptions=()=>{}}={}) {
+async function prepareCommonOptimizerRequest(options={}, {markPhase=()=>{},onOptions=()=>{},onStage=()=>{}}={}) {
+  onStage("시즌 환경 확인 및 준비");
   if(await prepareSeasonBeforeOptimizerStart(true,options))return null;
   onOptions();markPhase("ENVIRONMENT_PREPARATION");
-  if(!options.searchCrafts)await prepareMissingCraftedDefault();
+  if(!options.searchCrafts){onStage("제작장비 입력 준비");await prepareMissingCraftedDefault();}
+  onStage("선택 옵션 원본 확인");
   await retrySelectedCommonOptionCatalogBeforeStart();
+  onStage("소모품 선택 확인");
   await repairSelectedOptionalBeforeStart();
-  markPhase("REQUEST_INPUT");
+  markPhase("REQUEST_INPUT");onStage("최종 계산 조건 검증");
   return buildRequest(options);
 }
 // Addons use the existing core busy/diagnostic owner, not another Build or
 // solver. A null result means preparation stopped for explicit user review.
-async function prepareAddonOptimizerRequest(options={}) {
+async function prepareAddonOptimizerRequest(options={}, {onStage=()=>{}}={}) {
   if(state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)
     throw Error("기존 실행 상태를 먼저 확인하세요.");
   const origin=currentView;
   return withBusy(async(markPhase)=>{
-    markPhase("INITIAL_INPUT");validateOptimizerPreparationInput(options);
+    markPhase("INITIAL_INPUT");onStage("공통 입력 확인");validateOptimizerPreparationInput(options);
     markPhase("ENVIRONMENT_PREPARATION");
-    const request=await prepareCommonOptimizerRequest(options,{markPhase});
+    const request=await prepareCommonOptimizerRequest(options,{markPhase,onStage});
     if(request&&origin==="addon-b"&&currentView==="optimizer")switchView("addon-b");
     return request;
   },"optimizer",{propagate:true});
@@ -6549,6 +6552,7 @@ function clearUserBlocker(){
 function buttonState(active=false,ready=false) {
   state.running=active;
   const busy=state.busy;
+  window.ssfindoutAddonBRefreshAdmission?.();
   const unresolved=Boolean(state.pendingStartId)||state.executionStatusUncertain;
   const recovery=$("start-recovery-btn");
   if(recovery){recovery.hidden=!state.pendingStartId;recovery.disabled=busy||state.startRecoveryBusy;}
@@ -6969,9 +6973,10 @@ async function withBusy(fn,context=null,{propagate=false}={}) {
   // by an older snapshot just because its session ID is unchanged.
   state.pollEpoch=(state.pollEpoch||0)+1;
   state.historyEpoch++;
-  state.busy=true;buttonState(state.running,false);
+  state.busy=true;
   let optimizerPhase=null;
   try{
+    buttonState(state.running,false);
     const result=context==="optimizer"?await fn(phase=>{optimizerPhase=phase;}):await fn();
     if(context==="environment"||context==="optimizer")
       clearUserBlocker();

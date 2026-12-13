@@ -97,8 +97,8 @@ document.addEventListener("DOMContentLoaded",()=>{
     for(const n of candidates.querySelectorAll("input"))n.disabled=locked||n.dataset.held==="1";
     for(const n of selectedBox.querySelectorAll("button"))n.disabled=locked;
     for(const n of [freqBtn,divBtn])n.disabled=locked||!evidence?.proposals[n===freqBtn?"joint_frequency":"distinct_specialization"];
-    convertBtn.disabled=createBtn.disabled=locked||!evidence||!selected.size;
-    runBtn.disabled=locked||!campaign||snapshot?.current===null;
+    convertBtn.disabled=createBtn.disabled=locked||Boolean(ordinaryBusy())||!state.token||!evidence||!selected.size;
+    runBtn.disabled=locked||Boolean(ordinaryBusy())||!state.token||!campaign||snapshot?.current===null;
     stopBtn.disabled=cancelPending||!campaign||(!running&&busy)||snapshot?.current===null;
     updateProgress();
   }
@@ -180,11 +180,12 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(campaign&&cs.includes(campaign))restore.value=campaign;labelRestoredPlan();
   }
   async function action(fn,{cancel=false}={}){
-    if(busy||(!cancel&&(ordinaryBusy()||running||cancelPending)))return;
+    if(busy||(!cancel&&(running||cancelPending)))return;
+    if(!cancel&&ordinaryBusy()){showError(Error("기존 실행 상태를 먼저 확인하세요."));return;}
     if(!state.token){status.textContent="로컬 서버 연결을 확인하세요.";return;}
     progressError="";
-    busy=true;draw();
-    try{await fn();}catch(e){showError(e);}finally{busy=false;draw();}
+    busy=true;
+    try{draw();await fn();}catch(e){showError(e);}finally{busy=false;draw();}
   }
   function sourceRequest(){
     const spec=field("spec"),source=state.defaults.find(d=>d.class+"/"+d.spec===spec);
@@ -237,8 +238,8 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(field("spec")!==evidence.character_class+"/"+evidence.spec||
        (field("season-game-build")||state.verifiedInstalledBuildFromThisPage)!==evidence.mapped_game_build)
       throw Error("공통 입력의 전문화·시즌과 자료가 다릅니다.");
-    const req=await prepareAddonOptimizerRequest();
-    if(!req){status.textContent="환경 준비 후 공통 조건과 특성 후보를 확인하세요.";return null;}
+    const req=await prepareAddonOptimizerRequest({}, {onStage:label=>{status.textContent=label;}});
+    if(!req){status.textContent="환경 준비 후 공통 조건과 특성 후보를 확인하세요. 계산은 시작하지 않았습니다.";setNotice(status.textContent,false,"inline");return null;}
     if(evidence!==priorEvidence||JSON.stringify([...selected])!==priorSelected)
       throw Error("준비 중 특성 후보가 변경되었습니다. 다시 확인하세요.");
     if(req.controls.class!==evidence.character_class||req.controls.spec!==evidence.spec||
@@ -254,6 +255,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const convertBtn=btn("addon-b-convert","선택 특성 변환",()=>action(async()=>{
     const p=await payload();if(!p)return;
     if(!window.confirm("선택 특성 "+p.selected_pairs.length+"개를 변환할까요? DPS 계산은 실행하지 않습니다."))return;
+    status.textContent="선택 특성 변환 중";
     const d=await api(prefix+"/convert",{method:"POST",payload:p});
     status.textContent="변환 완료 "+d.conversions.length+"개 · 기존 캐시 "+d.counters.cache_hits+"회 · 신규 초기화 "+d.counters.profile_init_attempts+"회";
   }));
@@ -332,12 +334,19 @@ document.addEventListener("DOMContentLoaded",()=>{
   const createBtn=btn("addon-b-create","특성 변환 및 비교 계획 만들기",()=>action(async()=>{
     const p=await payload();if(!p)return;if(!window.confirm(combatLabel(p.base_request.controls)+" · 선택 특성 "+p.selected_pairs.length+"개를 확인하고 미변환 특성만 변환한 후 비교 계획을 저장할까요? DPS 계산은 실행하지 않습니다."))return;
     progressError="";status.textContent="특성 변환 확인 및 비교 계획 준비 중";
-    const d=await api(campaigns,{method:"POST",payload:{...p,convert_missing:true}});clearComparison();campaign=d.campaign_id;plan=d.plan;view(d.status);showPlan();await lists();await compare();showPane(true);
+    const d=await api(campaigns,{method:"POST",payload:{...p,convert_missing:true}});clearComparison();campaign=d.campaign_id;plan=d.plan;
+    // The new acknowledged plan is enough to show its saved record. Do not
+    // block navigation on an unrelated evidence/index read or empty result.
+    if(!Array.from(restore.options).some(o=>o.value===campaign)){
+      const o=node("option",campaign.slice(0,12));o.value=campaign;o.title=campaign;restore.append(o);
+    }
+    restore.value=campaign;view(d.status);showPlan();showPane(true);
     if(d.conversion)status.textContent+=" · 신규 특성 초기화 "+d.conversion.counters.profile_init_attempts+"회";
   }),"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
   async function drive(){
-    if(!campaign||running||busy||cancelPending||ordinaryBusy())return;
+    if(!campaign||running||busy||cancelPending)return;
+    if(ordinaryBusy()){showError(Error("기존 실행 상태를 확인하고 다시 재개하세요."));return;}
     if(!window.confirm("저장된 계획을 순차 계산할까요? 브라우저를 닫으면 다음 후보는 시작하지 않습니다."))return;
     running=true;stopRequested=false;progressError="";draw();let resume=true,last=null;
     try{
@@ -384,5 +393,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");for(const [k,v] of Object.entries({class:"home-action-icon",viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":"1.6","stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true"}))svg.setAttribute(k,v);
   const path=document.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d","M12 8v4m0 0H5v3m7-3h7v3M9 3h6v5H9zM2 15h6v6H2zM16 15h6v6h-6z");svg.append(path);const title=node("span","","lab70-b-label");title.append(node("strong","전문화별 최적 스탯/DPS 측정"),node("small","레이드 대표 특성 별 최적 스탯 탐색"));shortcut.append(svg,title);home.querySelector(".home-actions").append(shortcut);
   const guide=node("div","","guide-local");guide.id="lab61-guide-addon-b";panel.insertBefore(guide,status);
+  window.ssfindoutAddonBRefreshAdmission=()=>{
+    const blocked=busy||running||cancelPending||Boolean(ordinaryBusy())||!state.token;
+    convertBtn.disabled=createBtn.disabled=blocked||!evidence||!selected.size;
+    runBtn.disabled=blocked||!campaign||snapshot?.current===null;
+  };
   updateCommon();updateCombat();drawCandidates();
 });

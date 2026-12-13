@@ -164,7 +164,10 @@ def main():
                 // Synthetic installed-source boundary only. Execute the shared
                 // production preparation dispatcher before the typed fixture.
                 validateOptimizerPreparationInput=()=>{};
-                prepareSeasonBeforeOptimizerStart=async (go,args)=>{window.addonPreparationCalls.push([go,args]);return false;};
+                window.addonPreparationHalt=false;window.addonPreparationWait=null;
+                prepareSeasonBeforeOptimizerStart=async (go,args)=>{window.addonPreparationCalls.push([go,args]);if(window.addonPreparationWait)await window.addonPreparationWait;return window.addonPreparationHalt;};
+                const actualApi=api;window.addonApiCalls=[];
+                api=async (path,opts)=>{if(path.startsWith("/api/v1/addon-a"))window.addonApiCalls.push([path,opts?.method||"GET"]);return actualApi(path,opts);};
                 prepareMissingCraftedDefault=async()=>{};
                 retrySelectedCommonOptionCatalogBeforeStart=async()=>{};
                 repairSelectedOptionalBeforeStart=async()=>{};
@@ -194,11 +197,23 @@ def main():
             assert primary.text=="최적 조합 찾기"
             assert primary.find_element(By.XPATH,"ancestor::div[contains(@class, 'lab65-plan-actions')]")
             assert not driver.find_elements(By.XPATH,"//button[normalize-space()='조합 계획 만들기' or normalize-space()='탐색 계획 확인']")
+            driver.execute_script("window.addonPreparationHalt=true;window.addonPreparationWait=new Promise(r=>window.releaseAddonPrep=r)")
+            click(primary)
+            wait.until(lambda d:"시즌 환경 확인 및 준비" in d.find_element(By.ID,"addon-a-rail-notice").text)
+            assert not primary.is_enabled()
+            assert driver.execute_script("return window.addonApiCalls")==[]
+            driver.execute_script("window.releaseAddonPrep()")
+            wait.until(lambda d:"계산은 시작하지 않았습니다" in d.find_element(By.ID,"addon-a-rail-notice").text)
+            wait.until(lambda d:primary.is_enabled())
+            assert driver.execute_script("return window.addonConfirms")==[]
+            driver.execute_script("window.addonPreparationHalt=false;window.addonPreparationWait=null;window.addonPreparationCalls=[]")
             click(primary)
             wait.until(lambda d:"계산 시작 취소" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
             assert driver.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None
             prompts=driver.execute_script("return window.addonConfirms")
             assert len(prompts)==1 and "계산 대기 2개" in prompts[0] and "128회" in prompts[0],prompts
+            assert driver.execute_script("return window.addonApiCalls")==[["/api/v1/addon-a/campaigns","POST"]]
+            assert "계산 시작 취소" in driver.find_element(By.ID,"addon-a-rail-notice").text
             assert driver.execute_script("return window.addonBuildArgs")=={
                 "searchTrinkets":True,"searchCrafts":False}
             assert driver.execute_script("return window.addonPreparationCalls")==[[True,{"searchTrinkets":True,"searchCrafts":False}]]

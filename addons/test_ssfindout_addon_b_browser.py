@@ -171,11 +171,16 @@ def main():
             mode.select_by_value("single")
             find("addon-b-duration").clear();find("addon-b-duration").send_keys("180")
             assert "특성 변환 및 비교 계획" in find("addon-b-create").text
+            driver.execute_script("""
+                const actualApi=api;window.addonBPlanCalls=[];
+                api=async (path,opts)=>{if(path.startsWith("/api/v1/addon-b"))window.addonBPlanCalls.push([path,opts?.method||"GET"]);return actualApi(path,opts);};
+            """)
             click("addon-b-create")
             wait.until(lambda d:"단일 대상 · 180초" in find("addon-b-plan").text)
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.endsWith('/convert')).length") == 0
             first=list((home/"runs"/"_addon_b_campaigns").glob("*/campaign.sqlite3"))
             assert len(first)==1
+            assert driver.execute_script("return window.addonBPlanCalls")==[["/api/v1/addon-b/campaigns","POST"]]
             with closing(sqlite3.connect(first[0])) as db:
                 for (raw,) in db.execute("SELECT plan FROM candidates"):
                     c=json.loads(raw)["start_request"]["controls"]
