@@ -377,6 +377,63 @@ def main():
                     assert r["item_id"]=={"wrists":101,"feet":102}[r["slot"]]
                     assert r["ilevel"]==334 and r["options"]["crafted_stats"]=="49/36"
             print("ADDON_A_SHARED_SLOT_EFFECT_POOL_ACTUAL_CHROME_PASS physical_assignments=4 Native=0")
+            # Distinct-slot preview counts include possible 0/1 rows only as
+            # an upper bound. With A pinned here: 4 pairs + 2 single rows.
+            assert "최대 6조합" in driver.find_element(By.CSS_SELECTOR,
+                ".lab67-craft-count").text
+            # Responsive shared template fields must fit their card, with no
+            # horizontal overflow or hidden selected input on a narrow view.
+            for width in (1440,1024,390):
+                driver.set_window_size(width,1000)
+                wait.until(lambda d:d.execute_script(
+                    "return Math.abs(innerWidth-arguments[0])<20",width))
+                dimensions=driver.execute_script("""
+                    return [...document.querySelectorAll('#addon-a-shared-crafts [data-shared-slot]')].map(c=>{
+                      const rect=c.getBoundingClientRect();
+                      return {width:rect.width,fields:[...c.querySelectorAll('.lab-shared-fields input,.lab-shared-fields select')].map(e=>{
+                        const r=e.getBoundingClientRect();
+                        return {width:r.width,inside:r.left>=rect.left-1&&r.right<=rect.right+1};
+                      })};
+                    })
+                """)
+                assert len(dimensions)==2 and all(
+                    c["width"]>0 and len(c["fields"])==4 and
+                    all(f["inside"] and f["width"]>0 for f in c["fields"])
+                    for c in dimensions),dimensions
+            driver.set_window_size(1440,1000)
+            # Same-season source refresh: retain the exact now-missing wrist
+            # ID visibly, do not quietly choose the newly available ID.
+            driver.execute_script("""
+                window.savedSharedGear=state.seasonGear;
+                state.seasonGear={...state.seasonGear,choices:{...state.seasonGear.choices,
+                  selectable_stat_craft:state.seasonGear.choices.selectable_stat_craft.map(
+                    r=>r.item_id===101?{...r,item_id:109,name:'Replacement Wrist'}:r)}};
+                designAddonATrinketView.refreshCraft();
+            """)
+            wrist=driver.find_element(By.CSS_SELECTOR,'[data-shared-slot="wrists"] [data-field="item_id"]')
+            assert wrist.get_attribute("value")=="101"
+            assert "원본 확인 필요" in Select(wrist).first_selected_option.text
+            assert not primary.is_enabled()
+            driver.execute_script("state.seasonGear=window.savedSharedGear;designAddonATrinketView.refreshCraft()")
+            wait.until(lambda d:primary.is_enabled())
+            # A fixed physical conflict introduced after template selection
+            # must be visible before any POST. Fixture sets the common form
+            # field (source boundary); the production UI owns the warning.
+            driver.execute_script("""
+                const row=document.querySelector('#special-rows .gear-row');
+                const slot=row.querySelector('[data-field="slot"]'),item=row.querySelector('[data-field="item_id"]');
+                for(const [e,v] of [[slot,'wrists'],[item,'888']]){
+                  if(e.tagName==='SELECT'&&![...e.options].some(o=>o.value===v))e.append(option(v,v));
+                  e.value=v;
+                }
+                designAddonATrinketView.refreshCraft();
+            """)
+            assert not primary.is_enabled()
+            assert "부위 충돌" in driver.find_element(By.CSS_SELECTOR,
+                '[data-shared-slot="wrists"]').text
+            assert len(driver.execute_script("return window.sharedConsent"))==1
+            print("ADDON_A_SHARED_SLOT_PREVIEW_LAYOUT_SOURCE_DRIFT_CONFLICT_PASS widths=1440/1024/390 Native=0")
+
 
         finally:
             if driver is not None:driver.quit()
