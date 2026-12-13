@@ -421,9 +421,7 @@ class _AdvanceTiming:
             pass  # Diagnostic loss must never alter the calculation.
 
 
-def _launch(db,jobs,row,request,*,admit=None,timing=None):
-    if admit is not None:admit(row)
-    folder=_session(jobs,row)
+def _verify_launch_source(jobs,row,request,folder):
     plan=json.loads(row["plan"])
     _check_talent_binary(plan,request)
     prepared=plan.get("prepared_exact_two")
@@ -436,6 +434,12 @@ def _launch(db,jobs,row,request,*,admit=None,timing=None):
         if binding is not None:
             _verify_prepared_refresh_binding(folder,row["session_id"],binding,
                                              json.loads(row["effective_user"]),request)
+    
+
+def _launch(db,jobs,row,request,*,admit=None,timing=None):
+    if admit is not None:admit(row)
+    folder=_session(jobs,row)
+    _verify_launch_source(jobs,row,request,folder)
     _set(db,row["ordinal"],"LAUNCHING")
     # Crash/exception after launch intent: inspect existing core state on the
     # next call, never blindly repeat this call. Core validates identity.
@@ -656,6 +660,12 @@ def research_warm_start_hints(folder,jobs,ordinal,*,target_seal,schema=A_SCHEMA)
     are proposal-ranking hints, not new admission evidence or copied DPS.
     No target outcome is read. Missing/invalid optional origins are skipped.
     """
+    core.need(schema in A_SCHEMAS,"ADDON_A_CAMPAIGN_SCHEMA")
+    with _open(folder,schema=schema) as db:
+        return _research_warm_start_hints(db,jobs,ordinal,target_seal=target_seal,schema=schema)
+
+
+def _research_warm_start_hints(db,jobs,ordinal,*,target_seal,schema):
     import math
     import v290_warm_start_proposals as warm
     import v292_portable_native_case_cache as portable
@@ -681,67 +691,177 @@ def research_warm_start_hints(folder,jobs,ordinal,*,target_seal,schema=A_SCHEMA)
               target_seal["max_native_calls"] in range(warm.MIN_BUDGET,warm.MAX_BUDGET+1),
               "ADDON_A_HINT_TARGET_SCOPE")
     vectors=[];origins=[];seen=set()
-    core.need(schema in A_SCHEMAS,"ADDON_A_CAMPAIGN_SCHEMA")
-    with _open(folder,schema=schema) as db:
-        # Fixed single-lane research ranks reflect execution chronology.
-        # A future rank is never an origin, even for a historical target.
-        axis="research_rank" if schema==A_RESEARCH_SCHEMA else "ordinal"
-        target=db.execute(f"SELECT {axis} FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
-        core.need(target is not None,"ADDON_A_HINT_TARGET_NOT_FOUND")
-        prior=db.execute(f"""SELECT ordinal,session_id,result FROM candidates
-            WHERE {axis}<? AND state='COMPLETE' AND result IS NOT NULL
-            ORDER BY {axis} DESC LIMIT 8""",(target[0],)).fetchall()
-        for source in prior:
-            try:
-                saved=json.loads(source["result"])
-                if (saved["session_id"]!=source["session_id"] or
-                    saved["status"] not in TERMINAL or
-                    saved["global_optimum_proven"] is not False or
-                    saved["user_result"]["confidence_level"]!=0.95):
+    # Fixed single-lane research ranks reflect execution chronology.
+    # A future rank is never an origin, even for a historical target.
+    axis="research_rank" if schema==A_RESEARCH_SCHEMA else "ordinal"
+    target=db.execute(f"SELECT {axis} FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
+    core.need(target is not None,"ADDON_A_HINT_TARGET_NOT_FOUND")
+    prior=db.execute(f"""SELECT ordinal,session_id,result FROM candidates
+        WHERE {axis}<? AND state='COMPLETE' AND result IS NOT NULL
+        ORDER BY {axis} DESC LIMIT 8""",(target[0],)).fetchall()
+    for source in prior:
+        try:
+            saved=json.loads(source["result"])
+            if (saved["session_id"]!=source["session_id"] or
+                saved["status"] not in TERMINAL or
+                saved["global_optimum_proven"] is not False or
+                saved["user_result"]["confidence_level"]!=0.95):
+                continue
+            sf=_session(jobs,source)
+            root=sf.parent.resolve()
+            if sf.is_symlink() or sf.resolve()!=sf:
+                continue
+            cfg=longrun.config(sf)
+            if cfg is None:continue
+            out=longrun.stage_path(sf,cfg["native_budget"])/"simc_results"
+            seal=json.loads(portable._local_read(root,out/"V291_SESSION.json",262144))
+            if scope(seal)!=target_scope:continue
+            raw=portable._local_read(root,out/"V291_JOURNAL.jsonl",1048576)
+            rows=[json.loads(line) for line in raw.splitlines()]
+            if not (len(rows)==saved["completed_cases"]<=cfg["native_budget"]<=64 and
+                    all(r["index"]==i for i,r in enumerate(rows))):
+                continue
+            # Confirmed observations only; never rank DPS across different
+            # equipment profiles. Prefer the newest compatible source.
+            options=[]
+            for r in rows:
+                if (r["phase"]!="precision" or
+                    r["iterations"]!=seal["confirm_iterations"] or
+                    r["source"] not in ("NEW_NATIVE","CACHED_VERIFIED_NATIVE","PORTABLE_REVALIDATED_NATIVE") or
+                    not re.fullmatch(r"[0-9a-f]{64}",r["case_key"]) or
+                    type(r["dps_mean"]) not in (int,float) or
+                    not math.isfinite(r["dps_mean"]) or r["dps_mean"]<0):
                     continue
-                sf=_session(jobs,source)
-                root=sf.parent.resolve()
-                if sf.is_symlink() or sf.resolve()!=sf:
+                try:
+                    vector=warm.validate([r["target"]],total,low,high,
+                                         target_seal["max_native_calls"])[0]
+                except ValueError:
                     continue
-                cfg=longrun.config(sf)
-                if cfg is None:continue
-                out=longrun.stage_path(sf,cfg["native_budget"])/"simc_results"
-                seal=json.loads(portable._local_read(root,out/"V291_SESSION.json",262144))
-                if scope(seal)!=target_scope:continue
-                raw=portable._local_read(root,out/"V291_JOURNAL.jsonl",1048576)
-                rows=[json.loads(line) for line in raw.splitlines()]
-                if not (len(rows)==saved["completed_cases"]<=cfg["native_budget"]<=64 and
-                        all(r["index"]==i for i,r in enumerate(rows))):
-                    continue
-                # Confirmed observations only; never rank DPS across different
-                # equipment profiles. Prefer the newest compatible source.
-                options=[]
-                for r in rows:
-                    if (r["phase"]!="precision" or
-                        r["iterations"]!=seal["confirm_iterations"] or
-                        r["source"] not in ("NEW_NATIVE","CACHED_VERIFIED_NATIVE","PORTABLE_REVALIDATED_NATIVE") or
-                        not re.fullmatch(r"[0-9a-f]{64}",r["case_key"]) or
-                        type(r["dps_mean"]) not in (int,float) or
-                        not math.isfinite(r["dps_mean"]) or r["dps_mean"]<0):
-                        continue
-                    try:
-                        vector=warm.validate([r["target"]],total,low,high,
-                                             target_seal["max_native_calls"])[0]
-                    except ValueError:
-                        continue
-                    options.append((r["dps_mean"],r["case_key"],vector))
-                for _,key,v in sorted(options,key=lambda x:(-x[0],x[1])):
-                    identity=tuple(v[k] for k in stats)
-                    if identity in seen:continue
-                    seen.add(identity);vectors.append(v)
-                    origins.append({"ordinal":source["ordinal"],"session_id":source["session_id"],
-                                    "case_key":key})
-                    if len(vectors)==warm.MAX_HINTS:
-                        return {"vectors":vectors,"origins":origins,"proposal_only":True}
+                options.append((r["dps_mean"],r["case_key"],vector))
+            for _,key,v in sorted(options,key=lambda x:(-x[0],x[1])):
+                identity=tuple(v[k] for k in stats)
+                if identity in seen:continue
+                seen.add(identity);vectors.append(v)
+                origins.append({"ordinal":source["ordinal"],"session_id":source["session_id"],
+                                "case_key":key})
+                if len(vectors)==warm.MAX_HINTS:
+                    return {"vectors":vectors,"origins":origins,"proposal_only":True}
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 continue
     return {"vectors":vectors,"origins":origins,"proposal_only":True}
 
+
+
+
+def _pilot_target_seal(prepared,budget):
+    """Project the exact prepared v291 plain-policy geometry, not UI totals."""
+    import hashlib
+    import v291_durable_multiscale_native_runner as durable
+    context=prepared["context"]
+    identity=context["identity"]
+    normalized=context["bundle"]["prepared"]["scenario"]
+    flask=prepared["flask"]
+    B,lower,upper=durable.constraints.bounds(
+        normalized,durable.adaptive.feasible_budget(context,flask))
+    core.need(B==identity["base_B"],"APPROVED_B_CHANGED")
+    return {"schema":durable.SCHEMA,
+            "policy_sha256":hashlib.sha256(pathlib.Path(durable.search.__file__).read_bytes()).hexdigest(),
+            "context":identity,"flask_F":flask,"max_native_calls":budget,
+            "scout_iterations":identity["scout_iterations"],
+            "confirm_iterations":identity["confirm_iterations"],
+            "B":B,"lower":durable.constraints.to_target(lower),
+            "upper":durable.constraints.to_target(upper),"statistical_confidence":0.95}
+
+
+def run_research_warm_trial(folder,jobs,ordinal,*,arm,max_new_native,
+                            max_elapsed_seconds=900):
+    """Explicit local/offline paired pilot; never an ordinary campaign launch.
+
+    Reuse the admitted current PREPARED scenario and exact core runner.
+    Independent arm paths prohibit importing ordinary or other-arm outputs.
+    A receipt pins the original hints before v291 starts; resume does not
+    reselect them. Campaign state/results remain untouched. The caller may
+    request cancellation via the arm's CANCEL file; clear it explicitly
+    before resuming. No automatic launch, background loop, or budget change.
+    """
+    from v113_local_web_api import LongRunStartRequest
+    import v293_local_longrun_session as lr
+    import v291_durable_multiscale_native_runner as durable
+    import v290_warm_start_proposals as warm
+    core.need(arm in ("baseline","warm") and type(ordinal) is int and ordinal>0,
+              "ADDON_A_RESEARCH_TRIAL_ARGUMENT")
+    with _open(folder,schema=A_RESEARCH_SCHEMA) as db:
+        row=_current(db)
+        core.need(row is not None and row["ordinal"]==ordinal and
+                  row["state"]=="PREPARED" and
+                  db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="0",
+                  "ADDON_A_RESEARCH_TRIAL_NEEDS_CURRENT_PREPARED")
+        request=LongRunStartRequest.model_validate(json.loads(row["plan"])["start_request"])
+        budget=request.max_native_calls
+        core.need(warm.MIN_BUDGET<=budget<=warm.MAX_BUDGET and
+                  type(max_new_native) is int and 1<=max_new_native<=budget and
+                  type(max_elapsed_seconds) is int and 60<=max_elapsed_seconds<=3600,
+                  "ADDON_A_RESEARCH_TRIAL_BUDGET")
+        sf=_session(jobs,row)
+        # Same LocalJobs admission and v106 OS worker lock. This explicitly
+        # synchronous research operation is not exposed via HTTP.
+        with jobs.lock:
+            jobs.assert_calculation_idle(except_session=sf.name)
+            core.need(not jobs.is_active(sf),"ADDON_A_RESEARCH_TRIAL_WORKER_ACTIVE")
+            with core.worker_lock(sf):
+                jobs.args_for_existing(sf)
+                _verify_launch_source(jobs,row,request,sf)
+                saved=lr.config(sf)
+                core.need(saved is not None and saved["native_budget"]==budget,
+                          "ADDON_A_RESEARCH_TRIAL_NEEDS_SEALED_CONFIG")
+                prepared=lr.prepare(sf,budget)
+                seal=_pilot_target_seal(prepared,budget)
+                base=pathlib.Path(folder).resolve(strict=True)
+                root=base/"research_warm_trials"/str(ordinal)/arm
+                core.need(all(not p.is_symlink() for p in
+                              (root.parent.parent,root.parent,root)),
+                          "ADDON_A_RESEARCH_TRIAL_SYMLINK")
+                root.mkdir(parents=True,exist_ok=True)
+                receipt=root/"proposal.json"
+                output=root/"simc_results"
+                cancel=root/"CANCEL"
+                core.need(all(not p.is_symlink() for p in (receipt,output,cancel)),
+                          "ADDON_A_RESEARCH_TRIAL_SYMLINK")
+                binding={"schema":"addon_a_warm_trial_v1","ordinal":ordinal,
+                         "arm":arm,"session_id":sf.name,"research_rank":row["research_rank"],
+                         "target_seal":seal}
+                if receipt.exists():
+                    doc=durable.read_json(receipt)
+                    core.need(type(doc) is dict and set(doc)==set(binding)|{"hints"} and
+                              all(doc[k]==v for k,v in binding.items()),
+                              "ADDON_A_RESEARCH_TRIAL_IDENTITY_DRIFT")
+                    hints=doc["hints"]
+                else:
+                    core.need(not output.exists(),"ADDON_A_RESEARCH_TRIAL_UNSEALED_OUTPUT")
+                    hints=(_research_warm_start_hints(db,jobs,ordinal,target_seal=seal,
+                                schema=A_RESEARCH_SCHEMA) if arm=="warm" else
+                           {"vectors":[],"origins":[],"proposal_only":True})
+                    if arm=="warm" and not hints["vectors"]:
+                        return {"status":"NO_COMPATIBLE_HINTS","ordinal":ordinal,"arm":arm}
+                    durable.atomic(receipt,dict(binding,hints=hints))
+                core.need(type(hints) is dict and set(hints)=={"vectors","origins","proposal_only"} and
+                          hints["proposal_only"] is True and
+                          len(hints["vectors"])==len(hints["origins"]) and
+                          (bool(hints["vectors"])==(arm=="warm")),
+                          "ADDON_A_RESEARCH_TRIAL_HINT_DRIFT")
+                if arm=="warm":
+                    stats=warm.base.STATS
+                    vectors=warm.validate(hints["vectors"],seal["B"],
+                        tuple(seal["lower"][k] for k in stats),
+                        tuple(seal["upper"][k] for k in stats),budget)
+                else:
+                    vectors=None
+                result=durable.run(prepared["context"],prepared["flask"],
+                    prepared["paths"]["native_binary"],output,
+                    max_native_calls=budget,max_new_native_this_invocation=max_new_native,
+                    max_elapsed_seconds=max_elapsed_seconds,cancel_file=cancel,
+                    recover_verified_journal_tail=True,warm_start_vectors=vectors)
+                return {"ordinal":ordinal,"arm":arm,"proposal":hints,"result":result}
 
 
 def research_cross_axis_wave(folder, *, limit=None, schema=A_SCHEMA):
