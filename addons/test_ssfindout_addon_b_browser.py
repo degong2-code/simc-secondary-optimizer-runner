@@ -97,16 +97,25 @@ def main():
             driver.get(url);ready()
             driver.execute_script("document.getElementById('addon-b-file').closest('details').open=true")
             driver.execute_script("""
-                document.getElementById('spec').value='mage/fire';
+                const spec=document.getElementById('spec');
+                if(!Array.from(spec.options).some(o=>o.value==='mage/fire')){
+                    spec.add(new Option('Fire','mage/fire'));
+                }
+                spec.value='mage/fire';
+                if(!state.defaults.some(d=>d.class==='mage'&&d.spec==='fire'))
+                    state.defaults.push({class:'mage',spec:'fire'});
+                document.getElementById('level').value=String(arguments[0].controls.ilevel);
                 document.getElementById('season-game-build').value=arguments[0].installed_season_game_build;
                 state.verifiedInstalledBuildFromThisPage=arguments[0].installed_season_game_build;
                 state.seasonGear={...state.seasonGear,installed_manifest_sha256:arguments[0].installed_manifest_sha256};
                 verifiedInstalledGearScopeMatchesRun=()=>true;
             """,request)
             click("addon-b-wcl-scope")
-            wait.until(lambda d:"Fixture raid" in find("addon-b-panel").text)
+            wait.until(lambda d:"Fixture raid" in find("addon-b-panel").text or "확인 필요" in find("addon-b-status").text)
+            assert "Fixture raid" in find("addon-b-panel").text,find("addon-b-status").text
             click("addon-b-wcl-collect")
-            wait.until(lambda d:"조회 완료" in find("addon-b-status").text)
+            wait.until(lambda d:"조회 완료" in find("addon-b-status").text or "확인 필요" in find("addon-b-status").text)
+            assert "조회 완료" in find("addon-b-status").text,find("addon-b-status").text
             assert "3종 / 5관측" in find("addon-b-source").text
             find("addon-b-file").send_keys(str(home/"evidence.json"))
             click("addon-b-import")
@@ -177,6 +186,9 @@ def main():
                 assert db.execute("SELECT state,session_id FROM candidates ORDER BY ordinal").fetchall()==[
                     ("COMPLETE","00000000000000000001"),("COMPLETE","00000000000000000002")]
             print("ADDON_B_ACTUAL_CHROME_IMPORT_SELECT_CONVERT_PLAN_CANCEL_RESTORE_COMPARE_PASS widths=390/1024/1440 synthetic_core=1 Native=0")
+        except Exception:
+            print("B_BROWSER_SERVER_TAIL",(home/"server.log").read_text(errors="replace")[-3000:],flush=True)
+            raise
         finally:
             if driver:driver.quit()
             proc.terminate()

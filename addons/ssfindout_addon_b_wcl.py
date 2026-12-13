@@ -58,12 +58,23 @@ def season_scope(jobs,request):
     receipt=stages._read_receipt(p)
     need(receipt.get("stage_id")=="fresh-v163-token-provenance" and receipt.get("status")=="COMPLETE"
          and receipt.get("output_paths")=={"candidate":rel},"ADDON_B_WCL_JOIN_REQUIRED")
-    stages._verify_outputs(receipt,files)
     linked,_=manifest.read_json(root/rel)
     need(linked.get("schema")==join.SCHEMA and linked.get("build")==request.game_build
          and linked.get("source_provider")=="WAGO_TOOLS_PINNED_DB2_WCL_LIVE","ADDON_B_WCL_JOIN_SCOPE")
     report,_=manifest.read_json(found["source_report_path"])
     scope=linked["auto_source_scope"]
+    # Bind the original v163 candidate to the verified v155 report and its
+    # original Wago receipt, without fetching source or hashing DB2 tables.
+    report_sha=digest(pathlib.Path(found["source_report_path"]).read_bytes())
+    wago=stages._read_receipt(root/".stage_receipts"/"fresh-wago-db2.json")
+    need(wago.get("stage_id")=="fresh-wago-db2" and wago.get("status")=="COMPLETE",
+         "ADDON_B_WCL_WAGO_SCOPE")
+    code=stages.module_dependency_fingerprint([pathlib.Path(join.__file__),pathlib.Path(stages.__file__)])
+    stages.verify_stage(root=root,stage_id="fresh-v163-token-provenance",
+        stage_version="live-unique-scope-token-provenance-1",
+        inputs={"game_build":request.game_build,"wago_receipt_sha256":wago["receipt_sha256"],
+                "v155_sha256":report_sha,"scope":scope,"code_sha256":code["sha256"]},
+        outputs={"candidate":rel})
     raid=join.named_zone(report,scope["raid_zone"],wcl_expansion_id=scope.get("wcl_expansion_id"))
     need(raid["zone_id"]==linked["wcl_zone_ids"]["raid"],"ADDON_B_WCL_RAID_SCOPE")
     bosses=[dict(id=e["wcl_encounter_id"],name=e["name"]) for e in raid["encounters"]]
