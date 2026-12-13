@@ -141,7 +141,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   function sourceRequest(){
     const spec=field("spec"),source=state.defaults.find(d=>d.class+"/"+d.spec===spec);
     const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
-    const level=valueInt("level");
+    const level=valueInt("ilevel");
     if(!source||!verifiedInstalledGearScopeMatchesRun(build,level))
       throw Error("전문화와 현재 시즌 환경을 먼저 준비하세요.");
     return {character_class:source.class,spec:source.spec,game_build:build,

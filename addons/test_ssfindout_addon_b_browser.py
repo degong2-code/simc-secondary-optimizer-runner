@@ -104,7 +104,7 @@ def main():
                 spec.value='mage/fire';
                 if(!state.defaults.some(d=>d.class==='mage'&&d.spec==='fire'))
                     state.defaults.push({class:'mage',spec:'fire'});
-                document.getElementById('level').value=String(arguments[0].controls.ilevel);
+                document.getElementById('ilevel').value=String(arguments[0].controls.ilevel);
                 document.getElementById('season-game-build').value=arguments[0].installed_season_game_build;
                 state.verifiedInstalledBuildFromThisPage=arguments[0].installed_season_game_build;
                 state.seasonGear={...state.seasonGear,installed_manifest_sha256:arguments[0].installed_manifest_sha256};

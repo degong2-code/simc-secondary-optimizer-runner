@@ -58,4 +58,43 @@ class Wcl(unittest.TestCase):
         self.assertEqual(d["unmapped_observations"],1)
         self.assertEqual(doc["observations"],21)
         self.assertEqual(len({w.names(*key) for key in w.ACTORS}),26)
+
+    def test_sealed_current_scope_and_wrong_encounter(self):
+        import tempfile,types
+        with tempfile.TemporaryDirectory() as d:
+            jobs=types.SimpleNamespace(root=pathlib.Path(d))
+            root=jobs.root/"_fresh_season_sources"/("wago_"+self.scope.game_build)
+            folder=root/"fresh_source";folder.mkdir(parents=True)
+            installed=dict(manifest_sha256=self.scope.manifest_sha256,game_build=self.scope.game_build,target_ilevel=334)
+            (folder/("v212_installed_"+self.scope.manifest_sha256[:20]+".json")).write_text(json.dumps(installed))
+            report=root/"source"/"season_api_report.json";report.parent.mkdir()
+            report.write_text(json.dumps({"wcl":{"zones":[{"zone_id":20,"zone_name":"Fixture raid",
+                "wcl_frozen":False,"expansion_id":3,"encounters":[{"wcl_encounter_id":1,"name":"Test"}]}]}}))
+            scope={"raid_zone":"Fixture raid","wcl_expansion_id":3}
+            def write(path,doc):
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_text(json.dumps(doc))
+                return {}
+            wago=w.stages.execute_stage(root=root,stage_id="fresh-wago-db2",stage_version="fixture",
+                inputs={},outputs={"fixture":"wago/receipt.json"},
+                execute=lambda:write(root/"wago/receipt.json",{}))
+            rel="source/v163_unapproved_candidates_token_provenance.json"
+            linked=dict(schema=w.join.SCHEMA,build=self.scope.game_build,source_provider="WAGO_TOOLS_PINNED_DB2_WCL_LIVE",
+                        auto_source_scope=scope,wcl_zone_ids={"raid":20})
+            code=w.stages.module_dependency_fingerprint([pathlib.Path(w.join.__file__),pathlib.Path(w.stages.__file__)])
+            inputs=dict(game_build=self.scope.game_build,wago_receipt_sha256=wago["receipt_sha256"],
+                        v155_sha256=w.digest(report.read_bytes()),scope=scope,code_sha256=code["sha256"])
+            w.stages.execute_stage(root=root,stage_id="fresh-v163-token-provenance",
+                stage_version="live-unique-scope-token-provenance-1",inputs=inputs,outputs={"candidate":rel},
+                execute=lambda:write(root/rel,linked))
+            with mock.patch.object(w.manifest,"verify_fresh_installed_environment"), \
+                 mock.patch.object(w.season,"reuse_complete",return_value={"source_report_path":str(report)}):
+                self.assertEqual(w.season_scope(jobs,self.scope)["encounters"],[self.boss])
+                wrong=self.scope.model_copy(update={"encounter_id":999})
+                with mock.patch.object(w,"credentials",side_effect=AssertionError("unexpected credential read")):
+                    with self.assertRaisesRegex(ValueError,"ENCOUNTER_NOT_IN_SCOPE"):
+                        w.collect(jobs,None,wrong)
+                (root/rel).write_text(json.dumps({**linked,"wcl_zone_ids":{"raid":21}}))
+                with self.assertRaises(ValueError):w.season_scope(jobs,self.scope)
 if __name__=="__main__":unittest.main()
+
