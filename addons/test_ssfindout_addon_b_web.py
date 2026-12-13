@@ -9,7 +9,7 @@ import ssfindout_addon_b_web as ext
 import ssfindout_addon_b_source as source
 import ssfindout_talent_conversion as conv
 import test_ssfindout_addon_b as fixture
-from tests.test_ssfindout_talent_conversion import raw_source,PAIRS,ALT
+from tests.test_ssfindout_talent_conversion import raw_source,PAIRS,ALT,fake_init
 
 
 def evidence_fixture(request):
@@ -120,6 +120,52 @@ class BWeb(unittest.TestCase):
             self.assertEqual([x["talents"] for x in r.json()["conversions"]],["ABC","DEF"])
             self.assertEqual(r.json()["new_dps_native_calls"],0)
 
+
+
+    def test_explicit_convert_and_plan_cold_cache_without_dps(self):
+        c=self.f.converter
+        cold=conv.Converter(executable=c.exe,revision=c.identity["source_sha"],
+            game_build=c.identity["game_build"],binary_sha256=c.identity["binary_sha256"],
+            trait_raw=c.raw,trait_git_blob=c.identity["trait_git_blob"],
+            cache_path=c.cache.with_name("cold.sqlite3"))
+        jobs=self.app.state.jobs
+        with mock.patch.object(ext,"admitted_converter",return_value=cold) as provider, \
+             mock.patch.object(conv.Converter,"_smoke"), \
+             mock.patch.object(conv,"run_init",side_effect=fake_init) as init, \
+             mock.patch.object(jobs,"longrun_prepare") as prep, \
+             mock.patch.object(jobs,"longrun_launch") as launch:
+            # Legacy plan requests remain cache-only.
+            old=self.post(self.prefix,self.payload)
+            self.assertEqual(old.status_code,200,old.text)
+            self.assertEqual([p["state"] for p in old.json()["plan"]],["UNRESOLVED"]*2)
+            init.assert_not_called()
+            cold.convert("mage","fire",PAIRS)
+            init.reset_mock()
+            before=cold.counters["profile_init_attempts"]
+            with mock.patch.object(jobs,"assert_calculation_idle",side_effect=web.HTTPException(409,detail={"code":"LOCAL_CALCULATION_LANE_BUSY"})):
+                blocked=self.post(self.prefix,{**self.payload,"convert_missing":True})
+                self.assertEqual(blocked.status_code,409,blocked.text)
+                init.assert_not_called()
+            with mock.patch.object(conv,"run_init",side_effect=ValueError("SIMC_FAILURE")):
+                failed=self.post(self.prefix,{**self.payload,"convert_missing":True})
+                self.assertEqual(failed.status_code,422,failed.text)
+            self.assertEqual(len(self.get(self.prefix).json()["campaign_ids"]),1)
+            provider.reset_mock()
+            result=self.post(self.prefix,{**self.payload,"convert_missing":True})
+            self.assertEqual(result.status_code,200,result.text)
+            doc=result.json()
+            self.assertEqual([p["state"] for p in doc["plan"]],["PENDING"]*2)
+            self.assertEqual([p["talents"] for p in doc["plan"]],["ABC","DEF"])
+            self.assertEqual(cold.counters["profile_init_attempts"]-before,2)
+            self.assertEqual(init.call_count,2)
+            self.assertEqual(doc["conversion"]["new_dps_native_calls"],0)
+            provider.assert_called_once()
+            init.reset_mock()
+            again=self.post(self.prefix,{**self.payload,"convert_missing":True})
+            self.assertEqual(again.status_code,200,again.text)
+            init.assert_not_called()
+            self.assertEqual(self.post(self.prefix,{**self.payload,"convert_missing":"yes"}).status_code,422)
+            prep.assert_not_called();launch.assert_not_called()
 
     def test_observed_evidence_import_binding_and_restore(self):
         from ssfindout_addon_b_evidence import validate

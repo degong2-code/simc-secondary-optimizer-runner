@@ -236,9 +236,11 @@ document.addEventListener("DOMContentLoaded",()=>{
     }
     if(doc.rows.length)results.append(node("p","95%는 독립 평균 가정의 명목 비교입니다. 독립성·다중 비교 보정·전역 최적해는 입증되지 않았습니다.","hint"));
   }
-  const createBtn=btn("addon-b-create","비교 계획 만들기",()=>action(async()=>{
-    const p=payload();if(!window.confirm(combatLabel(p.base_request.controls)+" · 공통 설정과 선택 특성을 저장할까요? DPS 계산은 실행하지 않습니다."))return;
-    const d=await api(campaigns,{method:"POST",payload:p});campaign=d.campaign_id;plan=d.plan;view(d.status);showPlan();await lists();await compare();
+  const createBtn=btn("addon-b-create","특성 변환 및 비교 계획 만들기",()=>action(async()=>{
+    const p=payload();if(!window.confirm(combatLabel(p.base_request.controls)+" · 선택 특성 "+p.selected_pairs.length+"개를 확인하고 미변환 특성만 변환한 후 비교 계획을 저장할까요? DPS 계산은 실행하지 않습니다."))return;
+    status.textContent="특성 변환 확인 및 비교 계획 준비 중";
+    const d=await api(campaigns,{method:"POST",payload:{...p,convert_missing:true}});campaign=d.campaign_id;plan=d.plan;view(d.status);showPlan();await lists();await compare();
+    if(d.conversion)status.textContent+=" · 신규 특성 초기화 "+d.conversion.counters.profile_init_attempts+"회";
   }),"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
   async function drive(){

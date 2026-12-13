@@ -9,7 +9,7 @@ if __name__=="__main__":
     sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"runner"))
 from fastapi import HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel,ConfigDict,StrictInt,Field
+from pydantic import BaseModel,ConfigDict,StrictInt,StrictBool,Field
 import v113_local_web_api as web
 import ssfindout_addon_a_web as a_web
 import ssfindout_addon_b as b
@@ -27,6 +27,10 @@ class Selection(BaseModel):
     base_request:web.LongRunStartRequest
     selected_pairs:list[list[tuple[StrictInt,StrictInt]]]=Field(min_length=1,max_length=3)
     evidence_id:str|None=Field(default=None,pattern=r"^[a-f0-9]{64}$")
+
+class PlanSelection(Selection):
+    # Explicit consent only; existing cache-only API callers remain unchanged.
+    convert_missing:StrictBool=False
 
 def _root(jobs,*,create=False):
     root=jobs.root/"_addon_b_campaigns"
@@ -84,6 +88,21 @@ def _public_plan(row):
                     "combat":{k:p["controls"][k] for k in ("targets","duration_seconds")}}
                    if "start_request" in p else {"reason":p["reason"]}))
 
+def _convert_rows(jobs,c,request,rows):
+    char=request.base_request.controls
+    results=[]
+    for pairs in rows:
+        # Explicit conversion only. Preserve successful entries if a
+        # later candidate fails. No repeated init for a cache hit.
+        result=c.lookup(char["class"],char["spec"],pairs)
+        if result is None:
+            root=jobs.root/"_addon_b_sources"/"conversion_evidence"
+            root.mkdir(parents=True,exist_ok=True)
+            result=c.convert(char["class"],char["spec"],pairs,
+                             evidence_dir=root/secrets.token_hex(16))
+        results.append({"key":result["key"],"talents":result["talents"],"exact_pairs":pairs})
+    return {"conversions":results,"counters":dict(c.counters),"new_dps_native_calls":0}
+
 def mount(app,jobs):
     a_web.mount(app,jobs)
     updater=app.state.simc_updates
@@ -127,19 +146,7 @@ def mount(app,jobs):
                 from ssfindout_talent_conversion import need
                 need(all(r["source_revision"]==c.identity["source_sha"] for r in bound.values()),
                      "ADDON_B_EVIDENCE_SCOPE_MISMATCH")
-            char=request.base_request.controls
-            results=[]
-            for pairs in rows:
-                # Explicit conversion only. Preserve successful entries if a
-                # later candidate fails. No repeated init for a cache hit.
-                result=c.lookup(char["class"],char["spec"],pairs)
-                if result is None:
-                    root=jobs.root/"_addon_b_sources"/"conversion_evidence"
-                    root.mkdir(parents=True,exist_ok=True)
-                    result=c.convert(char["class"],char["spec"],pairs,
-                                     evidence_dir=root/secrets.token_hex(16))
-                results.append({"key":result["key"],"talents":result["talents"],"exact_pairs":pairs})
-            return {"conversions":results,"counters":dict(c.counters),"new_dps_native_calls":0}
+            return _convert_rows(jobs,c,request,rows)
         return _call(perform)
 
     @app.get(PREFIX+"/campaigns")
@@ -153,7 +160,7 @@ def mount(app,jobs):
         return _call(perform)
 
     @app.post(PREFIX+"/campaigns")
-    def create(request:Selection):
+    def create(request:PlanSelection):
         def perform():
             pairs=_selection(request)
             bound=evidence.bind(jobs,request.evidence_id,request.base_request,pairs)
@@ -162,6 +169,12 @@ def mount(app,jobs):
                 from ssfindout_talent_conversion import need
                 need(all(r["source_revision"]==c.identity["source_sha"] for r in bound.values()),
                      "ADDON_B_EVIDENCE_SCOPE_MISMATCH")
+            conversion=None
+            if request.convert_missing:
+                jobs.assert_calculation_idle()
+                # Use the same admitted converter; cache hits never initialize SimC.
+                # Fail before creating a campaign; completed conversions remain cached.
+                conversion=_convert_rows(jobs,c,request,pairs)
             key=secrets.token_hex(16);folder=_root(jobs,create=True)/key
             try:
                 count=b.create_campaign(folder,request.base_request.model_dump(mode="json"),pairs,converter=c,
@@ -171,7 +184,8 @@ def mount(app,jobs):
                 if folder.is_dir() and not folder.is_symlink():shutil.rmtree(folder)
                 raise
             return {"campaign_id":key,"planned_count":count,"status":_safe_view(b.campaign_status(folder)),
-                    "plan":[_public_plan(p) for p in b.read_plan(folder)]}
+                    "plan":[_public_plan(p) for p in b.read_plan(folder)],
+                    **({"conversion":conversion} if conversion is not None else {})}
         return _call(perform)
 
     @app.get(PREFIX+"/campaigns/{key}")
