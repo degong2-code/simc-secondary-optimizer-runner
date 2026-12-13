@@ -659,6 +659,45 @@ class LocalWebAPIOffline(unittest.TestCase):
                              expected)
             self.assertIs(preview.call_args.kwargs["environment_result"],fresh)
 
+    def test_selected_start_reuses_request_local_lookup_not_hydrated_result(self):
+        jobs=self.app.state.jobs
+        controls=sessions.standard_controls(("mage","frost"))
+        controls["special_items"]=[{"slot":"head","item_id":290111,"options":{}}]
+        params=web.UserRequest(controls=controls,binary=str(self.binary),
+            revision="a"*40,current_season_product=True,
+            installed_season_game_build="12.1.5.70961",installed_manifest_sha256="a"*64)
+        fresh={"verified_target_ilevel":334,"verified_oil_item_ids_by_hand":{},
+            "source_compilation":{"source_catalog_path":str(self.root/"catalog.json"),
+                "verified_environment_install":{"manifest_sha256":"a"*64,
+                    "stage_output_path":str(self.root/"installed.json")}}}
+        observed={}
+        def lookup(*a,**kw):
+            proof=kw["_reuse_proof"]
+            proof["fresh"]=fresh
+            observed["proof"]=proof
+            return fresh
+        def reuse(proof,new_params,user):
+            self.assertIs(proof,observed["proof"])
+            self.assertEqual(proof["scope"],jobs._selected_preparation_scope(new_params,user))
+            self.assertEqual(new_params.static_cache,"selected-cache.json")
+            return fresh
+        with (mock.patch.object(jobs,"load_fresh_profile_for_user",side_effect=lookup) as loader,
+              mock.patch.object(jobs,"_reuse_selected_preparation",side_effect=reuse) as reuse_check,
+              mock.patch.object(web.exact_L,"hydrate",return_value={"static_cache_path":"selected-cache.json"}) as hydrate,
+              mock.patch.object(web,"_v680_preflight_optional_consumables",return_value={}),
+              mock.patch.object(web.bootstrap,"preview_from_environment_build",
+                  side_effect=web.environment_manifest.EnvironmentBlocked("STOP_AFTER_SELECTED_PREVIEW")) as preview,
+              mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE"))):
+            with self.assertRaises(HTTPException) as caught:
+                jobs.prepare_with_internal_special_L(params)
+        self.assertEqual(caught.exception.detail["code"],"STOP_AFTER_SELECTED_PREVIEW")
+        loader.assert_called_once()
+        hydrate.assert_called_once()
+        reuse_check.assert_called_once()
+        preview.assert_called_once()
+        self.assertIs(preview.call_args.kwargs["environment_result"],fresh)
+        self.assertEqual(preview.call_args.kwargs["selected_static_cache_path"],"selected-cache.json")
+
     def test_v591_installed_v113_snapshot_preserves_only_sealed_optional_locator(self):
         """One original v212 install -> compact v113 user source, no Native/HTTP."""
         jobs=self.app.state.jobs
@@ -2839,6 +2878,39 @@ class LocalWebAPIOffline(unittest.TestCase):
                     jobs.load_fresh_profile_for_user(**args)
                 self.assertEqual(finder.call_count,1)
                 (root/profile_rel).write_bytes(raw)
+                # Within ONE selected Start the validated source can be
+                # passed forward, without a second catalogue search.
+                controls=sessions.standard_controls(("mage","frost"))
+                controls["special_items"]=[{"slot":"head","item_id":290111,"options":{}}]
+                controls["oil_hands"]=[]
+                params=web.UserRequest(controls=controls,binary=str(self.binary),
+                    revision="d"*40,current_season_product=True,
+                    installed_season_game_build=build,installed_manifest_sha256=sha,
+                    user_socket_total=4,selected_flask_item_id=241326)
+                user,params=jobs._effective_user(params)
+                proof={"scope":jobs._selected_preparation_scope(params,user)}
+                finder.reset_mock();verify.reset_mock()
+                _,fresh=jobs._catalog_for_selected_special_L(user,params,
+                    with_environment=True,_reuse_proof=proof)
+                finder.assert_called_once()
+                self.assertEqual(verify.call_count,3)
+                next_params=params.model_copy(update={"static_cache":"new-snapshot.json"})
+                self.assertIs(jobs._reuse_selected_preparation(proof,next_params,user),fresh)
+                self.assertEqual(verify.call_count,4)
+                finder.assert_called_once()
+                with self.assertRaisesRegex(web.environment_manifest.EnvironmentBlocked,
+                    "WEB_SELECTED_PREPARATION_SOURCE_DRIFT"):
+                    jobs._reuse_selected_preparation(proof,next_params.model_copy(
+                        update={"selected_flask_item_id":999999}),user)
+                (root/install_rel).write_bytes(saved_install+b" ")
+                with self.assertRaisesRegex(web.environment_manifest.EnvironmentBlocked,
+                    "WEB_SELECTED_PREPARATION_SOURCE_DRIFT"):
+                    jobs._reuse_selected_preparation(proof,next_params,user)
+                (root/install_rel).write_bytes(saved_install)
+                snapshot_path.write_bytes(raw+b" ")
+                with self.assertRaises(web.stage_engine.StageExecutionBlocked):
+                    jobs._reuse_selected_preparation(proof,next_params,user)
+                snapshot_path.write_bytes(raw)
                 # A new request must reject a now-invalid original receipt.
                 installed_receipt=root/".stage_receipts"/("fresh-v212-installed-"+sha[:20]+".json")
                 installed_receipt.write_text("{}",encoding="utf8")

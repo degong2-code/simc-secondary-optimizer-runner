@@ -1941,7 +1941,8 @@ class LocalJobs:
                    if common_extension else {}),
                 "new_native_calls":0}
 
-    def _read_verified_fresh_profile_snapshot(self,doc,*,_candidate_snapshot=None):
+    def _read_verified_fresh_profile_snapshot(self,doc,*,_candidate_snapshot=None,
+                                               _reuse_proof=None):
         """Authenticate one snapshot; reuse only this lookup's candidate bytes.
 
         Candidate data is not authority. Canonical bytes, exact manifest/source
@@ -1976,14 +1977,17 @@ class LocalJobs:
             raw!=(stage_engine.canonical(payload)+"\n").encode("utf8")):
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_SNAPSHOT_CONTENT_INVALID")
-        stage_engine.verify_stage(
-            root=root,stage_id=stage_id,
+        verification=dict(root=root,stage_id=stage_id,
             stage_version="v113-fresh-v212-profile-snapshot-1",
             inputs={"installed_manifest_sha256":digest,
                     "source_catalog_artifact_sha256":
                         doc["source_catalog_artifact_sha256"],
                     "snapshot_sha256":stage_engine.digest(raw)},
             outputs={"snapshot":out})
+        receipt=stage_engine.verify_stage(**verification)
+        if _reuse_proof is not None:
+            _reuse_proof.update(snapshot_verification=verification,
+                                snapshot_receipt_sha256=receipt["receipt_sha256"])
         original=payload.get("environment_result")
         if type(original) is not dict:
             raise environment_manifest.EnvironmentBlocked(
@@ -1995,7 +1999,7 @@ class LocalJobs:
             selected_oil_item_ids_by_hand=None, required_gem_layout=None,
             expected_installed_manifest_sha256=None,
             required_reference_G_track="general", _verified_install=None,
-            _candidate_snapshot=None):
+            _candidate_snapshot=None, _reuse_proof=None):
         """Recover only the exact selected installed environment, no Native.
 
         Internal candidate selection can pass its just-verified v216 result
@@ -2037,7 +2041,8 @@ class LocalJobs:
                 "WEB_FRESH_PROFILE_INSTALLED_DOCUMENT_DRIFT")
         original=self._read_verified_fresh_profile_snapshot(doc,**(
             {"_candidate_snapshot":_candidate_snapshot}
-            if _candidate_snapshot is not None else {}))
+            if _candidate_snapshot is not None else {}),
+            **({"_reuse_proof":_reuse_proof} if _reuse_proof is not None else {}))
         if original is None:return None
         if required_gem_layout is not None:
             if (type(required_gem_layout) is not dict or
@@ -2059,6 +2064,11 @@ class LocalJobs:
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_FRESH_PROFILE_TARGET_CHANGED")
         self._current_fresh_game_build=game_build
+        if _reuse_proof is not None:
+            fresh=self._verified_fresh_profile_result
+            _reuse_proof.update(installed_path=installed_path.resolve(),
+                installed_raw_sha256=raw_sha, fresh=fresh,
+                fresh_sha256=stage_engine.digest(stage_engine.canonical(fresh).encode("utf8")))
         return self._verified_fresh_profile_result
 
     def load_fresh_profile_for_user(
@@ -2066,7 +2076,7 @@ class LocalJobs:
             selected_oil_hands=None, selected_oil_item_ids_by_hand=None,
             required_gem_layout=None, selected_flask_item_id=None,
             expected_installed_manifest_sha256=None,
-            required_reference_G_track="general"):
+            required_reference_G_track="general", _reuse_proof=None):
         """Find the exact verified oil variant, never a newest-file guess."""
         # No installed v113 snapshot means the original packaged/legacy
         # current-season route must remain unchanged. Do not fetch a retail
@@ -2222,6 +2232,7 @@ class LocalJobs:
                 required_gem_layout=required_gem_layout,
                 _verified_install=candidates[0][1],
                 _candidate_snapshot=candidates[0][2],
+                **({"_reuse_proof":_reuse_proof} if _reuse_proof is not None else {}),
                 **({"required_reference_G_track":required_reference_G_track}
                    if required_reference_G_track!="general" else {}))
         else:
@@ -4078,7 +4089,40 @@ class LocalJobs:
             params=params.model_copy(update={"controls":{**params.controls,"talents":code}})
         return user,params
 
-    def plan(self, params, *, plain_trinket_preparation=None, progress=None):
+    @staticmethod
+    def _selected_preparation_scope(params,user):
+        # Static hydration can change the cache path, not the actual input.
+        return stage_engine.digest(stage_engine.canonical({
+            "request":params.model_dump(mode="json",exclude={"static_cache"}),
+            "user":user}).encode("utf8"))
+
+    def _reuse_selected_preparation(self, proof, params, user):
+        """Re-use one exact lookup inside the same selected Start only.
+
+        No process-wide source cache or timestamp shortcut. Recheck the
+        original snapshot seal/bytes and installed document. The final
+        v436 materialization still runs independent v096/v217 admission
+        and reconstructs the selected profile from original source files.
+        """
+        fresh=proof["fresh"]
+        path=proof["installed_path"]
+        if (proof["scope"]!=self._selected_preparation_scope(params,user)
+                or params.installed_manifest_sha256 is None
+                or params.installed_season_game_build is None
+                or not (user["special_items"] or user["embellishments"])
+                or stage_engine.digest(stage_engine.canonical(fresh).encode("utf8"))!=proof["fresh_sha256"]
+                or path.is_symlink() or not path.is_file()
+                or environment_manifest.sha_file(path)["sha256"]!=proof["installed_raw_sha256"]):
+            raise environment_manifest.EnvironmentBlocked(
+                "WEB_SELECTED_PREPARATION_SOURCE_DRIFT")
+        receipt=stage_engine.verify_stage(**proof["snapshot_verification"])
+        if receipt["receipt_sha256"]!=proof["snapshot_receipt_sha256"]:
+            raise environment_manifest.EnvironmentBlocked(
+                "WEB_SELECTED_PREPARATION_SNAPSHOT_DRIFT")
+        return fresh
+
+    def plan(self, params, *, plain_trinket_preparation=None, progress=None,
+             _selected_preparation=None):
         try:
             user,params = self._effective_user(params)
             # Reuse the same current-season approval as /options BEFORE
@@ -4205,12 +4249,16 @@ class LocalJobs:
                      fresh["source_compilation"]["verified_environment_install"]
                          .get("installed_source_game_build",
                               self._current_fresh_game_build))):
-                fresh=self.load_fresh_profile_for_user(
-                    user["target"]["ilevel"],
-                    pinned_build or params.fresh_season_build,
-                    selected_oil_hands=user["oil_hands"],
-                    selected_oil_item_ids_by_hand=exact_oils or None,
-                    **variant_args)
+                if _selected_preparation is not None:
+                    if progress is not None:progress("OPTIMIZER_REUSE_SELECTED_SOURCE")
+                    fresh=self._reuse_selected_preparation(_selected_preparation,params,user)
+                else:
+                    fresh=self.load_fresh_profile_for_user(
+                        user["target"]["ilevel"],
+                        pinned_build or params.fresh_season_build,
+                        selected_oil_hands=user["oil_hands"],
+                        selected_oil_item_ids_by_hand=exact_oils or None,
+                        **variant_args)
             if current_season and fresh is None and (
                     special is not None or sockets not in (None,4) or
                     flask_id is not None):
@@ -4415,7 +4463,8 @@ class LocalJobs:
         except Exception as exc:
             raise blocked(exc) from None
 
-    def _catalog_for_selected_special_L(self, user, params, *, with_environment=False):
+    def _catalog_for_selected_special_L(self, user, params, *, with_environment=False,
+                                        _reuse_proof=None):
         """Reuse the same installed v212 catalog as normal user planning.
 
         This executes only for an explicitly selected special item. An
@@ -4442,6 +4491,7 @@ class LocalJobs:
                 params.selected_oil_item_ids_by_hand or None),
             required_gem_layout=gems,
             selected_flask_item_id=params.selected_flask_item_id,
+            **({"_reuse_proof":_reuse_proof} if _reuse_proof is not None else {}),
             **({"required_reference_G_track":
                  ("fury_dual_2h" if user["target"]["final_T"] is None else None)}
                if (user["character"]["class"],user["character"]["spec"])==
@@ -4491,6 +4541,7 @@ class LocalJobs:
             raise blocked(exc) from None
         hydrated=None
         prepared_params=params
+        reuse_proof=None
         if needs_hydration:
             if progress is not None:progress("OPTIMIZER_STATIC")
             # v475 must apply BEFORE optional exact-L Native/cache hydration,
@@ -4513,8 +4564,15 @@ class LocalJobs:
             binary=pathlib.Path(params.binary).expanduser().resolve()
             with self.static_lock:
                 try:
+                    if params.installed_season_game_build and params.installed_manifest_sha256:
+                        reuse_proof={"scope":self._selected_preparation_scope(params,user)}
                     selected_catalog,verified=self._catalog_for_selected_special_L(
-                        user,params,with_environment=True)
+                        user,params,with_environment=True,
+                        **({"_reuse_proof":reuse_proof} if reuse_proof is not None else {}))
+                    # Legacy and synthetic lookup paths may not supply a
+                    # verified proof. Keep the original plan path then.
+                    if reuse_proof is not None and "fresh" not in reuse_proof:
+                        reuse_proof=None
                     hydrated=exact_L.hydrate(
                         user,self.root,binary,params.revision,
                         existing=params.static_cache,
@@ -4534,7 +4592,10 @@ class LocalJobs:
                                progress=progress)
             hydrated=plain_preparation or None
         else:
-            prepared=self.plan(prepared_params)
+            prepared=self.plan(prepared_params,**(
+                {"_selected_preparation":reuse_proof,
+                 **({"progress":progress} if progress is not None else {})}
+                if reuse_proof is not None else {}))
         folder=self.folder(prepared["session_id"])
         receipt_info=None
         if hydrated and "start_receipt" in hydrated:
