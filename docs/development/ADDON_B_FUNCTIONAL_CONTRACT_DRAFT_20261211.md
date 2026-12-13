@@ -99,3 +99,6 @@ DPS 관측 1순위와 95% 통계적 우위 판정은 구분한다. 기존 A와 �
 
 
 2026-12-13 recovery progress: actual 71423 historical observation rebind PASS (same Live trait records and Mage metadata, original observation source/counts/pairs unchanged). Separate derived source mapping artifact and original retained; no new binary conversion or DPS. 71423 CLI actual recovery run49071847828 still in progress at documentation observation, no terminal package. Use exact current verified binary and environment before actual B Native; no cross-binary cache reuse. See CURRENT.
+
+
+2026-12-13 recovery: actual 71423 CLI compile/managed install PASS, user import ZIP retained, no season READY implied. New actual conversion and bounded B comparison job49073847703 in progress at observation. No cross-binary cache import. See CURRENT for exact receipts.
