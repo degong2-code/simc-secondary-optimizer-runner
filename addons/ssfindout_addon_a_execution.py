@@ -664,6 +664,17 @@ def research_warm_start_hints(folder,jobs,ordinal,*,target_seal,schema=A_SCHEMA)
         return _research_warm_start_hints(db,jobs,ordinal,target_seal=target_seal,schema=schema)
 
 
+def _hint_scope(seal):
+    ident=seal["context"]
+    env=ident["admitted_season_environment_identity"]
+    return (seal["schema"],seal["policy_sha256"],seal["B"],
+            seal["lower"],seal["upper"],seal["flask_F"],
+            seal["scout_iterations"],seal["confirm_iterations"],
+            ident["base_B"],ident["approved_final_T"],ident["oil_vector"],
+            ident["binary_sha256"],ident["revision"],ident["threads"],
+            env["source_catalog_artifact_sha256"])
+
+
 def _research_warm_start_hints(db,jobs,ordinal,*,target_seal,schema):
     import math
     import v290_warm_start_proposals as warm
@@ -671,17 +682,8 @@ def _research_warm_start_hints(db,jobs,ordinal,*,target_seal,schema):
     import v293_local_longrun_session as longrun
     import v291_durable_multiscale_native_runner as durable
     stats=warm.base.STATS
-    def scope(seal):
-        ident=seal["context"]
-        env=ident["admitted_season_environment_identity"]
-        return (seal["schema"],seal["policy_sha256"],seal["B"],
-                seal["lower"],seal["upper"],seal["flask_F"],
-                seal["scout_iterations"],seal["confirm_iterations"],
-                ident["base_B"],ident["approved_final_T"],ident["oil_vector"],
-                ident["binary_sha256"],ident["revision"],ident["threads"],
-                env["source_catalog_artifact_sha256"])
     core.need(type(ordinal) is int and ordinal>0,"ADDON_A_HINT_ORDINAL")
-    target_scope=scope(target_seal)
+    target_scope=_hint_scope(target_seal)
     total=target_seal["B"]
     low=tuple(target_seal["lower"][k] for k in stats)
     high=tuple(target_seal["upper"][k] for k in stats)
@@ -714,7 +716,7 @@ def _research_warm_start_hints(db,jobs,ordinal,*,target_seal,schema):
             if cfg is None:continue
             out=longrun.stage_path(sf,cfg["native_budget"])/"simc_results"
             seal=json.loads(portable._local_read(root,out/"V291_SESSION.json",262144))
-            if scope(seal)!=target_scope:continue
+            if _hint_scope(seal)!=target_scope:continue
             raw=portable._local_read(root,out/"V291_JOURNAL.jsonl",1048576)
             rows=[json.loads(line) for line in raw.splitlines()]
             if not (len(rows)==saved["completed_cases"]<=cfg["native_budget"]<=64 and
@@ -752,6 +754,75 @@ def _research_warm_start_hints(db,jobs,ordinal,*,target_seal,schema):
 
 
 
+def research_archive_hints(path,sha256,*,target_seal):
+    """Explicit previous completed pilot ZIP, proposal-only, never a DPS cache.
+
+    The caller pins the known earlier artifact before target execution.
+    Verify exact archive and confirmed-row input/JSON2/receipt bytes;
+    incompatible scope returns no hints. No case or result is imported.
+    """
+    import hashlib
+    import math
+    import v290_warm_start_proposals as warm
+    import v292_portable_native_case_cache as portable
+    import v291_durable_multiscale_native_runner as durable
+    archive,members=portable._load_zip(path,sha256)
+    empty={"vectors":[],"origins":[],"proposal_only":True}
+    try:
+        seal=json.loads(archive.read("V291_SESSION.json"))
+        report=json.loads(archive.read("V291_RESULT.json"))
+        rows=[json.loads(line) for line in archive.read("V291_JOURNAL.jsonl").splitlines()]
+        core.need(seal["schema"]==durable.SCHEMA and
+                  report["status"] in TERMINAL and
+                  report["no_global_optimum_proof"] is True and
+                  report["confidence_for_display"]==0.95 and
+                  seal["statistical_confidence"]==0.95 and
+                  len(rows)==report["completed_cases"]==report["native_attempts_cumulative"]<=64 and
+                  len(rows)<=seal["max_native_calls"] and
+                  all(r["index"]==i for i,r in enumerate(rows)),
+                  "ADDON_A_ARCHIVE_NOT_COMPLETE")
+        if (_hint_scope(seal)!=_hint_scope(target_seal) or
+            seal["context"]["source_profile_sha256"]==target_seal["context"]["source_profile_sha256"]):
+            return empty
+        stats=warm.base.STATS
+        total=target_seal["B"]
+        lower=tuple(target_seal["lower"][k] for k in stats)
+        upper=tuple(target_seal["upper"][k] for k in stats)
+        options=[]
+        for row in rows:
+            if row["phase"]!="precision":continue
+            core.need(row["iterations"]==seal["confirm_iterations"] and
+                      row["source"] in ("NEW_NATIVE","CACHED_VERIFIED_NATIVE","PORTABLE_REVALIDATED_NATIVE") and
+                      re.fullmatch(r"[0-9a-f]{64}",row["case_key"]) and
+                      type(row["dps_mean"]) in (int,float) and math.isfinite(row["dps_mean"]) and
+                      row["dps_mean"]>=0,"ADDON_A_ARCHIVE_PRECISION_ROW")
+            prefix="cases/case_%05d/native/"%row["index"]
+            receipt=json.loads(archive.read(prefix+"native_receipt.json"))
+            core.need(receipt["status"] in ("PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT","PASS_NATIVE_DPS_AND_RATING") and
+                      all(receipt.get(k)==v for k,v in {
+                        "case_key":row["case_key"],"iterations":row["iterations"],
+                        "target":row["final_T"],"dps_mean":row["dps_mean"],"dps_sem":row["dps_sem"],
+                        "dps_samples":row["samples"],"input_sha256":row["input_sha256"],
+                        "native_json_sha256":row["native_sha256"],
+                        "simc_binary_sha256":seal["context"]["binary_sha256"],
+                        "native_revision":seal["context"]["revision"]}.items()) and
+                      hashlib.sha256(archive.read(prefix+"input.simc")).hexdigest()==row["input_sha256"] and
+                      hashlib.sha256(archive.read(prefix+"result.json")).hexdigest()==row["native_sha256"],
+                      "ADDON_A_ARCHIVE_NATIVE_BYTES_DRIFT")
+            vector=warm.validate([row["target"]],total,lower,upper,target_seal["max_native_calls"])[0]
+            options.append((row["dps_mean"],row["case_key"],vector,row["index"]))
+        vectors=[];origins=[];seen=set()
+        for _,key,vector,index in sorted(options,key=lambda x:(-x[0],x[1])):
+            identity=tuple(vector[k] for k in stats)
+            if identity in seen:continue
+            seen.add(identity);vectors.append(vector)
+            origins.append({"archive_sha256":sha256,"case_key":key,"index":index})
+            if len(vectors)==warm.MAX_HINTS:break
+        return {"vectors":vectors,"origins":origins,"proposal_only":True}
+    finally:
+        archive.close()
+
+
 def _pilot_target_seal(prepared,budget):
     """Project the exact prepared v291 plain-policy geometry, not UI totals."""
     import hashlib
@@ -773,7 +844,7 @@ def _pilot_target_seal(prepared,budget):
 
 
 def run_research_warm_trial(folder,jobs,ordinal,*,arm,max_new_native,
-                            max_elapsed_seconds=900):
+                            max_elapsed_seconds=900, historical_origin=None):
     """Explicit local/offline paired pilot; never an ordinary campaign launch.
 
     Reuse the admitted current PREPARED scenario and exact core runner.
@@ -789,6 +860,9 @@ def run_research_warm_trial(folder,jobs,ordinal,*,arm,max_new_native,
     import v290_warm_start_proposals as warm
     core.need(arm in ("baseline","warm") and type(ordinal) is int and ordinal>0,
               "ADDON_A_RESEARCH_TRIAL_ARGUMENT")
+    core.need(historical_origin is None or
+              (type(historical_origin) is tuple and len(historical_origin)==2 and
+               arm=="warm"),"ADDON_A_RESEARCH_ARCHIVE_ARGUMENT")
     with _open(folder,schema=A_RESEARCH_SCHEMA) as db:
         row=_current(db)
         core.need(row is not None and row["ordinal"]==ordinal and
@@ -852,11 +926,18 @@ def run_research_warm_trial(folder,jobs,ordinal,*,arm,max_new_native,
                               all(doc[k]==v for k,v in binding.items()),
                               "ADDON_A_RESEARCH_TRIAL_IDENTITY_DRIFT")
                     hints=doc["hints"]
+                    if historical_origin is not None:
+                        core.need(all(o.get("archive_sha256")==historical_origin[1]
+                                      for o in hints["origins"]),
+                                  "ADDON_A_RESEARCH_ARCHIVE_RESUME_DRIFT")
                 else:
                     core.need(not output.exists(),"ADDON_A_RESEARCH_TRIAL_UNSEALED_OUTPUT")
-                    hints=(_research_warm_start_hints(db,jobs,ordinal,target_seal=seal,
-                                schema=A_RESEARCH_SCHEMA) if arm=="warm" else
-                           {"vectors":[],"origins":[],"proposal_only":True})
+                    if historical_origin is not None:
+                        hints=research_archive_hints(*historical_origin,target_seal=seal)
+                    else:
+                        hints=(_research_warm_start_hints(db,jobs,ordinal,target_seal=seal,
+                                    schema=A_RESEARCH_SCHEMA) if arm=="warm" else
+                               {"vectors":[],"origins":[],"proposal_only":True})
                     if arm=="warm" and not hints["vectors"]:
                         return {"status":"NO_COMPATIBLE_HINTS","ordinal":ordinal,"arm":arm}
                     durable.atomic(receipt,dict(binding,hints=hints))
