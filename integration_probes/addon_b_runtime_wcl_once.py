@@ -11,12 +11,19 @@ def main():
     p.add_argument("--out",type=pathlib.Path,required=True)
     p.add_argument("--difficulty",type=int,choices=(4,5),default=5,
                    help="Explicit research scope; default preserves historical Mythic replay.")
-    a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
+    # Explicit research scopes only; Sszorak (single target) contrasted with Twin Fangs.
+    # WCL zone 53: https://www.warcraftlogs.com/zone/statistics/53?boss=3420&sample=1
+    # Heroic context: https://www.method.gg/guides/the-venomous-abyss/sszorak-heroic
+    p.add_argument("--encounter",type=int,choices=(3421,3420),default=3421)
+    a=p.parse_args()
+    if a.encounter==3420 and a.difficulty!=4:
+        p.error("Sszorak contrast is Heroic only")
+    enc=dict(id=a.encounter,name={3421:"The Twin Fangs",3420:"Sszorak"}[a.encounter])
+    a.out.mkdir(parents=True,exist_ok=False)
     raw=a.trait.read_bytes();need(git_blob(raw)==NEW_BLOB,"EXACT_RETAINED_TRAIT_REQUIRED")
     idx=source_metadata(raw,build=NEW_BUILD,trait_blob=NEW_BLOB,class_id=8)
     req=Collect(character_class="mage",spec="fire",game_build=NEW_BUILD,
-        manifest_sha256="0"*64,target_ilevel=334,encounter_id=3421,difficulty=a.difficulty)
-    enc=dict(id=3421,name="The Twin Fangs")
+        manifest_sha256="0"*64,target_ilevel=334,encounter_id=enc["id"],difficulty=a.difficulty)
     summary,proof=fetch_sample(req,enc,os.environ["WCL_CLIENT_ID"],os.environ["WCL_CLIENT_SECRET"])
     doc,diag=compile_sample(summary,proof,req,enc,NEW,idx)
     raw=(json.dumps(doc,ensure_ascii=False,separators=(",",":"))+"\n").encode()
