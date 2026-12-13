@@ -350,6 +350,11 @@ class AddonAExecution(unittest.TestCase):
             "session_id":self.sid,"native_attempt_ceiling_cumulative":64,
             "new_dps_native_calls":0}
         self.jobs.inputs.side_effect=self.prepared_inputs
+        self.jobs.longrun_result_context.side_effect=(
+            lambda folder,include_result=False: (
+                (self.jobs.longrun_result.return_value,
+                 self.jobs.longrun_result_context.return_value) if include_result else
+                self.jobs.longrun_result_context.return_value))
         self.core_state("NOT_STARTED")
 
     def prepared_inputs(self,folder):
@@ -930,7 +935,9 @@ class AddonAExecution(unittest.TestCase):
         self.assertEqual(self.jobs.longrun_launch.call_count,2)
         self.complete_core()
         self.assertEqual(self.advance(self.folder,self.jobs)["state"],"COMPLETE")
-        self.jobs.longrun_result_context.assert_called_once()
+        self.jobs.longrun_result_context.assert_called_once_with(
+            self.jobs.folder(self.sid),include_result=True)
+        self.jobs.longrun_result.assert_not_called()
         self.assertEqual(self.status(self.folder)["counts"],{"COMPLETE":1,"PENDING":2})
         # New independent session, not an overwrite or retry of candidate 1.
         self.jobs.longrun_prepare.return_value={
