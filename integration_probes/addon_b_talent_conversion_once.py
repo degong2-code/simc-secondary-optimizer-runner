@@ -73,8 +73,12 @@ def project(pairs,index):
     need(all(options.values()),"EMPTY_TREE")
     return dict(observed=observed,hero=hero,selection=selected[0],options=options,inactive_granted=inactive)
 
-def observed_trace(log,index,p,*,replay):
-    """Actual debug trace, tiered aggregate expanded in pinned source order."""
+def observed_trace(log,index,p,*,replay,regenerated=False):
+    """Actual debug trace; tiered ranks need native hash regeneration evidence.
+    Pinned parse_traits_hash consumes rank before logging it (zero).
+    Exact regeneration from player_traits proves the encoded aggregate;
+    pinned tier entry order constrains the individual allocated ranks.
+    """
     observed={}; tiered={}
     def put(e,r):
         need(e in index and 0<r<=index[e]["max_rank"],"TRACE_RANK_OR_ENTRY")
@@ -86,18 +90,27 @@ def observed_trace(log,index,p,*,replay):
         t=index[e];need(node==t["node"],"TRACE_NODE_MISMATCH")
         if replay and t["type"]==1:
             entries=[v for v in index.values() if v["node"]==node and v["type"]==1]
-            need(entries and entries[0]["entry"]==e and 0<r<=sum(v["max_rank"] for v in entries),"TRACE_TIERED_AGGREGATE")
-            tiered[node]=r
+            need(entries and entries[0]["entry"]==e and r==0 and regenerated,
+                 "TRACE_TIERED_REGENERATION_REQUIRED")
+            # Source parser drains the aggregate into ordered entries before
+            # the zero-rank log. Use the observed input aggregate ONLY after
+            # independent native regeneration returned the exact same hash.
+            total=sum(p["observed"].get(v["entry"],0) for v in entries)
+            need(0<total<=sum(v["max_rank"] for v in entries),"TRACE_TIERED_EXPECTED_TOTAL")
+            left=total
             for v in entries:
-                n=min(r,v["max_rank"])
+                n=min(left,v["max_rank"])
                 if n: put(v["entry"],n)
-                r-=n
+                left-=n
+            tiered[node]={"debug_residual":r,"verified_encoded_total":total,
+                          "evidence":"EXACT_NATIVE_HASH_REGENERATION_AND_PINNED_TIER_ORDER"}
         else: put(e,r)
     for m in GRANT.finditer(log):
         node,e=map(int,m.groups())
         if e not in index: continue
         need(node==index[e]["node"] and SPEC in index[e]["grant"],"TRACE_GRANTED_MISMATCH")
         put(e,1)
+    need("Overwriting talent" not in log,"REGENERATION_OVERRIDE_NOT_IDEMPOTENT")
     need({int(m[1]) for m in HERO.finditer(log)}=={p["hero"]},"TRACE_HERO_MISMATCH")
     expected=p["observed"];selection=p["selection"]
     # Manual initialization adds the selection entry after hero activation.
@@ -110,9 +123,9 @@ def observed_trace(log,index,p,*,replay):
         "missing":sorted(expected.keys()-effective.keys()),"extra":sorted(effective.keys()-expected.keys()),
         "rank_diff":sorted((e,expected[e],effective[e]) for e in expected.keys()&effective.keys() if expected[e]!=effective[e])}))
     return dict(effective_pairs=sorted(effective.items()),inactive_granted_pairs=sorted(inactive.items()),
-                hero=p["hero"],selection_explicit_in_trace=replay,tiered_rank_aggregates=tiered)
+                hero=p["hero"],selection_explicit_in_trace=replay,tiered_rank_evidence=tiered,native_hash_regenerated=regenerated)
 
-def profile(p,code=None):
+def profile(p,code=None,*,regenerate=True):
     lines=["save_profiles=1","save_full_profile=0","save_profile_with_actions=0",
            "debug=1","strict_parsing=1","enable_all_talents=0",
            "mage=addon_b_qa","spec=fire","race=human","load_default_talents=0",
@@ -121,6 +134,10 @@ def profile(p,code=None):
     else:
         need(HASH.fullmatch("talents="+code) is not None,"GENERATED_HASH_TOKEN_INVALID")
         lines+=["talents="+code]
+        if regenerate:
+            # Nonempty manual override forces SimC generate_traits_hash()
+            # after import. Same existing rank: no intended talent change.
+            lines+=["class_talents="+p["options"]["class_talents"].split("/")[0]]
     return "\n".join(lines)+"\n"
 
 def run_init(exe,out,p,index,receipt,*,code=None):
@@ -139,13 +156,13 @@ def read_init(out,p,index,*,code=None):
     raw=(out/"generated.simc").read_text(encoding="utf-8-sig")
     hashes=HASH.findall(raw);need(len(hashes)==1,"GENERATED_HASH_MISSING_OR_AMBIGUOUS")
     if code is not None: need(hashes[0]==code,"REIMPORT_HASH_CHANGED")
-    proof=observed_trace(((out/"stdout.log").read_bytes()+(out/"stderr.log").read_bytes()).decode("utf8","replace"),index,p,replay=code is not None)
+    proof=observed_trace(((out/"stdout.log").read_bytes()+(out/"stderr.log").read_bytes()).decode("utf8","replace"),index,p,replay=code is not None,regenerated=code is not None)
     proof.update(talents=hashes[0],input_sha256=file_sha(inp),generated_sha256=file_sha(out/"generated.simc"),
                  stdout_sha256=file_sha(out/"stdout.log"),stderr_sha256=file_sha(out/"stderr.log"))
     write_json(out/"proof.json",proof)
     return hashes[0],proof
 
-# Exact bytes from failed validation run 49065772434 / artifact16655578327.
+# Exact preserved manual bytes reused in failed validation run 49065909482 / artifact16656205646.
 # Its first SimC process returned 0 and saved the profile; only Python
 # decoding failed. Reuse the sealed files instead of repeating that process.
 PRIOR_FILES={
@@ -154,13 +171,13 @@ PRIOR_FILES={
     "stdout.log":"f8f63efcd89e29298a1013faf5c6766faec8f8bbc137ee6524325a83e19bf428",
     "stderr.log":"7b820924f264f319ee5b68ac3e46e32c8a39a42e486c08e5fdb6e89d006f0cb8",
 }
-PRIOR_RECEIPT="4d30096c6787065f8b986686c345d4686d7c460e35b1484fe8499afda9aaaac2"
+PRIOR_RECEIPT="91d2d58bc41f891ca6c5c3945f5dc18ab14eaa05f3b15191369940b9ac65d5a2"
 
 def reuse_first(prior,out,p,index,receipt):
     need(file_sha(prior/"receipt.json")==PRIOR_RECEIPT,"PRIOR_RECEIPT_MISMATCH")
     previous=json.loads((prior/"receipt.json").read_bytes())
     need(previous["source_sha"]==PIN and previous["binary_sha256"]==CLI_SHA and
-         previous["sample_json_sha256"]==SAMPLE_SHA and previous["profile_init_attempts"]==1 and
+         previous["sample_json_sha256"]==SAMPLE_SHA and previous["profile_init_attempts"]==1 and previous["reused_profile_initializations"]==1 and
          previous["cases"][0]["pairs_sha256"]==ROWS[1],"PRIOR_IDENTITY_MISMATCH")
     src=prior/"row1"/"manual"
     for name,sha in PRIOR_FILES.items(): need(file_sha(src/name)==sha,"PRIOR_FILE_MISMATCH "+name)
@@ -168,6 +185,24 @@ def reuse_first(prior,out,p,index,receipt):
     for name in PRIOR_FILES: shutil.copyfile(src/name,out/name)
     code,proof=read_init(out,p,index)
     receipt["reused_profile_initializations"]+=1
+    # Preserve original read-only re-import evidence separately; its hash
+    # was merely retained, not regenerated, so do not reuse as regen proof.
+    legacy=out.parent/"legacy_replay";legacy.mkdir()
+    legacy_files={
+        "input.simc":"8d7854b32f2bdc996e14f9832f12adb948281dbdd2886bcd0099734c40eaba72",
+        "generated.simc":"9581c483dd3d2657bfb743f43ff2bb3e3cddbca5de7cb8715cde60dcc3b76672",
+        "stdout.log":"75bd5d4f214cf9a99dc8b70f469270155498bb4ec985703e7f08a9db91730752",
+        "stderr.log":"7b820924f264f319ee5b68ac3e46e32c8a39a42e486c08e5fdb6e89d006f0cb8",
+    }
+    for name,sha in legacy_files.items():
+        source=prior/"row1"/"replay"/name
+        need(file_sha(source)==sha,"PRIOR_LEGACY_REPLAY_FILE_MISMATCH "+name)
+        shutil.copyfile(source,legacy/name)
+    need((legacy/"input.simc").read_text(encoding="utf-8")==profile(p,code,regenerate=False),
+         "PRIOR_LEGACY_REPLAY_INPUT_CHANGED")
+    need(HASH.findall((legacy/"generated.simc").read_text(encoding="utf-8-sig"))==[code],
+         "PRIOR_LEGACY_REPLAY_HASH_MISMATCH")
+    receipt["retained_prior_readonly_reimports"]=1
     return code,proof
 
 def get_cli(zip_path,scratch):
