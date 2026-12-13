@@ -1,0 +1,142 @@
+"""Actual Chrome, real B HTTP/evidence/campaign SQLite, synthetic core I/O.
+No Native, WCL or installed user-PC acceptance.
+"""
+import json,os,pathlib,sqlite3,subprocess,sys,tempfile,time
+from contextlib import closing
+from urllib.request import urlopen
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/"runner"),str(ROOT)]
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import Select,WebDriverWait
+import test_ssfindout_addon_b_web as web_fixture
+import test_ssfindout_addon_b as fixture
+
+def server(home):
+    import uvicorn
+    import v113_local_web_api as web
+    import ssfindout_addon_b_web as ext
+    f=fixture.AddonB();f.setUp()
+    home=pathlib.Path(home)
+    (home/"request.json").write_text(json.dumps(f.request))
+    (home/"evidence.json").write_text(json.dumps(web_fixture.evidence_fixture(f.request)))
+    app=web.create_app(root=home/"runs",optional_web_extension=ext)
+    jobs=app.state.jobs;ext.admitted_converter=lambda *a,**k:f.converter
+    prepares=0;launches=0
+    def prepare(request):
+        nonlocal prepares,launches
+        prepares+=1;launches=0;f.sid="%020x"%prepares
+        f.core_state("NOT_STARTED")
+        folder=jobs.root/f.sid;folder.mkdir(parents=True,exist_ok=True)
+        (folder/"V106_SESSION_IDENTITY.json").write_text("{}")
+        f.jobs.longrun_prepare.return_value={"session_id":f.sid,"native_attempt_ceiling_cumulative":64,"new_dps_native_calls":0}
+        return f.jobs.longrun_prepare(request)
+    def launch(folder,**kw):
+        nonlocal launches
+        assert folder.name==f.sid
+        launches+=1
+        if prepares==1 and launches==1:
+            f.core_state("CHECKPOINTED",active=True,worker="RUNNING",completed=2,attempts=2)
+        else:f.complete_core(mean=123456 if prepares==1 else 123000,T=3200)
+        return {"session_id":folder.name}
+    def cancel(folder):
+        assert folder.name==f.sid
+        f.core_state("PAUSED_USER_CANCEL",worker="PAUSED_USER_CANCEL",completed=2,attempts=2)
+        return {"session_id":folder.name}
+    jobs.longrun_prepare=prepare;jobs.longrun_launch=launch;jobs.longrun_cancel=cancel
+    jobs.inputs=f.jobs.inputs;jobs.is_active=f.jobs.is_active
+    jobs.longrun_status=f.jobs.longrun_status;jobs.longrun_result=f.jobs.longrun_result
+    jobs.longrun_result_context=f.jobs.longrun_result_context
+    try:uvicorn.run(app,host="127.0.0.1",port=8766,access_log=False)
+    finally:f.doCleanups()
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="addon-b-browser-") as td:
+        home=pathlib.Path(td);url="http://127.0.0.1:8766/"
+        env=dict(os.environ,HOME=td,USERPROFILE=td)
+        with (home/"server.log").open("w") as log:
+            proc=subprocess.Popen([sys.executable,"-u",str(pathlib.Path(__file__).resolve()),"--server",td],
+                                  cwd=ROOT,env=env,stdout=log,stderr=log)
+        driver=None
+        try:
+            for _ in range(150):
+                assert proc.poll() is None,(home/"server.log").read_text()
+                try:
+                    with urlopen(url+"api/v1/health",timeout=1) as response:
+                        if response.status==200:break
+                except OSError:time.sleep(.1)
+            else:raise AssertionError("server not ready")
+            options=Options()
+            for arg in ("--headless=new","--no-sandbox","--disable-dev-shm-usage","--window-size=1440,1000"):
+                options.add_argument(arg)
+            driver=webdriver.Chrome(options=options);wait=WebDriverWait(driver,45)
+            request=json.loads((home/"request.json").read_text())
+            def find(id):return driver.find_element(By.ID,id)
+            def click(id):
+                e=wait.until(lambda d:find(id) if find(id).is_enabled() else False)
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',inline:'nearest'})",e)
+                wait.until(lambda d:d.execute_script("""
+                    const e=arguments[0],r=e.getBoundingClientRect();
+                    const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+                    return hit&&(hit===e||e.contains(hit));""",e))
+                e.click()
+            def ready():
+                wait.until(lambda d:d.execute_script("return !!state.token&&state.pollTimer!==null&&!state.busy"))
+                driver.execute_script("switchView('optimizer');window.confirm=()=>true;buildRequest=()=>arguments[0];",request)
+                # Arrow captures Selenium script arguments.
+                click("addon-b-open")
+                wait.until(lambda d:find("addon-b-import").is_enabled())
+                assert find("addon-a-panel")
+            driver.get(url);ready()
+            find("addon-b-file").send_keys(str(home/"evidence.json"))
+            click("addon-b-import")
+            wait.until(lambda d:"3종 / 5관측" in find("addon-b-source").text)
+            assert "미확정" in find("addon-b-source").text
+            assert "선택 0/3" in find("addon-b-selected").text
+            click("addon-b-diversity")
+            assert find("addon-b-row-1").is_selected() and find("addon-b-row-2").is_selected()
+            assert not find("addon-b-row-3").is_enabled()
+            for width in (390,1024,1440):
+                driver.set_window_size(width,1000)
+                assert driver.execute_script("const e=document.getElementById('addon-b-panel');return e.scrollWidth<=e.clientWidth+2"),width
+            click("addon-b-convert")
+            wait.until(lambda d:"변환 완료 2개" in find("addon-b-status").text)
+            click("addon-b-create")
+            wait.until(lambda d:"대기 2" in find("addon-b-status").text)
+            files=list((home/"runs"/"_addon_b_campaigns").glob("*/campaign.sqlite3"))
+            assert len(files)==1,files
+            with closing(sqlite3.connect(files[0])) as db:
+                plans=[json.loads(x[0]) for x in db.execute("SELECT plan FROM candidates ORDER BY ordinal")]
+            for plan in plans:
+                expected=dict(request["controls"],talents=plan["controls"]["talents"])
+                assert plan["start_request"]["controls"]==expected
+                assert plan["evidence"]["observations"]==5
+            assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
+            key=files[0].parent.name
+            click("addon-b-run")
+            wait.until(lambda d:"계산 중 1" in find("addon-b-status").text)
+            click("addon-b-cancel")
+            wait.until(lambda d:"일시 중지" in find("addon-b-status").text)
+            driver.refresh();ready()
+            restore=Select(find("addon-b-restore"))
+            wait.until(lambda d:any(o.get_attribute("value")==key for o in restore.options))
+            restore.select_by_value(key)
+            wait.until(lambda d:"일시 중지" in find("addon-b-status").text)
+            assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
+            click("addon-b-run")
+            wait.until(lambda d:len(find("addon-b-results").find_elements(By.CSS_SELECTOR,".alt-row"))==2)
+            text=find("addon-b-results").text
+            assert "123,456" in text and "123,000" in text and "T 3200" in text and "관측 1순위" in text,text
+            with closing(sqlite3.connect(files[0])) as db:
+                assert db.execute("SELECT state,session_id FROM candidates ORDER BY ordinal").fetchall()==[
+                    ("COMPLETE","00000000000000000001"),("COMPLETE","00000000000000000002")]
+            print("ADDON_B_ACTUAL_CHROME_IMPORT_SELECT_CONVERT_PLAN_CANCEL_RESTORE_COMPARE_PASS widths=390/1024/1440 synthetic_core=1 Native=0")
+        finally:
+            if driver:driver.quit()
+            proc.terminate()
+            try:proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:proc.kill();proc.wait()
+if __name__=="__main__":
+    if len(sys.argv)>1:server(sys.argv[2])
+    else:main()
