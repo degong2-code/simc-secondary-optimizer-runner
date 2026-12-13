@@ -81,6 +81,39 @@ class AddonAControlPlan(unittest.TestCase):
                           for row in p["controls"]["embellishments"]
                           if row["slot"]=="wrists"},{331,334})
 
+    def test_shared_effect_pins_preserve_exact_physical_assignments(self):
+        base=ux.standard_controls()
+        base["trinket_ids"]=[11,22]
+        a,b=craft_pair()
+        c=copy.deepcopy(a)
+        c["options"]["embellishment"]="other_effect"
+        d=copy.deepcopy(b)
+        d["options"]["embellishment"]="other_effect"
+        rows=[a,b,c,d]
+        plans=list(self.planner()(base,None,rows,mode="embellishments",
+                                 locked_effect_tokens=["test_effect"]))
+        survivors=[p for p in plans if p["status"]=="PENDING_CORE_SOURCE_VALIDATION"]
+        # A+A, A+B, B+A; the two mixed physical placements are not equivalent.
+        self.assertEqual(len(survivors),3)
+        self.assertTrue(all(p["locks"]["effect_tokens"]==["test_effect"] and
+                            p["locks"]["embellishments"]==[] for p in plans))
+        self.assertEqual([p["ordinal"] for p in plans],list(range(1,len(plans)+1)))
+        self.assertEqual({tuple((r["slot"],r["options"]["embellishment"])
+                               for r in p["controls"]["embellishments"])
+                          for p in survivors},
+                         {(("wrists","test_effect"),("feet","test_effect")),
+                          (("wrists","test_effect"),("feet","other_effect")),
+                          (("feet","test_effect"),("wrists","other_effect"))})
+        pinned=list(self.planner()(base,None,rows,mode="embellishments",
+                                  locked_embellishments=[a],
+                                  locked_effect_tokens=["other_effect"]))
+        self.assertEqual(len([p for p in pinned if p["status"]==
+                              "PENDING_CORE_SOURCE_VALIDATION"]),1)
+        self.assertTrue(all(a in p["controls"]["embellishments"] for p in pinned))
+        with self.assertRaisesRegex(ux.SessionBlocked,"LOCKED_EFFECT_TOKENS_NOT_IN_POOL"):
+            list(self.planner()(base,None,rows,mode="embellishments",
+                               locked_effect_tokens=["missing"]))
+
     def test_invalid_pool_and_lazy_no_native_or_environment(self):
         plan=self.planner()
         base=ux.standard_controls()
