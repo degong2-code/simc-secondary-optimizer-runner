@@ -218,7 +218,7 @@ def _installed_original_gear(root,catalog,build):
 
 
 def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exact_user=None,
-                      pinned_refresh=None):
+                      pinned_refresh=None, inspect_added_crafts=False):
     """Positive planning evidence, not full admission.
 
     Reuse the exact installed catalogue, its original v167 and existing
@@ -311,14 +311,83 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
         {"crafted_fixed_gear","selectable_stat_craft"}.intersection(
             set(r.get("source_kinds",[]))|
             {e.get("source") for e in r.get("source_evidence",[])})}
-    limits=owner.read_trinket_equipment_limits(
-        stage_root=root,build=build,item_ids=set(known),crafted_ids=crafted)
+    # A registered added reagent has only the direct type-23 effect bonus
+    # (v848). The existing sealed physical-limit projection also supports
+    # positive base/category quantities for exact default recipe outputs.
+    # It requires the craft recipe-root evidence for these extra IDs.
+    # Read the union once; never pass craft observations into trinket
+    # accounting or infer a cap from an absent projection.
+    registered_ids=set()
+    if inspect_added_crafts and embellishment_options is not None:
+        for entry in embellishment_options.values():
+            registered_ids.update(entry["item_ids"])
+    selected_crafts={i for i in set(craft_ids)&registered_ids
+                     if indexed.get(i,{}).get("category")=="selectable_stat_craft"}
+    physical=owner.read_trinket_equipment_limits(
+        stage_root=root,build=build,item_ids=set(known)|selected_crafts,
+        crafted_ids=crafted|selected_crafts)
+    limits={i:p for i,p in physical.items() if i in known}
+    craft_limits={i:p for i,p in physical.items() if i in selected_crafts}
     return {"indexed":indexed,"limits":limits,"fixed_pending":fixed_pending,
+            "added_craft_physical_limits":craft_limits,
             "fixed_refresh_binding":binding,"trinket_refresh_generation":trinket_generation,
             "refreshed_trinket_ids":refreshed_trinket_ids,
             "original_ids":original_ids,"craft_markers":craft_markers,
             "craft_refresh_generation":craft_generation,
             "embellishment_options":embellishment_options}
+
+
+def _added_craft_physical_check(controls,sources):
+    """Positive exact physical restrictions; NOT an effect stacking gate.
+
+    Registered direct reagents on distinct compatible items follow the
+    existing combined two-embellishment rule. An identical physical ItemID
+    in two slots is a different question: require a positive quantity
+    observation for that output, or hold just that ambiguous combination.
+    Do not assert unrestricted equip from a missing record. Explicit bonus
+    variants cannot borrow a default physical proof.
+    """
+    options=sources.get("embellishment_options")
+    if options is None:return None,None,[]
+    limits=sources.get("added_craft_physical_limits",{})
+    rows=controls["embellishments"]
+    ids={}
+    groups={}
+    observed=[]
+    def add(proof):
+        cid=proof["limit_category_id"];quantity=proof["equipment_quantity"]
+        n,cap=groups.get(cid,(0,quantity))
+        groups[cid]=(n+1,min(cap,quantity))
+    for iid in controls["trinket_ids"]:
+        proof=sources["limits"].get(iid)
+        if proof is not None and proof["kind"]=="unique_equipped":add(proof)
+    cap=2
+    for row in rows:
+        iid=row["item_id"];raw=row["options"]
+        ids.setdefault(iid,[]).append(row)
+        token=raw.get("embellishment")
+        entry=options.get(token) if token else None
+        if not entry or iid not in entry["item_ids"] or "bonus_id" in raw:continue
+        proof=limits.get(iid)
+        if proof is None:continue
+        observed.append(iid)
+        if proof["kind"]=="unique_equipped":add(proof)
+        elif proof["kind"]=="embellishment":
+            # These crafted rows already consume one each; never count
+            # their limit-category observations as extra effects.
+            cap=min(cap,proof["equipment_quantity"])
+    if any(n>q for n,q in groups.values()):
+        return "ADDON_A_CRAFT_UNIQUE_EQUIPPED_LIMIT_EXCEEDED",None,sorted(set(observed))
+    if len(rows)>cap:
+        return "V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED",None,sorted(set(observed))
+    for iid,copies in ids.items():
+        if len(copies)<2:continue
+        if not all("embellishment" in r["options"] and
+                   "bonus_id" not in r["options"] and
+                   iid in options.get(r["options"]["embellishment"],{}).get("item_ids",[])
+                   for r in copies) or iid not in limits:
+            return None,"ADDON_A_REPEAT_PHYSICAL_ITEM_SOURCE_PENDING",sorted(set(observed))
+    return None,None,sorted(set(observed))
 
 
 def _positive_total(user,sources):
@@ -427,7 +496,8 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                    if type(row) is dict and type(row.get("item_id")) is int}
         sources=_observed_sources(sessions_root,request,
                                   _trinket_pool(fixed["controls"],trinket_ids,mode),
-                                  craft_ids=craft_ids)
+                                  craft_ids=craft_ids,
+                                  inspect_added_crafts=mode!="trinkets")
     limits=None if sources is None else sources["limits"]
     def counts(pair):
         inherited=_inherited_count(fixed["controls"],pair,sources)
@@ -460,6 +530,15 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
             if conflict:
                 yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT","reason":conflict}
                 continue
+        physical_ids=[]
+        if sources is not None and mode!="trinkets":
+            conflict,repeat_pending,physical_ids=_added_craft_physical_check(
+                candidate["controls"],sources)
+            if conflict:
+                yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT",
+                       "reason":conflict,"observed_craft_limit_item_ids":physical_ids}
+                continue
+            missing=missing or repeat_pending
         payload=LongRunStartRequest.model_validate(
             {**fixed,"controls":candidate["controls"]}).model_dump(mode="json")
         small=len(payload["controls"]["embellishments"])<2
@@ -469,6 +548,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
             source_check={"status":("EXACT_INSTALL_NOT_FOUND" if limits is None
                                     else "OBSERVED_TRINKET_LIMIT_SUBSET"),
                           "observed_limit_item_ids":list(observed),
+                          **({"observed_craft_limit_item_ids":physical_ids} if physical_ids else {}),
                           **({k:sources[k] for k in ("fixed_refresh_binding","trinket_refresh_generation")
                               if sources[k] is not None} if sources is not None else {})}
             user=(core.user_scenario(payload["controls"],allow_inherent_variable=True,
