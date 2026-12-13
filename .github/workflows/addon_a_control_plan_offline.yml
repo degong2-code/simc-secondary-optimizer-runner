@@ -35,6 +35,12 @@ jobs:
         run: python -u addons/test_ssfindout_addon_a_web.py -v
       - name: Combined A/B local API and installed-source binding tests (no Native)
         run: python -u addons/test_ssfindout_addon_b_web.py -v
+      - name: Shared WCL observation grouping and collection contracts (no network)
+        env:
+          PYTHONPATH: runner:addons:integration_probes:.
+        run: |
+          python -m unittest tests.test_addon_b_candidate_research -v
+          python -m unittest tests.test_addon_b_wcl_collection -v
       - name: Check optional and core JavaScript syntax
         run: |
           node --check addons/ssfindout_addon_a.js

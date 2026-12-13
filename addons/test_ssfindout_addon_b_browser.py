@@ -89,6 +89,7 @@ def main():
                 wait.until(lambda d:find("addon-b-import").is_enabled())
                 assert find("addon-a-panel")
             driver.get(url);ready()
+            driver.execute_script("document.getElementById('addon-b-file').closest('details').open=true")
             find("addon-b-file").send_keys(str(home/"evidence.json"))
             click("addon-b-import")
             wait.until(lambda d:"3종 / 5관측" in find("addon-b-source").text)

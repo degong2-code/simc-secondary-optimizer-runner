@@ -11,7 +11,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     node("p","장비·예산 등 공통 설정을 유지하고 같은 전투 조건에서 특성별로 독립 비교합니다. 사용 빈도는 DPS 우위가 아닙니다.","hint"));
   const file=node("input");file.type="file";file.accept=".json,application/json";file.id="addon-b-file";file.setAttribute("aria-label","관측 특성 자료 JSON");
   const evidenceSelect=node("select");evidenceSelect.id="addon-b-evidence";evidenceSelect.setAttribute("aria-label","저장된 특성 자료");
-  const sourceInfo=node("p","관측 특성 자료를 불러오세요.","hint");sourceInfo.id="addon-b-source";
+  const sourceInfo=node("p","WCL에서 특성 자료를 조회하거나 저장 자료를 불러오세요.","hint");sourceInfo.id="addon-b-source";
   const combatMode=node("select");combatMode.id="addon-b-combat-mode";
   for(const [value,label] of [["common","공통 설정 사용"],["single","단일 대상"],["multi","다중 대상"]]){
     const o=node("option",label);o.value=value;combatMode.append(o);
@@ -43,6 +43,9 @@ document.addEventListener("DOMContentLoaded",()=>{
   for(const el of [combatMode,combatTargets,combatDuration,document.getElementById("targets"),document.getElementById("duration")]){
     el?.addEventListener("input",updateCombat);el?.addEventListener("change",updateCombat);
   }
+  const boss=node("select");boss.id="addon-b-wcl-boss";boss.setAttribute("aria-label","WCL 보스");
+  const wclInfo=node("p","현재 설치 시즌의 공격대 · 신화 · 랭킹 1페이지","hint");
+  let wclScope=null;
   const chosenInfo=node("p","선택 0/3","hint");chosenInfo.id="addon-b-selected";
   const selectedBox=node("div");selectedBox.id="addon-b-selected-detail";
   const candidates=node("div");candidates.id="addon-b-candidates";
@@ -59,7 +62,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   function showError(e){status.textContent="확인 필요 · "+e.message;}
   function draw(){
     const locked=busy||running||cancelPending;
-    for(const n of [file,evidenceSelect,restore,importBtn,loadBtn,refreshBtn,combatMode,combatTargets,combatDuration])n.disabled=locked;
+    for(const n of [file,evidenceSelect,restore,importBtn,loadBtn,refreshBtn,combatMode,combatTargets,combatDuration,boss,scopeBtn,collectWclBtn])n.disabled=locked;
+    collectWclBtn.disabled=locked||!wclScope||!boss.value;
     for(const n of candidates.querySelectorAll("input"))n.disabled=locked||n.dataset.held==="1";
     for(const n of [freqBtn,divBtn])n.disabled=locked||!evidence?.proposals[n===freqBtn?"joint_frequency":"distinct_specialization"];
     convertBtn.disabled=createBtn.disabled=locked||!evidence||!selected.size;
@@ -133,6 +137,34 @@ document.addEventListener("DOMContentLoaded",()=>{
     busy=true;draw();
     try{await fn();}catch(e){showError(e);}finally{busy=false;draw();}
   }
+  function sourceRequest(){
+    const spec=field("spec"),source=state.defaults.find(d=>d.class+"/"+d.spec===spec);
+    const build=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
+    const level=valueInt("level");
+    if(!source||!verifiedInstalledGearScopeMatchesRun(build,level))
+      throw Error("전문화와 현재 시즌 환경을 먼저 준비하세요.");
+    return {character_class:source.class,spec:source.spec,game_build:build,
+      manifest_sha256:state.seasonGear.installed_manifest_sha256,target_ilevel:level};
+  }
+  const scopeBtn=btn("addon-b-wcl-scope","시즌 보스 확인",()=>action(async()=>{
+    wclScope=null;boss.replaceChildren();
+    const req=sourceRequest(),data=await api(prefix+"/wcl/scope",{method:"POST",payload:req});
+    wclScope=req;
+    for(const e of data.encounters){const o=node("option",e.name);o.value=String(e.id);boss.append(o);}
+    wclInfo.textContent=data.raid_name+" · 신화 · 랭킹 1페이지 · 보스 선택";
+    status.textContent="조회할 보스를 선택하세요.";
+  }));
+  const collectWclBtn=btn("addon-b-wcl-collect","WCL 특성 조회",()=>action(async()=>{
+    const req=sourceRequest();
+    if(!wclScope||JSON.stringify(req)!==JSON.stringify(wclScope))throw Error("시즌 보스 확인을 다시 실행하세요.");
+    if(!boss.value)return;
+    status.textContent="WCL 관측 자료 조회 중";
+    const d=await api(prefix+"/wcl/collect",{method:"POST",payload:{...req,encounter_id:Number(boss.value)}});
+    useEvidence(d.evidence);await lists();
+    const a=d.diagnostics;
+    status.textContent="조회 완료 · 랭킹 "+a.ranking_rows+"행 · 매핑 "+a.mapped_observations+"관측 · 미매핑 "+a.unmapped_observations+" · 보류 "+a.held_observations+" · 후보를 직접 선택하세요.";
+  }),"btn primary");
+  boss.addEventListener("change",draw);
   const importBtn=btn("addon-b-import","자료 불러오기",()=>action(async()=>{
     const input=file.files[0];if(!input||input.size>120000)throw Error("120KB 이하 관측 특성 JSON 파일을 선택하세요.");
     const doc=await api(evRoute,{method:"POST",payload:JSON.parse(await input.text())});
@@ -232,7 +264,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   const refreshBtn=btn("addon-b-refresh","상태·결과 확인",()=>action(async()=>{await lists();await refreshStatus();await compare();}));
   restore.addEventListener("change",()=>action(async()=>{if(!restore.value)return;campaign=restore.value;await refreshStatus();await compare();}));
   const actions=(...items)=>{const e=node("div","","actions");e.append(...items);return e;};
-  panel.append(node("h3","관측 특성 자료"),file,actions(importBtn),evidenceSelect,actions(loadBtn),
+  const fallback=node("details","","fold");fallback.append(node("summary","저장 자료 / JSON 가져오기"),file,actions(importBtn),evidenceSelect,actions(loadBtn));
+  panel.append(node("h3","관측 특성 자료"),actions(scopeBtn),boss,actions(collectWclBtn),wclInfo,fallback,
     sourceInfo,actions(freqBtn,divBtn),chosenInfo,selectedBox,all,node("h3","비교 전투 조건"),combatBox,combatHint,actions(convertBtn,createBtn),
     node("h3","실행 및 결과"),restore,actions(runBtn,stopBtn,refreshBtn),status,planBox,results);
   host.append(panel);

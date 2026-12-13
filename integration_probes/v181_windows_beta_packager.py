@@ -39,6 +39,7 @@ ADDON_B_FILES=(
     "addons/ssfindout_addon_b_web.py",
     "addons/ssfindout_addon_b_source.py",
     "addons/ssfindout_addon_b_evidence.py",
+    "addons/ssfindout_addon_b_wcl.py",
     "addons/ssfindout_addon_b.js",
     "addons/ADDON_B_START_HERE.md",
 )

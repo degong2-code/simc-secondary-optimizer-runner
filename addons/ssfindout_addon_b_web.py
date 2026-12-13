@@ -14,6 +14,7 @@ import v113_local_web_api as web
 import ssfindout_addon_a_web as a_web
 import ssfindout_addon_b as b
 import ssfindout_addon_b_evidence as evidence
+import ssfindout_addon_b_wcl as wcl
 from ssfindout_addon_b_source import admitted_converter
 from ssfindout_talent_conversion import normalized_pairs, InitError
 from ssfindout_addon_a_execution import DB
@@ -94,6 +95,16 @@ def mount(app,jobs):
         return Response((root/"ssfindout_addon_a.js").read_text("utf8")+"\n"+
                         (root/"ssfindout_addon_b.js").read_text("utf8"),
                         media_type="text/javascript")
+
+    @app.post(PREFIX+"/wcl/scope")
+    def wcl_scope(request:wcl.Scope):
+        return _call(lambda:wcl.season_scope(jobs,request))
+    @app.post(PREFIX+"/wcl/collect")
+    def wcl_collect(request:wcl.Collect):
+        def perform():
+            jobs.assert_calculation_idle()
+            return wcl.collect(jobs,updater,request)
+        return _call(perform)
 
     @app.post(PREFIX+"/evidence")
     def import_evidence(request:evidence.Evidence):
