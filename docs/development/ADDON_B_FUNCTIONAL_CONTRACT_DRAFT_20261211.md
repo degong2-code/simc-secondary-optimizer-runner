@@ -84,3 +84,6 @@ DPS 관측 1순위와 95% 통계적 우위 판정은 구분한다. 기존 A와 �
 
 
 2026-12-13 later research implementation: shared exact installed-CLI/source converter and per-candidate SQLite cache implemented and actual Fire/71401 three proposed codes verified (2 prior reuses +1 new; reopen3/3). Production source admission/provider binding, B request planner/campaign/UI and actual DPS comparison not yet wired. See CURRENT and research note; no new product authority or default selection policy.
+
+
+2026-12-13 later implementation: optional B-only Python planner/shared lifecycle implemented and verified. Actual retained 3 codes enter existing typed requests and separate B checkpoints, no real prepare/launch in actual-cache test; synthetic LocalJobs lifecycle and existing A regression PASS. B does not apply A exact-two requirement. Existing B-only comparison retains nominal95 and exact talent identity. No B API/UI/source-provider connection or installed-environment Native proof. Explicit selected builds only; no permanent representative selection policy. See CURRENT and detailed research.
