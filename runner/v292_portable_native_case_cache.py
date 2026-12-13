@@ -15,6 +15,7 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import tempfile
 import time
 import zipfile
@@ -248,6 +249,54 @@ class _LocalCaseReader:
         return raw
 
 
+def _recent_local_sources(root, rel, *, stopped=lambda:False):
+    """Same bounded recent-origin selection; avoid resolving every path.
+
+    Directory entry metadata and the journal's regular-file mtime are
+    discovery hints only. Resolve shortlisted source paths exactly as before.
+    If any shortlisted source is unsafe or changed, run the original
+    validated discovery, so an invalid high-mtime locator cannot hide a
+    legitimate older origin. The full original seal/case validator follows.
+    No persistent negative cache or new database.
+    """
+    def candidates(strict):
+        with os.scandir(root) as entries:
+            for index, entry in enumerate(entries):
+                if index%128==0 and stopped():
+                    return
+                if (entry.name==rel.parts[0] or
+                        not re.fullmatch(r"[a-f0-9]{20}",entry.name)):
+                    continue
+                try:
+                    if not entry.is_dir(follow_symlinks=False) or entry.is_symlink():
+                        continue
+                    source=root/entry.name
+                    source=source.joinpath(*rel.parts[1:])
+                    journal=source/"V291_JOURNAL.jsonl"
+                    if strict and source.resolve()!=source:
+                        continue
+                    info=journal.stat(follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode):
+                        yield (info.st_mtime_ns,str(source),source)
+                except OSError:
+                    continue
+    shortlist=heapq.nlargest(MAX_LOCAL_LOOKUPS,candidates(False))
+    if stopped():
+        return []
+    for stamp,_,source in shortlist:
+        try:
+            journal=source/"V291_JOURNAL.jsonl"
+            if (source.resolve()!=source or journal.is_symlink() or
+                    not journal.is_file() or journal.stat().st_mtime_ns!=stamp):
+                break
+        except OSError:
+            break
+    else:
+        return shortlist
+    # Keep the legacy exact path filter for abnormal candidates.
+    return heapq.nlargest(MAX_LOCAL_LOOKUPS,candidates(True))
+
+
 def reuse_local_verified_prefix(context, flask, destination, sessions_root,
                                 *, seal, bounds, cancel_file=None,
                                 max_elapsed_seconds=None):
@@ -279,23 +328,9 @@ def reuse_local_verified_prefix(context, flask, destination, sessions_root,
                      time.monotonic() - started >= max_elapsed_seconds))
         if stopped():
             return False
-        def candidates():
-            for folder in root.iterdir():
-                if (folder.name == rel.parts[0] or
-                        not re.fullmatch(r"[a-f0-9]{20}", folder.name) or
-                        folder.is_symlink() or not folder.is_dir()):
-                    continue
-                source = folder.joinpath(*rel.parts[1:])
-                journal = source / "V291_JOURNAL.jsonl"
-                try:
-                    if (source.resolve() == source and journal.is_file() and
-                            not journal.is_symlink()):
-                        yield (journal.stat().st_mtime_ns, str(source), source)
-                except OSError:
-                    continue
-        # Only the newest bounded set of metadata locators; do not open
-        # all historical JSON2 or build a permanent index. A miss is safe.
-        for _, _, source in heapq.nlargest(MAX_LOCAL_LOOKUPS, candidates()):
+        # Discovery remains bounded to the same recent candidate count.
+        # Full path resolution normally touches only the shortlist.
+        for _, _, source in _recent_local_sources(root,rel,stopped=stopped):
             if stopped():
                 return False
             try:

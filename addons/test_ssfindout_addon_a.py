@@ -406,6 +406,43 @@ class AddonAExecution(unittest.TestCase):
             "user":self.prepared_inputs(pathlib.Path(self.sid))["user"]}
         return result
 
+    def test_local_cache_recent_locator_resolution_bounded_and_ordered(self):
+        import os
+        import v292_portable_native_case_cache as portable
+        root=self.folder.parent.resolve()
+        rel=pathlib.Path("f"*20)/"generated"/"v291_longrun_64"/"simc_results"
+        records=[]
+        for n in range(120):
+            source=root/("%020x"%n)/rel.parent.relative_to(rel.parts[0])/"simc_results"
+            source.mkdir(parents=True)
+            journal=source/"V291_JOURNAL.jsonl"
+            journal.write_text("{}\\n",encoding="utf8")
+            stamp=1_700_000_000_000_000_000+n*1_000_000_000
+            os.utime(journal,ns=(stamp,stamp))
+            records.append((journal.stat().st_mtime_ns,str(source),source))
+        expected=sorted(records,reverse=True)[:portable.MAX_LOCAL_LOOKUPS]
+        resolves=[]
+        original=pathlib.Path.resolve
+        def counted(path,*args,**kwargs):
+            resolves.append(path)
+            return original(path,*args,**kwargs)
+        with mock.patch.object(pathlib.Path,"resolve",counted):
+            actual=portable._recent_local_sources(root,rel)
+        self.assertEqual(actual,expected)
+        self.assertEqual(len(resolves),portable.MAX_LOCAL_LOOKUPS)
+        self.assertEqual(portable._recent_local_sources(root,rel,
+                         stopped=lambda:True),[])
+        # A high-ranked symlinked parent must not consume a valid slot.
+        # Directory symlinks may be unavailable without Windows privilege.
+        bad=root/("e"*20)
+        bad.mkdir()
+        try:
+            (bad/"generated").symlink_to(records[-1][2].parent.parent,
+                                         target_is_directory=True)
+        except OSError:
+            return
+        self.assertEqual(portable._recent_local_sources(root,rel),expected)
+
     def test_shared_ring_slots_exact_registry_and_saved_pending(self):
         import sqlite3
         from ssfindout_addon_a import iter_start_requests
