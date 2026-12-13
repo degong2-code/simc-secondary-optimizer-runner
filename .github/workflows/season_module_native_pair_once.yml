@@ -10,6 +10,8 @@ on:
       - integration_probes/season_module_windows_exact_acquisition_once.py
       - integration_probes/season_module_trait_source_once.py
       - tests/test_season_module_trait_source_once.py
+      - integration_probes/addon_b_talent_conversion_once.py
+      - tests/test_addon_b_talent_conversion_once.py
       - integration_probes/season_module_choice_review_once.py
       - tests/test_season_module_reviewed_choices.py
       - .github/workflows/season_module_native_pair_once.yml
@@ -668,3 +670,47 @@ jobs:
           path: out/live-update-unverified-cli/
           if-no-files-found: ignore
           retention-days: 3
+
+
+  addon-b-talent-conversion:
+    # Exact existing artifact reuse; profile initialization only, no DPS.
+    if: contains(github.event.head_commit.message, '[addon-b-talent-conversion-once]')
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Focused transport and trace contracts
+        run: python -m unittest tests.test_addon_b_talent_conversion_once -v
+      - name: Reuse anonymous WCL sample
+        uses: actions/download-artifact@v5
+        with:
+          name: addon-b-wcl-shape
+          run-id: 48733924360
+          github-token: ${{ github.token }}
+          path: out/addon-b-prior
+      - name: Reuse exact previously compiled CLI package
+        uses: actions/download-artifact@v5
+        with:
+          name: live-update-71401-cli-review
+          run-id: 48728672416
+          github-token: ${{ github.token }}
+          path: out/addon-b-cli-prior
+      - name: Exact entry lists to SimC saved profile and re-import
+        shell: pwsh
+        env:
+          PYTHONPATH: runner;integration_probes
+        run: |
+          python -u integration_probes/addon_b_talent_conversion_once.py --sample out/addon-b-prior/addon-b-wcl-shape.json --cli-zip out/addon-b-cli-prior/simc-win64-cli-8a1213e-12.1.7.71401.zip --out out/addon-b-conversion --scratch out/addon-b-cli-scratch
+          if ($LASTEXITCODE -ne 0) { throw 'ADDON_B_PROFILE_CONVERSION_FAILED' }
+      - name: Retain exact generated input and active trait comparison
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: addon-b-71401-profile-conversion
+          path: out/addon-b-conversion/
+          retention-days: 30
+          if-no-files-found: warn
