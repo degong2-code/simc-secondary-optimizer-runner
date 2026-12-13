@@ -197,9 +197,14 @@ def main():
             driver.refresh();ready()
             driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=history]").click()
             driver.find_element(By.CSS_SELECTOR,"#addon-b-history-panel > summary").click()
-            restore=Select(find("addon-b-restore"))
-            wait.until(lambda d:any(o.get_attribute("value")==key for o in restore.options))
-            restore.select_by_value(key)
+            # The actual list endpoint replaces options asynchronously.
+            # Read one atomic DOM snapshot only after the select is enabled;
+            # then perform the original real WebDriver selection.
+            wait.until(lambda d:d.execute_script("""
+                const e=document.getElementById('addon-b-restore');
+                return !e.disabled&&Array.from(e.options).some(o=>o.value===arguments[0]);
+            """,key))
+            Select(find("addon-b-restore")).select_by_value(key)
             wait.until(lambda d:"일시 중지" in find("addon-b-status").text)
             assert "다중 대상 3명 · 240초" in find("addon-b-plan").text
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
