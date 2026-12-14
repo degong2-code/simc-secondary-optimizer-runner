@@ -121,6 +121,33 @@ class V291LongRun(unittest.TestCase):
             prepared,hashlib.sha256(binary.read_bytes()).hexdigest(),REV,35,80)
         return ctx,binary,pathlib.Path(folder)/"longrun"
 
+    def test_streamed_binary_identity_rejects_drift_before_native_or_import(self):
+        import v292_portable_native_case_cache as portable
+        with tempfile.TemporaryDirectory() as folder:
+            ctx,binary,out=self.fixture(folder)
+            original_read=pathlib.Path.read_bytes
+            def reject_full_binary_read(path):
+                if path == binary:
+                    raise AssertionError("whole executable read")
+                return original_read(path)
+            with mock.patch.object(pathlib.Path,"read_bytes",reject_full_binary_read), \
+                 mock.patch.object(runner.engine,"execute_one",side_effect=fake_native) as execute, \
+                 mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes):
+                seal,_=portable._current_seal(ctx,F,binary,6)
+                self.assertEqual(seal["context"],ctx["identity"])
+                first=runner.run(ctx,F,binary,out,max_native_calls=6,
+                                 max_new_native_this_invocation=1)
+                self.assertEqual(first["completed_cases"],1)
+                replay=runner.run(ctx,F,binary,out,max_native_calls=6,
+                                  max_new_native_this_invocation=0)
+                self.assertEqual(replay["new_native_this_invocation"],0)
+                binary.write_bytes(b"changed synthetic test executable")
+                with self.assertRaisesRegex(runner.LongRunBlocked,"SIMC_BINARY_SHA_CHANGED"):
+                    runner.run(ctx,F,binary,out,max_native_calls=6)
+                with self.assertRaisesRegex(runner.LongRunBlocked,"PORTABLE_BINARY_BYTES_CHANGED"):
+                    portable._current_seal(ctx,F,binary,6)
+                self.assertEqual(execute.call_count,1)
+
     def test_three_native_resume_exact_replay_zero_new_and_cancel(self):
         with tempfile.TemporaryDirectory() as folder:
             ctx,binary,out=self.fixture(folder)
