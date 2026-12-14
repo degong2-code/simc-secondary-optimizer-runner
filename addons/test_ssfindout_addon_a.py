@@ -344,7 +344,7 @@ class LocalWorkerTimingOptIn(unittest.TestCase):
                     self.assertNotIn("case_timing_trace",worker.call_args.kwargs)
 
     def test_worker_forwards_opt_in_without_changing_native_budget(self):
-        import tempfile
+        import contextlib,io,json,tempfile
         import v293_local_longrun_session as lr
         with tempfile.TemporaryDirectory() as root:
             folder=pathlib.Path(root)
@@ -352,19 +352,43 @@ class LocalWorkerTimingOptIn(unittest.TestCase):
                       "paths":{"output_dir":folder/"out","native_binary":folder/"simc",
                                "cancel_file":folder/"CANCEL"}}
             with mock.patch.object(lr,"config",return_value={"native_budget":64}), \
-                 mock.patch.object(lr,"prepare",return_value=prepared), \
+                 mock.patch.object(lr,"prepare",return_value=prepared) as prepare, \
                  mock.patch.object(lr,"state"), \
                  mock.patch.object(lr.durable,"run",return_value={
-                     "status":"BUDGET_EXHAUSTED","new_native_this_invocation":0}) as run:
+                     "status":"BUDGET_EXHAUSTED","new_native_this_invocation":0}) as run, \
+                 contextlib.redirect_stdout(io.StringIO()) as log:
                 self.assertEqual(lr.run_worker(folder,64,4,continuous=True),0)
+                prepare.assert_called_once_with(folder.resolve(),64)
+                self.assertEqual(log.getvalue(),"")
                 baseline=run.call_args
                 self.assertNotIn("case_timing_trace",baseline.kwargs)
                 self.assertEqual(lr.run_worker(folder,64,4,continuous=True,case_timing_trace=True),0)
                 self.assertEqual(run.call_args.args,baseline.args)
                 self.assertEqual(run.call_args.kwargs,{**baseline.kwargs,"case_timing_trace":True})
+                self.assertTrue(callable(prepare.call_args.kwargs["_prepare_timing"]))
+                prefix="V293_WORKER_PREPARE_TIMING "
+                line=log.getvalue().strip()
+                self.assertTrue(line.startswith(prefix))
+                observed=json.loads(line[len(prefix):])
+                self.assertEqual(observed["status"],"PREPARED")
+                self.assertEqual([r["phase"] for r in observed["marks"]],[
+                    "V293_WORKER_ENTRY","V293_LOCK_ACQUIRED","V293_PREPARE_BEGIN",
+                    "V293_PREPARE_END","V293_RUNNING_STATE_WRITTEN"])
+                elapsed=[r["elapsed_seconds"] for r in observed["marks"]]
+                self.assertEqual(elapsed,sorted(elapsed))
+                self.assertGreaterEqual(elapsed[0],0)
                 self.assertEqual(lr.run_worker(folder,64,0,cache_only=True,case_timing_trace=True),0)
+                self.assertEqual(log.getvalue().strip(),line)
                 self.assertNotIn("case_timing_trace",run.call_args.kwargs)
                 self.assertEqual(run.call_args.kwargs["max_new_native_this_invocation"],0)
+                self.assertEqual(prepare.call_args.kwargs,{})
+                calls=run.call_count
+                prepare.side_effect=ValueError("SYNTHETIC_PREPARE_BLOCKED")
+                self.assertEqual(lr.run_worker(folder,64,4,case_timing_trace=True),3)
+                self.assertEqual(run.call_count,calls)
+                blocked=json.loads(log.getvalue().splitlines()[-1][len(prefix):])
+                self.assertEqual(blocked["status"],"BLOCKED")
+                self.assertEqual(blocked["marks"][-1]["phase"],"V293_PREPARE_BLOCKED")
 
 
 class AddonAExecution(unittest.TestCase):
