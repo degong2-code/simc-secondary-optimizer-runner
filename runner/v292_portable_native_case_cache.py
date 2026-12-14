@@ -61,8 +61,9 @@ def _load_zip(path, expected_sha):
 def _current_seal(context, flask, binary, limit):
     binary = pathlib.Path(binary).resolve(strict=True)
     identity = context["identity"]
-    need(hashlib.sha256(binary.read_bytes()).hexdigest() ==
-         identity["binary_sha256"], "BINARY_BYTES_CHANGED")
+    with binary.open("rb") as executable:
+        binary_sha=hashlib.file_digest(executable,"sha256").hexdigest()
+    need(binary_sha == identity["binary_sha256"], "BINARY_BYTES_CHANGED")
     need(runner.adaptive.identity(context["bundle"],
          identity["binary_sha256"], identity["revision"],
          identity["scout_iterations"],
