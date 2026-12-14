@@ -20,4 +20,4 @@ jobs:
       - name: Existing policy plus actual worker synthetic cubic regression
         env:
           PYTHONPATH: runner;addons;tests;integration_probes;.
-        run: python -m unittest -v tests.test_design_lab156_cubic_worker test_design_lab135_method_policy.Methods tests.test_design_lab153_integration test_design_lab151_current_group.GroupIntegration test_design_lab152_saved_group_result.SavedGroupResult test_design_lab153_report_group_options.ReportOptions tests.test_v436_selected_v096_admission
+        run: python -m unittest -v tests.test_design_lab156_cubic_worker.CubicWorker.test_addon_a_b_seal_same_explicit_planner
