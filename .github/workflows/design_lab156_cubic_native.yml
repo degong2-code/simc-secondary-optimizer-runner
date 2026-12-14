@@ -1,0 +1,44 @@
+name: Lab156 retained actual cubic four-wave worker
+on:
+  push:
+    branches: [research/design-lab151-current-runner-group-port-20261214]
+    paths: [.github/workflows/design_lab156_cubic_native.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  actual:
+    if: contains(github.event.head_commit.message, '[lab156-cubic-once]')
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install py7zr -r requirements-web-test.txt
+      - uses: actions/download-artifact@v5
+        with:
+          name: live-update-71423-cli-review
+          run-id: 49071847828
+          github-token: ${{ github.token }}
+          path: out/lab154-cli-archive
+      - uses: actions/download-artifact@v5
+        with:
+          name: static-g-installed-71423-receipt
+          run-id: 49212284099
+          github-token: ${{ github.token }}
+          path: out/lab154-prior
+      - name: Actual opt-in cubic64 with first wave pause and exact resume
+        env:
+          PYTHONPATH: runner;addons;tests;integration_probes;.
+        run: python -u integration_probes/design_lab156_retained_cubic_worker.py --cli-zip out/lab154-cli-archive/simc-win64-cli-801e4fd-12.1.7.71423.zip --prior out/lab154-prior --out out/lab156-cubic-worker
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: lab156-retained-cubic-worker
+          path: out/lab156-cubic-worker/
+          retention-days: 30
+          if-no-files-found: warn
