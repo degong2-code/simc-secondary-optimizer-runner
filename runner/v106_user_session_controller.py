@@ -371,7 +371,20 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
                 independent_334=False,independent_target_level=False,
                 current_season_product=False,source_catalog_path=None,
                 package_manifest_path=None,
-                 fresh_installed_manifest_sha256=None):
+                 fresh_installed_manifest_sha256=None,
+                 _installed_source_owner=None):
+    # Existing installed web prechecks resolve the sealed source within this
+    # call, rather than verifying a catalogue just to pass its path back.
+    # No caller-provided catalogue digest or cross-request proof is accepted.
+    need(_installed_source_owner is None or (
+         type(_installed_source_owner) is tuple and len(_installed_source_owner)==2
+         and type(_installed_source_owner[0]) is dict
+         and fresh_installed_manifest_sha256 is not None
+         and _installed_source_owner[0].get("fresh_v212_installed_manifest_sha256")==
+             fresh_installed_manifest_sha256
+         and source_catalog_path is None and package_manifest_path is None
+         and current_season_product is True),
+         "FRESH_INSTALLED_SOURCE_OWNER_SCOPE_INVALID")
     binary=pathlib.Path(binary).expanduser().resolve()
     need(binary.is_file(),"SIMC_BINARY_NOT_FOUND")
     need(type(revision) is str and re.fullmatch(r"[0-9a-fA-F]{7,40}",revision),
@@ -393,7 +406,8 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
     need(package_manifest_path is None or source_catalog_path is not None,
          "V181_PACKAGE_MANIFEST_WITHOUT_V213_SOURCE")
     need(fresh_installed_manifest_sha256 is None or (
-          current_season_product and source_catalog_path is not None and
+          current_season_product and
+          (source_catalog_path is not None or _installed_source_owner is not None) and
           type(fresh_installed_manifest_sha256) is str and
           re.fullmatch(r"[0-9a-f]{64}",fresh_installed_manifest_sha256)),
           "FRESH_V212_INSTALL_IDENTITY_INVALID")
@@ -487,7 +501,7 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
             # current_season_* JSON, owns the physical season identity.
             # Keep historical session keys unchanged for the old package
             # mode without an exact installed manifest.
-            need(source_catalog_path is not None,
+            need(source_catalog_path is not None or _installed_source_owner is not None,
                  "FRESH_V212_INSTALLED_SOURCE_CATALOG_REQUIRED")
             identity["current_season_source_authority"]=(
                 "EXACT_V212_INSTALLED_SOURCE_NOT_LEGACY_SEASON_JSON")
@@ -504,9 +518,22 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
         identity["source_first_base_catalog_sha256"]=pure_sha
         pure_snapshot={"path":pure_path.resolve(),"raw":pure_raw,
                        "value":{"sha256":pure_sha,"size":len(pure_raw)}}
-        source_identity=source_catalog_identity(
-            source_catalog_path,revision,package_manifest_path,
-            _stage_fingerprint=stage_fingerprint)
+        if _installed_source_owner is not None:
+            verified={}
+            source_catalog_path,package_manifest_path=_installed_source_paths(
+                *_installed_source_owner,_verified_source=verified)
+            need(source_catalog_path is not None and package_manifest_path is None
+                 and set(verified)=={"identity","fingerprint"}
+                 and verified["fingerprint"].get("path")==source_catalog_path.resolve()
+                 and verified["fingerprint"].get("value",{}).get("sha256")==
+                     verified["identity"].get("artifact_sha256"),
+                 "FRESH_INSTALLED_SOURCE_OWNER_VERIFICATION_REQUIRED")
+            source_identity=verified["identity"]
+            stage_fingerprint=verified["fingerprint"]
+        else:
+            source_identity=source_catalog_identity(
+                source_catalog_path,revision,package_manifest_path,
+                _stage_fingerprint=stage_fingerprint)
         if source_identity is not None:
             identity["current_season_source_catalog"]=source_identity
         if fresh_installed_manifest_sha256 is not None:
@@ -942,14 +969,15 @@ def worker(folder,binary,revision,static_cache=None,cache_only=False):
         print("V106_BLOCKED:",str(e),file=sys.stderr,flush=True)
         return 3
 
-def _installed_source_paths(identity, folder=None):
+def _installed_source_paths(identity, folder=None, *, _verified_source=None):
     """Resolve the *original* source of an existing user's sealed session.
 
     Packaged sessions keep their historical path. An installed v212 season
     instead binds the exact build-scoped original v213 artifact in the same
     session root as v113; no previous-season fallback or source refresh.
-    session_key independently rehashes the catalog and the worker replays
-    the v212 proof before any SimC Native execution.
+    Standalone callers keep the original path-only contract. session_key
+    can consume the identity and fingerprint from its own current lookup;
+    the worker still independently replays v212 before Native execution.
     """
     if "current_season_source_catalog" not in identity:
         return None,None
@@ -978,7 +1006,13 @@ def _installed_source_paths(identity, folder=None):
             if source.is_symlink() or not source.is_file():continue
             if not 0<source.stat().st_size<=25_000_000:continue
             try:
-                if source_catalog_identity(source,identity.get("simc_revision"))==bound:
+                fingerprint={}
+                actual=source_catalog_identity(source,identity.get("simc_revision"),
+                    **({"_stage_fingerprint":fingerprint}
+                       if _verified_source is not None else {}))
+                if actual==bound:
+                    if _verified_source is not None:
+                        _verified_source.update(identity=actual,fingerprint=fingerprint)
                     return source,None
             except (SessionBlocked,OSError,ValueError,TypeError,KeyError):
                 continue
