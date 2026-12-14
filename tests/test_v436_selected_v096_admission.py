@@ -554,9 +554,13 @@ class SelectedV436Receipt(unittest.TestCase):
                 owner[field]=old
             prep.assert_not_called()
             with mock.patch.object(bootstrap,"preview_from_environment_build",
-                                   return_value=self.computed):
+                                   return_value=self.computed) as missing:
+                blocked_marks=[]
                 with self.assertRaisesRegex(entry.EntryBlocked,"SELECTED_REPLAY_CACHE_IDENTITY_DRIFT"):
-                    entry.source(self.folder/"manifest.json")
+                    entry.source(self.folder/"manifest.json",_prepare_timing=blocked_marks.append)
+                self.assertIn("_prepare_timing",missing.call_args.kwargs)
+                self.assertNotIn("V091_RUNTIME_PREPARE_BEGIN",blocked_marks)
+                self.assertEqual(blocked_marks[-1],"V098_SELECTED_PREVIEW_END")
             prep.assert_not_called()
 
     def test_writer_rejects_legacy_session_folder_without_writes(self):
