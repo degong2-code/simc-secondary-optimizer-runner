@@ -359,6 +359,18 @@ class OneGNativeReuse(unittest.TestCase):
         locator.write_text(json.dumps(hint))
         self.assertEqual(reuse(wanted),[])
         locator.write_bytes(old)
+        # Existing pre-bridge installation has no locator: recover only
+        # the bounded, exact original v257/v277 files, then use direct lookup.
+        legacy_profile=self.stage/"source"/"v257_one_spec_G_probe_fixture.simc"
+        legacy_receipt=self.stage/"source"/"v257_one_spec_G_probe_receipt_fixture.json"
+        legacy_profile.write_bytes(self.profile.read_bytes())
+        legacy_receipt.write_bytes(self.profile_receipt.read_bytes())
+        locator.unlink()
+        self.assertEqual(reuse(wanted),got)
+        self.assertTrue(locator.is_file())
+        # A nonmatching representative must not read/hash Native outputs.
+        with mock.patch.object(stage,"_verified_cached",side_effect=AssertionError("unnecessary replay")):
+            self.assertEqual(reuse([{**wanted[0],"item_id":999999}]),[])
         raw.write_bytes(raw.read_bytes()+b" ")
         self.assertEqual(reuse(wanted),[])
 

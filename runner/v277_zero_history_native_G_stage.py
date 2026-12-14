@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from itertools import islice
 from pathlib import Path
 import v046_static_item_cache as static
 
@@ -75,7 +76,7 @@ def _read_log(folder):
 
 
 def _verified_cached(receipt, *, output, profile_receipt, binary_sha,
-                     source_revision, game_build, iterations):
+                     source_revision, game_build, iterations, native_raw=None):
     need(type(receipt) is dict and receipt.get("schema")==native.SCHEMA
          and type(receipt.get("identity")) is dict,
          "V277_EXISTING_NATIVE_RECEIPT_INVALID")
@@ -101,7 +102,8 @@ def _verified_cached(receipt, *, output, profile_receipt, binary_sha,
             need(not path.exists(),"V277_UNRECEIPTED_NATIVE_OUTPUT_EXISTS")
         else:
             need(path.is_file() and not path.is_symlink()
-                 and sha_file(path)==expected,
+                 and (seed.digest(native_raw) if name=="native.json" and native_raw is not None
+                      else sha_file(path))==expected,
                  "V277_NATIVE_OUTPUT_SHA_DRIFT:"+name)
     status=receipt.get("status")
     if status=="PASS_NATIVE_OBSERVED_G_UNPROMOTED":
@@ -180,6 +182,46 @@ def _remember_reuse_locator(root, output, profile, profile_receipt, outcome):
         return
 
 
+def _recover_old_reuse_locator(root, native_sha):
+    """Bounded migration for old installed workspaces, not a full source scan.
+
+    Only on a baseline miss with no direct locator. Original v277 receipt
+    and v257 source filenames are locators; the normal replay below remains
+    the authority. No raw JSON2 or binary read in this discovery step.
+    """
+    source=root/"source"
+    folders=list(islice(source.glob("v277_native_G_*"),17))
+    if len(folders)>16:return None
+    hits=[]
+    for folder in folders:
+        file=folder/"receipt.json"
+        if (folder.is_symlink() or file.is_symlink() or not file.is_file()
+                or not 0<file.stat().st_size<=MAX_RECEIPT):
+            continue
+        raw=file.read_bytes(); receipt=json.loads(raw)
+        if (receipt.get("status")=="PASS_NATIVE_OBSERVED_G_UNPROMOTED"
+                and receipt.get("native_json2_sha256")==native_sha):
+            hits.append((folder,seed.digest(raw),receipt["identity"]["source_receipt_sha256"]))
+    if len(hits)!=1:return None
+    folder,receipt_sha,profile_sha=hits[0]
+    profiles=list(islice(source.glob("v257_one_spec_G_probe_receipt_*.json"),33))
+    if len(profiles)>32:return None
+    matches=[]
+    for prepared in profiles:
+        if (prepared.is_symlink() or not prepared.is_file()
+                or not 0<prepared.stat().st_size<=MAX_RECEIPT):
+            continue
+        doc=json.loads(prepared.read_bytes())
+        if doc.get("receipt_sha256")!=profile_sha:continue
+        profile=prepared.with_name(prepared.name.replace("_probe_receipt_","_probe_")).with_suffix(".simc")
+        if profile.is_file() and not profile.is_symlink():
+            matches.append({"folder":folder.relative_to(root).as_posix(),
+                            "profile":profile.relative_to(root).as_posix(),
+                            "profile_receipt":prepared.relative_to(root).as_posix(),
+                            "native_receipt_sha256":receipt_sha})
+    return matches[0] if len(matches)==1 else None
+
+
 def reuse_installed_plain_records(*, sessions_root, environment_result, identities):
     """All requested exact bare variants or none, with no Native/network.
 
@@ -212,11 +254,14 @@ def reuse_installed_plain_records(*, sessions_root, environment_result, identiti
                 or any(i["ilevel"]!=doc["target_ilevel"] for i in identities)):
             return []
         locator=_reuse_locator(root,native_sha)
-        if (locator.is_symlink() or not locator.is_file()
-                or not 0<locator.stat().st_size<=4096):
-            return []
+        if locator.is_symlink():return []
+        if locator.is_file():
+            if not 0<locator.stat().st_size<=4096:return []
+            hint=json.loads(locator.read_bytes())
+        else:
+            hint=_recover_old_reuse_locator(root,native_sha)
+            if hint is None:return []
         installed.verify_fresh_installed_environment(doc)
-        hint=json.loads(locator.read_bytes())
         if set(hint)!={"folder","profile","profile_receipt","native_receipt_sha256"}:
             return []
         def local(name):
@@ -241,20 +286,28 @@ def reuse_installed_plain_records(*, sessions_root, environment_result, identiti
         prepared=json.loads(prepared_path.read_bytes())
         native.check(profile.read_bytes(),prepared,
                      expected_source_revision=rev,expected_game_build=build)
+        wanted={static.digest(i) for i in identities}
+        expected_keys={static.digest({"season":static.SEASON,"slot":static.normalize_slot(slot),
+            "item_id":iid,"ilevel":prepared["target_ilevel"],"options":{}})
+            for slot,iid in prepared["selected_G_slot_ids"].items()}
+        # A different physical representative is a normal miss; do not
+        # hash/parse its large Native outputs just to discover zero savings.
+        if not wanted<=expected_keys:return []
         binary_sha=receipt["identity"]["executable_sha256"]
         if not re.fullmatch(r"[a-f0-9]{64}",binary_sha):return []
+        raw_file=folder/"native.json"
+        if (raw_file.is_symlink() or not raw_file.is_file()
+                or not 0<raw_file.stat().st_size<=static.MAX_NATIVE_BYTES):return []
+        raw=raw_file.read_bytes()
         outcome=_verified_cached(receipt,output=folder,profile_receipt=prepared,
-            binary_sha=binary_sha,source_revision=rev,game_build=build,iterations=1)
+            binary_sha=binary_sha,source_revision=rev,game_build=build,iterations=1,native_raw=raw)
         if (outcome["status"]!="G_NATIVE_NUMERIC_REFERENCE_OBSERVED_JFO_PENDING"
                 or outcome["native_json2_sha256"]!=native_sha
                 or prepared["target_ilevel"]!=doc["target_ilevel"]
                 or outcome["standardized_G"]!=doc["official_G"]
                 or outcome["standardization"]!=doc["v222_reconciled_budget"]["G_standardization"]):
             return []
-        raw_file=folder/"native.json"
-        if not 0<raw_file.stat().st_size<=static.MAX_NATIVE_BYTES:return []
-        raw=raw_file.read_bytes()
-        if seed.digest(raw)!=native_sha:return []
+        _remember_reuse_locator(root,folder,profile,prepared_path,outcome)
         records=static.native_records(raw,season=static.SEASON,
             artifact_id="V277_INSTALLED_G_EXACT_SESSION_ONLY",expected_revision=rev)
         selected=prepared["selected_G_slot_ids"]; observed={}
@@ -269,7 +322,6 @@ def reuse_installed_plain_records(*, sessions_root, environment_result, identiti
             observed[slot]=record
         if set(observed)!=set(selected):return []
         keys={static.digest(r["identity"]):r for r in observed.values()}
-        wanted={static.digest(i) for i in identities}
         if len(keys)!=len(observed) or not wanted<=set(keys):return []
         scope={"game_build":build,"source_revision":rev,
                "source_season":"simc_"+build.replace(".","_"),
