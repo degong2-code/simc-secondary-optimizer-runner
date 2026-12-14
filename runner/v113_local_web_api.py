@@ -4701,7 +4701,9 @@ class LocalJobs:
                     re.fullmatch(r"\d+(?:\.\d+){3}",build) is None):
                     raise sessions.SessionBlocked(
                         "FRESH_V212_SESSION_BUILD_INVALID")
-                source_path,package_path=sessions._installed_source_paths(recorded,folder)
+                # Resolve and authenticate the exact installed v213 once
+                # inside session_key, after the independent v217 precheck.
+                source_path,package_path=None,None
                 if environment_summary is None:
                     environment_summary=self._read_environment_summary(folder)
                 if (type(environment_summary) is not dict or
@@ -4724,7 +4726,9 @@ class LocalJobs:
                 current_season_product=current_season,
                 source_catalog_path=source_path,
                 package_manifest_path=package_path,
-                fresh_installed_manifest_sha256=fresh_sha)
+                fresh_installed_manifest_sha256=fresh_sha,
+                **({"_installed_source_owner":(recorded,folder)}
+                   if fresh_sha is not None else {}))
             selected_seal=("v435_selected_source_identity" in recorded)
             recorded_base={k:v for k,v in recorded.items()
                            if k not in ("profile_stage",
