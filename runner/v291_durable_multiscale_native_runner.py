@@ -723,14 +723,20 @@ def run(context, flask_vector, binary, output, *,
     # validator before sealing a new output. Never alter an existing
     # session or enable reuse for research policies / explicit cache-only.
     local_reuse_started = None
+    local_lookup_trace = None
     if (local_reuse_root is not None and not output.exists() and
             not cache_only and not special_enabled and not percent_enabled and
             not sem_precision_priority_optin and not warm_enabled):
         import v292_portable_native_case_cache as portable
         local_reuse_started = time.monotonic()
-        portable.reuse_local_verified_prefix(context,flask_vector,output,
+        imported = portable.reuse_local_verified_prefix(context,flask_vector,output,
             local_reuse_root,seal=seal,bounds=(B,lower,upper),
             cancel_file=cancel_file,max_elapsed_seconds=max_elapsed_seconds)
+        if case_timing_trace:
+            local_lookup_trace = {
+                "outcome": "IMPORTED" if imported else "NO_IMPORT",
+                "elapsed_seconds": time.monotonic()-local_reuse_started,
+            }
     if output.exists():
         need(not output.is_symlink(), "OUTPUT_SYMLINK_NOT_ALLOWED")
     output.mkdir(parents=True, exist_ok=True)
@@ -977,6 +983,11 @@ def run(context, flask_vector, binary, output, *,
         pending = None
     new_this_invocation = 0
     cached_this_invocation = len(stored)
+    if local_lookup_trace is not None:
+        # Only the imported prefix, after ordinary journal verification;
+        # do not count later disk hits or resumed sessions.
+        local_lookup_trace["verified_imported_cases"] = (
+            len(stored) if local_lookup_trace["outcome"]=="IMPORTED" else 0)
     started = (local_reuse_started if local_reuse_started is not None
                else time.monotonic())
     status = "STARTED"
@@ -1261,6 +1272,8 @@ def run(context, flask_vector, binary, output, *,
               "no_global_optimum_proof": True,
               "native_cases_not_to_be_confused_with_iterations": True}
     if case_timing_trace:
+        if local_lookup_trace is not None:
+            report["experimental_local_cache_lookup"]=local_lookup_trace
         report["experimental_case_timing_trace"]=time_trace.summary(
             traced_cases,observations)
         report["experimental_wall_confirmed_checkpoints"]=time_trace.checkpoints(
