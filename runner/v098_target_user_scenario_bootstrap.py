@@ -362,7 +362,8 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
                                               weapon_layout=None,fillers=None,
                                               final_direct_oil_binding=None,
                                               final_measured_oil_binding=None,
-                                              selected_enchant_budget=None):
+                                              selected_enchant_budget=None,
+                                              _selected_cache_consumer=None):
     """Bind actual v101 overlaid user profile to v432 G/L: NO session/Native.
 
     This is deliberately separate from v096. Existing v212 installed G is a
@@ -530,6 +531,12 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
         "installed_v212_manifest_sha256":doc["manifest_sha256"],
         "selected_budget_identity_sha256":
             proof["selected_budget_identity_sha256"]}
+    # The current runtime entry can consume the exact parsed cache that
+    # v432 and v434 just validated. Never serialize it into the preview or
+    # use it as authority for another request.
+    if _selected_cache_consumer is not None:
+        _selected_cache_consumer(cache_file.resolve(),
+                                 bound["static_cache_content_sha256"],cached)
     return {**result,
         "status":"B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED",
         "profile_simc":composed["profile_simc"],
@@ -1577,7 +1584,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
           selected_refresh_rows=None,selected_refresh_binding=None,
           final_socket_source_consumer=None,
           final_socket_source_recovery_consumer=None,
-          allow_effect_socket_composition=False):
+          allow_effect_socket_composition=False,
+          _selected_cache_consumer=None):
     """Return an already validated internal manifest and v096 plan; no Native."""
     base_accepted=(FIELDS,FIELDS|{IMPORT_FIELD},FIELDS|{CONSUME_FIELD},
                    FIELDS|{IMPORT_FIELD,CONSUME_FIELD})
@@ -1724,6 +1732,11 @@ def build(user,folder,binary,revision,static_cache_path=None,
          and season_physical_one_spec_candidate is not None
          and season_original_source_paths is not None),
          "B8_SELECTED_INTERNAL_CACHE_ONLY_WITH_VERIFIED_V232_INSTALL")
+    need(_selected_cache_consumer is None or
+         (callable(_selected_cache_consumer) and
+          season_selected_static_cache_path is not None and
+          not static_special_probe_only),
+         "B8_SELECTED_CACHE_CONSUMER_SCOPE")
     # Joint selections require exact installed final-item masks and signed
     # registration, never the historical single-item pilot.
     joint_selected_enchants=(season_profile_inputs is not None and
@@ -2416,6 +2429,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
             weapon_layout=weapon_layout,fillers=fillers,
             final_direct_oil_binding=final_direct_oil_binding,
             final_measured_oil_binding=final_measured_oil_binding,
+            **({"_selected_cache_consumer":_selected_cache_consumer}
+               if _selected_cache_consumer is not None else {}),
             **({"selected_enchant_budget":joint_enchant_budget}
                if joint_enchant_budget is not None else {}))
         if oil_scope_diagnostics:
@@ -3187,7 +3202,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                                    plain_trinket_probe_only=False,
                                    plain_static_cache_path=None,
                                    allow_existing_effect_refresh=True,
-                                   _defer_selected_session_key=False):
+                                   _defer_selected_session_key=False,
+                                   _selected_cache_consumer=None):
     """Normal v216 source → v098 preview without manual gear/tier/J/F bundling.
 
     The v216 zero-history Build already compiles v191/v213 gear/tier and
@@ -3223,6 +3239,12 @@ def preview_from_environment_build(user,folder,binary,revision,*,
           (selected_items and not static_special_probe_only and
            not plain_trinket_probe_only)),
          "B8_DEFERRED_SESSION_KEY_SELECTED_WEB_SCOPE")
+    need(_selected_cache_consumer is None or (
+         callable(_selected_cache_consumer) and selected_items and
+         installed_path is not None and selected_static_cache_path is not None and
+         not _defer_selected_session_key and not static_special_probe_only and
+         not plain_trinket_probe_only and not allow_existing_effect_refresh),
+         "B8_SELECTED_CACHE_CONSUMER_RUNTIME_REPLAY_SCOPE")
     need(type(plain_trinket_probe_only) is bool and
          (not plain_trinket_probe_only or (installed_path is not None and
           not selected_items and not static_special_probe_only and
@@ -3484,6 +3506,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                  season_selected_static_cache_path=(
                      selected_static_cache_path if selected_items else None),
                  exploration_policy=exploration_policy,
+                 **({"_selected_cache_consumer":_selected_cache_consumer}
+                    if _selected_cache_consumer is not None else {}),
                  **({"static_special_probe_only":True}
                     if static_special_probe_only else {}))
     if refresh_binding is not None:
