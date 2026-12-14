@@ -303,6 +303,63 @@ class UserSessionControls(unittest.TestCase):
         self.assertNotEqual(cache_changed["static_cache_sha256"],cache_sha)
         self.assertNotEqual(cache_key,changed_key)
 
+    def test_fresh_session_catalog_fingerprints_share_one_verified_read(self):
+        from collections import Counter
+        root,binary,_=self.fixture()
+        user=ux.user_scenario(ux.standard_controls(("mage","fire")))
+        source=root/"v213_exact_test_catalog.json"
+        bridge=ux.source_catalog_bridge
+        doc={"schema":bridge.SCHEMA,
+             "status":"SOURCE_TO_CATALOG_JOINED_NOT_USER_PUBLISHED",
+             "native_calls":0,"network_calls":0,"automatic_ui_promotion":False,
+             "selection_state_mutated":False,"simc_effect_reimplemented":False,
+             "game_build":"12.1.7.71423","simc_revision":"a"*40,
+             "v196_enchant_source":{"rows":[{"enchant_id":123,"token":"test_only",
+                 "inventory_type_mask":1,"approved":False}]},
+             "catalog":{"enchants":{"count":1,"items":[{"enchant_id":123,
+                 "token":"test_only","inventory_type_mask":1,"ui_selectable":False}]}}}
+        doc["manifest_sha256"]=ux.sha(bridge.canonical(doc).encode("utf8"))
+        source.write_text(json.dumps(doc),encoding="utf8")
+        bridge.verify_catalog(doc)
+        pure=ux.bootstrap.pure.DEFAULT_CATALOG.resolve()
+        source_raw=source.read_bytes()
+        pure_raw=pure.read_bytes()
+        read_bytes=pathlib.Path.read_bytes
+        read_text=pathlib.Path.read_text
+        reads=Counter()
+        def bytes_read(path,*args,**kwargs):
+            if path.resolve() in (source,pure):
+                reads[path.resolve()]+=1
+            return read_bytes(path,*args,**kwargs)
+        def text_read(path,*args,**kwargs):
+            if path.resolve() in (source,pure):
+                reads[path.resolve()]+=1
+            return read_text(path,*args,**kwargs)
+        def key():
+            return ux.session_key(user,binary,"a"*40,current_season_product=True,
+                source_catalog_path=source,fresh_installed_manifest_sha256="b"*64)
+        with mock.patch.object(pathlib.Path,"read_bytes",bytes_read), \
+             mock.patch.object(pathlib.Path,"read_text",text_read):
+            original,identity=key()
+        self.assertEqual(reads,Counter({source:1,pure:1}))
+        data=identity["profile_stage"]["data_fingerprints"]
+        self.assertEqual(data["v213_source_catalog"],{
+            "sha256":ux.sha(source_raw),"size":len(source_raw)})
+        self.assertEqual(data["pure_season_catalog"],{
+            "sha256":ux.sha(pure_raw),"size":len(pure_raw)})
+        self.assertEqual(identity["current_season_source_catalog"]["artifact_sha256"],
+                         data["v213_source_catalog"]["sha256"])
+        self.assertEqual(identity["source_first_base_catalog_sha256"],
+                         data["pure_season_catalog"]["sha256"])
+        self.assertEqual(original,ux.sha(ux.canonical(identity).encode("utf8"))[:20])
+        # No cross-call reuse: even valid equivalent JSON with new raw bytes
+        # changes the sealed session identity, and invalid original data fails.
+        source.write_text(json.dumps(doc,indent=2),encoding="utf8")
+        self.assertNotEqual(key()[0],original)
+        source.write_text(json.dumps(dict(doc,game_build="invalid")),encoding="utf8")
+        with self.assertRaisesRegex(ux.SessionBlocked,"V213_SOURCE_CATALOG_INVALID"):
+            key()
+
     def test_profile_stage_contract_is_sealed_into_new_session_identity(self):
         root,binary,user=self.fixture()
         key,identity=ux.session_key(user,binary,"7bc10711b5")
