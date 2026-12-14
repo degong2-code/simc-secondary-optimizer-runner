@@ -965,6 +965,21 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
          replay_owner.name=="generated" and
          replay_owner.parent.name==future["session_key_preview"],
          "B8_SELECTED_V096_SEPARATE_FUTURE_SESSION_FOLDER_REQUIRED")
+    # The just-recomputed v435/v106 proof already streamed the exact
+    # executable bytes in THIS invocation. Its original/historical seal
+    # comparison above retains binary and revision identity. Bind the
+    # digest to the runtime context instead of reading the binary twice.
+    session_identity=future.get("full_session_identity")
+    components=future.get("identity_components")
+    binary_sha=(session_identity.get("simc_binary_sha256")
+                if type(session_identity) is dict else None)
+    need(type(binary_sha) is str and
+         re.fullmatch(r"[a-f0-9]{64}",binary_sha) is not None and
+         type(components) is dict and
+         components.get("native_binary_sha256")==binary_sha and
+         session_identity.get("simc_revision")==revision and
+         components.get("simc_revision")==revision,
+         "SELECTED_REPLAY_BINARY_IDENTITY_DRIFT")
     preflight=computed["v096_selected_source_only_preflight"]
     budget=computed["budget_preflight"]
     inputs=replay["environment_result"]["source_compilation"][
@@ -1021,6 +1036,7 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
             "fresh_v212_installed":True,
             "fresh_selected_v436_admitted":True,
             "selected_session_identity_sha256":future["identity_sha256"],
+            "selected_native_binary_sha256":binary_sha,
             "user_manual_final_T":replay["user"]["target"]["final_T"],
             **({"signed_installed_E":dict(budget["fixed_E"]),
                 "signed_installed_E_identity_sha256":signed["identity_sha256"],
@@ -1089,12 +1105,15 @@ def source(manifest_path):
          and type(user["native_limit"]) is int and user["native_limit"]>=1
          and type(user["step"]) is int and user["step"]>0,"RUN_BOUNDS_INVALID")
     need(paths["native_binary"].is_file(),"SIMC_BINARY_NOT_PRESENT")
-    # Preserve the exact executable SHA without a full-size allocation.
-    with paths["native_binary"].open("rb") as executable:
-        binary_sha=hashlib.file_digest(executable,"sha256").hexdigest()
+    selected_fresh=(SELECTED_FRESH_SEASON_FIELD in user)
+    # The selected replay below recomputes v435, which owns the exact
+    # same binary hash. Every other source keeps its original direct read.
+    # Independent worker execution/replay binary verification is unchanged.
+    if not selected_fresh:
+        with paths["native_binary"].open("rb") as executable:
+            binary_sha=hashlib.file_digest(executable,"sha256").hexdigest()
     selected_fixed_E=(verified_enchant.read()[0]["static_enchant_E"]
                       if NATIVE_ENCHANT_FIELD in user else None)
-    selected_fresh=(SELECTED_FRESH_SEASON_FIELD in user)
     need(not selected_fresh or (
          paths["static_cache_json"] is not None and
          user["scouts"]==1 and user["material_scouts"]==1 and
@@ -1128,6 +1147,8 @@ def source(manifest_path):
             flask_F=user["flask_F"],oil_hands=user["oil_hands"],
             profile=profile)
         if FRESH_SEASON_FIELD in user else None)
+    if selected_fresh:
+        binary_sha=season_source["selected_native_binary_sha256"]
     if season_source is not None and "signed_installed_E" in season_source:
         need(selected_fixed_E is None,
              "FRESH_SIGNED_E_CONFLICTS_WITH_LEGACY_E")
