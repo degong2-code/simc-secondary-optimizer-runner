@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
+import math
 import pathlib
 import re
 import sqlite3
@@ -25,7 +26,9 @@ DB="campaign.sqlite3"
 A_SCHEMA="addon_a_campaign_v2"
 B_SCHEMA="addon_b_campaign_v1"
 A_RESEARCH_SCHEMA="addon_a_cross_axis_research_v1"
-A_SCHEMAS=(A_SCHEMA,A_RESEARCH_SCHEMA)
+A_SLICE_SCHEMA="addon_a_sliced_allocation_research_v1"
+A_SCHEMAS=(A_SCHEMA,A_RESEARCH_SCHEMA,A_SLICE_SCHEMA)
+SLICE_MILESTONES=(16,32,64)
 # Exact positive physical constraints emitted by v101 via v098.need and
 # v113.blocked. Not a list of all possible 422s. Missing/ambiguous evidence,
 # source drift, build mismatch, budget/static preparation and launch errors
@@ -71,14 +74,15 @@ def _open(folder, *, schema=A_SCHEMA):
 def create_campaign(folder, base_request, trinket_ids=None,
                     embellishment_candidates=None, *, mode="joint", sessions_root=None,
                     locked_trinket_ids=None, locked_embellishments=None,
-                    locked_effect_tokens=None, research_cross_axis=False):
+                    locked_effect_tokens=None, research_cross_axis=False, research_slices=False):
     """Explicit local creation, lazy plan consumption, no preparation/Native.
 
     Cross-axis research is a fresh joint-only campaign, never a migration
     or an ordinary web/API default. Its distinct schema protects old readers.
     """
-    core.need(type(research_cross_axis) is bool and
-              (not research_cross_axis or mode=="joint"),
+    core.need(type(research_cross_axis) is bool and type(research_slices) is bool and
+              not (research_cross_axis and research_slices) and
+              (not (research_cross_axis or research_slices) or mode=="joint"),
               "ADDON_A_RESEARCH_JOINT_ONLY")
     plans=iter_start_requests(base_request,trinket_ids,
         embellishment_candidates,mode=mode,sessions_root=sessions_root,
@@ -86,13 +90,14 @@ def create_campaign(folder, base_request, trinket_ids=None,
         locked_embellishments=locked_embellishments,
         locked_effect_tokens=locked_effect_tokens)
     return _create_campaign(folder,plans,mode=mode,
-                            schema=A_RESEARCH_SCHEMA if research_cross_axis else A_SCHEMA)
+                            schema=(A_SLICE_SCHEMA if research_slices else
+                                    A_RESEARCH_SCHEMA if research_cross_axis else A_SCHEMA))
 
 
 def _create_campaign(folder,plans,*,mode,schema):
     """Shared checkpoint storage. A and B keep separate schema/mode contracts."""
     core.need((schema==A_SCHEMA and mode in ("joint","trinkets","embellishments"))
-              or (schema==A_RESEARCH_SCHEMA and mode=="joint")
+              or (schema in (A_RESEARCH_SCHEMA,A_SLICE_SCHEMA) and mode=="joint")
               or (schema==B_SCHEMA and mode=="talents"),"ADDON_CAMPAIGN_MODE")
     folder=pathlib.Path(folder)
     folder.mkdir(parents=True,exist_ok=False)
@@ -114,13 +119,16 @@ def _create_campaign(folder,plans,*,mode,schema):
                 core.need(plan["locks"]==locks,"ADDON_A_LOCK_SCOPE_DRIFT")
                 state=("PENDING" if "start_request" in plan else
                        "UNRESOLVED" if plan["status"] in ("EXACT_TWO_SOURCE_PENDING","CONVERSION_PENDING","EMBELLISHMENT_SOURCE_PENDING") else "EXCLUDED")
+                if schema==A_SLICE_SCHEMA and state=="PENDING":
+                    core.need(plan["start_request"]["max_native_calls"]==64,
+                              "ADDON_A_SLICE_RESEARCH_REQUIRES_64")
                 db.execute("INSERT INTO candidates VALUES (?,?,?,NULL,NULL,NULL,NULL)",
                            (n,_json(plan),state))
             core.need(n>0,"ADDON_A_EMPTY_CAMPAIGN")
             db.executemany("INSERT INTO meta VALUES (?,?)",[
                 ("schema",schema),("mode",mode),
                 ("count",str(n)),("paused","0"),("cursor","1"),("locks",_json(locks))])
-            if schema==A_RESEARCH_SCHEMA:
+            if schema in (A_RESEARCH_SCHEMA,A_SLICE_SCHEMA):
                 # Plan once, not on polls or every candidate. Every original
                 # ordinal remains present; only the separate rank changes.
                 db.row_factory=sqlite3.Row
@@ -131,24 +139,48 @@ def _create_campaign(folder,plans,*,mode,schema):
                 db.executemany("UPDATE candidates SET research_rank=? WHERE ordinal=?",
                                enumerate(order,1))
                 db.execute("CREATE UNIQUE INDEX research_rank_idx ON candidates(research_rank)")
+            if schema==A_SLICE_SCHEMA:
+                db.execute("ALTER TABLE candidates ADD COLUMN slice_attempts INTEGER NOT NULL DEFAULT 0")
+                db.execute("ALTER TABLE candidates ADD COLUMN slice_score REAL")
+                db.execute("ALTER TABLE candidates ADD COLUMN slice_history TEXT NOT NULL DEFAULT '[]'")
+                db.execute("CREATE INDEX slice_schedule_idx ON candidates(state,slice_attempts,slice_score,research_rank)")
+                db.executemany("INSERT INTO meta VALUES (?,?)", [("slice_active","0"),("slice_sequence","0")])
             db.commit()
         finally:
             db.close()
     return n
 
 
-def _set(db, ordinal, state, *, sid=None, detail=None, result=None, research_rank=None):
+def _set(db, ordinal, state, *, sid=None, detail=None, result=None, research_rank=None,
+         slice_terminal=False):
     db.execute("""UPDATE candidates SET state=?, session_id=COALESCE(?,session_id),
                  detail=?, result=COALESCE(?,result) WHERE ordinal=?""",
                (state,sid,detail,_json(result) if result is not None else None,ordinal))
     if state in ("COMPLETE","EXCLUDED"):
-        db.execute("UPDATE meta SET value=? WHERE key='cursor'",(str((ordinal if research_rank is None else research_rank)+1),))
+        if slice_terminal:
+            _release_slice(db,ordinal)
+        else:
+            db.execute("UPDATE meta SET value=? WHERE key='cursor'",(str((ordinal if research_rank is None else research_rank)+1),))
     db.commit()
 
 
 def _current(db):
     meta=dict(db.execute("SELECT key,value FROM meta"))
     core.need(meta.get("schema") in (*A_SCHEMAS,B_SCHEMA),"ADDON_A_CAMPAIGN_SCHEMA")
+    if meta["schema"]==A_SLICE_SCHEMA:
+        active=int(meta["slice_active"])
+        if active:
+            row=db.execute("SELECT * FROM candidates WHERE ordinal=?",(active,)).fetchone()
+            core.need(row is not None and row["state"] not in ("COMPLETE","EXCLUDED","UNRESOLVED"),
+                      "ADDON_A_SLICE_ACTIVE_DRIFT")
+            return row
+        # Only an explicit, verified slice release can make a different row
+        # eligible. Uncertain launch/preparation can never be skipped.
+        core.need(db.execute("""SELECT 1 FROM candidates WHERE state NOT IN
+                 ('PENDING','SLICED','COMPLETE','EXCLUDED','UNRESOLVED') LIMIT 1""").fetchone() is None,
+                  "ADDON_A_SLICE_ORPHANED_ACTIVE")
+        return db.execute("""SELECT * FROM candidates WHERE state IN ('PENDING','SLICED')
+            ORDER BY slice_attempts ASC,slice_score DESC,research_rank ASC LIMIT 1""").fetchone()
     cursor=int(meta["cursor"])
     if meta["schema"]==A_RESEARCH_SCHEMA:
         return db.execute("""SELECT * FROM candidates WHERE research_rank>=? AND state NOT IN
@@ -264,7 +296,7 @@ def _record_prepared(db,row,sid,actual,oils,*,exact_two=None,
     db.commit()
 
 
-def _inspect(jobs,row,request):
+def _inspect(jobs,row,request,*,research_slices=False):
     """Do not trust a saved report alone: require inactive matching worker,
     progress and result; reuse core result-context verification before accept.
     """
@@ -300,7 +332,13 @@ def _inspect(jobs,row,request):
     p=status["progress"]
     worker=p.get("worker") or {}
     recorded=p.get("status")
-    if worker.get("status")==recorded and recorded in TERMINAL:
+    slice_paused=research_slices and recorded in PAUSED and worker.get("status")==recorded
+    if slice_paused and status.get("result_ready") is not True:
+        core.need(p.get("completed_jobs")==0 and p.get("native_attempts")==0,
+                  "ADDON_A_SLICE_PARTIAL_RESULT_MISSING")
+        return "PAUSED",{"status":recorded,"completed_cases":0,"native_calls_cumulative":0,
+                         "research_cancel_requested":status.get("cancel_requested") is True}
+    if worker.get("status")==recorded and (recorded in TERMINAL or slice_paused):
         core.need(status.get("result_ready") is True,"ADDON_A_TERMINAL_RESULT_MISSING")
         # One locked report snapshot supplies both the public result and
         # the existing receipt-bound context; no second JSON/config read.
@@ -322,6 +360,8 @@ def _inspect(jobs,row,request):
                   actual==expected and
                   str(context.get("revision","")).lower()==request.revision.lower(),
                   "ADDON_A_CORE_RESULT_CONTEXT_DRIFT")
+        if slice_paused:
+            return "PAUSED",{**result,"research_cancel_requested":status.get("cancel_requested") is True}
         return "COMPLETE",result
     if worker.get("status")==recorded and recorded in PAUSED:
         return "PAUSED",None
@@ -436,18 +476,95 @@ def _verify_launch_source(jobs,row,request,folder):
             _verify_prepared_refresh_binding(folder,row["session_id"],binding,
                                              json.loads(row["effective_user"]),request)
 
-def _launch(db,jobs,row,request,*,admit=None,timing=None):
+def _slice_target(row):
+    return next((n for n in SLICE_MILESTONES if n>row["slice_attempts"]),64)
+
+
+def _pin_slice(db,ordinal):
+    active=db.execute("SELECT value FROM meta WHERE key='slice_active'").fetchone()[0]
+    core.need(active in ("0",str(ordinal)),"ADDON_A_SLICE_ACTIVE_DRIFT")
+    if active=="0":
+        db.execute("UPDATE meta SET value=? WHERE key='slice_active'",(str(ordinal),))
+        db.commit()
+
+
+def _release_slice(db,ordinal):
+    core.need(db.execute("SELECT value FROM meta WHERE key='slice_active'").fetchone()[0]==str(ordinal),
+              "ADDON_A_SLICE_ACTIVE_DRIFT")
+    db.execute("UPDATE meta SET value='0' WHERE key='slice_active'")
+
+
+def _slice_result_sha(result):
+    return core.sha(_json({k:v for k,v in result.items()
+                          if k!="research_cancel_requested"}).encode("utf8"))
+
+
+def _slice_checkpoint(db,row,result,*,terminal=False):
+    """Record only the existing verified result projection, not new DPS or a
+    second journal. No exclusion or terminal promotion at a slice boundary.
+    The next existing core worker still revalidates its entire journal.
+    """
+    attempts=result["native_calls_cumulative"];completed=result["completed_cases"]
+    history=json.loads(row["slice_history"])
+    core.need(type(attempts) is int and type(completed) is int and
+              row["slice_attempts"]<=attempts<=64 and 0<completed<=64 and
+              (not history or completed>=history[-1]["completed_cases"]) and
+              len(history)<3 and (terminal or attempts==_slice_target(row)<64),
+              "ADDON_A_SLICE_CHECKPOINT_DRIFT")
+    best=result["user_result"]["observed_first_choice"]
+    mean,sem=best["observed_dps_mean"],best["simc_sem"]
+    core.need(type(mean) in (float,int) and math.isfinite(mean) and mean>0 and
+              type(sem) in (float,int) and math.isfinite(sem) and sem>=0,
+              "ADDON_A_SLICE_SCORE_INVALID")
+    # Priority only, within the same completed attempt milestone. This is
+    # NOT an upper/lower bound for an unmeasured combination optimum.
+    score=mean-1.959963984540054*sem
+    core.need(math.isfinite(score),"ADDON_A_SLICE_SCORE_INVALID")
+    sequence=int(db.execute("SELECT value FROM meta WHERE key='slice_sequence'").fetchone()[0])+1
+    entry={"sequence":sequence,"native_attempts":attempts,"completed_cases":completed,
+           "core_status":result["status"],"observed_dps_mean":mean,"simc_sem":sem,
+           "result_projection_sha256":_slice_result_sha(result),
+           "terminal":terminal,"global_optimum_proven":False}
+    history.append(entry)
+    db.execute("UPDATE meta SET value=? WHERE key='slice_sequence'",(str(sequence),))
+    db.execute("UPDATE candidates SET slice_attempts=?,slice_score=?,slice_history=? WHERE ordinal=?",
+               (attempts,score,_json(history),row["ordinal"]))
+    if not terminal:
+        db.execute("UPDATE candidates SET state='SLICED',detail=NULL WHERE ordinal=?",(row["ordinal"],))
+        _release_slice(db,row["ordinal"])
+        db.commit()
+    return entry
+
+
+def read_research_slice_history(folder,ordinal):
+    """Explicit diagnostic read, not a status-poll scan or result admission."""
+    core.need(type(ordinal) is int and ordinal>0,"ADDON_A_SLICE_ORDINAL")
+    with _open(folder,schema=A_SLICE_SCHEMA) as db:
+        row=db.execute("SELECT * FROM candidates WHERE ordinal=?",(ordinal,)).fetchone()
+        core.need(row is not None,"ADDON_A_SLICE_ORDINAL")
+        return {**_view(row),"checkpoints":json.loads(row["slice_history"]),
+                "native_budget":64,"partial_is_not_complete":True}
+
+
+def _launch(db,jobs,row,request,*,admit=None,timing=None,research_slice_attempts=None):
     if admit is not None:admit(row)
     folder=_session(jobs,row)
     _verify_launch_source(jobs,row,request,folder)
+    batch=request.max_new_native_this_invocation;continuous=request.continuous
+    if research_slice_attempts is not None:
+        core.need(request.max_native_calls==64 and type(research_slice_attempts) is int and
+                  row["slice_attempts"]<=research_slice_attempts<_slice_target(row),
+                  "ADDON_A_SLICE_LAUNCH_ATTEMPTS")
+        batch=_slice_target(row)-research_slice_attempts
+        continuous=False
     _set(db,row["ordinal"],"LAUNCHING")
     # Crash/exception after launch intent: inspect existing core state on the
     # next call, never blindly repeat this call. Core validates identity.
     if timing is not None:timing.mark("CORE_LAUNCH")
     try:
         jobs.longrun_launch(folder,budget=request.max_native_calls,
-            batch=request.max_new_native_this_invocation,
-            elapsed=request.max_elapsed_seconds,continuous=request.continuous,
+            batch=batch,
+            elapsed=request.max_elapsed_seconds,continuous=continuous,
             **({"progress":timing.mark} if timing is not None and timing.enabled else {}))
     except Exception:
         if timing is not None:timing.record(row["ordinal"],"LAUNCH_FAILED")
@@ -466,6 +583,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
     """
     from v113_local_web_api import LongRunStartRequest
     timing=_AdvanceTiming(folder,measure_timing and schema in A_SCHEMAS)
+    sliced=schema==A_SLICE_SCHEMA
     lane_checked=False
     def admit(row):
         # Reconciliation/status is read-only with respect to the worker.
@@ -493,6 +611,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
             admit(row)
             db.execute("UPDATE meta SET value='0' WHERE key='paused'")
             db.commit()
+        if sliced:_pin_slice(db,row["ordinal"])
         state=row["state"]
         if state in ("PREPARING","HELD"):
             return _view(row,"HELD")
@@ -527,7 +646,8 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                     # Static preparation may have consumed existing resources;
                     # do not claim zero Native merely because no DPS launched.
                     _set(db,row["ordinal"],"EXCLUDED",detail=reason,
-                         research_rank=row["research_rank"] if schema==A_RESEARCH_SCHEMA else None)
+                         research_rank=row["research_rank"] if schema==A_RESEARCH_SCHEMA else None,
+                         slice_terminal=sliced)
                     return {**_view(row,"EXCLUDED"),"detail":reason}
                 _set(db,row["ordinal"],"HELD",detail=type(exc).__name__+":"+str(exc))
                 raise
@@ -543,6 +663,10 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                           "ADDON_A_UNEXPECTED_DEFERRED_WORKER_VALIDATION")
                 timing.mark("PREPARED_INPUT_CHECK")
                 actual,oils=_prepared_input(jobs,sid,request)
+                if sliced:
+                    core.need(db.execute("SELECT 1 FROM candidates WHERE session_id=? AND ordinal!=? LIMIT 1",
+                                         (sid,row["ordinal"])).fetchone() is None,
+                              "ADDON_A_SLICE_DUPLICATE_SESSION")
                 _check_talent_binary(plan,request)
                 if exact_two is not None and exact_two["selected_refresh_binding"] is not None:
                     _verify_prepared_refresh_binding(jobs.folder(sid),sid,
@@ -561,13 +685,25 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                    "selected_oil_native_calls_this_start")
                    if type(prepared.get(k)) is int})
             return {"ordinal":row["ordinal"],"state":"PREPARED","session_id":sid}
-        core.need(state in ("PREPARED","LAUNCHING","ACTIVE","PAUSED"),
-                  "ADDON_A_UNKNOWN_CHECKPOINT")
+        core.need(state in ("PREPARED","LAUNCHING","ACTIVE","PAUSED") or
+                  (sliced and state=="SLICED"),"ADDON_A_UNKNOWN_CHECKPOINT")
         timing.mark("CORE_STATUS_AND_RESULT")
-        observed,result=_inspect(jobs,row,request)
+        observed,result=_inspect(jobs,row,request,research_slices=sliced)
+        if sliced and state=="SLICED":
+            # A previously released session is not active on our behalf.
+            # Re-bind the saved projection before starting the next slice.
+            history=json.loads(row["slice_history"])
+            core.need(observed=="PAUSED" and history and
+                      result["native_calls_cumulative"]==row["slice_attempts"] and
+                      _slice_result_sha(result)==history[-1]["result_projection_sha256"],
+                      "ADDON_A_SLICE_RELEASED_SESSION_DRIFT")
+            return _launch(db,jobs,row,request,admit=admit,timing=timing,
+                           research_slice_attempts=row["slice_attempts"])
         if observed=="COMPLETE":
+            if sliced:_slice_checkpoint(db,row,result,terminal=True)
             _set(db,row["ordinal"],"COMPLETE",result=result,
-                 research_rank=row["research_rank"] if schema==A_RESEARCH_SCHEMA else None)
+                 research_rank=row["research_rank"] if schema==A_RESEARCH_SCHEMA else None,
+                 slice_terminal=sliced)
             timing.record(row["ordinal"],"COMPLETED",
                           native_calls=result["native_calls_cumulative"])
             return _view(row,"COMPLETE")
@@ -584,10 +720,33 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                     **({"native_progress":result}
                        if include_progress and schema in A_SCHEMAS and result is not None else {})}
         if observed=="PAUSED":
+            if sliced:
+                core.need(state!="PREPARED" and type(result) is dict,
+                          "ADDON_A_SLICE_UNOWNED_PAUSE")
+                attempts=result["native_calls_cumulative"]
+                target=_slice_target(row)
+                core.need(type(attempts) is int and row["slice_attempts"]<=attempts<=target,
+                          "ADDON_A_SLICE_CHECKPOINT_DRIFT")
+                expected=result["status"]=="PAUSED_INVOCATION_NATIVE_BUDGET"
+                # An invocation pause below its requested boundary is
+                # uncertain; do not release or silently retry.
+                core.need(not expected or attempts==target,
+                          "ADDON_A_SLICE_INCOMPLETE_INVOCATION")
+                if attempts==target and target<64 and (resume or
+                        (expected and not result["research_cancel_requested"] and state!="PAUSED")):
+                    entry=_slice_checkpoint(db,row,result)
+                    timing.record(row["ordinal"],"RESEARCH_SLICE_CHECKPOINT",**entry)
+                    return {**_view(row,"SLICED"),"checkpoint":entry}
+                _set(db,row["ordinal"],"PAUSED")
+                if resume and attempts<target:
+                    return _launch(db,jobs,row,request,admit=admit,timing=timing,
+                                   research_slice_attempts=attempts)
+                return _view(row,"PAUSED")
             _set(db,row["ordinal"],"PAUSED")
             return _launch(db,jobs,row,request,admit=admit,timing=timing) if resume else _view(row,"PAUSED")
         if observed=="NOT_STARTED" and state=="PREPARED":
-            return _launch(db,jobs,row,request,admit=admit,timing=timing)
+            return _launch(db,jobs,row,request,admit=admit,timing=timing,
+                           research_slice_attempts=0 if sliced else None)
         # A new LocalJobs owner can observe the spawn-to-worker-lock gap.
         # Keep the recorded launch intent available for later read-only
         # reconciliation; neither NOT_STARTED nor an unknown status proves
@@ -614,6 +773,9 @@ def cancel(folder,jobs,*,schema=A_SCHEMA):
             target=_session(jobs,row)
             owns_active=(row["state"] in ("LAUNCHING","ACTIVE") or
                          getattr(jobs,"shared_calculation_lane",False) is not True)
+            if schema==A_SLICE_SCHEMA:
+                owns_active=(row["state"] in ("LAUNCHING","ACTIVE") and
+                    db.execute("SELECT value FROM meta WHERE key='slice_active'").fetchone()[0]==str(row["ordinal"]))
             if owns_active and jobs.is_active(target):
                 jobs.longrun_cancel(target)
         return _view(row,"CAMPAIGN_PAUSED")
@@ -660,7 +822,7 @@ def research_warm_start_hints(folder,jobs,ordinal,*,target_seal,schema=A_SCHEMA)
     are proposal-ranking hints, not new admission evidence or copied DPS.
     No target outcome is read. Missing/invalid optional origins are skipped.
     """
-    core.need(schema in A_SCHEMAS,"ADDON_A_CAMPAIGN_SCHEMA")
+    core.need(schema in (A_SCHEMA,A_RESEARCH_SCHEMA),"ADDON_A_CAMPAIGN_SCHEMA")
     with _open(folder,schema=schema) as db:
         return _research_warm_start_hints(db,jobs,ordinal,target_seal=target_seal,schema=schema)
 

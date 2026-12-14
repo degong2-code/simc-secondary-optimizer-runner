@@ -497,6 +497,98 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.longrun_prepare.assert_not_called()
         self.jobs.longrun_launch.assert_not_called()
 
+    def test_sliced_research_keeps_64_cap_and_reenters_same_session(self):
+        import sqlite3
+        import ssfindout_addon_a_execution as ex
+        schema=ex.A_SLICE_SCHEMA
+        self.assertEqual(self.create(self.folder,self.request,[11,22,33],craft_pair(),
+                                     research_slices=True),3)
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_CAMPAIGN_SCHEMA"):
+            self.status(self.folder)
+        users={};sids={}
+        def select(ordinal):
+            self.sid=sids.setdefault(ordinal,"%020x"%ordinal)
+        def observe(ordinal,count,mean,*,status="PAUSED_INVOCATION_NATIVE_BUDGET"):
+            select(ordinal)
+            report=self.complete_core(mean=mean)
+            report.update(status=status,completed_cases=count,native_calls_cumulative=count)
+            self.jobs.longrun_result_context.return_value.update(
+                user=users[ordinal],native_calls_cumulative=count,user_result=report["user_result"])
+            self.core_state(status,worker=status,completed=count,attempts=count)
+            return report
+        for ordinal,mean in ((1,120000.),(2,130000.),(3,125000.)):
+            select(ordinal)
+            self.jobs.longrun_prepare.return_value={"session_id":self.sid,
+                "native_attempt_ceiling_cumulative":64,"new_dps_native_calls":0}
+            self.core_state("NOT_STARTED")
+            self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"PREPARED")
+            users[ordinal]=self.prepared_inputs(pathlib.Path(self.sid))["user"]
+            self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"ACTIVE")
+            self.assertEqual(self.jobs.longrun_launch.call_args.kwargs["batch"],16)
+            self.assertFalse(self.jobs.longrun_launch.call_args.kwargs["continuous"])
+            if ordinal==1:
+                self.core_state("CHECKPOINTED",active=True,worker="RUNNING",completed=5,attempts=5)
+                self.assertEqual(self.cancel(self.folder,self.jobs,schema=schema)["state"],"CAMPAIGN_PAUSED")
+                observe(ordinal,5,mean,status="PAUSED_USER_CANCEL")
+                self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"CAMPAIGN_PAUSED")
+                self.assertEqual(self.advance(self.folder,self.jobs,schema=schema,resume=True)["state"],"ACTIVE")
+                self.assertEqual(self.jobs.longrun_launch.call_args.kwargs["batch"],11)
+            observe(ordinal,16,mean)
+            event=self.advance(self.folder,self.jobs,schema=schema)
+            self.assertEqual((event["ordinal"],event["state"],event["checkpoint"]["sequence"]),
+                             (ordinal,"SLICED",ordinal))
+            self.assertFalse(event["checkpoint"]["terminal"])
+        self.assertEqual(ex.comparison_report(self.folder,schema=schema)["completed_count"],0)
+        for ordinal,mean in ((2,130000.),(3,125000.),(1,120000.)):
+            self.assertEqual(ex.campaign_current(self.folder,schema=schema)["ordinal"],ordinal)
+            observe(ordinal,16,mean)
+            self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"ACTIVE")
+            self.assertEqual(self.jobs.longrun_launch.call_args.kwargs["batch"],16)
+            observe(ordinal,32,mean)
+            self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"SLICED")
+        for ordinal,mean in ((2,130000.),(3,125000.),(1,120000.)):
+            observe(ordinal,32,mean)
+            self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"ACTIVE")
+            self.assertEqual(self.jobs.longrun_launch.call_args.kwargs["batch"],32)
+            observe(ordinal,64,mean,status="BUDGET_EXHAUSTED")
+            self.assertEqual(self.advance(self.folder,self.jobs,schema=schema)["state"],"COMPLETE")
+        self.assertEqual(self.advance(self.folder,self.jobs,schema=schema),{"state":"COMPLETE"})
+        self.assertEqual(self.jobs.longrun_prepare.call_count,3)
+        self.assertEqual(self.jobs.longrun_launch.call_count,10)
+        for call in self.jobs.longrun_launch.call_args_list:
+            self.assertEqual(call.kwargs["budget"],64)
+            self.assertFalse(call.kwargs["continuous"])
+        histories=[ex.read_research_slice_history(self.folder,i)["checkpoints"] for i in (1,2,3)]
+        self.assertEqual(sorted(r["sequence"] for h in histories for r in h),list(range(1,10)))
+        self.assertTrue(all([r["native_attempts"] for r in h]==[16,32,64] and
+                            [r["terminal"] for r in h]==[False,False,True] for h in histories))
+        self.assertEqual(ex.comparison_report(self.folder,schema=schema)["completed_count"],3)
+        raw=(self.folder/ex.DB).read_bytes()
+        self.assertEqual(self.cancel(self.folder,self.jobs,schema=schema),{"state":"COMPLETE"})
+        self.assertEqual((self.folder/ex.DB).read_bytes(),raw)
+
+    def test_sliced_research_holds_unverified_boundary_and_rejects_wrong_budget(self):
+        import ssfindout_addon_a_execution as ex
+        schema=ex.A_SLICE_SCHEMA
+        self.assertEqual(self.create(self.folder,self.request,[11,22,33],craft_pair(),
+                                     research_slices=True),3)
+        self.advance(self.folder,self.jobs,schema=schema)
+        self.advance(self.folder,self.jobs,schema=schema)
+        result=self.complete_core()
+        result.update(status="PAUSED_INVOCATION_NATIVE_BUDGET",completed_cases=15,
+                      native_calls_cumulative=15)
+        self.jobs.longrun_result_context.return_value["native_calls_cumulative"]=15
+        self.core_state("PAUSED_INVOCATION_NATIVE_BUDGET",
+                        worker="PAUSED_INVOCATION_NATIVE_BUDGET",completed=15,attempts=15)
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_SLICE_INCOMPLETE_INVOCATION"):
+            self.advance(self.folder,self.jobs,schema=schema)
+        self.assertEqual(ex.campaign_current(self.folder,schema=schema)["ordinal"],1)
+        self.assertEqual(ex.read_research_slice_history(self.folder,1)["checkpoints"],[])
+        self.assertEqual(self.jobs.longrun_launch.call_count,1)
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_SLICE_RESEARCH_REQUIRES_64"):
+            self.create(self.folder.with_name("wrong-budget"),{**self.request,"max_native_calls":32},
+                        [11,22,33],craft_pair(),research_slices=True)
+
     def test_research_rank_full_lifecycle_without_skipping_lower_ordinals(self):
         import sqlite3
         from fastapi import HTTPException
