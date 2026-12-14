@@ -116,6 +116,9 @@ def resolve(output, rows, winner, identity, saved, report):
          original.parent.name==attempt.name and original.parent.parent.name==root.name
          and original.parent.parent.parent.name=="groups","BATCH_DESTINATION")
     original_output=original.parents[3]
+    # The absolute root can move, but the original session ID and budget
+    # directory must still identify this saved session, not another group.
+    need(original_output.parts[-4:]==output.parts[-4:],"BATCH_SESSION_PATH")
     ratings=parent["gear_override"]
     for i in range(1,n):
         offset=cut+2+5*(i-1)
