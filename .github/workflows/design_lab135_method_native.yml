@@ -1,0 +1,49 @@
+name: Design Lab135 three-method actual Native comparison
+on:
+  push:
+    branches: [research/design-lab135-method-native-20261214]
+    paths: [.github/workflows/design_lab135_method_native.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paired:
+    if: contains(github.event.head_commit.message, '[lab135-method-once]')
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install py7zr
+      - uses: actions/download-artifact@v5
+        with:
+          name: live-update-71423-cli-review
+          run-id: 49071847828
+          github-token: ${{ github.token }}
+          path: out/lab135-cli-archive
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-a-71423-warm-archive-pilot
+          run-id: 49133244991
+          github-token: ${{ github.token }}
+          path: out/lab135-prior
+      - name: Pure geometry contract
+        env:
+          PYTHONPATH: runner;tests;.
+        run: python -m unittest -v test_design_lab135_method_policy
+      - name: Three 64-cap methods on one retained source
+        env:
+          PYTHONPATH: runner;integration_probes;.
+        run: python -u integration_probes/design_lab135_method_native.py --cli-zip out/lab135-cli-archive/simc-win64-cli-801e4fd-12.1.7.71423.zip --prior out/lab135-prior --profile craft_change --out out/lab135-wave
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: lab135-method-results
+          path: out/lab135-wave/
+          retention-days: 30
+          if-no-files-found: warn
