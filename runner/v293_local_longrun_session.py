@@ -65,7 +65,11 @@ def config(folder):
          "V293_CONFIG_INVALID_FILE")
     doc = json.loads(path.read_text(encoding="utf8"))
     fields={"schema","native_budget","manifest_sha256"}
-    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size"} and
+    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size","research_cubic24"} and
+         ("research_cubic24" not in doc or (doc["research_cubic24"] is True and
+          doc.get("native_budget")==64 and doc.get("scout_iterations")==56 and
+          type(doc.get("research_profileset_group_size")) is int and
+          24<=doc["research_profileset_group_size"]<=64)) and
          ("research_profileset_group_size" not in doc or
           (type(doc["research_profileset_group_size"]) is int and
            2<=doc["research_profileset_group_size"]<=64)) and
@@ -79,21 +83,29 @@ def config(folder):
     return doc
 
 
-def requested_group_size(folder):
+def requested_group_mode(folder):
     """Read the actual saved v106 user intent, not the caller's current form."""
     path=pathlib.Path(folder)/"user.json"
     if not path.is_file():
-        return None
+        return None,False
     user=durable.read_json(path)
     combat=user["combat"]
     if "research_profileset_group_size" not in combat:
-        return None
+        need("research_cubic24" not in combat,"LAB154_CUBIC_REQUIRES_GROUP")
+        return None,False
     identity=durable.read_json(path.parent/"V106_SESSION_IDENTITY.json")
     need(identity.get("schema")==sessions.SCHEMA and identity.get("user")==user and
          sessions.sha(sessions.canonical(identity).encode("utf8"))[:20]==path.parent.name,
          "LAB153_RESEARCH_USER_IDENTITY_DRIFT")
-    return durable.scenario.checked_research_group_size(
+    size=durable.scenario.checked_research_group_size(
         combat["research_profileset_group_size"],combat.get("report_options"))
+    cubic=(durable.scenario.checked_cubic24(combat["research_cubic24"],size)
+           if "research_cubic24" in combat else False)
+    return size,cubic
+
+
+def requested_group_size(folder):
+    return requested_group_mode(folder)[0]
 
 
 def selected_scout_iterations(saved):
@@ -288,13 +300,19 @@ def prepare(folder, budget, *, _prepare_timing=None):
 def establish(folder, budget):
     """Seal one opt-in long-run budget per existing v106 session."""
     existing = config(folder)
-    group_size=requested_group_size(folder)
+    group_size,cubic=requested_group_mode(folder)
+    if cubic:
+        need(budget==64,"LAB154_EXPLICIT_64_CALL_RESEARCH_BUDGET_REQUIRED")
     if existing is not None:
-        need(existing.get("research_profileset_group_size")==group_size,
+        need(existing.get("research_profileset_group_size")==group_size and
+             existing.get("research_cubic24",False)==cubic,
              "LAB153_GROUP_MODE_IMMUTABLE")
         need(existing["native_budget"] == budget,
              "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
     prepared = prepare(folder, budget)
+    if cubic:
+        durable.cubic_preflight(prepared["context"],prepared["flask"],
+            prepared["paths"]["output_dir"],max_native_calls=budget,group_size=group_size)
     document = {"schema": SCHEMA, "native_budget": budget,
                 "manifest_sha256": source_identity(folder)}
     if existing is None:
@@ -305,6 +323,8 @@ def establish(folder, budget):
             document["scout_iterations"]=n
         if group_size is not None:
             document["research_profileset_group_size"]=group_size
+        if cubic:
+            document["research_cubic24"]=True
         durable.atomic(config_path(folder), document)
     return prepared
 
@@ -426,7 +446,8 @@ def run_worker(folder, budget, batch, *, cache_only=False,
             need(saved is not None and saved["native_budget"] == budget,
                  "V293_SESSION_CONFIG_NOT_SEALED")
             group_size=saved.get("research_profileset_group_size")
-            need(group_size==requested_group_size(folder),"LAB153_GROUP_MODE_IMMUTABLE")
+            cubic=saved.get("research_cubic24",False)
+            need((group_size,cubic)==requested_group_mode(folder),"LAB153_GROUP_MODE_IMMUTABLE")
             need(group_size is None or not portable_archive,"LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")
             if timing is not None:timing("V293_PREPARE_BEGIN")
             prepared = prepare(folder, budget,
@@ -464,7 +485,8 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     recover_verified_journal_tail=True,
                     local_reuse_root=folder.parent if not cache_only else None,
                     open_folder=False,
-                    **({"research_profileset_group_size":group_size} if group_size is not None else
+                    **({"research_profileset_group_size":group_size,
+                        **({"research_cubic24":True} if cubic else {})} if group_size is not None else
                        {"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
             state(folder, result["status"],
                   native_calls=result["new_native_this_invocation"])
@@ -527,6 +549,9 @@ def read_status(folder, active=False):
         **({"research_profileset_group_size":saved["research_profileset_group_size"],
             "profileset_execution":progress.get("experimental_profileset_group")}
            if "research_profileset_group_size" in saved else {}),
+        **({"research_cubic24":True,"next_wave_candidates":
+            {0:24,24:16,40:16,56:8,64:0}.get(completed)}
+           if saved.get("research_cubic24") else {}),
         "progress": {
             "status": progress.get("status","NOT_STARTED"),
             "completed_jobs": completed, "planned_jobs": budget,
@@ -606,6 +631,8 @@ def _result_projection(folder,saved,report,result):
             "cache_hits_this_run":report["verified_cache_cases_this_invocation"],
             "scout_iterations_per_CHMV":selected_scout_iterations(saved),
             "user_result":result,
+            **({"research_cubic24":report["experimental_cubic24"]}
+               if "experimental_cubic24" in report else {}),
             **({"profileset_execution":report["experimental_profileset_group"]}
                if "experimental_profileset_group" in report else {}),
             "confirmed_selected_pair_95":report.get("confirmed_selected_pair_95"),

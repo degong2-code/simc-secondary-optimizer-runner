@@ -32,7 +32,7 @@ PURE_TRINKET_IDS=(250215,281215)
 OPTIONAL_CONTROLS=frozenset(("special_items","embellishments",
                              "consumable_choices","enchant_choices",
                              "runeforge_by_hand","max_single_stat_percent","power_infusion",
-                             "vary_combat_length_pct","fixed_time","report_options","research_profileset_group_size",season_modules.FIELD))
+                             "vary_combat_length_pct","fixed_time","report_options","research_profileset_group_size","research_cubic24",season_modules.FIELD))
 DUAL_FORMS=frozenset(("dual_two_hand","dual_one_hand"))
 
 class SessionBlocked(ValueError):pass
@@ -329,6 +329,12 @@ def user_scenario(controls,*,allow_inherent_variable=False,
         try:
             output["combat"]["research_profileset_group_size"]=bootstrap.scenario.checked_research_group_size(
                 controls["research_profileset_group_size"],output["combat"].get("report_options"))
+        except bootstrap.scenario.ScenarioInvalid as exc:
+            raise SessionBlocked("V106_"+str(exc)) from exc
+    if "research_cubic24" in controls:
+        try:
+            output["combat"]["research_cubic24"]=bootstrap.scenario.checked_cubic24(
+                controls["research_cubic24"],output["combat"].get("research_profileset_group_size"))
         except bootstrap.scenario.ScenarioInvalid as exc:
             raise SessionBlocked("V106_"+str(exc)) from exc
     if choice is not None:output["consumable_choices"]=dict(choice)

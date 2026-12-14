@@ -340,6 +340,35 @@ def confirmed_selected_pair_95(observations, confirm_iterations):
     }
 
 
+def cubic_preflight(context, flask_vector, output, *, max_native_calls, group_size):
+    """Research schedule admission only. Never infer a product default.
+    
+    Validate sufficient unique deterministic geometry for all 56 scouts
+    and the exact generated candidate's report/thread/seed eligibility.
+    This performs no Native, disk writes or effect certification.
+    """
+    import lab135_method_policy as cubic
+    import lab131_profileset_group as groups
+    identity=context["identity"]
+    normalized=context["bundle"]["prepared"]["scenario"]
+    B,lower,upper=constraints.bounds(normalized,adaptive.feasible_budget(context,flask_vector))
+    need(max_native_calls==64 and type(group_size) is int and 24<=group_size<=64 and
+         identity["scout_iterations"]==56 and identity["confirm_iterations"]==320,
+         "LAB154_EXPLICIT_64_N56_N320_GROUP_AT_LEAST_24_REQUIRED")
+    scenario.checked_research_group_size(group_size,
+        normalized["scenario"]["combat"].get("report_options"))
+    # Lab135's regional fallback uses the same 96-sample global pool.
+    # >=56 distinct points guarantees enough remaining through wave 3.
+    need(len(set(search._global_pool(B,tuple(lower),tuple(upper),96)))>=56,
+         "LAB154_NARROW_GEOMETRY_USE_ORDINARY_POLICY")
+    kwargs={"method":"cubic24","total":B,"lower":lower,"upper":upper,
+            "scout_iterations":56,"confirmation_iterations":320}
+    initial=cubic.plans([],**kwargs)
+    req,_=_request(context,flask_vector,output,initial[0])
+    need(groups.eligible_profile(req),"LAB154_PROFILE_INELIGIBLE_USE_ORDINARY_POLICY")
+    return kwargs,initial
+
+
 def run(context, flask_vector, binary, output, *,
         max_native_calls, max_new_native_this_invocation=None,
         cache_only=False, cancel_file=None, max_elapsed_seconds=None,
@@ -362,7 +391,7 @@ def run(context, flask_vector, binary, output, *,
         adaptive_initial_global_calls=160, adaptive_confirmation_calls=8,
         case_timing_trace=False, sem_precision_priority_optin=False,
         local_reuse_root=None, warm_start_vectors=None,
-        research_profileset_group_size=None):
+        research_profileset_group_size=None, research_cubic24=False):
     """Resume an exact source-bound session, or execute one Native per plan.
 
     A previously committed journal is always re-validated against ORIGINAL
@@ -600,6 +629,8 @@ def run(context, flask_vector, binary, output, *,
         "statistical_confidence": 0.95,
     }
     grouped=research_profileset_group_size is not None
+    need(type(research_cubic24) is bool and (not research_cubic24 or grouped),
+         "LAB154_EXPLICIT_GROUP_MODE_REQUIRED")
     if grouped:
         import lab131_profileset_group as groups
         need(type(research_profileset_group_size) is int and
@@ -612,6 +643,18 @@ def run(context, flask_vector, binary, output, *,
             "source_sha256":hashlib.sha256(pathlib.Path(groups.__file__).read_bytes()).hexdigest(),
             "cancel":"finish_group_then_pause","retry":"whole_incomplete_group",
             "ordinary_portable_cache_admission":False}
+    if research_cubic24:
+        import lab135_method_policy as cubic
+        cubic_kwargs,cubic_initial=cubic_preflight(context,flask_vector,output,
+            max_native_calls=max_native_calls,group_size=research_profileset_group_size)
+        seal["experimental_cubic24"]={
+            "schema":cubic.SCHEMA,"method":"cubic24","schedule":[24,16,16,8],
+            "source_sha256":hashlib.sha256(pathlib.Path(cubic.__file__).read_bytes()).hexdigest(),
+            "model_source_sha256":hashlib.sha256(pathlib.Path(model_guided.__file__).read_bytes()).hexdigest(),
+            "scout_iterations":56,"confirm_iterations":320,"native_cap":64,
+            "whole_wave_only":True,"proposal_only":True}
+        def cubic_wave(rows):
+            return cubic_initial if not rows else cubic.plans(rows,**cubic_kwargs)
     if warm_enabled:
         seal["experimental_warm_start"]={
             "schema":warm.SCHEMA,
@@ -800,6 +843,8 @@ def run(context, flask_vector, binary, output, *,
     verified_group_end=-1
     verified_group_start=None
     for row in stored:
+        if research_cubic24:
+            need("profileset_group_start" in row,"LAB154_NON_GROUP_ROW_IN_CUBIC_SESSION")
         plan = {k: row[k] for k in ("index", "phase",
                                     "target", "iterations")}
         if region_enabled:
@@ -866,6 +911,8 @@ def run(context, flask_vector, binary, output, *,
             if start not in verified_groups:
                 root=groups.group_root(output,start)
                 group_plans=groups.load(root/"plan.json")["plans"]
+                if research_cubic24:
+                    need(group_plans==cubic_wave(observations),"LAB154_REPLAY_WAVE_DRIFT")
                 need(start==len(observations) and len(group_plans)>=2 and
                      start+len(group_plans)<=len(stored),"LAB131_GROUP_JOURNAL_CONTIGUITY")
                 need([p["index"] for p in group_plans]==list(range(start,start+len(group_plans))),
@@ -933,6 +980,8 @@ def run(context, flask_vector, binary, output, *,
             observations,total=B,lower=lower,upper=upper,
             max_level=dense_nested_grid_max_level)
     pending = read_json(pending_path) if pending_path.exists() else None
+    if research_cubic24:
+        need(pending is None and not torn_tail,"LAB154_FOREIGN_PENDING_OR_TORN_WAVE")
     if torn_tail:
         need(pending is not None and pending.get("index")==len(stored),
              "TORN_JOURNAL_PENDING_REQUIRED")
@@ -1029,6 +1078,9 @@ def run(context, flask_vector, binary, output, *,
     if grouped: attempts += sum("profileset_group_start" in row for row in stored)
     need(attempts <= max_native_calls, "PREVIOUS_NATIVE_ATTEMPTS_EXCEED_BUDGET")
     need(attempts >= len(stored), "JOURNAL_WITHOUT_NATIVE_ATTEMPT")
+    if research_cubic24:
+        need(attempts==len(stored) and len(stored) in (0,24,40,56,64),
+             "LAB154_WAVE_BOUNDARY_DRIFT")
     if torn_tail:
         # Existing product lock, exact pending and prior journal validation
         # already hold. Reuse only the normal fully sealed Native receipt.
@@ -1107,7 +1159,20 @@ def run(context, flask_vector, binary, output, *,
                     remaining=min(remaining,max_new_native_this_invocation-new_this_invocation)
                 root=groups.group_root(output,len(observations))
                 old_plan=root/"plan.json"
-                if old_plan.is_file():
+                if research_cubic24:
+                    # No partial-wave planning: pause if invocation allowance
+                    # cannot cover the entire next independent measured wave.
+                    plans=cubic_wave(observations)
+                    need(bool(plans),"LAB154_WAVE_PLAN_MISSING")
+                    if old_plan.is_file():
+                        need(groups.load(old_plan)["plans"]==plans,"LAB154_RETRY_WAVE_DRIFT")
+                    if not (root/"complete.json").is_file():
+                        if cache_only:
+                            status="PAUSED_CACHE_ONLY";break
+                        if len(plans)>remaining:
+                            status="PAUSED_INVOCATION_NATIVE_BUDGET";break
+                    allowed=len(plans)
+                elif old_plan.is_file():
                     plans=groups.load(old_plan)["plans"]
                     need(2<=len(plans)<=research_profileset_group_size and
                          len(plans)<=max_native_calls-attempts,"LAB151_SAVED_GROUP_BUDGET_DRIFT")
@@ -1117,20 +1182,23 @@ def run(context, flask_vector, binary, output, *,
                 else:
                     allowed=min(research_profileset_group_size,max(0,remaining))
                 if allowed>=2:
-                    prefix=groups.independent_global_prefix(
-                        observations,total=B,lower=lower,upper=upper,
-                        native_calls_used=attempts,max_native_calls=max_native_calls,
-                        max_group=allowed,invocation_calls_remaining=allowed,
-                        pending_exists=False,scout_iterations=scout_iters,
-                        confirmation_iterations=confirm_iters,max_iterations=confirm_iters)
-                    plans=[{"index":a["index"],"phase":a["next_request"]["phase"],
-                            "target":a["next_request"]["target"],"iterations":a["next_request"]["iterations"],
-                            "decision":a["decision"]} for a in prefix["actions"]]
+                    if not research_cubic24:
+                        prefix=groups.independent_global_prefix(
+                            observations,total=B,lower=lower,upper=upper,
+                            native_calls_used=attempts,max_native_calls=max_native_calls,
+                            max_group=allowed,invocation_calls_remaining=allowed,
+                            pending_exists=False,scout_iterations=scout_iters,
+                            confirmation_iterations=confirm_iters,max_iterations=confirm_iters)
+                        plans=[{"index":a["index"],"phase":a["next_request"]["phase"],
+                                "target":a["next_request"]["target"],"iterations":a["next_request"]["iterations"],
+                                "decision":a["decision"]} for a in prefix["actions"]]
                     if old_plan.is_file():
                         need(groups.load(old_plan)["plans"]==plans,"LAB131_RETRY_PLAN_DRIFT")
                     if len(plans)>=2:
                         requests=[_request(context,flask_vector,output,p)[0] for p in plans]
                         eligible=all(groups.eligible_profile(r) for r in requests)
+                        if research_cubic24:
+                            need(eligible,"LAB154_WAVE_PROFILE_DRIFT")
                         if old_plan.is_file():need(eligible,"LAB131_RETRY_PROFILE_DRIFT")
                         if eligible:
                             if cache_only and not (root/"complete.json").is_file():
@@ -1156,6 +1224,7 @@ def run(context, flask_vector, binary, output, *,
                                 "last_case_key":rows[-1]["case_key"],"global_optimum_proven":False})
                             continue
             if pending is None:
+                need(not research_cubic24,"LAB154_NO_V290_FALLTHROUGH")
                 if model_guided_multiregion:
                     proposed=model_guided.next_plan(
                         observations,total=B,lower=lower,upper=upper,
@@ -1364,7 +1433,8 @@ def run(context, flask_vector, binary, output, *,
         raise
     summary = _summary(observations, context)
     report = {"schema": SCHEMA, "status": status,
-              "policy": (model_guided.SCHEMA if model_guided_multiregion
+              "policy": (cubic.SCHEMA if research_cubic24
+                         else model_guided.SCHEMA if model_guided_multiregion
                          else frontier100.SCHEMA if frontier100_enabled
                          else frontier50.SCHEMA if frontier50_enabled
                          else progressive21.SCHEMA if progressive_enabled
@@ -1393,6 +1463,8 @@ def run(context, flask_vector, binary, output, *,
               "confidence_for_display": 0.95,
               "no_global_optimum_proof": True,
               "native_cases_not_to_be_confused_with_iterations": True}
+    if research_cubic24:
+        report["experimental_cubic24"]=seal["experimental_cubic24"]
     if grouped:
         report["experimental_profileset_group"]=_group_execution_cost(output)|{
             "logical_candidate_count":attempts,"max_group_size":research_profileset_group_size,
