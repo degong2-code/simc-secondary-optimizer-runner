@@ -13,12 +13,19 @@ OUTPUTS={"profile":"profile.simc","scenario":"scenario.json",
          "fillers":"fillers.json","manifest":"manifest.json",
          "bootstrap_result":"v098_bootstrap_result.json"}
 
-def _sha_file(path):
+def _data_path(path):
     path=pathlib.Path(path).expanduser()
     if not path.is_file() or path.is_symlink():
         raise engine.StageExecutionBlocked("V218_PROFILE_DATA_INPUT_MISSING")
-    raw=path.read_bytes()
+    return path
+
+
+def _fingerprint(raw):
     return {"sha256":hashlib.sha256(raw).hexdigest(),"size":len(raw)}
+
+
+def _sha_file(path):
+    return _fingerprint(_data_path(path).read_bytes())
 
 @functools.lru_cache(maxsize=1)
 def _code_contract():
@@ -27,7 +34,8 @@ def _code_contract():
 
 def profile_data_fingerprints(user,*,independent_334=False,
         independent_target_level=False,source_first_stage=False,
-        current_season_product=False,source_catalog_path=None):
+        current_season_product=False,source_catalog_path=None,
+        _source_catalog_fingerprint=None):
     character=user.get("character") if type(user) is dict else None
     key=((character.get("class"),character.get("spec"))
          if type(character) is dict else None)
@@ -37,8 +45,10 @@ def profile_data_fingerprints(user,*,independent_334=False,
          independent_target_level or source_first_stage or current_season_product))
     catalog=None
     if pure_mode:
-        catalog=bootstrap.pure.catalog()
-        data["pure_season_catalog"]=_sha_file(bootstrap.pure.DEFAULT_CATALOG)
+        # Decode and fingerprint the very same bytes, not two separate reads.
+        raw=_data_path(bootstrap.pure.DEFAULT_CATALOG).read_bytes()
+        catalog=bootstrap.pure.validate_season(json.loads(raw.decode("utf8")))
+        data["pure_season_catalog"]=_fingerprint(raw)
     source_free=bool(pure_mode and catalog is not None and
                      "/".join(key) in catalog["specializations"])
     if source_first_stage or (
@@ -50,7 +60,16 @@ def profile_data_fingerprints(user,*,independent_334=False,
         data["season_tier"]=_sha_file(bootstrap.source_first.TIER_PATH)
         data["season_budget"]=_sha_file(bootstrap.source_first.BUDGET_PATH)
     if source_catalog_path is not None:
-        data["v213_source_catalog"]=_sha_file(source_catalog_path)
+        path=_data_path(source_catalog_path)
+        if _source_catalog_fingerprint is None:
+            data["v213_source_catalog"]=_sha_file(path)
+        else:
+            # Private v106 call-local result of the original verified read.
+            # No global cache or path/mtime-based shortcut. Other callers
+            # still read the file independently, as does v096 source replay.
+            if _source_catalog_fingerprint["path"]!=path.resolve():
+                raise engine.StageExecutionBlocked("V218_PROFILE_DATA_INPUT_MISSING")
+            data["v213_source_catalog"]=dict(_source_catalog_fingerprint["value"])
     if not source_free and key is not None:
         entry=next((row for row in bootstrap.common.metadata.SOURCE_BACKED
                     if row.key==key),None)
@@ -60,7 +79,8 @@ def profile_data_fingerprints(user,*,independent_334=False,
     return {name:data[name] for name in sorted(data)}
 
 def session_identity(user,*,independent_334=False,independent_target_level=False,
-        source_first_stage=False,current_season_product=False,source_catalog_path=None):
+        source_first_stage=False,current_season_product=False,source_catalog_path=None,
+        _source_catalog_fingerprint=None):
     code=_code_contract()
     payload={"schema":SCHEMA,"stage_id":STAGE_ID,"stage_version":STAGE_VERSION,
         "code_sha256":code["sha256"],"code_module_count":code["module_count"],
@@ -69,7 +89,8 @@ def session_identity(user,*,independent_334=False,independent_target_level=False
             independent_target_level=independent_target_level,
             source_first_stage=source_first_stage,
             current_season_product=current_season_product,
-            source_catalog_path=source_catalog_path),
+            source_catalog_path=source_catalog_path,
+            _source_catalog_fingerprint=_source_catalog_fingerprint),
         "mode":{"independent_334":bool(independent_334),
                 "independent_target_level":bool(independent_target_level),
                 "source_first_stage":bool(source_first_stage),
