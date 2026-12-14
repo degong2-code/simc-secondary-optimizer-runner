@@ -5741,7 +5741,8 @@ def _read_sealed_crafted_set_overlay(root,build,stage,candidate,parent,
 
 
 def _read_sealed_inherent_craft_overlay(root,build,stage,candidate,base_generation,
-                                       generation_sha256=None,original_candidate=None):
+                                       generation_sha256=None,original_candidate=None,
+                                       _effect_code_provider=None):
     """Selection-only proof marker on existing A7 rows; old pins unchanged."""
     import inspect
     import v101_common_representative_equipment as common
@@ -5787,7 +5788,8 @@ def _read_sealed_inherent_craft_overlay(root,build,stage,candidate,base_generati
                                 "effect_review":effect_receipt["receipt_sha256"]}).encode("utf8"))
                             if combined(parent)==generation_sha256:
                                 matched=_read_sealed_effect_option_overlay(
-                                    root,build,stage,original_candidate,generation_sha256=parent)
+                                    root,build,stage,original_candidate,generation_sha256=parent,
+                                    _effect_code_provider=_effect_code_provider)
                                 if matched is not None:break
                         except (OSError,ValueError,TypeError,KeyError):continue
                     if matched is None:continue
@@ -5977,14 +5979,19 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
         return pending(str(exc).split(":",1)[0])
 
 
-def _read_sealed_effect_option_overlay(root,build,stage,candidate,*,diagnostics=None,
-                                       generation_sha256=None):
-    """Read selected-only rows for this exact authenticated gear generation."""
-    code=stage_engine.module_dependency_fingerprint([
+def _effect_review_code_sha():
+    return stage_engine.module_dependency_fingerprint([
         pathlib.Path(bonus_effect_review.__file__),
         pathlib.Path(product_gear_db.__file__),
         pathlib.Path(source_gear_pool.__file__),
         pathlib.Path(stage_engine.__file__)])["sha256"]
+
+
+def _read_sealed_effect_option_overlay(root,build,stage,candidate,*,diagnostics=None,
+                                       generation_sha256=None,_effect_code_provider=None):
+    """Read selected-only rows for this exact authenticated gear generation."""
+    code=(_effect_review_code_sha() if _effect_code_provider is None
+          else _effect_code_provider())
     found={}
     receipts=sorted((root/".stage_receipts").glob("season-bonus-effect-review-*.json"))
     if len(receipts)>64:return None
@@ -5996,7 +6003,22 @@ def _read_sealed_effect_option_overlay(root,build,stage,candidate,*,diagnostics=
             rel="source/"+sid+".json"
             target=root/rel
             if not target.is_file() or target.is_symlink() or target.stat().st_size>12_000_000:continue
-            review=json.loads(target.read_text("utf8"))
+            # A sealed receipt's lineage can rule out a pinned generation
+            # before reading its potentially large review. It cannot admit
+            # a matching review: that still requires exact output bytes,
+            # source identity and compiler/lineage checks below.
+            files,receipt_path=stage_engine._safe_paths(root,sid,{"review":rel})
+            receipt=stage_engine._read_receipt(receipt_path)
+            stage_engine.need(receipt.get("status")=="COMPLETE","STAGE_NOT_COMPLETE")
+            identity=digest(canonical({"gear":stage["receipt_sha256"],
+                "effect_review":receipt["receipt_sha256"]}).encode("utf8"))
+            if generation_sha256 is not None and identity!=generation_sha256 and diagnostics is None:
+                continue
+            stage_engine.need(type(receipt.get("outputs")) is dict and
+                set(receipt["outputs"])=={"review"},"STAGE_OUTPUT_RECEIPT_SET_INVALID")
+            # Parse the very bytes that match the existing receipt, instead
+            # of parsing one read and authenticating another.
+            review=_read_verified_compact_gear_json(receipt,"review",files["review"])
             inputs=review.get("source_identity") or {}
             if (review.get("schema")!=bonus_effect_review.SCHEMA or
                     review.get("game_build")!=build or inputs.get("game_build")!=build or
@@ -6005,10 +6027,9 @@ def _read_sealed_effect_option_overlay(root,build,stage,candidate,*,diagnostics=
                     (generation_sha256 is None and inputs.get("code_sha256")!=code) or
                     sid!=_derived_source_generation("season-bonus-effect-review",inputs)):
                 report(sid,"REVIEW_IDENTITY_MISMATCH");continue
-            receipt=stage_engine.verify_stage(root=root,stage_id=sid,
-                stage_version="bonus-effect-source-only-v1",inputs=inputs,outputs={"review":rel})
-            identity=digest(canonical({"gear":stage["receipt_sha256"],
-                "effect_review":receipt["receipt_sha256"]}).encode("utf8"))
+            version="bonus-effect-source-only-v1"
+            stage_engine._check_identity(receipt,sid,version,
+                stage_engine._input_sha(sid,version,inputs),files)
             # An older compiler is only acceptable for the exact pinned
             # receipt lineage, never for a fresh/default option projection.
             if generation_sha256 is not None and identity!=generation_sha256:continue
@@ -6756,6 +6777,16 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
             pathlib.Path(source_gear_pool.__file__),
             pathlib.Path(product_gear_db.__file__),
             pathlib.Path(stage_engine.__file__)])["sha256"]
+        # Same executable code closure may be needed for an exact effect
+        # pin, its default parent and multiple candidate generations.
+        # Keep it local to this ONE reader call; a new request or worker
+        # recomputes it and still authenticates every consumed source.
+        effect_code=None
+        def effect_code_for_this_read():
+            nonlocal effect_code
+            if effect_code is None:
+                effect_code=_effect_review_code_sha()
+            return effect_code
         found={}
         candidates=sorted(receipts.glob("season-gear-catalog-*.json"))
         if len(candidates)>64:return None
@@ -6813,7 +6844,8 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                 # Explicit old pinned sessions retain their original generation.
                 if generation_sha256!=generation:
                     overlay=_read_sealed_effect_option_overlay(root,build,stage,candidate,
-                        generation_sha256=generation_sha256)
+                        generation_sha256=generation_sha256,
+                        _effect_code_provider=effect_code_for_this_read)
                     if overlay is not None:
                         candidate,generation=overlay
                 if generation_sha256!=generation:
@@ -6821,18 +6853,21 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
                     # existing default effect view; old direct/effect pins
                     # already matched above and stay byte-identical.
                     if generation_sha256 is not None and overlay is None:
-                        effect=_read_sealed_effect_option_overlay(root,build,stage,candidate)
+                        effect=_read_sealed_effect_option_overlay(root,build,stage,candidate,
+                            _effect_code_provider=effect_code_for_this_read)
                         if effect is not None:candidate,generation=effect
                     crafted=_read_sealed_inherent_craft_overlay(root,build,stage,candidate,
                         generation,generation_sha256=generation_sha256,
-                        original_candidate=original_candidate)
+                        original_candidate=original_candidate,
+                        _effect_code_provider=effect_code_for_this_read)
                     if crafted is not None:candidate,generation=crafted
                 if generation_sha256!=generation:
                     # A variable pin composes with the exact fixed parent.
                     # Explicit older pins matched above and never take this path.
                     if generation_sha256 is not None and crafted is None:
                         fixed=_read_sealed_inherent_craft_overlay(
-                            root,build,stage,candidate,generation)
+                            root,build,stage,candidate,generation,
+                            _effect_code_provider=effect_code_for_this_read)
                         if fixed is not None:candidate,generation=fixed
                     variable=_read_sealed_variable_craft_overlay(
                         root,build,stage,candidate,generation,
