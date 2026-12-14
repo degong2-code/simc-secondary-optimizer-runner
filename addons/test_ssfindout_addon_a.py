@@ -539,6 +539,18 @@ class AddonAExecution(unittest.TestCase):
                              (ordinal,"SLICED",ordinal))
             self.assertFalse(event["checkpoint"]["terminal"])
         self.assertEqual(ex.comparison_report(self.folder,schema=schema)["completed_count"],0)
+        # A released partial is neither a finished result nor permission to
+        # launch from altered/inconsistent saved context.
+        self.assertEqual(ex.campaign_current(self.folder,schema=schema)["ordinal"],2)
+        observe(2,16,130001.)
+        launches=self.jobs.longrun_launch.call_count
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_SLICE_RELEASED_SESSION_DRIFT"):
+            self.advance(self.folder,self.jobs,schema=schema)
+        self.assertEqual(self.jobs.longrun_launch.call_count,launches)
+        self.assertEqual(ex.campaign_current(self.folder,schema=schema)["ordinal"],2)
+        self.assertEqual(len(ex.read_research_slice_history(self.folder,2)["checkpoints"]),1)
+        with self.assertRaisesRegex(ux.SessionBlocked,"ADDON_A_CAMPAIGN_SCHEMA"):
+            ex.research_warm_start_hints(self.folder,self.jobs,2,target_seal={},schema=schema)
         for ordinal,mean in ((2,130000.),(3,125000.),(1,120000.)):
             self.assertEqual(ex.campaign_current(self.folder,schema=schema)["ordinal"],ordinal)
             observe(ordinal,16,mean)
@@ -555,6 +567,7 @@ class AddonAExecution(unittest.TestCase):
         self.assertEqual(self.advance(self.folder,self.jobs,schema=schema),{"state":"COMPLETE"})
         self.assertEqual(self.jobs.longrun_prepare.call_count,3)
         self.assertEqual(self.jobs.longrun_launch.call_count,10)
+        self.assertGreaterEqual(self.jobs.assert_calculation_idle.call_count,13)
         for call in self.jobs.longrun_launch.call_args_list:
             self.assertEqual(call.kwargs["budget"],64)
             self.assertFalse(call.kwargs["continuous"])

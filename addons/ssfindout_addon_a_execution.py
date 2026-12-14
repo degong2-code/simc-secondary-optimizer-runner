@@ -590,7 +590,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
         # Keep full restart-aware lane admission at every work boundary.
         # The core independently checks its actual launch under its lock.
         nonlocal lane_checked
-        if check_lane and not lane_checked:
+        if (check_lane or sliced) and not lane_checked:
             timing.mark("LANE_ADMISSION")
             jobs.assert_calculation_idle(except_session=row["session_id"])
             lane_checked=True
@@ -1133,7 +1133,7 @@ def research_cross_axis_wave(folder, *, limit=None, schema=A_SCHEMA):
     DPS or a completion claim. This is not the campaign execution order.
     Original ordinals, checkpoint/cursor, plans and results stay unchanged.
     """
-    core.need(schema in A_SCHEMAS,"ADDON_A_CAMPAIGN_SCHEMA")
+    core.need(schema in (A_SCHEMA,A_RESEARCH_SCHEMA),"ADDON_A_CAMPAIGN_SCHEMA")
     with _open(folder,schema=schema) as db:
         return _cross_axis_wave(db,limit=limit)
 
