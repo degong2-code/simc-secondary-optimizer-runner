@@ -157,4 +157,5 @@ class Integration(unittest.TestCase):
             self.assertEqual(config(folder)["research_profileset_group_size"],64)
             cancel=f.post("/api/v1/sessions/"+folder.name+"/longrun/cancel")
             self.assertEqual(cancel.status_code,200,cancel.text)
+            self.assertEqual(cancel.json()["cancel_boundary"],"candidate_or_group")
             self.assertTrue((stage_path(folder,12)/"CANCEL").is_file())
