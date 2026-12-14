@@ -389,6 +389,64 @@ class SelectedV436Receipt(unittest.TestCase):
         self.assertEqual(manifest,stage/"manifest.json")
         self.assertFalse((stage/self.receipt.name).exists())
 
+    def test_fresh_selected_stage_establishes_only_after_one_exact_replay(self):
+        import v293_local_longrun_session as local
+        import v291_durable_multiscale_native_runner as durable
+        # Actual v436 input writer and original-owner verification; the
+        # upstream installed source and downstream context are synthetic.
+        with (mock.patch.object(bootstrap,"preview_from_environment_build",
+                                return_value=self.computed),
+              mock.patch.object(bootstrap.entry,"run_manifest",
+                return_value={"budget_source":
+                    "ADMITTED_SELECTED_FRESH_SEASON_B8_V436",
+                    "base_B":3150,"final_T":3150,
+                    "source_profile_sha256":self.digest,
+                    "selected_v435_identity_sha256":self.future})):
+            bootstrap.materialize_selected_verified_environment(
+                user=self.user,folder=self.folder,binary=self.binary,
+                revision=self.doc["simc_revision"],
+                environment_result=self.env,selected_static_cache_path=self.cache)
+        folder=self.folder.parent
+        parent=self.folder/"manifest.json"
+        original=entry.read_object(parent)
+        cfg=entry.read_object(self.folder/"scenario.json")
+        cfg["runtime"]["max_native_calls"]=6
+        self.cfg=cfg
+        self.computed["v096_typed_input_unadmitted"]["scenario"]=cfg
+        (self.folder/"scenario.json").write_bytes((canonical(cfg)+"\n").encode("utf8"))
+        paths={k:entry.path_for(parent.parent,original[k]) for k in (
+            "profile_simc","scenario_json","fillers_json","static_cache_json","native_binary")}
+        expected=durable._extended_manifest_inputs(original,paths,12)
+        stage=local.stage_path(folder,12)
+        raw_replay=self.receipt.read_bytes()
+        def load_staged(path,**kwargs):
+            self.assertEqual(path,stage/"manifest.json")
+            self.args.update(manifest_path=path,user_scenario=entry.read_object(path.parent/"scenario.json"))
+            verified,_,replayer=self.invoke()
+            self.assertEqual(verified["selected_session_identity_sha256"],self.future)
+            replayer.assert_called_once()
+            return {"plan":{"budget_source":"ADMITTED_SELECTED_FRESH_SEASON_B8_V436",
+                            "selected_source_replay_recomputed_at_native_entry":True},
+                    "paths":{"output_dir":stage/"simc_results","cancel_file":stage/"CANCEL"},
+                    "context":{"identity":{"scout_iterations":local.DEFAULT_SCOUT_ITERATIONS},
+                        "bundle":{"prepared":{"scenario":{"scenario":self.args["user_scenario"]}}}}}
+        with mock.patch.object(entry,"source",side_effect=load_staged) as load:
+            self.receipt.write_bytes(raw_replay+b"\n")
+            with self.assertRaisesRegex(entry.EntryBlocked,"REPLAY_BYTES_SHA_CHANGED"):
+                local.establish(folder,12)
+            self.assertFalse(stage.exists())
+            self.assertFalse(local.config_path(folder).exists())
+            load.assert_called_once_with(stage/"manifest.json")
+            self.receipt.write_bytes(raw_replay)
+            load.reset_mock()
+            out=local.establish(folder,12)
+            load.assert_called_once_with(stage/"manifest.json")
+            self.assertEqual({p.name:p.read_bytes() for p in stage.iterdir()},expected)
+            self.assertEqual(local.config(folder)["native_budget"],12)
+            self.assertEqual(local.config(folder)["scout_iterations"],local.DEFAULT_SCOUT_ITERATIONS)
+            self.assertEqual(local.prepare(folder,12),out)
+            self.assertEqual(load.call_count,2)
+
     def test_established_selected_stage_replays_once_and_rejects_copy_drift(self):
         import v293_local_longrun_session as local
         import v291_durable_multiscale_native_runner as durable
