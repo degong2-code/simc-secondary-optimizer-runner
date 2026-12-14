@@ -77,21 +77,28 @@ function element(tag="div") {
   };
 }
 const node = id => {if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
-// Model the two new native HTML control defaults, rather than treating
-// browser-parsed input/select values as empty fake divs. Read the actual
-// page attributes; a missing/changed declaration is visible to the tests.
+// Model actual HTML input/select defaults, not empty fake divs.
+// Read the page attributes so a changed declaration is visible to the tests.
 const html=fs.readFileSync(require("node:path").join(require("node:path").dirname(process.argv[2]),"index.html"),"utf8");
 const variationTag=html.match(/<input\b[^>]*\bid="combat-variation"[^>]*>/);
 if(variationTag){
   node("combat-variation").tagName="INPUT";
   node("combat-variation").value=variationTag[0].match(/\bvalue="([^"]*)"/)?.[1]??"";
 }
-const fixedTag=html.match(/<select\b[^>]*\bid="combat-fixed-time"[^>]*>([\s\S]*?)<\/select>/);
-if(fixedTag){
-  node("combat-fixed-time").tagName="SELECT";
-  const selected=[...fixedTag[1].matchAll(/<option\b[^>]*>/g)]
-    .find(m=>/\bselected\b/.test(m[0]));
-  node("combat-fixed-time").value=selected?.[0].match(/\bvalue="([^"]*)"/)?.[1]??"";
+for(const id of ["combat-fixed-time","execution-report-mode","execution-profileset-size"]){
+  const selectTag=html.match(new RegExp('<select\\b[^>]*\\bid="'+id+'"[^>]*>([\\s\\S]*?)<\\/select>'));
+  if(!selectTag)continue;
+  const select=node(id);
+  select.tagName="SELECT";
+  select.disabled=/\bdisabled\b/.test(selectTag[0].split(">")[0]);
+  const options=[...selectTag[1].matchAll(/<option\b[^>]*>/g)];
+  for(const match of options){
+    const option=element("option");
+    option.value=match[0].match(/\bvalue="([^"]*)"/)?.[1]??"";
+    select.append(option);
+  }
+  const selected=options.find(m=>/\bselected\b/.test(m[0]))??options[0];
+  select.value=selected?.[0].match(/\bvalue="([^"]*)"/)?.[1]??"";
 }
 const document = {
   activeElement:null,getElementById:node, querySelector:()=>null, querySelectorAll:()=>[], createElement:element,
