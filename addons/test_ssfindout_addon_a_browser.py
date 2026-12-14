@@ -180,7 +180,25 @@ def main():
             assert driver.execute_script("return readExecutionReviewControls()")==restored
             driver.execute_script("setExecutionReviewControls({})")
             assert driver.execute_script("return readExecutionReviewControls()")=={}
+            method=Select(driver.find_element(By.ID,"execution-search-method"))
+            assert not method._el.is_enabled()
             mode.select_by_value("lean");group.select_by_value("14")
+            assert not method._el.is_enabled()
+            group.select_by_value("64")
+            assert method._el.is_enabled()
+            method.select_by_value("cubic24")
+            cubic={**lean,"research_profileset_group_size":64,"research_cubic24":True}
+            assert driver.execute_script("return readExecutionReviewControls()")==cubic
+            group.select_by_value("14")
+            assert not method._el.is_enabled()
+            assert driver.execute_script("return readExecutionReviewControls()")==lean
+            driver.execute_script("setExecutionReviewControls(arguments[0])",cubic)
+            assert driver.execute_script("return readExecutionReviewControls()")==cubic
+            mode.select_by_value("details")
+            assert not method._el.is_enabled()
+            mode.select_by_value("lean");group.select_by_value("14")
+            assert driver.execute_script("return readExecutionReviewControls()")==lean
+            print("PERF23_CUBIC24_UI_ROUNDTRIP_PASS",flush=True)
             controls.update(driver.execute_script("return readExecutionReviewControls()"))
             click(review.find_element(By.TAG_NAME,"summary"))
             print("LAB155_EXECUTION_CONTROLS_BROWSER_PASS",flush=True)

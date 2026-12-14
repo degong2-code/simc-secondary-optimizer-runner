@@ -85,7 +85,7 @@ if(variationTag){
   node("combat-variation").tagName="INPUT";
   node("combat-variation").value=variationTag[0].match(/\bvalue="([^"]*)"/)?.[1]??"";
 }
-for(const id of ["combat-fixed-time","execution-report-mode","execution-profileset-size"]){
+for(const id of ["combat-fixed-time","execution-report-mode","execution-profileset-size","execution-search-method"]){
   const selectTag=html.match(new RegExp('<select\\b[^>]*\\bid="'+id+'"[^>]*>([\\s\\S]*?)<\\/select>'));
   if(!selectTag)continue;
   const select=node(id);

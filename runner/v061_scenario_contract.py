@@ -59,6 +59,12 @@ def checked_research_group_size(value,report_options):
          "RESEARCH_PROFILESET_REQUIRES_EXPLICIT_LEAN")
     return value
 
+def checked_cubic24(value,group_size):
+    """Explicit experimental planner; false/absence are not new identities."""
+    need(value is True and type(group_size) is int and 24<=group_size<=64,
+         "LAB154_CUBIC24_REQUIRES_EXPLICIT_GROUP_AT_LEAST_24")
+    return True
+
 def text_token(val,label,nullable=False):
     if val is None and nullable:return None
     need(type(val) is str and bool(TOKEN_RE.fullmatch(val)),label+"_TOKEN")

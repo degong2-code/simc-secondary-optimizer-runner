@@ -1542,6 +1542,11 @@ function syncExecutionReviewControls(){
   if(!mode||!group)return;
   group.disabled=mode.value!=="lean";
   if(group.disabled)group.value="0";
+  const method=$("execution-search-method");
+  if(method){
+    method.disabled=group.disabled||Number(group.value)<24;
+    if(method.disabled)method.value="legacy";
+  }
 }
 function readExecutionReviewControls(){
   const mode=$("execution-report-mode"),group=$("execution-profileset-size");
@@ -1556,6 +1561,11 @@ function readExecutionReviewControls(){
     const size=Number(group.value);
     if(!Number.isInteger(size)||size<2||size>64)throw Error("EXECUTION_PROFILESET_SIZE_INVALID");
     out.research_profileset_group_size=size;
+  }
+  const method=$("execution-search-method");
+  if(method?.value==="cubic24"){
+    if(!out.research_profileset_group_size||out.research_profileset_group_size<24)throw Error("EXECUTION_CUBIC24_REQUIRES_LEAN_GROUP24");
+    out.research_cubic24=true;
   }
   return out;
 }
@@ -1574,6 +1584,8 @@ function setExecutionReviewControls(source){
     }
     group.value=String(size);
   }else group.value="0";
+  const method=$("execution-search-method");
+  if(method)method.value=source?.research_cubic24===true?"cubic24":"legacy";
   syncExecutionReviewControls();
 }
 function readCombatExecutionControls(){
@@ -12294,6 +12306,7 @@ async function requestEnvironmentWorkspaceChange(action){
 }
 function registerHandlers() {
   $("execution-report-mode")?.addEventListener("change",syncExecutionReviewControls);
+  $("execution-profileset-size")?.addEventListener("change",syncExecutionReviewControls);
   syncExecutionReviewControls();
   $("season-module-refresh").addEventListener("click",prepareSeasonModuleModels);
   $("season-module-discover").addEventListener("click",discoverSeasonInputs);
@@ -12312,7 +12325,7 @@ function registerHandlers() {
   const resultBoundInputIds=new Set([
     "class-choice","spec","race","talents","ilevel","manual-t-mode","final_T",
     "max-single-stat-percent","trinket1","trinket2","targets","duration",
-    "combat-variation","combat-fixed-time","execution-report-mode","execution-profileset-size","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
+    "combat-variation","combat-fixed-time","execution-report-mode","execution-profileset-size","execution-search-method","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
     "season-target-socket-count","season-existing-special-gem-id",
     "season-selected-flask-id","season-verified-flask",
     "optimizer-oil-enabled","optimizer-oil-use-mode","optimizer-oil-loadout",
