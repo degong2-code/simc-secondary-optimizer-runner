@@ -54,6 +54,7 @@ class SelectedV436Receipt(unittest.TestCase):
                    "oil_hands":[]}
         self.future="e"*64
         binary_sha=hashlib.sha256(self.binary.read_bytes()).hexdigest()
+        cache_sha=hashlib.sha256(self.cache.read_bytes()).hexdigest()
         self.computed={
             "schema":"v433_v098_selected_user_physical_budget_preflight_v1",
             "status":"B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED",
@@ -77,16 +78,20 @@ class SelectedV436Receipt(unittest.TestCase):
                 "base_B":3150,"final_T":3150,
                 "fixed_O":self.doc["official_O"],
                 "selected_budget_identity_sha256":"7"*64},
+            "bound_source_identity":{"static_cache_content_sha256":cache_sha},
             "v096_selected_source_only_preflight":{
                 "base_B":3150,"final_T":3150,
+                "static_cache_content_sha256":cache_sha,
                 "flask_F":self.flask,"fixed_O":self.doc["official_O"]},
             "v435_future_v106_session_key_unadmitted":{
                 "identity_sha256":self.future,
                 "session_key_preview":self.key,
                 "full_session_identity":{"simc_binary_sha256":binary_sha,
-                    "simc_revision":self.doc["simc_revision"]},
+                    "simc_revision":self.doc["simc_revision"],
+                    "static_cache_sha256":cache_sha},
                 "identity_components":{"native_binary_sha256":binary_sha,
-                    "simc_revision":self.doc["simc_revision"]},
+                    "simc_revision":self.doc["simc_revision"],
+                    "selected_static_cache_content_sha256":cache_sha},
                 "native_execution_authorized":False,
                 "runtime_manifest_created":False,
                 "session_folder_created":False},
@@ -500,22 +505,49 @@ class SelectedV436Receipt(unittest.TestCase):
         # The synthetic upstream v435 stand-in hashes the actual test binary;
         # stop before downstream numeric preparation. Count only executable
         # reads, not other source verification or a Native execution.
+        captured=[]
         def replay(*args,**kwargs):
             with self.binary.open("rb") as executable:
                 digest=hashlib.file_digest(executable,"sha256").hexdigest()
             self.assertEqual(digest,future["identity_components"]["native_binary_sha256"])
+            raw=self.cache.read_bytes()
+            cache=static.check_cache(json.loads(raw))
+            captured.append(cache)
+            kwargs["_selected_cache_consumer"](
+                self.cache.resolve(),hashlib.sha256(raw).hexdigest(),cache)
             return self.computed
         with (mock.patch.object(coordinator,
                 "find_verified_installed_season_environment",return_value=self.attested),
               mock.patch.object(bootstrap,"preview_from_environment_build",side_effect=replay),
               mock.patch.object(entry.hashlib,"file_digest",wraps=hashlib.file_digest) as hashed,
+              mock.patch.object(entry.item_cache,"load",side_effect=AssertionError(
+                  "NO_DUPLICATE_CACHE_LOAD")),
               mock.patch.object(entry.oil_adapter,"prepare",
-                               side_effect=RuntimeError("STOP_BEFORE_NUMERIC_PREP"))):
+                               side_effect=RuntimeError("STOP_BEFORE_NUMERIC_PREP")) as prep):
             with self.assertRaisesRegex(RuntimeError,"STOP_BEFORE_NUMERIC_PREP"):
                 entry.source(self.folder/"manifest.json")
             binary_reads=[call for call in hashed.call_args_list
                           if pathlib.Path(call.args[0].name)==self.binary]
             self.assertEqual(len(binary_reads),1)
+            self.assertIs(prep.call_args.args[3],captured[0])
+            # A changed cache identity or missing callback cannot reach runtime.
+            prep.reset_mock()
+            for owner,field in (
+                (self.computed["bound_source_identity"],"static_cache_content_sha256"),
+                (self.computed["v096_selected_source_only_preflight"],"static_cache_content_sha256"),
+                (future["full_session_identity"],"static_cache_sha256"),
+                (future["identity_components"],"selected_static_cache_content_sha256")):
+                old=owner[field]
+                owner[field]="0"*64
+                with self.assertRaisesRegex(entry.EntryBlocked,"SELECTED_REPLAY_CACHE_IDENTITY_DRIFT"):
+                    entry.source(self.folder/"manifest.json")
+                owner[field]=old
+            prep.assert_not_called()
+            with mock.patch.object(bootstrap,"preview_from_environment_build",
+                                   return_value=self.computed):
+                with self.assertRaisesRegex(entry.EntryBlocked,"SELECTED_REPLAY_CACHE_IDENTITY_DRIFT"):
+                    entry.source(self.folder/"manifest.json")
+            prep.assert_not_called()
 
     def test_writer_rejects_legacy_session_folder_without_writes(self):
         with mock.patch.object(bootstrap,"preview_from_environment_build",
