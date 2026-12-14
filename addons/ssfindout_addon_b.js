@@ -92,6 +92,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const url=()=>campaigns+"/"+campaign;
   function showError(e){progressError=e.message;status.textContent="확인 필요 · "+e.message;updateProgress();}
   function draw(){
+    if(typeof syncReportOptionControls==="function")syncReportOptionControls();
     const locked=busy||running||cancelPending;
     for(const n of [file,evidenceSelect,restore,importBtn,loadBtn,refreshBtn,combatMode,combatTargets,combatDuration,boss,scopeBtn,collectWclBtn])n.disabled=locked;
     collectWclBtn.disabled=locked||!wclScope||!boss.value;
@@ -394,6 +395,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");for(const [k,v] of Object.entries({class:"home-action-icon",viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":"1.6","stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true"}))svg.setAttribute(k,v);
   const path=document.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d","M12 8v4m0 0H5v3m7-3h7v3M9 3h6v5H9zM2 15h6v6H2zM16 15h6v6h-6z");svg.append(path);const title=node("span","","lab70-b-label");title.append(node("strong","전문화별 최적 스탯/DPS 측정"),node("small","레이드 대표 특성 별 최적 스탯 탐색"));shortcut.append(svg,title);home.querySelector(".home-actions").append(shortcut);
   const guide=node("div","","guide-local");guide.id="lab61-guide-addon-b";panel.insertBefore(guide,status);
+  window.ssfindoutAddonBReportLocked=()=>busy||running||cancelPending;
   window.ssfindoutAddonBRefreshAdmission=()=>{
     const blocked=busy||running||cancelPending||Boolean(ordinaryBusy())||!state.token;
     convertBtn.disabled=createBtn.disabled=blocked||!evidence||!selected.size;

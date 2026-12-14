@@ -1556,6 +1556,55 @@ function setCombatExecutionControls(source,defaultVariation){
   if(variation)variation.value=String(source?.vary_combat_length_pct??defaultVariation);
   if(fixed)fixed.value=source?.fixed_time===false?"0":"1";
 }
+// Lab125: explicit draft choices; historical absence remains absent.
+let reportOptionsDraftExplicit=true;
+function checkedReportOptions(value){
+  if(!value||typeof value!=="object"||Array.isArray(value)||
+     Object.keys(value).length!==2||typeof value.report_details!=="boolean"||
+     typeof value.collect_action_sequence!=="boolean"||
+     (!value.report_details&&value.collect_action_sequence))
+    throw Error("저장된 보고서 설정이 유효하지 않습니다.");
+  return {report_details:value.report_details,collect_action_sequence:value.collect_action_sequence};
+}
+function reportOptionsLocked(){
+  return Boolean(state.busy||state.running||state.pendingStartId||state.executionStatusUncertain||
+    window.ssfindoutAddonAReportLocked?.()||window.ssfindoutAddonBReportLocked?.());
+}
+function syncReportOptionControls(){
+  const detail=$("report-details"),action=$("report-action-sequence");
+  if(!detail||!action)return;
+  const locked=reportOptionsLocked(),actionLocked=locked||!detail.checked;
+  if(detail.disabled!==locked)detail.disabled=locked;
+  if(action.disabled!==actionLocked)action.disabled=actionLocked;
+}
+function setReportOptionsDraft(value){
+  const pair=value===undefined?null:checkedReportOptions(value);
+  const detail=$("report-details"),action=$("report-action-sequence");
+  if(!detail||!action)return;
+  reportOptionsDraftExplicit=pair!==null;
+  detail.checked=pair?.report_details??false;
+  action.checked=pair?.collect_action_sequence??false;
+  detail.indeterminate=action.indeterminate=pair===null;
+  detail.title=action.title=pair===null?"이전 기록에 명시된 보고서 설정이 없습니다.":"";
+  syncReportOptionControls();
+}
+function readReportOptionsDraft(){
+  if(!reportOptionsDraftExplicit)return undefined;
+  const detail=$("report-details"),action=$("report-action-sequence");
+  if(!detail||!action)return undefined;
+  return checkedReportOptions({report_details:detail.checked,collect_action_sequence:action.checked});
+}
+function reportOptionsChanged(){
+  if(reportOptionsLocked())return;
+  const detail=$("report-details"),action=$("report-action-sequence");
+  if(!detail.checked)action.checked=false;
+  setReportOptionsDraft({report_details:detail.checked,collect_action_sequence:action.checked});
+}
+function reportOptionsSummary(value){
+  if(value===undefined)return "보고서 설정 기록 없음";
+  const pair=checkedReportOptions(value);
+  return pair.report_details?(pair.collect_action_sequence?"상세 보고서 · 행동 기록":"상세 보고서"):"간략 보고서";
+}
 // Import ONLY a single character's identity/talents. Never read worn gear,
 // gear_* totals, socket/rating values, APL, trinkets or consumable settings.
 // Parsing happens entirely in this browser; no upload, persistence or Native.
@@ -4282,6 +4331,7 @@ function fillGearRows(nodeId, entries,{refresh=true}={}) {
 }
 function fillSessionInputs(payload) {
   const u=payload.user,c=u.character,t=u.target,b=u.combat;
+  const restoredReportOptions=Object.hasOwn(b,"report_options")?checkedReportOptions(b.report_options):undefined;
   const spec=c.class+"/"+c.spec;
   if(!state.defaults.some(item=>item.class+"/"+item.spec===spec))
     throw Error("SESSION_SPEC_NOT_SUPPORTED");
@@ -4324,6 +4374,7 @@ function fillSessionInputs(payload) {
   setCombatExecutionControls(b,0);
   $("raid_buffs").checked=b.raid_buffs;
   $("design-pi-preview").checked=b.power_infusion===true;
+  setReportOptionsDraft(restoredReportOptions);
   oilUseIntent=u.oil_hands.length>0;
   state.oilSelectionTouched=true;
   $("oil_main").checked=u.oil_hands.includes("main_hand");
@@ -6040,6 +6091,8 @@ function buildRequest() {
       diamond_id:Number(field("diamond")),omnium_talents:field("omnium")
     }
   };
+  const reportOptions=readReportOptionsDraft();
+  if(reportOptions!==undefined)controls.report_options=reportOptions;
   const moduleRefs=requireSeasonModuleChoices(seasonModuleDraft());
   if(moduleRefs.length)controls.season_modules=moduleRefs;
   requireDistinctSelectedGearSlots(searchCrafts);
@@ -6552,6 +6605,7 @@ function clearUserBlocker(){
 function buttonState(active=false,ready=false) {
   state.running=active;
   const busy=state.busy;
+  syncReportOptionControls();
   window.ssfindoutAddonARefreshAdmission?.();
   window.ssfindoutAddonBRefreshAdmission?.();
   const unresolved=Boolean(state.pendingStartId)||state.executionStatusUncertain;
@@ -10127,7 +10181,7 @@ function renderSelectiveCurrent(){
   const v=id=>field(id)||"미입력";
   const execution=$("combat-variation")&&$("combat-fixed-time")?
     ' · 시간 변동 '+v('combat-variation')+'% · '+(field('combat-fixed-time')==="0"?'생명력 기준':'시간 기준'):"";
-  const values={combat:v('targets')+' 대상 · '+v('duration')+'초'+execution+' · 공대 버프 '+($('raid_buffs').checked?'사용':'미사용')+' · 마력 주입 '+($('design-pi-preview').checked?'사용':'미사용'),
+  const values={combat:v('targets')+' 대상 · '+v('duration')+'초'+execution+' · 공대 버프 '+($('raid_buffs').checked?'사용':'미사용')+' · 마력 주입 '+($('design-pi-preview').checked?'사용':'미사용')+' · '+reportOptionsSummary(readReportOptionsDraft()),
     talents:field('talents')?'코드 입력됨 · '+specLabel(field('spec')):'미입력',level:v('ilevel'),
     total:$('manual-t-mode').checked?'수동 '+v('final_T'):'자동',cap:v('max-single-stat-percent')+'%',
     trinkets:['trinket1','trinket2'].map(selectiveChoiceText).join('\n'),
@@ -10151,7 +10205,7 @@ function renderSelectiveSaved(inputs){
   const values={combat:[present(combat,'targets',v=>v+' 대상'),present(combat,'duration_seconds',v=>v+'초'),execution,ending,present(combat,'raid_buffs',v=>typeof v==='boolean'?'공대 버프 '+(v?'사용':'미사용'):'버프 기록 확인 필요'),
     Object.hasOwn(combat||{},"power_infusion")?
       (typeof combat.power_infusion==="boolean"?"마력 주입 "+(combat.power_infusion?"사용":"미사용"):"마력 주입 기록 확인 필요"):
-      u.schema==="v098_target_ilevel_user_scenario_v1"?"마력 주입 미사용":"마력 주입 기록 없음"].join(' · '),
+      u.schema==="v098_target_ilevel_user_scenario_v1"?"마력 주입 미사용":"마력 주입 기록 없음",reportOptionsSummary(combat?.report_options)].join(' · '),
     talents:present(ch,'talents',v=>(typeof v==='string'?(v?'코드 저장됨':'빈 코드'):'코드 확인 필요')+' · '+(ch.class&&ch.spec?specLabel(ch.class+'/'+ch.spec):'전문화 미기록')),
     level:present(t,'ilevel'),total:present(t,'final_T',v=>v===null?'자동':'수동 '+v),cap:present(u,'max_single_stat_percent',v=>v+'%'),
     trinkets:present(u,'trinkets',v=>Array.isArray(v)?v.map((r,i)=>selectiveStoredChoice('trinket'+(i+1),r?.item_id)).join('\n')||'빈 기록':'기록 형식 확인 필요'),
@@ -10251,6 +10305,7 @@ function planSelectiveDraft(inputs,groups,currentSpec){
       if(typeof b.raid_buffs!=="boolean")throw Error("저장된 공대 버프 값이 유효하지 않습니다.");
       plan.raid_buffs=b.raid_buffs;
     }
+    if(has(b,"report_options"))plan.report_options=checkedReportOptions(b.report_options);
     if(has(b,"power_infusion")){
       if(typeof b.power_infusion!=="boolean")throw Error("저장된 마력 주입 값이 유효하지 않습니다.");
       plan.power_infusion=b.power_infusion;
@@ -10627,6 +10682,7 @@ function applySelectiveDraft(plan){
   if(has("fixed_time")&&$("combat-fixed-time"))$("combat-fixed-time").value=plan.fixed_time?"1":"0";
   if(has("raid_buffs"))$("raid_buffs").checked=plan.raid_buffs;
   if(has("power_infusion"))$("design-pi-preview").checked=plan.power_infusion;
+  if(has("report_options"))setReportOptionsDraft(plan.report_options);
   if(has("cap"))$("max-single-stat-percent").value=String(plan.cap);
   if(has("final_T")){
     const manual=plan.final_T!==null;
@@ -12248,6 +12304,9 @@ async function requestEnvironmentWorkspaceChange(action){
   }
 }
 function registerHandlers() {
+  $("report-details")?.addEventListener("change",reportOptionsChanged);
+  $("report-action-sequence")?.addEventListener("change",reportOptionsChanged);
+  syncReportOptionControls();
   $("season-module-refresh").addEventListener("click",prepareSeasonModuleModels);
   $("season-module-discover").addEventListener("click",discoverSeasonInputs);
   $("season-local-create").addEventListener("click",createManualSeasonInputModel);
@@ -12265,7 +12324,7 @@ function registerHandlers() {
   const resultBoundInputIds=new Set([
     "class-choice","spec","race","talents","ilevel","manual-t-mode","final_T",
     "max-single-stat-percent","trinket1","trinket2","targets","duration",
-    "combat-variation","combat-fixed-time","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
+    "combat-variation","combat-fixed-time","raid_buffs","design-pi-preview","report-details","report-action-sequence","food","potion","augmentation","diamond","omnium",
     "season-target-socket-count","season-existing-special-gem-id",
     "season-selected-flask-id","season-verified-flask",
     "optimizer-oil-enabled","optimizer-oil-use-mode","optimizer-oil-loadout",

@@ -325,7 +325,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     toggleT.disabled=toggleC.disabled=busy||running||cancelPending;
     updateRail83(n,pool.size);
   }
-  function draw(refreshPools=false){panel.dataset.lab63Search=mode.value;
+  function draw(refreshPools=false){if(typeof syncReportOptionControls==="function")syncReportOptionControls();panel.dataset.lab63Search=mode.value;
     if(refreshPools){
       trinketBox.hidden=!isT();craftBox.hidden=!isC();
       drawPool(trinkets,listT,itemName);drawPool(crafts,listC,craftName);updatePoolSummary();if(poolDetails.open)drawCandidatePicker();
@@ -929,6 +929,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   // Read-only restore index is loaded on explicit history expansion, never on refresh.
   panel.addEventListener('toggle',()=>{if(panel.open&&currentView==='history'&&state.token&&!busy&&!running)void action(list);});
   window.ssfindoutAddonARefreshAdmission=()=>refreshAAdmission();
+  window.ssfindoutAddonAReportLocked=()=>busy||running||cancelPending;
   // No automatic candidate import, no automatic POST or execution on check.
   draw(true);
 });

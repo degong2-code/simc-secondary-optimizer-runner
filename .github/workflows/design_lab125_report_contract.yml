@@ -5,6 +5,8 @@ on:
       - research/design-lab125-report-contract-20261214
     paths:
       - 'runner/**'
+      - 'addons/**'
+      - 'tests/design_lab125_report_ui.js'
       - 'tests/test_design_lab125_report_options.py'
       - '.github/workflows/design_lab125_report_contract.yml'
 permissions:
@@ -25,3 +27,9 @@ jobs:
           PYTHONPATH: runner:integration_probes:.
         run: |
           python -m unittest -v tests.test_design_lab125_report_options tests.test_v061_scenario_contract tests.test_v063_numeric_injection tests.test_v098_target_user_scenario_bootstrap tests.test_v106_user_session_controller
+      - name: Shared report checkbox request and restore behavior (VM)
+        run: |
+          node --check runner/webui/app.js
+          node --check addons/ssfindout_addon_a.js
+          node --check addons/ssfindout_addon_b.js
+          node tests/webui_behavior_harness.js runner/webui/app.js < tests/design_lab125_report_ui.js
