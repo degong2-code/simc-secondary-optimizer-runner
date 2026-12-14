@@ -318,4 +318,43 @@ class SeasonOilStaticSource(unittest.TestCase):
                 native_numeric={"status":
                   "PHYSICAL_ITEM_SIMC_F_O_CANDIDATES_UNADMITTED",
                   "flask":[],"oil":[]})
+
+    def test_dependency_comparison_is_revision_independent_but_never_admits(self):
+        from unittest import mock
+        revision="5f689a44c26a55470987f4213b6bee4031f9baac"
+        paths=oil.PLAYER_SCALING_DEPENDENCY_BLOBS
+        metadata={p:{"path":p,"sha":v,"size":100} for p,v in paths.items()}
+        compare=lambda m:oil.classify_player_scaling_dependency_blobs(
+            revision=revision,metadata=m)
+        equal=compare(metadata)
+        self.assertEqual(equal["status"],"DEPENDENCY_FILES_IDENTICAL_CANDIDATE_ONLY")
+        self.assertFalse(equal["runtime_reuse_authorized"])
+        self.assertNotIn(revision,oil.AUDITED_PLAYER_SCALING_REVISIONS)
+        self.assertEqual(equal["target_revision"],revision)
+        self.assertEqual(equal["manifest_sha256"],oil.sha(oil.canonical({
+            k:v for k,v in equal.items() if k!="manifest_sha256"}).encode("utf8")))
+        code="engine/item/enchants.cpp"
+        data="engine/dbc/generated/sc_scale_data.inc"
+        for p,status in ((code,"DEPENDENCY_CODE_CHANGED"),(data,"DEPENDENCY_DATA_CHANGED")):
+            drift={**metadata,p:{**metadata[p],"sha":"a"*40}}
+            result=compare(drift)
+            self.assertEqual(result["status"],status)
+            self.assertFalse(result["runtime_reuse_authorized"])
+        for invalid in ({k:v for k,v in metadata.items() if k!=code},
+                        {**metadata,code:{**metadata[code],"path":data}},
+                        {**metadata,code:{**metadata[code],"sha":"bad"}},
+                        {**metadata,"extra":{"path":"extra"}}):
+            self.assertEqual(compare(invalid)["status"],"DEPENDENCY_EVIDENCE_INCOMPLETE")
+        cache={}
+        with mock.patch.object(oil.pinned,"pinned_git_blobs",return_value=metadata) as lookup:
+            got=oil.inspect_player_scaling_dependencies(revision=revision,tree_cache=cache)
+            self.assertEqual(got["candidate"],equal)
+            self.assertEqual(got["network_calls"],0)
+            self.assertEqual(lookup.call_args.kwargs["paths"],{p:p for p in paths})
+            self.assertIs(lookup.call_args.kwargs["tree_cache"],cache)
+        with mock.patch.object(oil.pinned,"pinned_git_blobs",side_effect=ValueError("unavailable")):
+            got=oil.inspect_player_scaling_dependencies(revision=revision)
+            self.assertEqual(got["candidate"]["status"],"DEPENDENCY_EVIDENCE_INCOMPLETE")
+            self.assertFalse(got["candidate"]["runtime_reuse_authorized"])
+
 if __name__=="__main__":unittest.main()

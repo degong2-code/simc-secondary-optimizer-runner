@@ -273,6 +273,87 @@ AUDITED_PLAYER_SCALING_REVISIONS=frozenset((
 ))
 REUSABLE_SCOPE_SCHEMA="v296_measured_player_scaled_CHMV_scope_v1"
 
+
+# Research-only successor to the revision allowlist. These are exact Git
+# blob identities of the reviewed dependency files at the actual installed
+# 801e4fd trial, not expected item values. Other code (including class
+# modules) can still change behavior; equal files are a candidate, NOT
+# automatic runtime approval. Keep v297 and the existing binary binding.
+PLAYER_SCALING_DEPENDENCY_ANCHOR = "801e4fd38167bb1e9c0c476e6441c6d6d33f9b4e"
+PLAYER_SCALING_DEPENDENCY_BLOBS = {
+    "engine/dbc/sc_item_data.cpp": "7c043b5c68b0d5dbb85fa3d3ccb08f34a6464776",
+    "engine/dbc/sc_const_data.cpp": "a26486161e22a1a0f950ede863e11b1dd924a093",
+    "engine/item/enchants.cpp": "4876fc816c275844ad6da9be3ca026cdb4a52090",
+    "engine/item/item.cpp": "714ff10ae2b988b0fa9c340cf83f731c313acb22",
+    "engine/player/player.cpp": "80785e8f050b429f28c8d537c72955b767079dee",
+    "engine/util/util.cpp": "66e74317a9934494ce94c98fe54f61f7cf2ee410",
+    "engine/sc_enums.hpp": "8afd35934b0ddfdec399841d45f8ed83c524f457",
+    "engine/dbc/spell_item_enchantment.hpp": "2240b612698da2a08a1f2e7d31cb6f4dfaa99bbf",
+    "engine/dbc/generated/spell_item_enchantment.inc": "15988e648b94becc602003a0148982865d49ecd7",
+    "engine/dbc/generated/sc_scale_data.inc": "ae3d998d677dd1401c4ab18dc7fad36f9384bd19",
+    "engine/dbc/generated/temporary_enchant.inc": "bd58624bea27ab3c5ba546a2c1b3a82fd4412a2b",
+}
+
+def classify_player_scaling_dependency_blobs(*,revision,metadata):
+    """Compare exact relevant source paths, not a revision-name whitelist.
+
+    Input is original v275 pinned_git_blobs metadata. This is an offline
+    classification, not authentication of arbitrary caller metadata,
+    numeric ownership, installed proof or permission to cross binary reuse.
+    """
+    need(type(revision) is str and REV.fullmatch(revision),
+         "O_DEPENDENCY_REVISION_INVALID")
+    expected=PLAYER_SCALING_DEPENDENCY_BLOBS
+    observed={}; missing=[]
+    for path in sorted(expected):
+        row=metadata.get(path) if type(metadata) is dict else None
+        if (type(row) is not dict or row.get("path")!=path or
+                type(row.get("sha")) is not str or not REV.fullmatch(row["sha"]) or
+                type(row.get("size")) is not int or not 0<row["size"]<=enchant.MAX_SOURCE):
+            missing.append(path)
+        else:
+            observed[path]=row["sha"]
+    unexpected=sorted(set(metadata)-set(expected)) if type(metadata) is dict else []
+    changed=[path for path in observed if observed[path]!=expected[path]]
+    code=[path for path in changed if not path.startswith("engine/dbc/generated/")]
+    data=[path for path in changed if path.startswith("engine/dbc/generated/")]
+    status=("DEPENDENCY_EVIDENCE_INCOMPLETE" if missing or unexpected else
+            "DEPENDENCY_CODE_CHANGED" if code else
+            "DEPENDENCY_DATA_CHANGED" if data else
+            "DEPENDENCY_FILES_IDENTICAL_CANDIDATE_ONLY")
+    doc={"schema":"v296_player_scaling_dependency_candidate_v1",
+         "anchor_revision":PLAYER_SCALING_DEPENDENCY_ANCHOR,
+         "target_revision":revision,"status":status,
+         "observed_git_blobs":observed,"missing_paths":missing,
+         "unexpected_paths":unexpected,"changed_code_paths":code,
+         "changed_data_paths":data,
+         "runtime_reuse_authorized":False,"numeric_owner_changed":False,
+         "native_calls":0}
+    return {**doc,"manifest_sha256":sha(canonical(doc).encode("utf8"))}
+
+def inspect_player_scaling_dependencies(*,revision,transport=None,tree_cache=None):
+    """Developer/environment-time candidate lookup via the existing v275 tree.
+
+    No raw blob download, native measurement, file writes or per-user calls.
+    Pass an existing tree_cache to reuse directory lookups. A failed optional
+    lookup must remain pending at its future caller, never block base Build.
+    """
+    need(type(revision) is str and REV.fullmatch(revision),
+         "O_DEPENDENCY_REVISION_INVALID")
+    paths={path:path for path in PLAYER_SCALING_DEPENDENCY_BLOBS}
+    calls=0
+    def fetch(req,timeout):
+        nonlocal calls
+        calls+=1
+        return (pinned.seed.urlopen if transport is None else transport)(req,timeout=timeout)
+    try:
+        metadata=pinned.pinned_git_blobs(revision=revision,paths=paths,
+                                       transport=fetch,tree_cache=tree_cache)
+    except (OSError,ValueError,TypeError,KeyError):
+        metadata={}
+    return {"candidate":classify_player_scaling_dependency_blobs(
+                revision=revision,metadata=metadata),"network_calls":calls}
+
 def player_level_mode(profile):
     """Narrow generated-profile scope; reject effective-level/data overrides."""
     if type(profile) is not str:return None
