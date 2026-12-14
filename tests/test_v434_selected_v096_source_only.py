@@ -254,6 +254,7 @@ class V098SelectedCompositionWiring(unittest.TestCase):
         preflight={
             "base_B":3162,
             "lower_B":vec(),"upper_B":{k:3162 for k in STATS}}
+        consume=mock.Mock()
         # Limit mocks to original v212 read and existing serializer/v096
         # owner; v432 delta, real physical-row and profile binding remain.
         with (
@@ -277,7 +278,15 @@ class V098SelectedCompositionWiring(unittest.TestCase):
                 installed_path=self.fx.install_file,
                 cache_path=self.fx.cache_file,
                 season_profile_inputs=original,
-                weapon_layout="single_two_hand",fillers=[])
+                weapon_layout="single_two_hand",fillers=[],
+                _selected_cache_consumer=consume)
+        consume.assert_called_once()
+        path,digest,cache=consume.call_args.args
+        self.assertEqual(path,self.fx.cache_file.resolve())
+        self.assertEqual(digest,hashlib.sha256(self.fx.cache_file.read_bytes()).hexdigest())
+        self.assertIs(cache,owner.call_args.kwargs["native_cache"])
+        self.assertEqual(digest,out["bound_source_identity"]["static_cache_content_sha256"])
+        self.assertNotIn("_selected_runtime_cache",out)
         args=serializer.call_args.kwargs
         self.assertEqual(args["season_profile_inputs"][
             "v216_numeric_preview"]["calculation"]["base_B"],3162)
