@@ -96,6 +96,9 @@ def verify_profile_binding(normalized,budget,reference):
              "PROFILE_FIXED_TIME_DRIFT")
     need(parsed.get("optimal_raid")==("1" if combat["raid_buffs"] else "0"),
          "PROFILE_RAID_BUFFS_DRIFT")
+    if "report_options" in combat:
+        for key,value in scenario.checked_report_options(combat["report_options"]).items():
+            need(parsed.get(key)==str(int(value)),"PROFILE_REPORT_OPTION_DRIFT:"+key)
     for name in ("flask","food"):
         if consumables[name] is not None:
             need(parsed.get(name)==consumables[name],
