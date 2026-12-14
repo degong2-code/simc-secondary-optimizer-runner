@@ -4997,6 +4997,9 @@ class LocalJobs:
                             "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
                     budget=previous["native_budget"]
                     longrun_sessions.prepare(folder,budget)
+                if archive is not None and longrun_sessions.requested_group_size(folder) is not None:
+                    raise longrun_sessions.LocalLongRunBlocked(
+                        "LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")
                 if archive is not None and (
                      not sha or batch!=0 or not cache_only):
                     raise longrun_sessions.LocalLongRunBlocked(

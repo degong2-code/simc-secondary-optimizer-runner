@@ -65,7 +65,10 @@ def config(folder):
          "V293_CONFIG_INVALID_FILE")
     doc = json.loads(path.read_text(encoding="utf8"))
     fields={"schema","native_budget","manifest_sha256"}
-    need(type(doc) is dict and set(doc) in (fields,fields|{"scout_iterations"}) and
+    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size"} and
+         ("research_profileset_group_size" not in doc or
+          (type(doc["research_profileset_group_size"]) is int and
+           2<=doc["research_profileset_group_size"]<=64)) and
          type(doc.get("scout_iterations",LEGACY_SCOUT_ITERATIONS)) is int and
          doc.get("scout_iterations",LEGACY_SCOUT_ITERATIONS) in ALLOWED_SCOUT_ITERATIONS and
          doc["schema"] == SCHEMA and
@@ -74,6 +77,23 @@ def config(folder):
          doc["manifest_sha256"] == source_identity(folder),
          "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
     return doc
+
+
+def requested_group_size(folder):
+    """Read the actual saved v106 user intent, not the caller's current form."""
+    path=pathlib.Path(folder)/"user.json"
+    if not path.is_file():
+        return None
+    user=durable.read_json(path)
+    combat=user["combat"]
+    if "research_profileset_group_size" not in combat:
+        return None
+    identity=durable.read_json(path.parent/"V106_SESSION_IDENTITY.json")
+    need(identity.get("schema")==sessions.SCHEMA and identity.get("user")==user and
+         sessions.sha(sessions.canonical(identity).encode("utf8"))[:20]==path.parent.name,
+         "LAB153_RESEARCH_USER_IDENTITY_DRIFT")
+    return durable.scenario.checked_research_group_size(
+        combat["research_profileset_group_size"],combat.get("report_options"))
 
 
 def selected_scout_iterations(saved):
@@ -268,7 +288,10 @@ def prepare(folder, budget, *, _prepare_timing=None):
 def establish(folder, budget):
     """Seal one opt-in long-run budget per existing v106 session."""
     existing = config(folder)
+    group_size=requested_group_size(folder)
     if existing is not None:
+        need(existing.get("research_profileset_group_size")==group_size,
+             "LAB153_GROUP_MODE_IMMUTABLE")
         need(existing["native_budget"] == budget,
              "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
     prepared = prepare(folder, budget)
@@ -280,6 +303,8 @@ def establish(folder, budget):
         # compatible with the prior product and portable-cache workflow.
         if n!=LEGACY_SCOUT_ITERATIONS:
             document["scout_iterations"]=n
+        if group_size is not None:
+            document["research_profileset_group_size"]=group_size
         durable.atomic(config_path(folder), document)
     return prepared
 
@@ -400,9 +425,15 @@ def run_worker(folder, budget, batch, *, cache_only=False,
             saved = config(folder)
             need(saved is not None and saved["native_budget"] == budget,
                  "V293_SESSION_CONFIG_NOT_SEALED")
+            group_size=saved.get("research_profileset_group_size")
+            need(group_size==requested_group_size(folder),"LAB153_GROUP_MODE_IMMUTABLE")
+            need(group_size is None or not portable_archive,"LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")
             if timing is not None:timing("V293_PREPARE_BEGIN")
             prepared = prepare(folder, budget,
                 **({"_prepare_timing":timing} if timing is not None else {}))
+            if group_size is not None:
+                combat=prepared["context"]["bundle"]["prepared"]["scenario"]["scenario"]["combat"]
+                durable.scenario.checked_research_group_size(group_size,combat.get("report_options"))
             if timing is not None:timing("V293_PREPARE_END")
             state(folder, "RUNNING")
             if timing is not None:
@@ -433,7 +464,8 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     recover_verified_journal_tail=True,
                     local_reuse_root=folder.parent if not cache_only else None,
                     open_folder=False,
-                    **({"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
+                    **({"research_profileset_group_size":group_size} if group_size is not None else
+                       {"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
             state(folder, result["status"],
                   native_calls=result["new_native_this_invocation"])
             return 0
@@ -492,6 +524,9 @@ def read_status(folder, active=False):
         "failure_diagnostic": failure_diagnostic(worker, progress, active),
         "native_budget": budget,
         "scout_iterations_per_CHMV":selected_scout_iterations(saved),
+        **({"research_profileset_group_size":saved["research_profileset_group_size"],
+            "profileset_execution":progress.get("experimental_profileset_group")}
+           if "research_profileset_group_size" in saved else {}),
         "progress": {
             "status": progress.get("status","NOT_STARTED"),
             "completed_jobs": completed, "planned_jobs": budget,
@@ -571,6 +606,8 @@ def _result_projection(folder,saved,report,result):
             "cache_hits_this_run":report["verified_cache_cases_this_invocation"],
             "scout_iterations_per_CHMV":selected_scout_iterations(saved),
             "user_result":result,
+            **({"profileset_execution":report["experimental_profileset_group"]}
+               if "experimental_profileset_group" in report else {}),
             "confirmed_selected_pair_95":report.get("confirmed_selected_pair_95"),
             "selected_from_multiple_candidates":True,
             "global_optimum_proven":False}
@@ -699,38 +736,44 @@ def _accepted_best(folder):
     row=max(matching,key=lambda r:(r["iterations"],r["case_key"]))
     need(row["dps_mean"]==best["observed_dps_mean"] and
          row["dps_sem"]==best["simc_sem"],"V959_RESULT_CONTEXT_CHANGED")
-    case=durable.case_folder(output,row["index"])
-    need(case.resolve()==case and case.is_relative_to(folder),
-         "V959_RESULT_CONTEXT_NOT_RECORDED")
-    native=durable.read_json(case/"native_receipt.json")
-    need(native.get("status") in ("PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT",
-                                   "PASS_NATIVE_DPS_AND_RATING") and
-         all(native.get(k)==v for k,v in {
-             "case_key":row["case_key"],"target":row["final_T"],
-             "iterations":row["iterations"],"input_sha256":row["input_sha256"],
-             "native_json_sha256":row["native_sha256"],
-             "dps_mean":row["dps_mean"],"dps_sem":row["dps_sem"],
-             "dps_samples":row["samples"]}.items()),"V959_RESULT_CONTEXT_CHANGED")
-    path=case/"input.simc"
-    need(path.is_file() and not path.is_symlink() and
-         0<path.stat().st_size<=2_000_000,"V959_RESULT_CONTEXT_NOT_RECORDED")
-    raw=path.read_bytes()
-    need(hashlib.sha256(raw).hexdigest()==row["input_sha256"],
-         "V959_RESULT_CONTEXT_CHANGED")
-    # Stored session identity, not the form currently open in the browser.
+    group_evidence=None
     identity=durable.read_json(folder/"V106_SESSION_IDENTITY.json")
     user=durable.read_json(folder/"user.json")
+    if "profileset_group_start" in row:
+        import lab152_saved_group_result as grouped
+        native,raw,group_evidence=grouped.resolve(output,rows,row,identity,saved,report)
+        case=None
+    else:
+        case=durable.case_folder(output,row["index"])
+        need(case.resolve()==case and case.is_relative_to(folder),
+             "V959_RESULT_CONTEXT_NOT_RECORDED")
+        native=durable.read_json(case/"native_receipt.json")
+        need(native.get("status") in ("PASS_NATIVE_DPS_AND_STATIC_CHMV_INPUT",
+                                       "PASS_NATIVE_DPS_AND_RATING") and
+             all(native.get(k)==v for k,v in {
+                 "case_key":row["case_key"],"target":row["final_T"],
+                 "iterations":row["iterations"],"input_sha256":row["input_sha256"],
+                 "native_json_sha256":row["native_sha256"],
+                 "dps_mean":row["dps_mean"],"dps_sem":row["dps_sem"],
+                 "dps_samples":row["samples"]}.items()),"V959_RESULT_CONTEXT_CHANGED")
+        path=case/"input.simc"
+        need(path.is_file() and not path.is_symlink() and
+             0<path.stat().st_size<=2_000_000,"V959_RESULT_CONTEXT_NOT_RECORDED")
+        raw=path.read_bytes()
+        need(hashlib.sha256(raw).hexdigest()==row["input_sha256"],
+             "V959_RESULT_CONTEXT_CHANGED")
+    # Stored session identity, not the form currently open in the browser.
     need(identity.get("schema")==sessions.SCHEMA and identity.get("user")==user and
          sessions.sha(sessions.canonical(identity).encode("utf8"))[:20]==folder.name and
          native.get("simc_binary_sha256")==identity.get("simc_binary_sha256") and
          isinstance(identity.get("simc_binary_sha256"),str),
          "V959_RESULT_CONTEXT_CHANGED")
-    return folder,saved,report,result,row,case,native,raw,identity,user
+    return folder,saved,report,result,row,case,native,raw,identity,user,group_evidence
 
 
 def result_context(folder, *, include_result=False):
     """When requested, project result and context from one verified snapshot."""
-    folder,saved,report,result,row,case,native,raw,identity,user=_accepted_best(folder)
+    folder,saved,report,result,row,case,native,raw,identity,user,group_evidence=_accepted_best(folder)
     profile_fields=("race","spec","talents","level","role","fight_style",
         "desired_targets","max_time","vary_combat_length","fixed_time",
         "optimal_raid","default_actions","food","flask","potion","augmentation",
@@ -806,6 +849,12 @@ def result_context(folder, *, include_result=False):
            if "external_trinkets" in native else {}),
         "native_calls_now":0,"network_calls_now":0,
         "saved_receipt_only":True,"independent_effect_verification":False}
+    if group_evidence is not None:
+        context["profileset_evidence"]={
+            "group_start":group_evidence["group_start"],"slot":group_evidence["slot"],
+            "attempt":group_evidence["attempt"],"executed_batch_sha256":row["input_sha256"],
+            "profile_is_reconstructed_not_executed":True,
+            "source_profile_sha256":group_evidence["source_profile_sha256"]}
     if include_result:
         return _result_projection(folder,saved,report,result),context
     return context
@@ -813,21 +862,24 @@ def result_context(folder, *, include_result=False):
 
 def export_best(folder,expected_case_key,expected_native_calls):
     """Opt-in exact saved pair only; no source rebuild, Native or session writes."""
-    folder,saved,report,result,row,case,native,raw,identity,user=_accepted_best(folder)
+    folder,saved,report,result,row,case,native,raw,identity,user,group_evidence=_accepted_best(folder)
     need(row["case_key"]==expected_case_key and
          report["native_attempts_cumulative"]==expected_native_calls,
          "V959_RESULT_CONTEXT_CHANGED")
     # The existing Native cache ingestion limit also bounds export memory.
     # Read only the accepted case; never traverse/copy the workspace.
-    path=case/"result.json"
-    need(path.is_file() and not path.is_symlink() and path.resolve()==path,
-         "RESULT_EXPORT_NATIVE_MISSING")
-    import v046_static_item_cache as cache
-    with path.open("rb") as stream:
-        observed=stream.read(cache.MAX_NATIVE_BYTES+1)
-    need(0<len(observed)<=cache.MAX_NATIVE_BYTES,"RESULT_EXPORT_SIZE_LIMIT")
-    need(hashlib.sha256(observed).hexdigest()==row["native_sha256"],
-         "RESULT_EXPORT_NATIVE_HASH_MISMATCH")
+    if group_evidence is not None:
+        observed=group_evidence["observed"]
+    else:
+        path=case/"result.json"
+        need(path.is_file() and not path.is_symlink() and path.resolve()==path,
+             "RESULT_EXPORT_NATIVE_MISSING")
+        import v046_static_item_cache as cache
+        with path.open("rb") as stream:
+            observed=stream.read(cache.MAX_NATIVE_BYTES+1)
+        need(0<len(observed)<=cache.MAX_NATIVE_BYTES,"RESULT_EXPORT_SIZE_LIMIT")
+        need(hashlib.sha256(observed).hexdigest()==row["native_sha256"],
+             "RESULT_EXPORT_NATIVE_HASH_MISMATCH")
     # Do not regenerate SimC or redact original bytes silently. The original
     # profile and JSON may include character names, talents and local paths.
     meta={"schema":"ssfindout_best_observation_export_v1",
@@ -849,9 +901,23 @@ def export_best(folder,expected_case_key,expected_native_calls):
     if "external_trinkets" in native:
         meta["external_trinkets"]=native["external_trinkets"]
         meta["native_static_rating_including_known_trinkets"]=native["native_static_rating_including_known_trinkets"]
+    if group_evidence is not None:
+        meta.update(schema="ssfindout_best_profileset_observation_export_v1",
+            original_bytes=False,executed_batch_original_bytes=True,
+            selected_json2_original_bytes=True,candidate_profile_executed=False,
+            profileset_evidence={k:group_evidence[k] for k in (
+                "group_start","slot","attempt","ordinary_case_key",
+                "source_profile_sha256","scenario_digest")},
+            sha256={"executed_batch.simc":row["input_sha256"],
+                    "candidate.simc":group_evidence["ordinary_input_sha256"],
+                    "result.json":row["native_sha256"]})
     with io.BytesIO() as output:
         with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=3) as z:
-            z.writestr("input.simc",raw)
+            if group_evidence is None:
+                z.writestr("input.simc",raw)
+            else:
+                z.writestr("executed_batch.simc",group_evidence["batch"])
+                z.writestr("candidate.simc",raw)
             z.writestr("result.json",observed)
             z.writestr("observation.json",json.dumps(meta,sort_keys=True,ensure_ascii=False,
                 allow_nan=False,indent=2)+"\n")

@@ -1,0 +1,190 @@
+"""Read-only saved ProfileSet winner evidence. No Native, cache admission or rebuild."""
+from __future__ import annotations
+
+import pathlib
+import json
+import lab131_profileset_group as group
+import v291_durable_multiscale_native_runner as durable
+import v063_numeric_injection as numeric
+import v046_static_item_cache as cache
+
+
+def need(ok, reason):
+    if not ok:
+        raise ValueError("LAB152_"+reason)
+
+
+def read(path, maximum):
+    need(path.is_file() and not path.is_symlink() and path.resolve()==path,
+         "EVIDENCE_PATH")
+    with path.open("rb") as stream:
+        raw=stream.read(maximum+1)
+    need(0<len(raw)<=maximum,"EVIDENCE_SIZE")
+    return raw
+
+
+def resolve(output, rows, winner, identity, saved, report):
+    """Resolve one committed child; read only its group and necessary JSON2.
+
+    The original group is not a standalone profile. Reconstruct the original
+    proposed standalone bytes solely from the batch and saved manifest hash.
+    Do not generate a new execution receipt or write a candidate cache entry.
+    """
+    start=winner["profileset_group_start"]
+    index=winner["index"]
+    need(type(start) is int and type(index) is int and
+         0<=start<=index<len(rows),"GROUP_INDEX")
+    seal=json.loads(read(output/"V291_SESSION.json",2_000_000))
+    mode=seal["experimental_profileset_group"]
+    ctx=seal["context"]
+    need(seal["schema"]==durable.SCHEMA and mode["schema"]==group.SCHEMA and
+         2<=mode["max_group_size"]<=64 and
+         mode["ordinary_portable_cache_admission"] is False and
+         seal["max_native_calls"]==saved["native_budget"] and
+         seal["statistical_confidence"]==0.95 and
+         ctx["binary_sha256"]==identity["simc_binary_sha256"] and
+         ctx["revision"]==identity["simc_revision"] and
+         report["base_B"]==ctx["base_B"]==seal["B"] and
+         report["final_T"]==ctx["approved_final_T"] and
+         report["fixed_O"]==ctx["oil_vector"],"SESSION_BINDING")
+    root=group.group_root(output,start)
+    manifest=json.loads(read(root/"plan.json",2_000_000))
+    complete=json.loads(read(root/"complete.json",2_000_000))
+    plans=manifest["plans"]
+    results=complete["results"]
+    keys=manifest["ordinary_request_keys"]
+    hashes=manifest["ordinary_input_sha256"]
+    n=len(plans)
+    slot=index-start
+    attempt_id=complete["attempt"]
+    need(manifest["schema"]==complete["schema"]==group.SCHEMA and
+         complete["manifest"]==manifest and
+         manifest["binary_sha256"]==ctx["binary_sha256"] and
+         2<=n<=mode["max_group_size"] and start+n<=len(rows) and
+         0<=slot<n and len(results)==len(keys)==len(hashes)==n and
+         len(set(keys))==n and type(attempt_id) is int and attempt_id>0,
+         "GROUP_MANIFEST")
+    attempt=root/("attempt_%06d"%attempt_id)
+    exit_record=json.loads(read(attempt/"exit.json",64_000))
+    need(exit_record==complete["exit"] and exit_record["returncode"]==0,
+         "GROUP_EXIT")
+    launch=json.loads(read(attempt/"launch.json",2_000_000))
+    batch=read(attempt/"input.simc",2_000_000)
+    batch_sha=group.sha(batch)
+    need(launch["schema"]==group.SCHEMA and launch["candidate_count"]==n and
+         launch["logical_plan"]==manifest and launch["input_sha256"]==batch_sha,
+         "BATCH_BINDING")
+    # Bind all logical rows to the committed group, without reparsing every
+    # child's JSON2 or rereading the potentially large stdout/stderr.
+    for i,(plan,native) in enumerate(zip(plans,results)):
+        r=rows[start+i]
+        key=group.sha(group.canonical({"schema":group.SCHEMA,"batch":batch_sha,
+                                       "slot":i,"ordinary_key":keys[i]}))
+        need(plan["index"]==r["index"]==start+i and
+             r.get("profileset_group_start")==start and
+             all(plan[k]==r[k] for k in ("phase","target","iterations")) and
+             r["v092_base_target"]==plan["target"] and
+             r["final_T"]=={s:plan["target"][s]+ctx["oil_vector"][s]
+                            for s in numeric.STATS} and
+             sum(r["final_T"].values())==ctx["approved_final_T"] and
+             r["case_key"]==key and r["input_sha256"]==batch_sha and
+             all(native.get(k)==v for k,v in {
+                 "case_key":key,"target":r["final_T"],"iterations":r["iterations"],
+                 "input_sha256":batch_sha,"native_json_sha256":r["native_sha256"],
+                 "dps_mean":r["dps_mean"],"dps_sem":r["dps_sem"],
+                 "dps_samples":r["samples"],"simc_seed":r["simc_seed"],
+                 "simc_binary_sha256":ctx["binary_sha256"],
+                 "scenario_digest":ctx["scenario_digest"],
+                 "native_revision":ctx["revision"]}.items()),"GROUP_ROW_BINDING")
+    need(len({r["simc_seed"] for r in results})==n,"GROUP_SEEDS")
+    native=results[slot]
+    lines=batch.decode("utf8").splitlines()
+    # Exact make_batch suffix: two settings then four gear assignments and
+    # one destination for each child. Original parent is the prefix.
+    cut=len(lines)-2-5*(n-1)
+    need(cut>0 and lines[cut:cut+2]==
+         ["profileset_work_threads=1","profileset_init_threads=1"],"BATCH_SHAPE")
+    base=lines[:cut]
+    parent=numeric.input_parts("\n".join(base)+"\n")
+    destinations=[l[6:] for l in base if l.startswith("json2=")]
+    need(len(destinations)==1,"BATCH_DESTINATION")
+    # Use the recorded path syntax even for a copied Windows session.
+    path_type=(pathlib.PureWindowsPath if "\\" in destinations[0]
+               else pathlib.PurePosixPath)
+    original=path_type(destinations[0])
+    need(original.name=="case_000.json" and
+         original.parent.name==attempt.name and original.parent.parent.name==root.name
+         and original.parent.parent.parent.name=="groups","BATCH_DESTINATION")
+    original_output=original.parents[3]
+    # The absolute root can move, but the original session ID and budget
+    # directory must still identify this saved session, not another group.
+    need(original_output.parts[-4:]==output.parts[-4:],"BATCH_SESSION_PATH")
+    ratings=parent["gear_override"]
+    for i in range(1,n):
+        offset=cut+2+5*(i-1)
+        prefix='profileset."candidate_%03d"+=' % i
+        gear=results[i]["raw_gear_override"]
+        expected=[prefix+"gear_"+s+"="+str(gear[s]) for s in numeric.STATS]
+        expected.append(prefix+"json2="+str(original.parent/("case_%03d.json"%i)))
+        need(lines[offset:offset+5]==expected,"BATCH_CHILD_PROJECTION")
+        if i==slot:
+            ratings=gear
+    need(ratings==native["raw_gear_override"] and
+         parent["gear_override"]==results[0]["raw_gear_override"],"WINNER_RATING")
+    for s in numeric.STATS:
+        need(ratings[s]+seal["flask_F"][s]==winner["final_T"][s]+
+             (ctx.get("external_trinkets") or {}).get("known_vector",{}).get(s,0),
+             "STATIC_ACCOUNTING")
+    proposed_path=original_output/"cases"/("case_%05d"%index)/"native"/"result.json"
+    proposed=[]
+    for line in base:
+        key=line.partition("=")[0]
+        if key.startswith("gear_") and key[5:] in ratings:
+            line=key+"="+str(ratings[key[5:]])
+        elif key=="json2":
+            line="json2="+str(proposed_path)
+        proposed.append(line)
+    profile=("\n".join(proposed)+"\n").encode("utf8")
+    need(group.sha(profile)==hashes[slot],"ORDINARY_PROPOSAL_HASH")
+    observed=read(attempt/("case_%03d.json"%slot),cache.MAX_NATIVE_BYTES)
+    need(group.sha(observed)==winner["native_sha256"],"WINNER_JSON_HASH")
+    # Existing authoritative v091/v064 static rating, DPS/SEM and oil parser.
+    request={"schema":durable.oil.port.SCHEMA,"rating_semantics":"STATIC_CHMV_C_V1",
+         "case_key":winner["case_key"],"target":winner["final_T"],
+         "iterations":winner["iterations"],"input_sha256":batch_sha,
+         "simc_binary_sha256":ctx["binary_sha256"],"scenario_digest":ctx["scenario_digest"],
+         "native_revision":ctx["revision"],"raw_gear_override":ratings,
+         "static_flask_F_vector":seal["flask_F"],
+         "v091_expected_temporary_enchant":ctx["oil_temporary_enchant"],
+         "v091_oil_hands":ctx["oil_hands"],"v091_declaration_O":ctx["oil_vector"],
+         "v092_base_B":ctx["base_B"],"v092_final_T":ctx["approved_final_T"]}
+    if "external_trinkets" in ctx:
+        request["external_trinkets"]=ctx["external_trinkets"]
+        request["native_static_target_including_known_trinkets"]={
+            s:winner["final_T"][s]+ctx["external_trinkets"]["known_vector"][s]
+            for s in numeric.STATS}
+    actual,doc=durable.oil.ingest_native_bytes(request,observed)
+    opts=doc["sim"]["options"]
+    actual["simc_seed"]=opts["seed"]
+    need(actual==native and opts["iterations"]==winner["iterations"] and
+         opts["threads"]==1 and type(opts["seed"]) is int and opts["seed"]>0,
+         "WINNER_RECEIPT_DRIFT")
+    if slot:
+        parent_raw=read(attempt/"case_000.json",cache.MAX_NATIVE_BYTES)
+        need(group.sha(parent_raw)==results[0]["native_json_sha256"],"PARENT_JSON_HASH")
+        parent_doc=json.loads(parent_raw)
+    else:
+        parent_doc=doc
+    summaries=parent_doc["sim"]["profilesets"]["results"]
+    need(len(summaries)==n-1 and
+         {s["name"] for s in summaries}=={"candidate_%03d"%i for i in range(1,n)},
+         "PARENT_SUMMARY")
+    for entry in summaries:
+        child=results[int(entry["name"].split("_")[1])]
+        need(entry["mean"]==child["dps_mean"] and
+             entry["mean_stddev"]==child["dps_sem"] and
+             entry["iterations"]==child["iterations"],"PARENT_CHILD_DRIFT")
+    return native,profile,{"slot":slot,"group_start":start,"attempt":attempt_id,
+        "batch":batch,"observed":observed,"ordinary_input_sha256":hashes[slot],
+        "ordinary_case_key":keys[slot],"source_profile_sha256":ctx["source_profile_sha256"],
+        "scenario_digest":ctx["scenario_digest"]}

@@ -247,6 +247,30 @@ def _finish_verified_journal_tail(path, tail, req, actual, plan):
     return row
 
 
+def _group_execution_cost(output):
+    """Saved process exit durations only; not full optimization wall time."""
+    import lab131_profileset_group as groups
+    cost=groups.physical_cost(output)
+    succeeded=failed=0
+    success_wall=failed_wall=0.0
+    for path in (output/"groups").glob("group_*/attempt_*/exit.json"):
+        record=read_json(path)
+        elapsed=record["wall_seconds"]
+        need(type(elapsed) in (float,int) and math.isfinite(elapsed) and elapsed>=0,
+             "LAB153_GROUP_EXIT_DURATION")
+        if record["returncode"]==0:
+            succeeded+=1
+            success_wall+=elapsed
+        else:
+            failed+=1
+            failed_wall+=elapsed
+    cost.update(group_successful_process_exits=succeeded,group_failed_process_exits=failed,
+        group_process_wall_seconds_successful_exits=success_wall,
+        group_process_wall_seconds_failed_exits=failed_wall,
+        group_launch_intents_without_exit_record=cost["group_process_launch_intents"]-succeeded-failed)
+    return cost
+
+
 def _count_attempts(output):
     parent = output / "cases"
     attempts = 0
@@ -337,7 +361,8 @@ def run(context, flask_vector, binary, output, *,
         model_guided_multiregion=False,
         adaptive_initial_global_calls=160, adaptive_confirmation_calls=8,
         case_timing_trace=False, sem_precision_priority_optin=False,
-        local_reuse_root=None, warm_start_vectors=None):
+        local_reuse_root=None, warm_start_vectors=None,
+        research_profileset_group_size=None):
     """Resume an exact source-bound session, or execute one Native per plan.
 
     A previously committed journal is always re-validated against ORIGINAL
@@ -574,6 +599,19 @@ def run(context, flask_vector, binary, output, *,
         "upper": constraints.to_target(upper),
         "statistical_confidence": 0.95,
     }
+    grouped=research_profileset_group_size is not None
+    if grouped:
+        import lab131_profileset_group as groups
+        need(type(research_profileset_group_size) is int and
+             2<=research_profileset_group_size<=64 and not
+             (special_enabled or percent_enabled or sem_precision_priority_optin or
+              warm_enabled or case_timing_trace),
+             "LAB131_EXCLUSIVE_ORDINARY_V290_GROUP_MODE")
+        seal["experimental_profileset_group"]={
+            "schema":groups.SCHEMA,"max_group_size":research_profileset_group_size,
+            "source_sha256":hashlib.sha256(pathlib.Path(groups.__file__).read_bytes()).hexdigest(),
+            "cancel":"finish_group_then_pause","retry":"whole_incomplete_group",
+            "ordinary_portable_cache_admission":False}
     if warm_enabled:
         seal["experimental_warm_start"]={
             "schema":warm.SCHEMA,
@@ -726,7 +764,7 @@ def run(context, flask_vector, binary, output, *,
     local_lookup_trace = None
     if (local_reuse_root is not None and not output.exists() and
             not cache_only and not special_enabled and not percent_enabled and
-            not sem_precision_priority_optin and not warm_enabled):
+            not sem_precision_priority_optin and not warm_enabled and not grouped):
         import v292_portable_native_case_cache as portable
         local_reuse_started = time.monotonic()
         imported = portable.reuse_local_verified_prefix(context,flask_vector,output,
@@ -758,6 +796,9 @@ def run(context, flask_vector, binary, output, *,
     # Validation on resume is linear in existing case count, not a repeated
     # O(N^2) scan during each newly appended case.
     observations = []
+    verified_groups={}
+    verified_group_end=-1
+    verified_group_start=None
     for row in stored:
         plan = {k: row[k] for k in ("index", "phase",
                                     "target", "iterations")}
@@ -816,9 +857,34 @@ def run(context, flask_vector, binary, output, *,
                           *frontier100.METADATA,
                           *model_guided.METADATA)),
                  "V307_UNSEALED_METADATA_IN_LEGACY_JOURNAL")
-        req, folder = _request(context, flask_vector, output, plan)
-        actual, _ = _verified_row(req, binary, folder, calibration, allow_cache=True)
-        expected = _compact(req, actual, row["source"], plan)
+        if grouped and row["index"]<verified_group_end:
+            need(row.get("profileset_group_start")==verified_group_start,
+                 "LAB151_GROUP_JOURNAL_MEMBERSHIP_DRIFT")
+        if grouped and "profileset_group_start" in row:
+            start=row["profileset_group_start"]
+            need(type(start) is int and 0<=start<=row["index"],"LAB131_GROUP_INDEX")
+            if start not in verified_groups:
+                root=groups.group_root(output,start)
+                group_plans=groups.load(root/"plan.json")["plans"]
+                need(start==len(observations) and len(group_plans)>=2 and
+                     start+len(group_plans)<=len(stored),"LAB131_GROUP_JOURNAL_CONTIGUITY")
+                need([p["index"] for p in group_plans]==list(range(start,start+len(group_plans))),
+                     "LAB151_GROUP_PLAN_INDEX_DRIFT")
+                verified_group_start=start
+                verified_group_end=start+len(group_plans)
+                group_requests=[_request(context,flask_vector,output,p)[0] for p in group_plans]
+                projected,actuals,_=groups.execute_or_replay(root,group_plans,group_requests,binary,cache_only=True)
+                verified_groups[start]=[
+                    _compact(q,a,"NEW_NATIVE",p)|{"profileset_group_start":start}
+                    for q,a,p in zip(projected,actuals,group_plans)]
+            offset=row["index"]-start
+            need(0<=offset<len(verified_groups[start]),"LAB131_GROUP_ROW_OFFSET")
+            expected=verified_groups[start][offset]
+        else:
+            need("profileset_group_start" not in row,"LAB131_UNSEALED_GROUP_ROW")
+            req, folder = _request(context, flask_vector, output, plan)
+            actual, _ = _verified_row(req, binary, folder, calibration, allow_cache=True)
+            expected = _compact(req, actual, row["source"], plan)
         # Old v291 journals omitted a real seed. When every original
         # input/JSON2/receipt SHA has been revalidated above, permit only
         # that single missing metadata field and keep the old journal bytes.
@@ -960,6 +1026,7 @@ def run(context, flask_vector, binary, output, *,
         }
         need(pending == expected_pending, "V304_PENDING_PLAN_DRIFT")
     attempts = _count_attempts(output)
+    if grouped: attempts += sum("profileset_group_start" in row for row in stored)
     need(attempts <= max_native_calls, "PREVIOUS_NATIVE_ATTEMPTS_EXCEED_BUDGET")
     need(attempts >= len(stored), "JOURNAL_WITHOUT_NATIVE_ATTEMPT")
     if torn_tail:
@@ -1034,6 +1101,60 @@ def run(context, flask_vector, binary, output, *,
             if pending is None and attempts >= max_native_calls:
                 status = "BUDGET_EXHAUSTED"
                 break
+            if grouped and pending is None:
+                remaining=max_native_calls-attempts
+                if max_new_native_this_invocation is not None:
+                    remaining=min(remaining,max_new_native_this_invocation-new_this_invocation)
+                root=groups.group_root(output,len(observations))
+                old_plan=root/"plan.json"
+                if old_plan.is_file():
+                    plans=groups.load(old_plan)["plans"]
+                    need(2<=len(plans)<=research_profileset_group_size and
+                         len(plans)<=max_native_calls-attempts,"LAB151_SAVED_GROUP_BUDGET_DRIFT")
+                    if len(plans)>remaining and not (root/"complete.json").is_file():
+                        status="PAUSED_INVOCATION_NATIVE_BUDGET";break
+                    allowed=len(plans)
+                else:
+                    allowed=min(research_profileset_group_size,max(0,remaining))
+                if allowed>=2:
+                    prefix=groups.independent_global_prefix(
+                        observations,total=B,lower=lower,upper=upper,
+                        native_calls_used=attempts,max_native_calls=max_native_calls,
+                        max_group=allowed,invocation_calls_remaining=allowed,
+                        pending_exists=False,scout_iterations=scout_iters,
+                        confirmation_iterations=confirm_iters,max_iterations=confirm_iters)
+                    plans=[{"index":a["index"],"phase":a["next_request"]["phase"],
+                            "target":a["next_request"]["target"],"iterations":a["next_request"]["iterations"],
+                            "decision":a["decision"]} for a in prefix["actions"]]
+                    if old_plan.is_file():
+                        need(groups.load(old_plan)["plans"]==plans,"LAB131_RETRY_PLAN_DRIFT")
+                    if len(plans)>=2:
+                        requests=[_request(context,flask_vector,output,p)[0] for p in plans]
+                        eligible=all(groups.eligible_profile(r) for r in requests)
+                        if old_plan.is_file():need(eligible,"LAB131_RETRY_PROFILE_DRIFT")
+                        if eligible:
+                            if cache_only and not (root/"complete.json").is_file():
+                                status="PAUSED_CACHE_ONLY";break
+                            if cancel_file and pathlib.Path(cancel_file).exists():
+                                status="PAUSED_USER_CANCEL";break
+                            projected,actuals,fresh=groups.execute_or_replay(
+                                root,plans,requests,binary,cache_only=cache_only)
+                            rows=[_compact(q,a,"NEW_NATIVE",p)|{"profileset_group_start":len(observations)}
+                                  for q,a,p in zip(projected,actuals,plans)]
+                            # Single atomic commit for the small whole-group journal.
+                            # A complete receipt without journal commit is replayed
+                            # on the next explicit invocation; no duplicate Native.
+                            groups.atomic_bytes(journal_path,b"".join(_journal_line(r) for r in observations+rows))
+                            observations.extend(rows)
+                            attempts+=len(rows)
+                            if fresh:new_this_invocation+=len(rows)
+                            else:cached_this_invocation+=len(rows)
+                            atomic(progress_path,{"schema":SCHEMA,"status":"CHECKPOINTED",
+                                "completed_cases":len(observations),"native_attempts_cumulative":attempts,
+                                "new_native_this_invocation":new_this_invocation,
+                                "verified_cached_this_invocation":cached_this_invocation,
+                                "last_case_key":rows[-1]["case_key"],"global_optimum_proven":False})
+                            continue
             if pending is None:
                 if model_guided_multiregion:
                     proposed=model_guided.next_plan(
@@ -1229,7 +1350,8 @@ def run(context, flask_vector, binary, output, *,
                 "schema": SCHEMA, "status": status,
                 "error": type(exc).__name__ + ":" + str(exc),
                 "completed_cases": len(observations),
-                "native_attempts_cumulative": _count_attempts(output),
+                "native_attempts_cumulative": (_count_attempts(output)+sum("profileset_group_start" in row for row in observations) if grouped else _count_attempts(output)),
+                **({"experimental_profileset_group":_group_execution_cost(output)} if grouped else {}),
                 "global_optimum_proven": False})
         except Exception as persist_error:
             # Failure reporting is best-effort. Even recounting the original
@@ -1271,6 +1393,10 @@ def run(context, flask_vector, binary, output, *,
               "confidence_for_display": 0.95,
               "no_global_optimum_proof": True,
               "native_cases_not_to_be_confused_with_iterations": True}
+    if grouped:
+        report["experimental_profileset_group"]=_group_execution_cost(output)|{
+            "logical_candidate_count":attempts,"max_group_size":research_profileset_group_size,
+            "cancel":"finish_group_then_pause","product_portable_cache_admission":False}
     if case_timing_trace:
         if local_lookup_trace is not None:
             report["experimental_local_cache_lookup"]=local_lookup_trace
@@ -1307,6 +1433,8 @@ def run(context, flask_vector, binary, output, *,
         "native_attempts_cumulative": attempts,
         "new_native_this_invocation": new_this_invocation,
         "verified_cached_this_invocation": cached_this_invocation,
+        **({"experimental_profileset_group":report["experimental_profileset_group"]}
+           if grouped else {}),
         "global_optimum_proven": False})
     if open_folder and os.name == "nt":
         try:
