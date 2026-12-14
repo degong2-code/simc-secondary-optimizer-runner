@@ -123,7 +123,7 @@ def fresh_unestablished(folder, budget):
             and not any(generated.glob("v291_longrun_*")))
 
 
-def _existing_selected_stage(folder, budget, manifest, saved):
+def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing=None):
     """Recheck a complete selected v436 runtime fork, not a cached admission.
 
     Parent establishment already made the exact fork. In the worker verify
@@ -183,7 +183,9 @@ def _existing_selected_stage(folder, budget, manifest, saved):
     # Do not accept a config whose original manifest changed during checking.
     need(saved["manifest_sha256"]==source_identity(folder),
          "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
-    upgraded=entry.source(stage/"manifest.json")
+    if _prepare_timing is not None:_prepare_timing("V293_STAGED_BYTES_VERIFIED")
+    upgraded=entry.source(stage/"manifest.json",
+        **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
     need(upgraded["plan"].get("budget_source")==
              "ADMITTED_SELECTED_FRESH_SEASON_B8_V436" and
          upgraded["plan"].get("selected_source_replay_recomputed_at_native_entry") is True
@@ -195,21 +197,28 @@ def _existing_selected_stage(folder, budget, manifest, saved):
     return upgraded
 
 
-def prepare(folder, budget):
+def prepare(folder, budget, *, _prepare_timing=None):
     """Re-authenticate the product source and typed budget; zero Native."""
     manifest = source_manifest(folder)
     saved=config(folder)
-    staged=_existing_selected_stage(folder,budget,manifest,saved)
+    if _prepare_timing is not None:_prepare_timing("V293_CONFIG_VERIFIED")
+    staged=_existing_selected_stage(folder,budget,manifest,saved,
+        **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
     if staged is not None:
+        if _prepare_timing is not None:_prepare_timing("V293_SCOUT_REBIND_BEGIN")
         return dict(staged,context=rebind_scout_iterations(
             staged["context"],selected_scout_iterations(saved)))
-    ready = entry.source(manifest)
+    if _prepare_timing is not None:_prepare_timing("V293_ORIGINAL_SOURCE_FALLBACK")
+    source_loader=(entry.source if _prepare_timing is None else
+                   lambda path:entry.source(path,_prepare_timing=_prepare_timing))
+    ready = source_loader(manifest)
     original_cap = ready["context"]["bundle"]["prepared"]["scenario"][
         "scenario"]["runtime"]["max_native_calls"]
     need(type(original_cap) is int and original_cap < budget,
          "V293_LONGRUN_NEEDS_DISTINCT_TYPED_BUDGET")
+    if _prepare_timing is not None:_prepare_timing("V293_EXTENDED_STAGE_BEGIN")
     staged, new_manifest = durable.stage_extended_manifest(
-        ready, manifest, budget, source_loader=entry.source)
+        ready, manifest, budget, source_loader=source_loader)
     stage = stage_path(folder, budget)
     need(new_manifest == (stage / "manifest.json") and
          staged["paths"]["output_dir"] == stage / "simc_results" and
@@ -218,6 +227,7 @@ def prepare(folder, budget):
             ready["context"]["identity"]["approved_final_T"],
          "V293_STAGE_OR_APPROVED_BUDGET_DRIFT")
     n=selected_scout_iterations(config(folder))
+    if _prepare_timing is not None:_prepare_timing("V293_SCOUT_REBIND_BEGIN")
     return dict(staged,context=rebind_scout_iterations(staged["context"],n))
 
 
@@ -330,14 +340,41 @@ def run_worker(folder, budget, batch, *, cache_only=False,
          "V293_IMPORT_MUST_BE_ZERO_NATIVE")
     acquired = False
     failure_stage = "SESSION_PREPARE"
+    # Use the existing developer trace flag and worker log, not a new
+    # journal or receipt. A failed/partial diagnostic cannot admit anything.
+    timing=None
+    if case_timing_trace and not cache_only and not portable_archive:
+        import time
+        started=time.perf_counter()
+        marks=[]
+        def timing(name):
+            if len(marks)<64:
+                marks.append({"phase":name,"elapsed_seconds":time.perf_counter()-started})
+        timing("V293_WORKER_ENTRY")
+        def emit_timing(status):
+            try:
+                print("V293_WORKER_PREPARE_TIMING "+json.dumps({
+                    "schema":"v293_worker_prepare_timing_v1",
+                    "status":status,"marks":marks},allow_nan=False),flush=True)
+            except (OSError,ValueError):
+                pass  # A diagnostic log failure must not affect the worker.
+    preparation_logged=False
     try:
         with sessions.worker_lock(folder):
             acquired = True
+            if timing is not None:timing("V293_LOCK_ACQUIRED")
             saved = config(folder)
             need(saved is not None and saved["native_budget"] == budget,
                  "V293_SESSION_CONFIG_NOT_SEALED")
-            prepared = prepare(folder, budget)
+            if timing is not None:timing("V293_PREPARE_BEGIN")
+            prepared = prepare(folder, budget,
+                **({"_prepare_timing":timing} if timing is not None else {}))
+            if timing is not None:timing("V293_PREPARE_END")
             state(folder, "RUNNING")
+            if timing is not None:
+                timing("V293_RUNNING_STATE_WRITTEN")
+                emit_timing("PREPARED")
+                preparation_logged=True
             path = prepared["paths"]
             output = path["output_dir"]
             if portable_archive:
@@ -367,6 +404,9 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                   native_calls=result["new_native_this_invocation"])
             return 0
     except Exception as exc:
+        if timing is not None and not preparation_logged:
+            timing("V293_PREPARE_BLOCKED")
+            emit_timing("BLOCKED")
         # A competing worker owns the shared v106 lock. Never overwrite its
         # running status or cancel marker when this invocation is rejected.
         # Log the original exception even if the worker-state file cannot
