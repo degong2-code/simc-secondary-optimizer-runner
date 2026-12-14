@@ -143,5 +143,56 @@ class StageExecutionEngineTests(unittest.TestCase):
                             second["files"]["helper.py"])
 
 
+    def test_v218_profile_code_fingerprint_preserves_generic_contract(self):
+        import v218_v098_profile_stage_adapter as profile
+        from unittest import mock
+        runner=self.root/"runner"
+        runner.mkdir()
+        (runner/"entry.py").write_text(
+            "import missing\nfrom pkg import child\n"
+            "class C:\n    def f(self):\n        try:\n"
+            "            import nested\n        except Exception:\n"
+            "            import fallback\n"
+            "async def f():\n    match 1:\n        case 1:\n"
+            "            import async_child\nfrom . import ignored\n",
+            encoding="utf8")
+        (runner/"pkg").mkdir()
+        (runner/"pkg/__init__.py").write_text("",encoding="utf8")
+        for name in ("pkg/child","nested","fallback","async_child","ignored"):
+            (runner/(name+".py")).write_text("value=1\n",encoding="utf8")
+        entries=[runner/"entry.py"]
+        optimized=profile._profile_module_dependency_fingerprint
+        first=stage.module_dependency_fingerprint(entries)
+        self.assertEqual(optimized(entries),first)
+        self.assertNotIn("ignored.py",first["files"])
+        (runner/"missing.py").write_text("value=2\n",encoding="utf8")
+        second=optimized(entries)
+        self.assertNotEqual(second,first)
+        self.assertEqual(second,stage.module_dependency_fingerprint(entries))
+        (runner/"missing.py").unlink()
+        self.assertEqual(optimized(entries),first)
+        (runner/"nested.py").write_text("invalid !!!",encoding="utf8")
+        with self.assertRaisesRegex(stage.StageExecutionBlocked,
+                                    "STAGE_CODE_DEPENDENCY_PARSE_FAILED:SyntaxError"):
+            optimized(entries)
+        (runner/"nested.py").write_text("value=3\n",encoding="utf8")
+        with mock.patch.object(stage,"MAX_CODE_MODULES",2):
+            with self.assertRaisesRegex(stage.StageExecutionBlocked,
+                                        "STAGE_CODE_DEPENDENCY_CLOSURE_TOO_LARGE"):
+                optimized(entries)
+        # The actual profile owner uses its scoped implementation, never
+        # a caller-supplied digest or a patched generic stage verifier.
+        profile._code_contract.cache_clear()
+        self.addCleanup(profile._code_contract.cache_clear)
+        actual_entries=[profile.__file__,ROOT/"runner/v113_local_web_api.py"]
+        reference=stage.module_dependency_fingerprint(actual_entries)
+        with mock.patch.object(stage,"module_dependency_fingerprint",
+                               side_effect=AssertionError("UNEXPECTED_GENERIC_CALL")):
+            self.assertEqual(profile._code_contract(),reference)
+            self.assertEqual(profile._code_contract(),reference)
+        self.assertEqual(profile._code_contract.cache_info().misses,1)
+        self.assertEqual(profile._code_contract.cache_info().hits,1)
+
+
 if __name__=="__main__":
     unittest.main()
