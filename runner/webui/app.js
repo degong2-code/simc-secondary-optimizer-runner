@@ -1542,6 +1542,11 @@ function syncExecutionReviewControls(){
   if(!mode||!group)return;
   group.disabled=mode.value!=="lean";
   if(group.disabled)group.value="0";
+  const policy=$("execution-search-policy");
+  if(policy){
+    policy.disabled=mode.value!=="lean"||Number(group.value)<24;
+    if(policy.disabled)policy.value="v290";
+  }
 }
 function readExecutionReviewControls(){
   const mode=$("execution-report-mode"),group=$("execution-profileset-size");
@@ -1549,6 +1554,10 @@ function readExecutionReviewControls(){
   const pairs={lean:{report_details:false,collect_action_sequence:false},
     details:{report_details:true,collect_action_sequence:false},
     full:{report_details:true,collect_action_sequence:true}};
+  const policy=$("execution-search-policy")?.value??"v290";
+  if(!["v290","cubic24"].includes(policy))throw Error("EXECUTION_SEARCH_POLICY_INVALID");
+  if(policy==="cubic24"&&(mode.value!=="lean"||Number(group.value)<24))
+    throw Error("Cubic64는 경량 보고서 및 최대 24개 이상의 묶음 실행이 필요합니다.");
   if(mode.value==="legacy")return {};
   if(!Object.hasOwn(pairs,mode.value))throw Error("EXECUTION_REPORT_MODE_INVALID");
   const out={report_options:pairs[mode.value]};
@@ -1556,6 +1565,11 @@ function readExecutionReviewControls(){
     const size=Number(group.value);
     if(!Number.isInteger(size)||size<2||size>64)throw Error("EXECUTION_PROFILESET_SIZE_INVALID");
     out.research_profileset_group_size=size;
+  }
+  if(policy==="cubic24"){
+    if(!Number.isInteger(out.research_profileset_group_size)||out.research_profileset_group_size<24)
+      throw Error("Cubic64 묶음 실행 조건을 확인하세요.");
+    out.research_cubic24=true;
   }
   return out;
 }
@@ -1574,6 +1588,8 @@ function setExecutionReviewControls(source){
     }
     group.value=String(size);
   }else group.value="0";
+  const policy=$("execution-search-policy");
+  if(policy)policy.value=source?.research_cubic24===true?"cubic24":"v290";
   syncExecutionReviewControls();
 }
 function readCombatExecutionControls(){
@@ -9076,6 +9092,12 @@ function renderProgress(data) {
     ({BUDGET_EXHAUSTED:finished?"탐색 완료":"탐색 상한 도달 · 결과 확인 필요",PAUSED_USER_CANCEL:"중단됨 · 재개 가능",PAUSED_ELAPSED_BUDGET:"시간 제한 도달 · 재개 가능",PAUSED_INVOCATION_NATIVE_BUDGET:"중단된 계산 · 재개 가능",PAUSED_CACHE_ONLY:"캐시 조회 완료 · 재개 가능",NOT_STARTED:"계산 대기"})[worker]||status;
   if(state.longrunEnabled&&!data.active&&n===0&&(cancelled||paused))
     $("stage-text").textContent+=" · 아직 완료한 후보가 없습니다.";
+  if(data.research_cubic24===true){
+    const stage={0:1,24:2,40:3,56:4}[n];
+    if(stage&&Number.isInteger(data.next_wave_candidates)&&data.next_wave_candidates>0)
+      $("stage-text").textContent+=" · Cubic64 "+stage+"/4단계 · "+data.next_wave_candidates+"개 묶음";
+    else if(n===64)$("stage-text").textContent+=" · Cubic64 4단계 완료";
+  }
   const diagnostic=data?.failure_diagnostic;
   if(state.longrunEnabled&&!data.active&&diagnostic){
     const stages={SESSION_PREPARE:"세션 준비",NATIVE_OR_REPLAY:"후보 실행·기존 결과 재검증",PORTABLE_IMPORT:"기존 결과 가져오기"};
@@ -9203,6 +9225,7 @@ function renderResultContext(doc){
     ["종족",displayRace(p.race??ch.race)],
     ["목표 ilvl",u.target.ilevel],["최종 CHMV 입력",u.target.final_T??"자동"],
     ["단일 스탯 최대 비중",u.max_single_stat_percent==null?null:u.max_single_stat_percent+"%"],
+    ...(u.combat?.research_cubic24===true?[["저장된 탐색 방식","Cubic64 (24 / 16 / 16 / 8)"]]:[]),
     ["게임 빌드",doc.game_build],["SimC revision",doc.revision],
     ["Native 보고 revision",doc.simc_reported_revision]
   ]);
@@ -12294,6 +12317,7 @@ async function requestEnvironmentWorkspaceChange(action){
 }
 function registerHandlers() {
   $("execution-report-mode")?.addEventListener("change",syncExecutionReviewControls);
+  $("execution-profileset-size")?.addEventListener("change",syncExecutionReviewControls);
   syncExecutionReviewControls();
   $("season-module-refresh").addEventListener("click",prepareSeasonModuleModels);
   $("season-module-discover").addEventListener("click",discoverSeasonInputs);
@@ -12312,7 +12336,7 @@ function registerHandlers() {
   const resultBoundInputIds=new Set([
     "class-choice","spec","race","talents","ilevel","manual-t-mode","final_T",
     "max-single-stat-percent","trinket1","trinket2","targets","duration",
-    "combat-variation","combat-fixed-time","execution-report-mode","execution-profileset-size","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
+    "combat-variation","combat-fixed-time","execution-report-mode","execution-profileset-size","execution-search-policy","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
     "season-target-socket-count","season-existing-special-gem-id",
     "season-selected-flask-id","season-verified-flask",
     "optimizer-oil-enabled","optimizer-oil-use-mode","optimizer-oil-loadout",

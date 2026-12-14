@@ -166,6 +166,18 @@ def main():
             lean={"report_options":{"report_details":False,"collect_action_sequence":False},
                   "research_profileset_group_size":14}
             assert driver.execute_script("return readExecutionReviewControls()")==lean
+            policy=Select(driver.find_element(By.ID,"execution-search-policy"))
+            assert not policy._el.is_enabled()
+            group.select_by_value("24")
+            assert policy._el.is_enabled()
+            policy.select_by_value("cubic24")
+            cubic={**lean,"research_profileset_group_size":24,"research_cubic24":True}
+            assert driver.execute_script("return readExecutionReviewControls()")==cubic
+            group.select_by_value("14")
+            assert not policy._el.is_enabled()
+            assert driver.execute_script("return readExecutionReviewControls()")==lean
+            driver.execute_script("setExecutionReviewControls(arguments[0])",cubic)
+            assert driver.execute_script("return readExecutionReviewControls()")==cubic
             mode.select_by_value("details")
             assert not group._el.is_enabled()
             assert driver.execute_script("return readExecutionReviewControls()")=={
@@ -180,7 +192,7 @@ def main():
             assert driver.execute_script("return readExecutionReviewControls()")==restored
             driver.execute_script("setExecutionReviewControls({})")
             assert driver.execute_script("return readExecutionReviewControls()")=={}
-            mode.select_by_value("lean");group.select_by_value("14")
+            mode.select_by_value("lean");group.select_by_value("24");policy.select_by_value("cubic24")
             controls.update(driver.execute_script("return readExecutionReviewControls()"))
             click(review.find_element(By.TAG_NAME,"summary"))
             print("LAB155_EXECUTION_CONTROLS_BROWSER_PASS",flush=True)
