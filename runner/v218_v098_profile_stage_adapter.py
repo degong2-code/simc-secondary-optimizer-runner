@@ -35,7 +35,7 @@ def _code_contract():
 def profile_data_fingerprints(user,*,independent_334=False,
         independent_target_level=False,source_first_stage=False,
         current_season_product=False,source_catalog_path=None,
-        _source_catalog_fingerprint=None):
+        _source_catalog_fingerprint=None,_pure_catalog_snapshot=None):
     character=user.get("character") if type(user) is dict else None
     key=((character.get("class"),character.get("spec"))
          if type(character) is dict else None)
@@ -46,9 +46,19 @@ def profile_data_fingerprints(user,*,independent_334=False,
     catalog=None
     if pure_mode:
         # Decode and fingerprint the very same bytes, not two separate reads.
-        raw=_data_path(bootstrap.pure.DEFAULT_CATALOG).read_bytes()
+        path=_data_path(bootstrap.pure.DEFAULT_CATALOG)
+        if _pure_catalog_snapshot is None:
+            raw=path.read_bytes()
+            fingerprint=_fingerprint(raw)
+        else:
+            # v106 owns its base catalog SHA and passes the exact read
+            # within this call; standalone stage calls remain independent.
+            if _pure_catalog_snapshot["path"]!=path.resolve():
+                raise engine.StageExecutionBlocked("V218_PROFILE_DATA_INPUT_MISSING")
+            raw=_pure_catalog_snapshot["raw"]
+            fingerprint=dict(_pure_catalog_snapshot["value"])
         catalog=bootstrap.pure.validate_season(json.loads(raw.decode("utf8")))
-        data["pure_season_catalog"]=_fingerprint(raw)
+        data["pure_season_catalog"]=fingerprint
     source_free=bool(pure_mode and catalog is not None and
                      "/".join(key) in catalog["specializations"])
     if source_first_stage or (
@@ -80,7 +90,7 @@ def profile_data_fingerprints(user,*,independent_334=False,
 
 def session_identity(user,*,independent_334=False,independent_target_level=False,
         source_first_stage=False,current_season_product=False,source_catalog_path=None,
-        _source_catalog_fingerprint=None):
+        _source_catalog_fingerprint=None,_pure_catalog_snapshot=None):
     code=_code_contract()
     payload={"schema":SCHEMA,"stage_id":STAGE_ID,"stage_version":STAGE_VERSION,
         "code_sha256":code["sha256"],"code_module_count":code["module_count"],
@@ -90,7 +100,8 @@ def session_identity(user,*,independent_334=False,independent_target_level=False
             source_first_stage=source_first_stage,
             current_season_product=current_season_product,
             source_catalog_path=source_catalog_path,
-            _source_catalog_fingerprint=_source_catalog_fingerprint),
+            _source_catalog_fingerprint=_source_catalog_fingerprint,
+            _pure_catalog_snapshot=_pure_catalog_snapshot),
         "mode":{"independent_334":bool(independent_334),
                 "independent_target_level":bool(independent_target_level),
                 "source_first_stage":bool(source_first_stage),
