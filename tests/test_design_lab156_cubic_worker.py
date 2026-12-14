@@ -122,3 +122,32 @@ class CubicWorker(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"LAB154_NARROW_GEOMETRY"):
                     runner.cubic_preflight(ctx,F,out,max_native_calls=64,group_size=24)
             self.assertFalse(out.exists())
+
+    def test_addon_a_b_seal_same_explicit_planner(self):
+        # Actual existing HTTP and SQLite lifecycle, synthetic installed
+        # sources/workers. Verify only new planner input propagation.
+        from tests.test_design_lab153_integration import aweb,bweb
+        import sqlite3
+        for cls,field,folder_name in ((aweb.AddonAWeb,"request","_addon_a_campaigns"),
+                                      (bweb.BWeb,"payload","_addon_b_campaigns")):
+            f=cls();f.setUp();self.addCleanup(f.doCleanups)
+            payload=getattr(f,field)
+            controls=(payload if field=="request" else payload["base_request"])["controls"]
+            controls.update(report_options=PAIRS[0],research_profileset_group_size=24,research_cubic24=True)
+            if field=="request":f.test_real_http_campaign_checkpoint_and_core_calls()
+            else:f.test_exact_plan_lifecycle_restart_and_busy_lane()
+            paths=list((f.root/folder_name).glob("*/campaign.sqlite3"))
+            self.assertTrue(paths)
+            for path in paths:
+                with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True) as db:
+                    rows=db.execute("SELECT plan,effective_user FROM candidates").fetchall()
+                self.assertTrue(rows)
+                self.assertTrue(any(effective is not None for _,effective in rows))
+                for raw,effective in rows:
+                    c=json.loads(raw)["start_request"]["controls"]
+                    self.assertTrue(c["research_cubic24"])
+                    self.assertEqual(c["research_profileset_group_size"],24)
+                    if effective is not None:
+                        combat=json.loads(effective)["combat"]
+                        self.assertTrue(combat["research_cubic24"])
+                        self.assertEqual(combat["research_profileset_group_size"],24)
