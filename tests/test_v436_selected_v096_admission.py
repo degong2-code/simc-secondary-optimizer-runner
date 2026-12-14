@@ -425,7 +425,8 @@ class SelectedV436Receipt(unittest.TestCase):
         local.config_path(self.folder.parent).write_text(json.dumps(config),"utf8")
         # Test actual v436 replay/original-owner binding; synthetic downstream
         # context avoids pretending this fixture is a fully admitted Native run.
-        def load_staged(path):
+        def load_staged(path,**kwargs):
+            if "_prepare_timing" in kwargs:kwargs["_prepare_timing"]("V096_SOURCE_BEGIN")
             self.args.update(manifest_path=path,user_scenario=entry.read_object(path.parent/"scenario.json"))
             verified,_,replayer=self.invoke()
             self.assertEqual(verified["selected_session_identity_sha256"],self.future)
@@ -439,6 +440,11 @@ class SelectedV436Receipt(unittest.TestCase):
             out=local.prepare(self.folder.parent,12)
             load.assert_called_once_with(stage/"manifest.json")
             self.assertEqual(out["context"]["identity"]["scout_iterations"],35)
+            marks=[]
+            self.assertEqual(local.prepare(self.folder.parent,12,_prepare_timing=marks.append),out)
+            self.assertEqual(marks,["V293_CONFIG_VERIFIED","V293_STAGED_BYTES_VERIFIED",
+                                    "V096_SOURCE_BEGIN","V293_SCOUT_REBIND_BEGIN"])
+            self.assertEqual(load.call_count,2)
             # Even a semantically equivalent but changed original/child
             # file must fail the same byte comparison as the original writer.
             for file in (self.folder/"profile.simc",stage/"fillers.json",
@@ -449,12 +455,12 @@ class SelectedV436Receipt(unittest.TestCase):
                                             "LONGRUN_STAGED_SESSION_SOURCE_DRIFT"):
                     local.prepare(self.folder.parent,12)
                 file.write_bytes(raw)
-            self.assertEqual(load.call_count,1)
+            self.assertEqual(load.call_count,2)
             # Original replay mutation cannot ride the stage-copy shortcut.
             self.receipt.write_bytes(self.receipt.read_bytes()+b"\n")
             with self.assertRaisesRegex(entry.EntryBlocked,"REPLAY_BYTES_SHA_CHANGED"):
                 local.prepare(self.folder.parent,12)
-            self.assertEqual(load.call_count,2)
+            self.assertEqual(load.call_count,3)
 
     def test_longrun_rejects_any_non_cap_runtime_change(self):
         self._stage_selected_longrun()
@@ -524,8 +530,12 @@ class SelectedV436Receipt(unittest.TestCase):
                   "NO_DUPLICATE_CACHE_LOAD")),
               mock.patch.object(entry.oil_adapter,"prepare",
                                side_effect=RuntimeError("STOP_BEFORE_NUMERIC_PREP")) as prep):
+            marks=[]
             with self.assertRaisesRegex(RuntimeError,"STOP_BEFORE_NUMERIC_PREP"):
-                entry.source(self.folder/"manifest.json")
+                entry.source(self.folder/"manifest.json",_prepare_timing=marks.append)
+            self.assertEqual(marks,["V096_SOURCE_BEGIN","V217_INSTALLED_VERIFY_BEGIN",
+                "V217_INSTALLED_VERIFY_END","V098_SELECTED_PREVIEW_BEGIN",
+                "V098_SELECTED_PREVIEW_END","V091_RUNTIME_PREPARE_BEGIN"])
             binary_reads=[call for call in hashed.call_args_list
                           if pathlib.Path(call.args[0].name)==self.binary]
             self.assertEqual(len(binary_reads),1)
