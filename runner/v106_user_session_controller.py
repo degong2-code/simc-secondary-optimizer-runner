@@ -45,7 +45,8 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def source_catalog_identity(path,revision,package_manifest_path=None):
+def source_catalog_identity(path,revision,package_manifest_path=None,*,
+                            _stage_fingerprint=None):
     if path is None:
         need(package_manifest_path is None,
              "PACKAGE_MANIFEST_WITHOUT_SOURCE_CATALOG")
@@ -83,6 +84,10 @@ def source_catalog_identity(path,revision,package_manifest_path=None):
         need(0<len(package_raw)<=5_000_000,
              "V181_PACKAGE_MANIFEST_SIZE_INVALID")
         result["package_manifest_sha256"]=sha(package_raw)
+    if _stage_fingerprint is not None:
+        # Same verified bytes and hash used by v218 in this session_key call.
+        _stage_fingerprint.update(path=source_path,value={
+            "sha256":result["artifact_sha256"],"size":len(raw)})
     return result
 STARTER_CATALOG=(pathlib.Path(__file__).resolve().parents[1]/
     "integration_probes/catalog/v146_character_starter_examples.json")
@@ -459,6 +464,7 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
         identity["independent_334"]=True
     if independent_target_level:
         identity["independent_target_level"]=True
+    stage_fingerprint={}
     if current_season_product:
         # These additions affect opt-in sessions only. Old session identity
         # bytes are IDENTICAL to existing v106 across all prior modes.
@@ -491,10 +497,9 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
                 stage.TIER_PATH.read_bytes())
             identity["current_season_budget_sha256"]=sha(
                 stage.BUDGET_PATH.read_bytes())
-        identity["source_first_base_catalog_sha256"]=sha(
-            bootstrap.pure.DEFAULT_CATALOG.read_bytes())
         source_identity=source_catalog_identity(
-            source_catalog_path,revision,package_manifest_path)
+            source_catalog_path,revision,package_manifest_path,
+            _stage_fingerprint=stage_fingerprint)
         if source_identity is not None:
             identity["current_season_source_catalog"]=source_identity
         if fresh_installed_manifest_sha256 is not None:
@@ -504,7 +509,12 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
         user,independent_334=independent_334,
         independent_target_level=independent_target_level,
         current_season_product=current_season_product,
-        source_catalog_path=source_catalog_path)
+        source_catalog_path=source_catalog_path,
+        _source_catalog_fingerprint=stage_fingerprint or None)
+    if current_season_product:
+        # The stage has already validated and hashed the pure season bytes.
+        identity["source_first_base_catalog_sha256"]=identity["profile_stage"][
+            "data_fingerprints"]["pure_season_catalog"]["sha256"]
     return sha(canonical(identity).encode("utf8"))[:20],identity
 
 
