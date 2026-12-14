@@ -34,6 +34,7 @@ jobs:
           run-id: 49133244991
           github-token: ${{ github.token }}
           path: out/lab124-prior
+      # Lab124 retry: archived JSON2 optional total_iterations fix; bounded six-case run.
       - name: Six matched developer Native cases
         run: python -u integration_probes/design_lab124_report_compare.py --cli-zip out/lab124-cli-archive/simc-win64-cli-801e4fd-12.1.7.71423.zip --archived out/lab124-prior --out out/lab124-report
       - uses: actions/upload-artifact@v6
