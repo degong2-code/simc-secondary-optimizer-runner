@@ -252,6 +252,45 @@ def main():
             # input/catalog DOM. Check two more real HTTP polls.
             wait.until(lambda d:"2 / 64 사례" in d.find_element(By.CSS_SELECTOR,
                 ".lab83-progress").text)
+            # Real HTTP active snapshot is rendered as a full-plan position
+            # and an accessible committed-case bar, not an elapsed-time ETA.
+            assert driver.execute_script("""
+                const root=document.querySelector('.lab83-progress');
+                const bar=root.querySelector('.lab83-case-track');
+                return root.querySelector('.lab83-current').textContent.includes('1 / 2') &&
+                  bar?.getAttribute('role')==='progressbar' &&
+                  bar.getAttribute('aria-valuenow')==='2' &&
+                  bar.getAttribute('aria-valuemax')==='64' &&
+                  bar.firstChild.style.flexBasis==='3.125%';
+            """)
+            # Exercise exact captured 2/4 shape and zero/full/invalid counts
+            # through the same production renderer (no extra network/Native).
+            assert driver.execute_script("""
+                const root=document.createElement('div');
+                const snapshot={counts:{ACTIVE:1,PENDING:1,EXCLUDED:2},
+                  current:{ordinal:2,state:'ACTIVE'},paused:false};
+                const draw=(completed,attempts,budget)=>renderAddonProgress83(root,{
+                  snapshot:{...snapshot,current:{...snapshot.current,native_progress:{
+                    completed_cases:completed,native_attempts:attempts,
+                    native_budget:budget,worker_running:true}}},
+                  planned:4,driving:true});
+                for(const n of [0,32,64]){
+                  draw(n,n,64);
+                  const bar=root.querySelector('.lab83-case-track');
+                  if(!root.querySelector('.lab83-current').textContent.includes('2 / 4')||
+                     !root.textContent.includes('0 / 2개')||
+                     bar.getAttribute('aria-valuenow')!==String(n)||
+                     bar.firstChild.style.flexBasis!==String(n/64*100)+'%')return false;
+                }
+                draw(65,65,64);
+                if(root.querySelector('.lab83-case-track'))return false;
+                renderAddonProgress83(root,{snapshot,planned:4,driving:true});
+                if(root.querySelector('.lab83-case-track'))return false;
+                renderAddonProgress83(root,{snapshot:{counts:{COMPLETE:2,EXCLUDED:2},
+                  current:null,paused:false},planned:4});
+                return root.dataset.tone==='complete'&&root.textContent.includes('조합 계산 완료');
+            """)
+            print("ADDON_A_PLAN_POSITION_CASE_PROGRESS_BAR_PASS Native=0")
             before=driver.execute_script("""
                 window.savedDraftRail=document.querySelector('.lab83-draft').firstChild;
                 window.savedCraftCatalog=document.querySelector('.lab67-craft-catalog').firstChild;
