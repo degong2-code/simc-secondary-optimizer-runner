@@ -472,9 +472,43 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
                 return {str(p.relative_to(root)):p.read_bytes()
                         for p in root.rglob("*") if p.is_file()}
             before=snapshot()
+            # Exercise the real compact reader, receipt verifier and actual
+            # transitive code fingerprint. Timing is diagnostic, never a gate.
+            import time
+            review_path=(root/("source/"+eid+".json")).resolve()
+            reads=[]
+            open_original=pathlib.Path.open
+            def observed_open(path,*args,**kwargs):
+                if path.name==review_path.name and path.resolve()==review_path:
+                    reads.append(args[0] if args else kwargs.get("mode","r"))
+                return open_original(path,*args,**kwargs)
+            with mock.patch.object(pathlib.Path,"open",observed_open):
+                self.assertIsNone(owner._read_sealed_effect_option_overlay(
+                    root,BUILD,gear,base,generation_sha256="f"*64))
+                self.assertEqual(reads,[])
+                self.assertEqual(owner._read_sealed_effect_option_overlay(
+                    root,BUILD,gear,base,generation_sha256=pin),(expected,pin))
+                self.assertEqual(reads,["rb"])
             # A different compiler is not current admission authority.
             self.assertIsNone(read())
-            self.assertIsNone(read("f"*64))
+            reads.clear()
+            code_seconds=[];code_original=owner._effect_review_code_sha
+            def timed_code():
+                start=time.perf_counter()
+                value=code_original()
+                code_seconds.append(time.perf_counter()-start)
+                return value
+            with (mock.patch.object(pathlib.Path,"open",observed_open),
+                  mock.patch.object(owner,"_effect_review_code_sha",side_effect=timed_code)):
+                self.assertIsNone(read("f"*64))
+            self.assertEqual(len(code_seconds),1)
+            self.assertEqual(reads,["rb"])  # only default fallback, not wrong pin
+            print("A7_EFFECT_REPLAY_DIAGNOSTIC",
+                json.dumps({"fixture_review_bytes":review_path.stat().st_size,
+                    "wrong_pin_review_reads":0,"matching_pin_review_reads":1,
+                    "top_level_wrong_pin_default_fallback_reads":len(reads),
+                    "effect_code_closure_calls":len(code_seconds),
+                    "effect_code_closure_seconds":code_seconds[0]},sort_keys=True))
             old=read(gear["receipt_sha256"])
             self.assertEqual(old["candidate"],base)
             self.assertTrue(old["a7_historical_compact_semantics_rechecked"])
@@ -499,6 +533,22 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
                  {"a7_provenance":("source/"+aid+".json",
                     {**audit_doc,"public_candidate_count":999})})
             self.assertIsNone(read(pin))
+            # Current default effect rows still require the exact current
+            # compiler and original receipt/input/output contract.
+            current_inputs={**inputs,"code_sha256":owner._effect_review_code_sha()}
+            current_id=owner._derived_source_generation(
+                "season-bonus-effect-review",current_inputs)
+            current=seal(current_id,"bonus-effect-source-only-v1",current_inputs,
+                {"review":("source/"+current_id+".json",
+                    {**effect_doc,"source_identity":current_inputs})})
+            current_pin=owner.digest(owner.canonical({"gear":gear["receipt_sha256"],
+                "effect_review":current["receipt_sha256"]}).encode("utf8"))
+            self.assertEqual(owner._read_sealed_effect_option_overlay(
+                root,BUILD,gear,base),(expected,current_pin))
+            current_file=root/("source/"+current_id+".json")
+            current_file.write_bytes(current_file.read_bytes()+b" ")
+            self.assertIsNone(owner._read_sealed_effect_option_overlay(
+                root,BUILD,gear,base))
 
     def test_fixed_special_primary_consistency_in_base_and_refresh(self):
         import v167_product_season_gear_adapter as product_gear
