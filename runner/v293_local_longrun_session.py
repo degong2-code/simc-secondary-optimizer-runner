@@ -65,7 +65,10 @@ def config(folder):
          "V293_CONFIG_INVALID_FILE")
     doc = json.loads(path.read_text(encoding="utf8"))
     fields={"schema","native_budget","manifest_sha256"}
-    need(type(doc) is dict and set(doc) in (fields,fields|{"scout_iterations"}) and
+    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size"} and
+         ("research_profileset_group_size" not in doc or
+          (type(doc["research_profileset_group_size"]) is int and
+           2<=doc["research_profileset_group_size"]<=64)) and
          type(doc.get("scout_iterations",LEGACY_SCOUT_ITERATIONS)) is int and
          doc.get("scout_iterations",LEGACY_SCOUT_ITERATIONS) in ALLOWED_SCOUT_ITERATIONS and
          doc["schema"] == SCHEMA and
@@ -74,6 +77,23 @@ def config(folder):
          doc["manifest_sha256"] == source_identity(folder),
          "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
     return doc
+
+
+def requested_group_size(folder):
+    """Read the actual saved v106 user intent, not the caller's current form."""
+    path=pathlib.Path(folder)/"user.json"
+    if not path.is_file():
+        return None
+    user=durable.read_json(path)
+    combat=user["combat"]
+    if "research_profileset_group_size" not in combat:
+        return None
+    identity=durable.read_json(path.parent/"V106_SESSION_IDENTITY.json")
+    need(identity.get("schema")==sessions.SCHEMA and identity.get("user")==user and
+         sessions.sha(sessions.canonical(identity).encode("utf8"))[:20]==path.parent.name,
+         "LAB153_RESEARCH_USER_IDENTITY_DRIFT")
+    return durable.scenario.checked_research_group_size(
+        combat["research_profileset_group_size"],combat.get("report_options"))
 
 
 def selected_scout_iterations(saved):
@@ -234,7 +254,10 @@ def prepare(folder, budget, *, _prepare_timing=None):
 def establish(folder, budget):
     """Seal one opt-in long-run budget per existing v106 session."""
     existing = config(folder)
+    group_size=requested_group_size(folder)
     if existing is not None:
+        need(existing.get("research_profileset_group_size")==group_size,
+             "LAB153_GROUP_MODE_IMMUTABLE")
         need(existing["native_budget"] == budget,
              "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
     prepared = prepare(folder, budget)
@@ -246,6 +269,8 @@ def establish(folder, budget):
         # compatible with the prior product and portable-cache workflow.
         if n!=LEGACY_SCOUT_ITERATIONS:
             document["scout_iterations"]=n
+        if group_size is not None:
+            document["research_profileset_group_size"]=group_size
         durable.atomic(config_path(folder), document)
     return prepared
 
@@ -366,9 +391,15 @@ def run_worker(folder, budget, batch, *, cache_only=False,
             saved = config(folder)
             need(saved is not None and saved["native_budget"] == budget,
                  "V293_SESSION_CONFIG_NOT_SEALED")
+            group_size=saved.get("research_profileset_group_size")
+            need(group_size==requested_group_size(folder),"LAB153_GROUP_MODE_IMMUTABLE")
+            need(group_size is None or not portable_archive,"LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")
             if timing is not None:timing("V293_PREPARE_BEGIN")
             prepared = prepare(folder, budget,
                 **({"_prepare_timing":timing} if timing is not None else {}))
+            if group_size is not None:
+                combat=prepared["context"]["bundle"]["prepared"]["scenario"]["scenario"]["combat"]
+                durable.scenario.checked_research_group_size(group_size,combat.get("report_options"))
             if timing is not None:timing("V293_PREPARE_END")
             state(folder, "RUNNING")
             if timing is not None:
@@ -399,7 +430,8 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     recover_verified_journal_tail=True,
                     local_reuse_root=folder.parent if not cache_only else None,
                     open_folder=False,
-                    **({"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
+                    **({"research_profileset_group_size":group_size} if group_size is not None else
+                       {"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
             state(folder, result["status"],
                   native_calls=result["new_native_this_invocation"])
             return 0
@@ -458,6 +490,9 @@ def read_status(folder, active=False):
         "failure_diagnostic": failure_diagnostic(worker, progress, active),
         "native_budget": budget,
         "scout_iterations_per_CHMV":selected_scout_iterations(saved),
+        **({"research_profileset_group_size":saved["research_profileset_group_size"],
+            "profileset_execution":progress.get("experimental_profileset_group")}
+           if "research_profileset_group_size" in saved else {}),
         "progress": {
             "status": progress.get("status","NOT_STARTED"),
             "completed_jobs": completed, "planned_jobs": budget,
@@ -537,6 +572,8 @@ def _result_projection(folder,saved,report,result):
             "cache_hits_this_run":report["verified_cache_cases_this_invocation"],
             "scout_iterations_per_CHMV":selected_scout_iterations(saved),
             "user_result":result,
+            **({"profileset_execution":report["experimental_profileset_group"]}
+               if "experimental_profileset_group" in report else {}),
             "confirmed_selected_pair_95":report.get("confirmed_selected_pair_95"),
             "selected_from_multiple_candidates":True,
             "global_optimum_proven":False}
