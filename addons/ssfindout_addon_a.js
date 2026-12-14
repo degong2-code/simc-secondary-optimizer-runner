@@ -10,7 +10,7 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
  const done=validCounts?(counts.COMPLETE??0):null;
  const attention=entries.some(([k])=>['HELD','UNRESOLVED'].includes(k));
  const active=['ACTIVE','LAUNCHING','PREPARING'].includes(snapshot?.current?.state)||entries.some(([k])=>['ACTIVE','LAUNCHING','PREPARING'].includes(k));
- const finished=validCounts&&total>0&&done===total&&(!num(planned)||planned===total);
+ const finished=validCounts&&total>0&&done>0&&done+(counts.EXCLUDED??0)===total&&(!num(planned)||planned===total);
  const title=error?'상태 확인 필요':stopping?'중단 요청 중':snapshot?.paused&&active?'현재 '+kind+' 종료 대기':snapshot?.paused?'일시 중지':driving?'순차 계산 중':checking?'상태 확인 중':attention?'확인 필요':finished?kind+' 계산 완료':active?'서버 실행 상태 확인':snapshot?'저장된 실행 상태':'상태 미확인';
  const tone=error||attention?'attention':finished&&!snapshot?.paused&&!stopping?'complete':'normal';
  const p=snapshot?.current?.native_progress;
@@ -31,7 +31,14 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
    const legend=E('div','','lab83-legend');for(const [k,n] of entries){const el=E('span');const dot=E('i');dot.dataset.state=k;el.append(dot,E('span',labels[k]||k),E('strong',fmt(n)));legend.append(el);}root.append(legend);
    if(num(planned)&&planned!==total)root.append(E('p','계획 수와 상태 집계가 다릅니다.','lab83-muted'));
  }else root.append(E('p',kind+' 상태 집계 미확인','lab83-muted'));
- if(snapshot?.current?.ordinal!=null){const current=E('div','','lab83-current');current.append(E('span','현재 '+kind),E('strong','#'+String(snapshot.current.ordinal)+' · '+(labels[snapshot.current.state]||snapshot.current.state||'상태 미확인')));root.append(current);}
+ if(snapshot?.current?.ordinal!=null){
+   const ordinal=snapshot.current.ordinal;
+   // The ordinal is the position in the full saved plan, including exclusions.
+   // The separate coverage row below counts only eligible combinations.
+   const position=kind==='조합'&&validCounts&&(!num(planned)||planned===total)&&num(ordinal)&&ordinal>0&&ordinal<=total
+     ?fmt(ordinal)+' / '+fmt(total):'#'+String(ordinal);
+   const current=E('div','','lab83-current');current.append(E('span','현재 '+kind),E('strong',position+' · '+(labels[snapshot.current.state]||snapshot.current.state||'상태 미확인')));root.append(current);
+ }
  if(kind==='조합'&&validCounts&&eligible>0){
    const coverage=E('div','','lab83-progress-meta');
    coverage.append(E('span','현재 계산 대상 완료'),E('strong',fmt(done)+' / '+fmt(eligible)+'개'));
@@ -41,6 +48,15 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
    const label=live.worker_running?'탐색 작업자 실행 중':'작업자 실행 확인 중';
    const line=E('div','','lab83-progress-meta');line.append(E('span',label),E('strong',fmt(live.completed_cases)+' / '+fmt(live.native_budget)+' 사례'));
    root.append(line);
+   // Count committed cases, not attempted calls or inferred elapsed time.
+   // No bar is rendered when the existing receipt has no valid counters.
+   const track=E('div','','lab83-track lab83-case-track');track.style.gap='0';
+   track.setAttribute('role','progressbar');track.setAttribute('aria-label','현재 조합 완료 사례 (상한 기준)');
+   track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax',String(live.native_budget));
+   track.setAttribute('aria-valuenow',String(live.completed_cases));
+   const fill=E('span');fill.dataset.state=live.completed_cases===live.native_budget?'COMPLETE':'ACTIVE';
+   fill.style.flexBasis=(100*live.completed_cases/live.native_budget)+'%';fill.style.flexGrow='0';
+   track.append(fill);root.append(track);
    root.append(E('p','Native 시도 '+fmt(live.native_attempts)+'회 · 상한 기준, 마지막 확인 기록','lab83-muted'));
  }
  if(snapshot?.current?.detail)root.append(E('p',String(snapshot.current.detail),'lab83-detail-text'));
