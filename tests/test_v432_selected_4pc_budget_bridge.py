@@ -406,5 +406,27 @@ class B8BudgetPreflight(unittest.TestCase):
             self.run_bridge()
 
 
+    def test_scoped_environment_G_row_only_for_matching_installed_owner(self):
+        baseline=self.run_bridge()
+        key=cache_mod.digest(bridge._bare(self.base["head"],self.cache["season"]))
+        row=self.cache["variants"][key]
+        self.doc["simc_revision"]="1"*40
+        self.doc["trusted_budget_component_source_identities"]={"G":{
+            "source_sha256":"f"*64,"source_verification":"EXACT_NATIVE"}}
+        scope={"game_build":self.doc["game_build"],"source_revision":self.doc["simc_revision"],
+               "source_season":"simc_"+self.doc["game_build"].replace(".","_"),
+               "source_sha256":"f"*64,"native_receipt_sha256":"a"*64,
+               "profile_receipt_sha256":"b"*64}
+        row["metadata"][cache_mod.ENVIRONMENT_G_SCOPE]=scope
+        equal=self.run_bridge()
+        self.assertEqual(equal["base_B"],baseline["base_B"])
+        self.assertEqual(equal["final_T"],baseline["final_T"])
+        self.assertEqual(equal["fixed_L_in_G_once"],baseline["fixed_L_in_G_once"])
+        scope["game_build"]="12.2.0.99999"
+        rejected=self.run_bridge()
+        self.assertEqual(rejected["status"],"B8_EXACT_CHANGED_STATIC_VARIANTS_PENDING")
+        self.assertEqual(len(rejected["missing_exact_native_variants"]),1)
+
+
 if __name__ == "__main__":
     unittest.main()

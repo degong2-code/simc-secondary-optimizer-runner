@@ -19,6 +19,7 @@ import zipfile
 
 SCHEMA = "simc_static_item_cache_v046"
 SEASON = "midnight_s2"
+ENVIRONMENT_G_SCOPE = "v277_installed_G_session_scope"
 STATS = ("crit_rating", "haste_rating", "mastery_rating", "versatility_rating")
 PRIMARY = ("strength", "agility", "intellect", "stragiint", "stamina", "armor")
 MAX_VARIANTS = 10000
@@ -315,6 +316,19 @@ def request_correction(cache,request):
     return {"status":"EXPLICIT_CORRECTION_APPLIED",
             "previous_digest":prior_digest,"new_digest":entry["static_digest"]}
 
+def environment_G_scope(record):
+    metadata=record.get("metadata")
+    return metadata.get(ENVIRONMENT_G_SCOPE) if type(metadata) is dict else None
+
+
+def without_environment_G_records(cache):
+    variants=cache["variants"]
+    if not any(environment_G_scope(row) is not None for row in variants.values()):
+        return cache
+    return {**cache,"variants":{k:r for k,r in variants.items()
+                                if environment_G_scope(r) is None}}
+
+
 def selected_gear_sum(cache,identities):
     """Add only exact same resolved variants; trinket stat outside G."""
     need(type(identities) is list and len(identities)>0,"NO_SELECTED_GEAR")
@@ -323,7 +337,8 @@ def selected_gear_sum(cache,identities):
     for identity in identities:
         need(type(identity) is dict,"GEAR_IDENTITY_INVALID")
         key=digest(identity);item=cache["variants"].get(key)
-        need(item is not None,"CACHE_MISS_NOT_ZERO:"+str(identity.get("item_id")))
+        need(item is not None and environment_G_scope(item) is None,
+             "CACHE_MISS_NOT_ZERO:"+str(identity.get("item_id")))
         # Duplicate ring/trinket slot identities are permitted only when
         # callers explicitly supply distinct slot keys; otherwise fail.
         slot=identity.get("slot")

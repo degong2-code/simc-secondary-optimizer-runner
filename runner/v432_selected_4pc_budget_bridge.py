@@ -52,11 +52,26 @@ def _bare(row, season):
     }
 
 
-def _native(cache, identity):
+def _native(cache, identity, *, installed_document=None):
     key = static_cache.digest(identity)
     record = cache["variants"].get(key)
     if record is None:
         return None
+    scope=static_cache.environment_G_scope(record)
+    if scope is not None:
+        doc=installed_document or {}
+        owner=(doc.get("trusted_budget_component_source_identities") or {}).get("G") or {}
+        if (type(scope) is not dict or scope.get("game_build")!=doc.get("game_build")
+                or scope.get("source_revision")!=doc.get("simc_revision")
+                or scope.get("source_season")!="simc_"+str(doc.get("game_build","")).replace(".","_")
+                or owner.get("source_verification")!="EXACT_NATIVE"
+                or scope.get("source_sha256")!=owner.get("source_sha256")
+                or scope.get("source_sha256")!=record.get("metadata",{}).get("native_json_sha256")
+                or any(type(scope.get(k)) is not str or
+                       budget_contract.SHA.fullmatch(scope[k]) is None
+                       for k in ("source_sha256","native_receipt_sha256","profile_receipt_sha256"))
+                or identity.get("options")!={} or identity.get("ilevel")!=doc.get("target_ilevel")):
+            return None
     need(record.get("source_kind") in {
         "NATIVE_JSON2_RESOLVED_VARIANT",
         "USER_REQUESTED_MANUAL_CORRECTION"} and
@@ -273,7 +288,7 @@ def reconcile(*, baseline_rows, final_rows, final_groups,
         ident = _bare(row, season)
         key = static_cache.digest(ident)
         if key not in observed:
-            observed[key] = _native(native_cache, ident)
+            observed[key] = _native(native_cache, ident, installed_document=doc)
         if observed[key] is None and required:
             missing.append({
                 "slot": row["slot"], "item_id": row["item_id"],

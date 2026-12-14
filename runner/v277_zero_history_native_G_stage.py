@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
+import v046_static_item_cache as static
 
 import v222_season_budget_contract as budget
 import v229_simc_only_source_seed as seed
@@ -156,6 +158,130 @@ def _verified_cached(receipt, *, output, profile_receipt, binary_sha,
             "environment_ready":False}
 
 
+def _reuse_locator(root, native_sha):
+    return root/"source"/("v277_G_owner_"+native_sha+".json")
+
+
+def _remember_reuse_locator(root, output, profile, profile_receipt, outcome):
+    """Optional direct locator, not authority; original receipt stays intact."""
+    if outcome.get("status")!="G_NATIVE_NUMERIC_REFERENCE_OBSERVED_JFO_PENDING":
+        return
+    try:
+        target=_reuse_locator(root,outcome["native_json2_sha256"])
+        if target.exists() or target.is_symlink():
+            return
+        value={"folder":output.resolve().relative_to(root.resolve()).as_posix(),
+               "profile":profile.resolve().relative_to(root.resolve()).as_posix(),
+               "profile_receipt":profile_receipt.resolve().relative_to(root.resolve()).as_posix(),
+               "native_receipt_sha256":outcome["native_receipt_sha256"]}
+        with target.open("x",encoding="utf8") as stream:
+            json.dump(value,stream,sort_keys=True,separators=(",",":"))
+    except (OSError,ValueError,TypeError,KeyError):
+        return
+
+
+def reuse_installed_plain_records(*, sessions_root, environment_result, identities):
+    """All requested exact bare variants or none, with no Native/network.
+
+    The installed G source SHA, not a locator, authorizes source lookup.
+    Translate the source-only namespace ONLY after actual original source
+    verification. These rows belong to an installed-source session snapshot.
+    """
+    if (type(environment_result) is not dict or not identities or len(identities)>14
+            or any(type(i) is not dict or i.get("season")!=static.SEASON
+                   or i.get("options")!={} for i in identities)):
+        return []
+    try:
+        import v212_environment_manifest as installed
+        result=environment_result["source_compilation"]["verified_environment_install"]
+        path=Path(result["stage_output_path"])
+        doc,_=installed.read_json(path)
+        build=doc["game_build"]; rev=doc["simc_revision"]
+        if not re.fullmatch(r"\d+(?:\.\d+){3}",build):
+            return []
+        root=Path(sessions_root).resolve()/"_fresh_season_sources"/("wago_"+build)
+        expected=root/"fresh_source"/("v212_installed_"+doc["manifest_sha256"][:20]+".json")
+        if (path.is_symlink() or root.is_symlink() or (root/"source").is_symlink()
+                or path.resolve()!=expected.resolve()
+                or result["manifest_sha256"]!=doc["manifest_sha256"]):
+            return []
+        owner=doc["trusted_budget_component_source_identities"]["G"]
+        native_sha=owner["source_sha256"]
+        if (owner["source_verification"]!="EXACT_NATIVE"
+                or not re.fullmatch(r"[a-f0-9]{64}",native_sha)
+                or any(i["ilevel"]!=doc["target_ilevel"] for i in identities)):
+            return []
+        locator=_reuse_locator(root,native_sha)
+        if (locator.is_symlink() or not locator.is_file()
+                or not 0<locator.stat().st_size<=4096):
+            return []
+        installed.verify_fresh_installed_environment(doc)
+        hint=json.loads(locator.read_bytes())
+        if set(hint)!={"folder","profile","profile_receipt","native_receipt_sha256"}:
+            return []
+        def local(name):
+            rel=Path(hint[name]); file=root/rel
+            if (rel.is_absolute() or ".." in rel.parts or file.is_symlink()
+                    or not file.resolve().is_relative_to(root.resolve())):
+                raise ValueError("G_LOCATOR_OUTSIDE_STAGE")
+            return file.resolve()
+        folder=local("folder")
+        if folder.parent!=root/"source" or not re.fullmatch(r"v277_native_G_[a-f0-9]{24}",folder.name):
+            return []
+        receipt_path=folder/"receipt.json"
+        profile=local("profile"); prepared_path=local("profile_receipt")
+        if (receipt_path.is_symlink() or not receipt_path.is_file()
+                or not 0<receipt_path.stat().st_size<=MAX_RECEIPT
+                or not 0<prepared_path.stat().st_size<=MAX_RECEIPT
+                or not 0<profile.stat().st_size<=10000):
+            return []
+        receipt_raw=receipt_path.read_bytes()
+        if seed.digest(receipt_raw)!=hint["native_receipt_sha256"]:return []
+        receipt=json.loads(receipt_raw)
+        prepared=json.loads(prepared_path.read_bytes())
+        native.check(profile.read_bytes(),prepared,
+                     expected_source_revision=rev,expected_game_build=build)
+        binary_sha=receipt["identity"]["executable_sha256"]
+        if not re.fullmatch(r"[a-f0-9]{64}",binary_sha):return []
+        outcome=_verified_cached(receipt,output=folder,profile_receipt=prepared,
+            binary_sha=binary_sha,source_revision=rev,game_build=build,iterations=1)
+        if (outcome["status"]!="G_NATIVE_NUMERIC_REFERENCE_OBSERVED_JFO_PENDING"
+                or outcome["native_json2_sha256"]!=native_sha
+                or prepared["target_ilevel"]!=doc["target_ilevel"]
+                or outcome["standardized_G"]!=doc["official_G"]
+                or outcome["standardization"]!=doc["v222_reconciled_budget"]["G_standardization"]):
+            return []
+        raw_file=folder/"native.json"
+        if not 0<raw_file.stat().st_size<=static.MAX_NATIVE_BYTES:return []
+        raw=raw_file.read_bytes()
+        if seed.digest(raw)!=native_sha:return []
+        records=static.native_records(raw,season=static.SEASON,
+            artifact_id="V277_INSTALLED_G_EXACT_SESSION_ONLY",expected_revision=rev)
+        selected=prepared["selected_G_slot_ids"]; observed={}
+        for record in records:
+            slot=native.native.SLOT_REMAP.get(record["observed_slot"],record["observed_slot"])
+            ident=record["identity"]
+            if (slot not in selected or slot in observed or ident["item_id"]!=selected[slot]
+                    or ident["ilevel"]!=prepared["target_ilevel"] or ident["options"]!={}
+                    or record["modifiers_present"] or record["metadata"]["item_db_source"]!="local"
+                    or not rev.startswith(record["metadata"]["native_revision"])):
+                return []
+            observed[slot]=record
+        if set(observed)!=set(selected):return []
+        keys={static.digest(r["identity"]):r for r in observed.values()}
+        wanted={static.digest(i) for i in identities}
+        if len(keys)!=len(observed) or not wanted<=set(keys):return []
+        scope={"game_build":build,"source_revision":rev,
+               "source_season":"simc_"+build.replace(".","_"),
+               "source_sha256":native_sha,
+               "native_receipt_sha256":hint["native_receipt_sha256"],
+               "profile_receipt_sha256":prepared["receipt_sha256"]}
+        return [{**keys[k],"metadata":{**keys[k]["metadata"],
+                    static.ENVIRONMENT_G_SCOPE:scope}} for k in sorted(wanted)]
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        return []
+
+
 def collect(*, sessions_root, collected, binary, iterations=1,
             timeout_seconds=180):
     """If installed binary exists, execute at most one original v236 probe.
@@ -239,6 +365,7 @@ def collect(*, sessions_root, collected, binary, iterations=1,
             source_revision=source_rev,
             game_build=collected["expected_game_build"],
             iterations=iterations)
+        _remember_reuse_locator(stage_root,output,profile,receipt_file,outcome)
         return {**pending,**outcome,
                 "native_run_folder":str(output),
                 "cache_reused":True,"new_native_calls":0}
@@ -254,6 +381,7 @@ def collect(*, sessions_root, collected, binary, iterations=1,
         source_revision=source_rev,
         game_build=collected["expected_game_build"],
         iterations=iterations)
+    _remember_reuse_locator(stage_root,output,profile,receipt_file,outcome)
     return {**pending,**outcome,
             "native_run_folder":str(output),
             "cache_reused":False,

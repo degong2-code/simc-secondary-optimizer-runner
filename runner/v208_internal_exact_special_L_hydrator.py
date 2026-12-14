@@ -360,7 +360,7 @@ def _same_generated_lf_or_legacy_crlf(actual,expected_lf):
     """
     return actual==expected_lf or actual==expected_lf.replace(b"\n",b"\r\n")
 
-def snapshot(root,cache):
+def snapshot(root,cache,*,publish_latest=True):
     """Append-only immutable content-addressed snapshots, old session files stable."""
     folder=pathlib.Path(root).resolve().parent/"static-item-caches"
     folder.mkdir(parents=True,exist_ok=True)
@@ -375,6 +375,7 @@ def snapshot(root,cache):
     need(target.is_file() and sha(canonical(item_cache.load(target)))==key,
          "EXISTING_STATIC_L_SNAPSHOT_DRIFT" if existing else
          "NEW_STATIC_L_SNAPSHOT_NOT_EQUAL")
+    if not publish_latest:return target
     pointer=folder/"latest.json"
     value=(json.dumps({"schema":SCHEMA,"filename":name},sort_keys=True)+"\n").encode("utf8")
     # Advisory only; preserve an exact old Windows pointer and avoid fsync.
@@ -541,6 +542,9 @@ def hydrate_plain_trinkets(user,root,binary,revision,existing=None,*,
          {r["slot"] for r in rows}=={"trinket1","trinket2"},
          "PLAIN_TRINKET_SOURCE_SLOT_DRIFT")
     existing,initial=source_cache(root,existing,with_cache=True)
+    ordinary=item_cache.without_environment_G_records(initial)
+    if ordinary is not initial:
+        initial=ordinary;existing=snapshot(root,ordinary,publish_latest=False)
     missing=[r for r in rows if budget.get_native_secondary(initial,r) is None]
     outcome={}
     records,calls,digest=_native_batch(root,binary,revision,timeout,staged["profile"],
@@ -590,6 +594,9 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
         existing,initial=source_cache(root,None,with_cache=True)
     else:
         initial=item_cache.load(pathlib.Path(existing)) if existing else item_cache.empty_cache()
+    ordinary=item_cache.without_environment_G_records(initial)
+    if ordinary is not initial:
+        initial=ordinary;existing=snapshot(root,ordinary,publish_latest=False)
     special_missing=missing_specials(initial,staged)
     specials=staged["special_rows"]
     delta=staged.get("changed_G_rows")
@@ -646,6 +653,14 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
     # Final first: a shared bare variant can satisfy a previous slot without
     # another call. Query the original representative only on actual misses.
     before_missing=_missing_rows(merged,[] if manual else before)
+    imported=[]
+    # A partial hit cannot eliminate one batch. Preserve useful trinket work.
+    if before_missing and environment_result is not None and not missing_trinkets(merged):
+        from v277_zero_history_native_G_stage import reuse_installed_plain_records
+        imported=reuse_installed_plain_records(sessions_root=root,
+            environment_result=environment_result,
+            identities=[budget.exact_identity(row) for row in before_missing])
+        if imported:before_missing=[]
     if before_missing:
         baseline=_baseline_profile(staged["profile"],before)
         records,before_calls,before_hash=_native_batch(
@@ -672,6 +687,12 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
         need(merged is not initial or (not specials and delta is not None),
              "NATIVE_L_CACHE_HIT_PATH_REQUIRED")
         target=snapshot(root,merged)
+    if imported:
+        # Ordinary measured entries are globally reusable; imported source
+        # rows remain in the selected session's immutable snapshot only.
+        merged=dict(merged)
+        item_cache.merge_native(merged,imported)
+        target=snapshot(root,merged,publish_latest=False)
     # Preserve the existing L receipt's 0/1 count and selected-only hash.
     # Extra G-delta queries are explicitly accounted for, not called L/DPS.
     L_calls=final_calls if special_missing else 0
@@ -687,6 +708,8 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
     receipt=build_start_receipt(
         staged,initial,merged,result,target,binary,revision,source_catalog_path)
     if delta is not None:
+        if imported:
+            result["environment_G_baseline_variants_reused"]=len(imported)
         result["selected_G_delta_native_calls"]=before_calls+final_calls-L_calls
         result["selected_static_native_calls"]=before_calls+final_calls
         receipt["selected_G_delta"]={

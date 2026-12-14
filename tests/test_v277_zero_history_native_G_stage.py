@@ -319,5 +319,79 @@ class OneGNativeReuse(unittest.TestCase):
         self.assertFalse(result["zero_history_build"]["environment_ready"])
 
 
+    def test_installed_exact_g_source_reuse_and_wrong_variant_fallback(self):
+        import v046_static_item_cache as cache
+        import v212_environment_manifest as installed
+        with mock.patch.object(stage.native.subprocess,"run",side_effect=self.fake_process) as worker:
+            observed=self.call()
+        self.assertEqual(worker.call_count,1)
+        digest="a"*64
+        path=self.stage/"fresh_source"/("v212_installed_"+digest[:20]+".json")
+        path.parent.mkdir()
+        doc={"manifest_sha256":digest,"game_build":BUILD,"simc_revision":REV,
+             "target_ilevel":335,"official_G":observed["standardized_G"],
+             "trusted_budget_component_source_identities":{"G":{
+                "source_sha256":observed["native_json2_sha256"],"source_verification":"EXACT_NATIVE"}},
+             "v222_reconciled_budget":{"G_standardization":observed["standardization"]}}
+        path.write_text(json.dumps(doc),encoding="utf8")
+        env={"source_compilation":{"verified_environment_install":{
+            "stage_output_path":str(path),"manifest_sha256":digest}}}
+        raw=pathlib.Path(observed["native_run_folder"])/"native.json"
+        rows=cache.native_records(raw.read_bytes())
+        wanted=[r["identity"] for r in rows[:2]]
+        def reuse(ids):
+            with mock.patch.object(installed,"verify_fresh_installed_environment",return_value=True):
+                return stage.reuse_installed_plain_records(sessions_root=self.root,
+                    environment_result=env,identities=ids)
+        got=reuse(wanted)
+        self.assertEqual({cache.digest(r["identity"]) for r in got},
+                         {cache.digest(i) for i in wanted})
+        self.assertEqual({r["static_digest"] for r in got},
+                         {r["static_digest"] for r in rows[:2]})
+        self.assertTrue(all(cache.environment_G_scope(r)["game_build"]==BUILD for r in got))
+        for invalid in ({**wanted[1],"ilevel":334},{**wanted[1],"item_id":999999},
+                        {**wanted[1],"options":{"bonus_id":"1"}},
+                        {**wanted[1],"season":"different_season"}):
+            self.assertEqual(reuse([wanted[0],invalid]),[])
+        locator=stage._reuse_locator(self.stage,observed["native_json2_sha256"])
+        old=locator.read_bytes()
+        hint=json.loads(old);hint["native_receipt_sha256"]="0"*64
+        locator.write_text(json.dumps(hint))
+        self.assertEqual(reuse(wanted),[])
+        locator.write_bytes(old)
+        raw.write_bytes(raw.read_bytes()+b" ")
+        self.assertEqual(reuse(wanted),[])
+
+    def test_v208_uses_complete_baseline_only_and_keeps_global_cache_ordinary(self):
+        import v046_static_item_cache as cache
+        import v208_internal_exact_special_L_hydrator as hydrate
+        from v062_static_budget_bridge import exact_identity
+        before={"slot":"back","item_id":10,"ilevel":335,"options":{}}
+        after={**before,"item_id":11,"options":{"crafted_stats":"49/36"}}
+        def rec(row,scope=None):
+            value={"secondary":dict.fromkeys(cache.STATS,1),"primary_other":{},"weapon_if_native":{}}
+            return {"identity":exact_identity(row),"static":value,
+                    "static_digest":cache.digest(value),"source_kind":"NATIVE_JSON2_RESOLVED_VARIANT",
+                    "metadata":{} if scope is None else {cache.ENVIRONMENT_G_SCOPE:scope}}
+        scope={"game_build":BUILD}
+        staged={"schema":"v208_exact_current_special_static_source_v1","native_calls":0,
+                "profile":"fixture","special_rows":[],"changed_G_rows":{"before":[before],"after":[after]}}
+        user={"special_items":[],"embellishments":[after],"target":{"final_T":None}}
+        with (mock.patch.object(hydrate.bootstrap,"preview_from_environment_build",return_value=staged),
+              mock.patch.object(stage,"reuse_installed_plain_records",return_value=[rec(before,scope)]) as reuse,
+              mock.patch.object(hydrate,"_native_batch",return_value=([rec(after)],1,"a"*64)) as batch):
+            result=hydrate.hydrate(user,self.root,self.binary,REV,environment_result={})
+        self.assertEqual(batch.call_count,1)
+        self.assertEqual(reuse.call_args.kwargs["identities"],[exact_identity(before)])
+        self.assertEqual(result["selected_G_delta_native_calls"],1)
+        self.assertEqual(result["environment_G_baseline_variants_reused"],1)
+        local=cache.load(pathlib.Path(result["static_cache_path"]))
+        global_path,global_cache=hydrate.source_cache(self.root,None,with_cache=True)
+        self.assertNotEqual(global_path,pathlib.Path(result["static_cache_path"]))
+        self.assertEqual(len(local["variants"]),2)
+        self.assertEqual(len(global_cache["variants"]),1)
+        self.assertTrue(all(cache.environment_G_scope(r) is None for r in global_cache["variants"].values()))
+
+
 if __name__=="__main__":
     unittest.main()

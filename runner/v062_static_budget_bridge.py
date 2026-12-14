@@ -56,7 +56,7 @@ def check_filler(items,selection):
 def get_native_secondary(cache,raw):
     key=static_cache.digest(exact_identity(raw))
     record=cache["variants"].get(key)
-    if record is None:return None
+    if record is None or static_cache.environment_G_scope(record) is not None:return None
     need(record.get("source_kind") in NATIVE_SOURCES and
          record.get("static_digest")==static_cache.digest(record.get("static")),
          "NATIVE_VARIANT_TAMPERED_OR_UNVERIFIED")
