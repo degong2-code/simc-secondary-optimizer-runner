@@ -1,0 +1,56 @@
+name: Lab155 execution-only UI and combined Windows REVIEW
+on:
+  push:
+    branches: [research/design-lab154-execution-integration-20261214]
+    paths:
+      - '.github/workflows/design_lab155_execution_review.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-web-test.txt selenium
+      - run: |
+          node --check runner/webui/app.js
+          node --check addons/ssfindout_addon_a.js
+          node --check addons/ssfindout_addon_b.js
+      - name: Existing core and Addon A/B HTTP and worker regression
+        env:
+          PYTHONPATH: runner:addons:tests:integration_probes:.
+        run: python -m unittest -v tests.test_v436_selected_v096_admission tests.test_design_lab153_integration test_design_lab151_current_group.GroupIntegration test_design_lab152_saved_group_result.SavedGroupResult test_design_lab153_report_group_options.ReportOptions test_p3_hag_portable_native_case_cache.PortableReuse
+      - name: Actual Chrome shared execution options and Addon A lifecycle
+        run: python -u addons/test_ssfindout_addon_a_browser.py
+      - name: Actual Chrome Addon B lifecycle
+        run: python -u addons/test_ssfindout_addon_b_browser.py
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-web.txt
+      - name: Existing combined extracted Windows launcher verification
+        run: python -u addons/test_ssfindout_addon_a_package.py --combined
+      - name: Build exact execution-only REVIEW ZIP
+        run: |
+          python integration_probes/v181_windows_beta_packager.py --include-addon-b --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_LAB155_EXECUTION_REVIEW_20261214.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import hashlib,json,pathlib,runpy,zipfile; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_LAB155_EXECUTION_REVIEW_20261214.zip'); verify=runpy.run_path('addons/test_ssfindout_addon_a_package.py')['verify']; z=zipfile.ZipFile(p); prefix='SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA/'; m=json.loads(z.read(prefix+'V181_PACKAGE_MANIFEST.json')); verify(p,m); assert m['optional_extensions']==['addon_a','addon_b']; assert all(z.read(prefix+r['path'])==pathlib.Path(r['path']).read_bytes() for r in m['files']); assert all(prefix+x in z.namelist() for x in ['runner/lab131_profileset_group.py','runner/lab152_saved_group_result.py']); assert not any('lab135_method_policy' in x for x in z.namelist()); print('LAB155_EXACT_CHECKOUT_MANIFEST_PASS',m['file_count']); print('LAB155_REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size); z.close()"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ssfindout-ab-lab155-execution-review-20261214
+          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_LAB155_EXECUTION_REVIEW_20261214.zip
+          if-no-files-found: error
+          retention-days: 30
