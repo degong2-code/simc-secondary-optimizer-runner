@@ -53,6 +53,7 @@ class SelectedV436Receipt(unittest.TestCase):
                    "embellishments":[{"slot":"head","item_id":239652}],
                    "oil_hands":[]}
         self.future="e"*64
+        binary_sha=hashlib.sha256(self.binary.read_bytes()).hexdigest()
         self.computed={
             "schema":"v433_v098_selected_user_physical_budget_preflight_v1",
             "status":"B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED",
@@ -82,6 +83,10 @@ class SelectedV436Receipt(unittest.TestCase):
             "v435_future_v106_session_key_unadmitted":{
                 "identity_sha256":self.future,
                 "session_key_preview":self.key,
+                "full_session_identity":{"simc_binary_sha256":binary_sha,
+                    "simc_revision":self.doc["simc_revision"]},
+                "identity_components":{"native_binary_sha256":binary_sha,
+                    "simc_revision":self.doc["simc_revision"]},
                 "native_execution_authorized":False,
                 "runtime_manifest_created":False,
                 "session_folder_created":False},
@@ -136,6 +141,8 @@ class SelectedV436Receipt(unittest.TestCase):
         self.assertEqual(result["season_budget"]["final_T"],3150)
         self.assertTrue(result["fresh_selected_v436_admitted"])
         self.assertEqual(result["selected_session_identity_sha256"],self.future)
+        self.assertEqual(result["selected_native_binary_sha256"],
+                         hashlib.sha256(self.binary.read_bytes()).hexdigest())
         self.assertEqual(result["season_source_identity"][
             "environment_build_receipt_sha256"],self.doc["manifest_sha256"])
         v217.assert_called_once()
@@ -166,7 +173,9 @@ class SelectedV436Receipt(unittest.TestCase):
                 "v106_original_session_identity_sha256":sha(base),
                 "v434_final_source_identity_sha256":self.computed["final_source_identity_sha256"],
                 "v434_source_profile_sha256":self.digest,
-                "selected_budget_identity_sha256":"7"*64}
+                "selected_budget_identity_sha256":"7"*64,
+                "native_binary_sha256":base["simc_binary_sha256"],
+                "simc_revision":base["simc_revision"]}
             full={**base,"v435_selected_source_identity":payload}
             return {"identity_sha256":sha(full),"session_key_preview":sha(full)[:20],
                     "full_session_identity":full,"identity_components":payload}
@@ -214,6 +223,18 @@ class SelectedV436Receipt(unittest.TestCase):
         self.computed["final_source_identity_sha256"]="0"*64
         with self.assertRaisesRegex(entry.EntryBlocked,"RECOMPUTED_PHYSICAL_PROFILE_OR_BUDGET"):
             self.invoke()
+
+    def test_recomputed_binary_proof_must_bind_digest_and_revision(self):
+        future=self.computed["v435_future_v106_session_key_unadmitted"]
+        for field,value in (("native_binary_sha256","0"*64),
+                            ("simc_revision","other-revision")):
+            with self.subTest(field=field):
+                saved=future["identity_components"][field]
+                future["identity_components"][field]=value
+                with self.assertRaisesRegex(entry.EntryBlocked,
+                                           "SELECTED_REPLAY_BINARY_IDENTITY_DRIFT"):
+                    self.invoke()
+                future["identity_components"][field]=saved
 
     def test_joint_replay_propagates_signed_e_and_requires_exact_profile(self):
         # The v098 replayer remains the authority; exercise the real v436
@@ -475,6 +496,26 @@ class SelectedV436Receipt(unittest.TestCase):
         self.assertIn(entry.SELECTED_FRESH_SEASON_FIELD,manifest)
         self.assertTrue((self.folder/"profile.simc").is_file())
         self.assertTrue((self.folder/"v436_selected_source_replay.json").is_file())
+        # Use the original v096 source dispatcher and selected replay boundary.
+        # The synthetic upstream v435 stand-in hashes the actual test binary;
+        # stop before downstream numeric preparation. Count only executable
+        # reads, not other source verification or a Native execution.
+        def replay(*args,**kwargs):
+            with self.binary.open("rb") as executable:
+                digest=hashlib.file_digest(executable,"sha256").hexdigest()
+            self.assertEqual(digest,future["identity_components"]["native_binary_sha256"])
+            return self.computed
+        with (mock.patch.object(coordinator,
+                "find_verified_installed_season_environment",return_value=self.attested),
+              mock.patch.object(bootstrap,"preview_from_environment_build",side_effect=replay),
+              mock.patch.object(entry.hashlib,"file_digest",wraps=hashlib.file_digest) as hashed,
+              mock.patch.object(entry.oil_adapter,"prepare",
+                               side_effect=RuntimeError("STOP_BEFORE_NUMERIC_PREP"))):
+            with self.assertRaisesRegex(RuntimeError,"STOP_BEFORE_NUMERIC_PREP"):
+                entry.source(self.folder/"manifest.json")
+            binary_reads=[call for call in hashed.call_args_list
+                          if pathlib.Path(call.args[0].name)==self.binary]
+            self.assertEqual(len(binary_reads),1)
 
     def test_writer_rejects_legacy_session_folder_without_writes(self):
         with mock.patch.object(bootstrap,"preview_from_environment_build",
