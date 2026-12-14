@@ -246,7 +246,8 @@ def main():
         extended=rec["arms"]["continued128"];hold=rec["arms"]["independent_holdout"]["rows"];h=rec["holdout_target_identity"]
         need(rec["requested_slots"]==64+len(hold),"MATCHED_WORK")
         def comparison(x,y):
-            if x["target"]==y["target"] and x is y:return {"same_target":True,"delta":0,"nominal95_interval":None}
+            # JSON deserialization can create separate objects for the same raw witness.
+            if x==y:return {"same_target":True,"same_measurement":True,"delta":0,"nominal95_interval":None}
             gap=y["dps_mean"]-x["dps_mean"]
             half=1.959963984540054*math.hypot(x["dps_sem"],y["dps_sem"])
             return {"same_target":x["target"]==y["target"],"delta":gap,"relative_delta":gap/x["dps_mean"],"nominal95_interval":[gap-half,gap+half]}
