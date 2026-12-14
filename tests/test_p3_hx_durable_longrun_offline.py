@@ -141,12 +141,14 @@ class V291LongRun(unittest.TestCase):
                 replay=runner.run(ctx,F,binary,out,max_native_calls=6,
                                   max_new_native_this_invocation=0)
                 self.assertEqual(replay["new_native_this_invocation"],0)
+                # Replay intentionally re-verifies the existing native receipt.
+                calls_before_drift=execute.call_count
                 binary.write_bytes(b"changed synthetic test executable")
                 with self.assertRaisesRegex(runner.LongRunBlocked,"SIMC_BINARY_SHA_CHANGED"):
                     runner.run(ctx,F,binary,out,max_native_calls=6)
                 with self.assertRaisesRegex(runner.LongRunBlocked,"PORTABLE_BINARY_BYTES_CHANGED"):
                     portable._current_seal(ctx,F,binary,6)
-                self.assertEqual(execute.call_count,1)
+                self.assertEqual(execute.call_count,calls_before_drift)
 
     def test_three_native_resume_exact_replay_zero_new_and_cancel(self):
         with tempfile.TemporaryDirectory() as folder:
