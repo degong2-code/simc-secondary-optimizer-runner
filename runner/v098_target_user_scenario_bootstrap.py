@@ -2263,14 +2263,32 @@ def build(user,folder,binary,revision,static_cache_path=None,
              type(physical_o) is dict and physical_o.get("oil_by_hand")
                  ==season_profile_inputs["oil_by_hand"],
              "B8_SELECTED_MEASURED_OIL_INSTALLED_SOURCE_DRIFT")
-        selected_oil_request={"stage_root":str(install_path.parent.parent),
-            "game_build":actual_season_build,"profile":profile,
-            "hands":{hand:{"weapon":copy.deepcopy(rows[hand]),
-                          "oil":final_direct_oil_binding[hand]["oil"]}
-                     for hand in measured_hands}}
-        if not static_special_probe_only:
-            final_measured_oil_binding,_=resolve_selected_oil_measurements(
-                selected_oil_request,binary,revision,cache_only=True)
+        # Only the exact sealed installed O owner may bypass remeasurement.
+        # The earlier v286 check still verifies the FINAL weapon masks/range.
+        scoped=physical_o.get("reusable_static_scopes_by_hand",{})
+        if any(hand in scoped for hand in measured_hands):
+            from v296_pinned_oil_static_rating_source import reusable_player_scaled_scope_reason
+            from v278_sealed_simc_consumable_native_pair import file_sha
+            actual_binary_sha=file_sha(pathlib.Path(binary).resolve())
+            for hand in list(measured_hands):
+                if hand in scoped and reusable_player_scaled_scope_reason(
+                        scoped[hand],physical_o["oil_by_hand"][hand],
+                        profile=profile,binary_sha256=actual_binary_sha,
+                        game_build=actual_season_build,revision=revision)==(
+                            "REUSE_VERIFIED_STATIC_SCOPE"):
+                    # Existing direct O binding retains the installed vector.
+                    # Do not pretend a final-profile measurement took place.
+                    final_direct_oil_binding[hand].pop("requires_measurement")
+                    measured_hands.remove(hand)
+        if measured_hands:
+            selected_oil_request={"stage_root":str(install_path.parent.parent),
+                "game_build":actual_season_build,"profile":profile,
+                "hands":{hand:{"weapon":copy.deepcopy(rows[hand]),
+                              "oil":final_direct_oil_binding[hand]["oil"]}
+                         for hand in measured_hands}}
+            if not static_special_probe_only:
+                final_measured_oil_binding,_=resolve_selected_oil_measurements(
+                    selected_oil_request,binary,revision,cache_only=True)
     if static_special_probe_only:
         # v208 internal on-demand static-L source, never a product plan.
         # Reuses exactly the real user/gear/consumables profile composition

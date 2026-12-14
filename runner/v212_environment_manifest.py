@@ -506,7 +506,15 @@ def _selected_verified_O_source(component, official_O):
             observed[stat]+=vector[stat]
     need(observed==official_O,
          "FRESH_INSTALL_POSITIVE_O_TOTAL_OR_HAND_DRIFT")
+    scopes=component.get("reusable_static_scopes_by_hand")
+    if scopes is not None:
+        from v296_pinned_oil_static_rating_source import valid_measured_player_scaled_scope
+        need(type(scopes) is dict and bool(scopes) and set(scopes)<=set(normalized)
+             and all(valid_measured_player_scaled_scope(proof,normalized[hand])
+                     for hand,proof in scopes.items()),
+             "FRESH_INSTALL_REUSABLE_O_STATIC_SCOPE_DRIFT")
     return {"oil_by_hand":normalized,
+            **({"reusable_static_scopes_by_hand":scopes} if scopes is not None else {}),
             "selected_oil_item_ids_by_hand":dict(items),
             "original_O_source_sha256":component["source_sha256"],
             "source_verification":component["source_verification"],
@@ -538,7 +546,9 @@ def _installed_O_source_consistent(document):
             "applied_hands":list(rows) if type(rows) is dict else None,
             "selected_oil_item_ids_by_hand":
                 meta.get("selected_oil_item_ids_by_hand"),
-            "oil_by_hand":rows},oil)
+            "oil_by_hand":rows,
+            **({"reusable_static_scopes_by_hand":meta["reusable_static_scopes_by_hand"]}
+               if "reusable_static_scopes_by_hand" in meta else {})},oil)
     except (EnvironmentBlocked,TypeError,KeyError):
         return False
     return expected==meta

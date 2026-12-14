@@ -10,6 +10,7 @@ applicability or admits an item into the user catalog.
 from __future__ import annotations
 
 import hashlib
+import json
 import pathlib
 import re
 
@@ -81,7 +82,8 @@ def _actor_from_v233(source):
 def measure(*,stage_root,source_profile_path,binary,simc_revision,
             game_build,target_ilevel,oil_token,enchant_id,
             timeout_seconds=180,expected_weapon_id=None,
-            cache_only=False,source_profile_text=None,physical_oil_item_id=None):
+            cache_only=False,source_profile_text=None,physical_oil_item_id=None,
+            capture_player_level_scope=False):
     """Measure only a selected upstream v281 exact hand token, at most 2 Native.
 
     run_case() owns the old v278 cache/attempt receipts, so repeated
@@ -200,7 +202,32 @@ def measure(*,stage_root,source_profile_path,binary,simc_revision,
         # cases cannot prove a clean positive static CHMV delta.
         return {**pending,"status":"SIMC_PRECOMBAT_GEAR_NUMERIC_PENDING",
                 "reason":str(exc)[:400],"new_native_calls":new_calls}
+    level_scope=None
+    if capture_player_level_scope:
+        # The original pair already authenticated both raw JSON2 files.
+        # Optional scope evidence cannot block the established numeric owner.
+        from v296_pinned_oil_static_rating_source import player_level_mode
+        mode=player_level_mode(source)
+        if mode is not None:
+            try:
+                levels=[]
+                for case in outcomes:
+                    raw=json.loads((case["folder"]/"native.json").read_bytes())
+                    sim=raw["sim"]
+                    players=sim["players"]
+                    if len(players)!=1 or sim["options"]["timewalk"]!=-1:
+                        raise ValueError("level scope")
+                    level=players[0]["level"]
+                    if type(level) is not int or not 1<=level<=100:
+                        raise ValueError("level")
+                    levels.append(level)
+                if (levels[0]==levels[1] and
+                    (mode["mode"]=="compiled_default" or mode["level"]==levels[0])):
+                    level_scope={"mode":mode["mode"],"effective_player_level":levels[0]}
+            except (OSError,ValueError,KeyError,TypeError,IndexError):
+                pass
     return {**pending,
+        **({"observed_player_level_scope":level_scope} if level_scope else {}),
         "status":"SIMC_PRECOMBAT_TOTAL_GEAR_STATIC_NUMBER_SOURCE_ONLY",
         "simc_revision":simc_revision,"game_build":game_build,
         "target_ilevel":target_ilevel,

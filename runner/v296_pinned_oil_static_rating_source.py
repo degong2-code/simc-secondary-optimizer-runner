@@ -264,6 +264,113 @@ def research_player_scaled_scope(*,source,enchant_id,effective_player_level,
             "effective_scaling_level":level,
             "enchant_source_sha256":source["source_sha256"]}
 
+
+# Source path audit, not an item/season rating whitelist. Unknown revisions
+# keep the original Native path until the dependency chain is reviewed.
+AUDITED_PLAYER_SCALING_REVISIONS=frozenset((
+    "ad4ae62e518c48fa2f7306c58f968a4d9bbb2eec",
+    "801e4fd38167bb1e9c0c476e6441c6d6d33f9b4e",
+))
+REUSABLE_SCOPE_SCHEMA="v296_measured_player_scaled_CHMV_scope_v1"
+
+def player_level_mode(profile):
+    """Narrow generated-profile scope; reject effective-level/data overrides."""
+    if type(profile) is not str:return None
+    levels=[]
+    for line in profile.splitlines():
+        key,sep,value=line.strip().partition("=")
+        key=key.strip().lower()
+        if not sep:continue
+        if key=="level":
+            if not re.fullmatch(r"[1-9]\d?",value.strip()):return None
+            levels.append(int(value.strip()))
+        elif (key in ("timewalk","ptr","copy","scale_to_itemlevel",
+                      "scale_itemlevel_down_only","spell_data","dbc_override")
+              or key.startswith(("profileset.","override.spell","override.item",
+                                 "dbc.","hotfix.","spell_data."))):
+            return None
+    if len(levels)>1:return None
+    return {"mode":"explicit","level":levels[0]} if levels else {"mode":"compiled_default"}
+
+def measured_player_scaled_scope(*,source,measurement,oil):
+    """Project only existing v297 evidence after its normal owner checks."""
+    rev=source.get("simc_revision")
+    observed=measurement.get("observed_player_level_scope")
+    if rev not in AUDITED_PLAYER_SCALING_REVISIONS or type(observed) is not dict:
+        return None
+    key=research_player_scaled_scope(source=source,
+        enchant_id=measurement.get("enchant_id"),
+        effective_player_level=observed.get("effective_player_level"),
+        audited_revision=rev)
+    if key is None:return None
+    proof={"schema":REUSABLE_SCOPE_SCHEMA,"numeric_key":key,
+           "observed_level_scope":observed,
+           "binary_sha256":measurement.get("binary_sha256"),
+           "source_profile_sha256":measurement.get("source_profile_sha256"),
+           "native_case_receipt_sha256":measurement.get("native_case_receipt_sha256"),
+           "physical_item_id":oil.get("physical_item_id"),
+           "simc_input_token":oil.get("simc_input_token"),
+           "static_CHMV_vector":measurement.get("static_CHMV_vector_unadmitted")}
+    if (measurement.get("status")!="SIMC_PRECOMBAT_TOTAL_GEAR_STATIC_NUMBER_SOURCE_ONLY"
+            or measurement.get("talent_buffed_stats_not_used") is not True
+            or measurement.get("game_build")!=source.get("game_build")
+            or measurement.get("simc_revision")!=rev
+            or measurement.get("simc_input_token")!=oil.get("simc_input_token")
+            or not valid_measured_player_scaled_scope(proof,oil)):
+        return None
+    return proof
+
+def valid_measured_player_scaled_scope(proof,oil,*,game_build=None,revision=None):
+    """Structural check inside the existing authenticated v212 owner."""
+    if type(proof) is not dict or set(proof)!={"schema","numeric_key",
+        "observed_level_scope","binary_sha256","source_profile_sha256",
+        "native_case_receipt_sha256","physical_item_id","simc_input_token",
+        "static_CHMV_vector"} or proof.get("schema")!=REUSABLE_SCOPE_SCHEMA:
+        return False
+    k=proof["numeric_key"]; observed=proof["observed_level_scope"]
+    if type(k) is not dict or set(k)!={"schema","game_build","simc_revision",
+        "enchant_id","scaling_id","effective_scaling_level","enchant_source_sha256"}:
+        return False
+    if type(observed) is not dict or set(observed)!={"mode","effective_player_level"}:
+        return False
+    level=observed["effective_player_level"]
+    receipts=proof["native_case_receipt_sha256"]
+    return (k["schema"]=="research_player_scaled_CHMV_scope_v1"
+        and k["simc_revision"] in AUDITED_PLAYER_SCALING_REVISIONS
+        and (revision is None or k["simc_revision"]==revision)
+        and type(k["game_build"]) is str and bool(k["game_build"])
+        and (game_build is None or k["game_build"]==game_build)
+        and type(k["enchant_id"]) is int and k["enchant_id"]>0
+        and type(k["scaling_id"]) is int and k["scaling_id"]!=0
+        and type(level) is int and 1<=level<=100
+        and observed["mode"] in ("compiled_default","explicit")
+        and type(k["effective_scaling_level"]) is int
+        and 1<=k["effective_scaling_level"]<=level
+        and type(receipts) is list and len(receipts)==2
+        and all(type(x) is str and SHA.fullmatch(x) for x in
+            [proof["binary_sha256"],proof["source_profile_sha256"],
+             k["enchant_source_sha256"],*receipts])
+        and all(proof[name]==oil.get(name) for name in
+            ("physical_item_id","simc_input_token","static_CHMV_vector")))
+
+def reusable_player_scaled_scope_reason(proof,oil,*,profile,binary_sha256,
+                                        game_build,revision):
+    """No numeric recalculation; a mismatch retains the existing pair."""
+    if not valid_measured_player_scaled_scope(proof,oil,
+            game_build=game_build,revision=revision):
+        return "SCOPED_SOURCE_MISSING_OR_MISMATCH"
+    if proof["binary_sha256"]!=binary_sha256:return "SCOPED_BINARY_MISMATCH"
+    mode=player_level_mode(profile)
+    if mode is None:return "SCOPED_LEVEL_OR_DATA_OVERRIDE"
+    observed=proof["observed_level_scope"]
+    if mode["mode"]=="compiled_default":
+        if observed["mode"]!="compiled_default":return "SCOPED_LEVEL_MODE_MISMATCH"
+    elif mode["level"]!=observed["effective_player_level"]:
+        # Keep the first runtime version narrow. The source-level key may
+        # prove equal caps later; an unequal explicit level uses old path.
+        return "SCOPED_EFFECTIVE_LEVEL_MISMATCH"
+    return "REUSE_VERIFIED_STATIC_SCOPE"
+
 def project_source_oils(*,source,worklist,native_numeric,
                         scaled_simc_gear_measurements=None):
     """Replace buffed-JSON2 oil candidates with original unbuffed DBC points.

@@ -13502,6 +13502,7 @@ def _fresh_source_owner_selected_O_component(*, preflight, staged,
          "V216_SELECTED_O_DUPLICATE_SIMC_GEAR_MEASUREMENT")
     by_hand={}
     identities=[]
+    reusable_scopes={}
     for hand,item_id in sorted(oils.items()):
         candidates=[r for r in rows
                     if r.get("physical_item_id")==item_id and
@@ -13565,7 +13566,14 @@ def _fresh_source_owner_selected_O_component(*, preflight, staged,
             "physical_item_id":item_id,
             "simc_input_token":row["simc_input_token"],
             "static_CHMV_vector":dict(vec)}
+        if pair is not None and row["status"]=="SIMC_PRECOMBAT_GEAR_NUMBER_SOURCE_ONLY":
+            proof=oil_raw_source.measured_player_scaled_scope(
+                source=original_oil,measurement=pair,oil=by_hand[hand])
+            if proof is not None:
+                reusable_scopes[hand]=proof
         identities.append({
+            **({"reusable_static_scope":reusable_scopes[hand]}
+               if hand in reusable_scopes else {}),
             "hand":hand,"physical_item_id":item_id,
             "crafting_quality":row["crafting_quality"],
             "simc_enchant_id":row["simc_enchant_id"],
@@ -13604,6 +13612,7 @@ def _fresh_source_owner_selected_O_component(*, preflight, staged,
         "applied_hands":sorted(oils),
         "weapon_applicability_verified":True,
         "oil_by_hand":by_hand,
+        **({"reusable_static_scopes_by_hand":reusable_scopes} if reusable_scopes else {}),
         "source_owner":"ORIGINAL_V281_V286_V296_AND_OPTIONAL_V297"}
 
 
@@ -15526,7 +15535,9 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                             simc_revision=source_compilation["simc_revision"],
                             enchant_ids={r["simc_enchant_id"]
                                          for r in oil_work},
-                            oil_application=True)
+                            oil_application=True,
+                            include_source_rows=(source_compilation["simc_revision"]
+                                in oil_raw_source.AUDITED_PLAYER_SCALING_REVISIONS))
                     except (oil_raw_source.OilSourceBlocked,
                             OSError,ValueError,KeyError,TypeError) as exc:
                         raise EnvironmentBuildBlocked(
@@ -15665,7 +15676,9 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                             oil_token=chosen["simc_input_token"],
                             enchant_id=chosen["simc_enchant_id"],
                             expected_weapon_id=_oil_exact_weapon_match(
-                                chosen,weapon_rows)["representative_weapon_id"])
+                                chosen,weapon_rows)["representative_weapon_id"],
+                            capture_player_level_scope=(source_compilation["simc_revision"]
+                                in oil_raw_source.AUDITED_PLAYER_SCALING_REVISIONS))
                     except (oil_precombat_gear.OilGearBlocked,
                             OSError,ValueError,KeyError,TypeError) as exc:
                         pending_hands.append(hand)

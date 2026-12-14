@@ -207,6 +207,63 @@ class SeasonOilStaticSource(unittest.TestCase):
         # is invented by the new dependency classifier.
         self.assertIsNone(parse()["items"][1]["static_CHMV_vector"])
 
+
+    def test_measured_scope_only_verified_owner_and_same_binary_level(self):
+        import v212_environment_manifest as manifest
+        revision="801e4fd38167bb1e9c0c476e6441c6d6d33f9b4e"
+        # Different synthetic item and values: no oil-ID or rating whitelist.
+        raw=FIXTURE.replace("8052","9001").replace("12.1.5.70783","12.9.0.99999").replace(
+            "{ 9001, 0, 0, 0, 0, 0, 0, 0, 0,",
+            "{ 9001, 0, -7, 0, 80, 120, 0, 0, 0,").replace(
+            '{ 0, 0, 0 }, 1237006,','{ 0.4, 0.5, 0 }, 0,')
+        build="12.9.0.99999"
+        source=oil.extract(generated_text=raw,game_build=build,
+            simc_revision=revision,enchant_ids={9001},oil_application=True,
+            include_source_rows=True)
+        vec=dict(zip(oil.STATS,(7,9,0,0)))
+        row={"physical_item_id":123456,"simc_input_token":"main_hand:example_oil",
+             "static_CHMV_vector":vec}
+        measured={"status":"SIMC_PRECOMBAT_TOTAL_GEAR_STATIC_NUMBER_SOURCE_ONLY",
+            "game_build":build,"simc_revision":revision,"enchant_id":9001,
+            "talent_buffed_stats_not_used":True,"simc_input_token":row["simc_input_token"],
+            "observed_player_level_scope":{"mode":"compiled_default","effective_player_level":90},
+            "binary_sha256":"a"*64,"source_profile_sha256":"b"*64,
+            "native_case_receipt_sha256":["c"*64,"d"*64],
+            "static_CHMV_vector_unadmitted":vec}
+        proof=oil.measured_player_scaled_scope(source=source,measurement=measured,oil=row)
+        self.assertIsNotNone(proof)
+        component={"rating":vec,"source_verification":"VALID_SAME_SEASON_SOURCE",
+            "source_sha256":"f"*64,"weapon_applicability_verified":True,
+            "applied_hands":["main_hand"],"selected_oil_item_ids_by_hand":{"main_hand":123456},
+            "oil_by_hand":{"main_hand":row},"reusable_static_scopes_by_hand":{"main_hand":proof}}
+        meta=manifest._selected_verified_O_source(component,vec)
+        self.assertEqual(meta["reusable_static_scopes_by_hand"]["main_hand"],proof)
+        doc={"official_O":vec,"official_O_physical_source":meta,
+             "trusted_budget_component_source_identities":{"O":{
+                 "source_sha256":"f"*64,"source_verification":"VALID_SAME_SEASON_SOURCE"}}}
+        self.assertTrue(manifest._installed_O_source_consistent(doc))
+        def reason(profile="mage=test\nrace=human\n",binary="a"*64,rev=revision,
+                   evidence=proof,actual=row):
+            return oil.reusable_player_scaled_scope_reason(evidence,actual,
+                profile=profile,binary_sha256=binary,game_build=build,revision=rev)
+        self.assertEqual(reason(),"REUSE_VERIFIED_STATIC_SCOPE")
+        self.assertEqual(reason("warrior=test\nrace=orc\nlevel=90\n"),
+                         "REUSE_VERIFIED_STATIC_SCOPE")
+        self.assertEqual(reason("mage=test\nlevel=79\n"),"SCOPED_EFFECTIVE_LEVEL_MISMATCH")
+        self.assertEqual(reason("mage=test\ntimewalk=70\n"),"SCOPED_LEVEL_OR_DATA_OVERRIDE")
+        self.assertEqual(reason(binary="e"*64),"SCOPED_BINARY_MISMATCH")
+        self.assertEqual(reason(rev="f"*40),"SCOPED_SOURCE_MISSING_OR_MISMATCH")
+        self.assertEqual(reason(evidence=None),"SCOPED_SOURCE_MISSING_OR_MISMATCH")
+        self.assertEqual(reason(actual={**row,"static_CHMV_vector":dict(zip(oil.STATS,(8,9,0,0)))}),
+                         "SCOPED_SOURCE_MISSING_OR_MISMATCH")
+        wrong={**component,"reusable_static_scopes_by_hand":{"main_hand":{
+            **proof,"physical_item_id":789}}}
+        with self.assertRaisesRegex(manifest.EnvironmentBlocked,"REUSABLE_O_STATIC_SCOPE_DRIFT"):
+            manifest._selected_verified_O_source(wrong,vec)
+        legacy=manifest._selected_verified_O_source({k:v for k,v in component.items()
+            if k!="reusable_static_scopes_by_hand"},vec)
+        self.assertNotIn("reusable_static_scopes_by_hand",legacy)
+
     def test_build_change_and_missing_8052_fail(self):
         with self.assertRaises(oil.OilSourceBlocked):
             oil.extract(generated_text=FIXTURE,game_build="12.2.0.71000",
