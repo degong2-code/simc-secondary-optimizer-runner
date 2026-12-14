@@ -54,7 +54,8 @@ def checked_report_options(value):
 def checked_research_group_size(value,report_options):
     """Explicit research mode, never an implicit report/default change."""
     need(type(value) is int and 2<=value<=64,"RESEARCH_PROFILESET_GROUP_SIZE")
-    need(report_options=={"report_details":False,"collect_action_sequence":False},
+    need(report_options is not None,"RESEARCH_PROFILESET_REQUIRES_EXPLICIT_LEAN")
+    need(checked_report_options(report_options)=={"report_details":False,"collect_action_sequence":False},
          "RESEARCH_PROFILESET_REQUIRES_EXPLICIT_LEAN")
     return value
 
