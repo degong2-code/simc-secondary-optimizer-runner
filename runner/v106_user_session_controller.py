@@ -1053,6 +1053,7 @@ def _worker_locked(folder,binary,revision,static_cache,cache_only):
              "STORED_USER_SESSION_REQUIRED")
         user=json.loads((folder/"user.json").read_text(encoding="utf8"))
         identity=json.loads((folder/"V106_SESSION_IDENTITY.json").read_text(encoding="utf8"))
+        need("research_cubic24" not in user["combat"],"CUBIC64_REQUIRES_LONGRUN")
         variant=identity.get("ordinary_variant")
         independent=identity.get("independent_334",False)
         independent_level=identity.get("independent_target_level",False)

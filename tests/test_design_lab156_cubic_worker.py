@@ -151,3 +151,15 @@ class CubicWorker(unittest.TestCase):
                         combat=json.loads(effective)["combat"]
                         self.assertTrue(combat["research_cubic24"])
                         self.assertEqual(combat["research_profileset_group_size"],24)
+
+    def test_explicit_cubic_never_silently_uses_legacy_worker(self):
+        from tests.test_design_lab153_integration import web
+        f,payload,folder=self.fixture()
+        with mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_LEGACY_NATIVE")) as spawn:
+            for path,body in (("/api/v1/sessions/start",payload),
+                ("/api/v1/sessions/"+folder.name+"/resume",{}),
+                ("/api/v1/sessions/"+folder.name+"/cache-only",{})):
+                result=f.post(path,body)
+                self.assertEqual(result.status_code,422,result.text)
+                self.assertIn("CUBIC64_REQUIRES_LONGRUN",result.text)
+            self.assertEqual(spawn.call_count,0)

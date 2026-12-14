@@ -4905,6 +4905,9 @@ class LocalJobs:
             if self.is_active(folder):
                 raise HTTPException(409,detail={"code":"SESSION_ALREADY_RUNNING"})
             try:
+                # An explicit Cubic64 plan must never run the legacy six-case worker.
+                if longrun_sessions.requested_group_mode(folder)[1]:
+                    raise HTTPException(422,detail={"code":"CUBIC64_REQUIRES_LONGRUN"})
                 # Verify the sealed package/source identity before spawning a worker.
                 environment=self._read_environment_summary(folder)
                 binary, rev, static = self.args_for_existing(
@@ -7267,6 +7270,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
 
     @app.post("/api/v1/sessions/start")
     def start(request: UserRequest):
+        if "research_cubic24" in request.controls:
+            raise HTTPException(422,detail={"code":"CUBIC64_REQUIRES_LONGRUN"})
         if request.fresh_season_build is not None:
             raise HTTPException(422,detail={"code":"FRESH_SOURCE_NOT_INSTALLED"})
         return jobs.start_with_internal_special_L(request)
