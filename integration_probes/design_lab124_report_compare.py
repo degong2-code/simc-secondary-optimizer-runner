@@ -36,7 +36,7 @@ def projection(doc):
     need(dps["mean"] > 0 and dps["count"] > 0 and dps["mean_std_dev"] >= 0, "DPS_SAMPLE")
     return {"actor":{k:actor[k] for k in CORE},
             "dps":dps, "buffed_stats":cd["buffed_stats"],
-            "total_iterations":cd["total_iterations"],
+            "total_iterations":cd.get("total_iterations"),
             "options":{k:sim["options"][k] for k in ("iterations","threads","seed")}}
 
 def main():
