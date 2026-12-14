@@ -363,6 +363,73 @@ class SelectedV436Receipt(unittest.TestCase):
         self.assertEqual(manifest,stage/"manifest.json")
         self.assertFalse((stage/self.receipt.name).exists())
 
+    def test_established_selected_stage_replays_once_and_rejects_copy_drift(self):
+        import v293_local_longrun_session as local
+        import v291_durable_multiscale_native_runner as durable
+        # Actual original v436 writer supplies its canonical manifest and
+        # exact profile/scenario/fillers. Source owners are synthetic as in
+        # this fixture, but the staged v096 selected replay is real.
+        with (mock.patch.object(bootstrap,"preview_from_environment_build",
+                                return_value=self.computed),
+              mock.patch.object(bootstrap.entry,"run_manifest",
+                return_value={"budget_source":
+                    "ADMITTED_SELECTED_FRESH_SEASON_B8_V436",
+                    "base_B":3150,"final_T":3150,
+                    "source_profile_sha256":self.digest,
+                    "selected_v435_identity_sha256":self.future})):
+            bootstrap.materialize_selected_verified_environment(
+                user=self.user,folder=self.folder,binary=self.binary,
+                revision=self.doc["simc_revision"],
+                environment_result=self.env,selected_static_cache_path=self.cache)
+        parent=self.folder/"manifest.json"
+        original=json.loads(parent.read_bytes())
+        cfg=json.loads((self.folder/"scenario.json").read_bytes())
+        cfg["runtime"]["max_native_calls"]=6
+        self.cfg=cfg
+        self.computed["v096_typed_input_unadmitted"]["scenario"]=cfg
+        (self.folder/"scenario.json").write_bytes((canonical(cfg)+"\n").encode("utf8"))
+        paths={k:entry.path_for(parent.parent,original[k]) for k in (
+            "profile_simc","scenario_json","fillers_json","static_cache_json","native_binary")}
+        stage=local.stage_path(self.folder.parent,12)
+        stage.mkdir()
+        for name,raw in durable._extended_manifest_inputs(original,paths,12).items():
+            (stage/name).write_bytes(raw)
+        config={"schema":local.SCHEMA,"native_budget":12,
+                "manifest_sha256":local.source_identity(self.folder.parent)}
+        local.config_path(self.folder.parent).write_text(json.dumps(config),"utf8")
+        # Test actual v436 replay/original-owner binding; synthetic downstream
+        # context avoids pretending this fixture is a fully admitted Native run.
+        def load_staged(path):
+            self.args.update(manifest_path=path,user_scenario=entry.read_object(path.parent/"scenario.json"))
+            verified,_,replayer=self.invoke()
+            self.assertEqual(verified["selected_session_identity_sha256"],self.future)
+            replayer.assert_called_once()
+            return {"plan":{"budget_source":"ADMITTED_SELECTED_FRESH_SEASON_B8_V436",
+                            "selected_source_replay_recomputed_at_native_entry":True},
+                    "paths":{"output_dir":stage/"simc_results","cancel_file":stage/"CANCEL"},
+                    "context":{"identity":{"scout_iterations":35},
+                        "bundle":{"prepared":{"scenario":{"scenario":self.args["user_scenario"]}}}}}
+        with mock.patch.object(entry,"source",side_effect=load_staged) as load:
+            out=local.prepare(self.folder.parent,12)
+            load.assert_called_once_with(stage/"manifest.json")
+            self.assertEqual(out["context"]["identity"]["scout_iterations"],35)
+            # Even a semantically equivalent but changed original/child
+            # file must fail the same byte comparison as the original writer.
+            for file in (self.folder/"profile.simc",stage/"fillers.json",
+                         stage/"scenario.json",stage/"manifest.json"):
+                raw=file.read_bytes()
+                file.write_bytes(raw+b"\n")
+                with self.assertRaisesRegex(durable.LongRunBlocked,
+                                            "LONGRUN_STAGED_SESSION_SOURCE_DRIFT"):
+                    local.prepare(self.folder.parent,12)
+                file.write_bytes(raw)
+            self.assertEqual(load.call_count,1)
+            # Original replay mutation cannot ride the stage-copy shortcut.
+            self.receipt.write_bytes(self.receipt.read_bytes()+b"\n")
+            with self.assertRaisesRegex(entry.EntryBlocked,"REPLAY_BYTES_SHA_CHANGED"):
+                local.prepare(self.folder.parent,12)
+            self.assertEqual(load.call_count,2)
+
     def test_longrun_rejects_any_non_cap_runtime_change(self):
         self._stage_selected_longrun()
         self.args["user_scenario"]["runtime"]["scout_iterations"]+=1

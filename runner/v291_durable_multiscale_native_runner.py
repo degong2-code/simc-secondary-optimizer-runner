@@ -1304,6 +1304,54 @@ def run(context, flask_vector, binary, output, *,
 
 
 
+def _extended_manifest_inputs(original, paths, max_native_calls, *,
+                              research_scout_floor=None):
+    """Exact staged source bytes, without admission or any filesystem writes."""
+    need(type(max_native_calls) is int and
+         6 <= max_native_calls <= 100000,
+         "EXTENDED_NATIVE_BUDGET_RANGE")
+    cfg=read_json(paths["scenario_json"])
+    existing=cfg["runtime"]["max_native_calls"]
+    need(type(existing) is int and 1<=existing<max_native_calls,
+         "ONLY_INCREASE_VERIFIED_RUNTIME_BUDGET")
+    cfg["runtime"]["max_native_calls"]=max_native_calls
+    # Bounded research-only opt-in for the fixed-N comparison. Re-authenticate
+    # the new runtime via v096 instead of mutating an accepted identity.
+    # Normal user staging and old session paths are byte-compatible.
+    if research_scout_floor is not None:
+        need(type(research_scout_floor) is int and research_scout_floor==32
+             and cfg["runtime"]["scout_iterations"]==35
+             and cfg["runtime"]["confirm_iterations"]==320,
+             "V331_EXPLICIT_RESEARCH_SCOUT_FLOOR_32_ONLY")
+        cfg["runtime"]["scout_iterations"]=research_scout_floor
+    need(type(original) is dict and original["native_limit"]>=6 and
+         original["native_limit"]<=max_native_calls,
+         "EXISTING_TYPED_NATIVE_LIMIT_NOT_COMPATIBLE")
+    copied=dict(original)
+    copied.update({
+        "profile_simc":"profile.simc",
+        "scenario_json":"scenario.json",
+        "fillers_json":"fillers.json",
+        "static_cache_json":(
+            str(paths["static_cache_json"])
+            if paths["static_cache_json"] is not None else None),
+        "native_binary":str(paths["native_binary"]),
+        "output_dir":"simc_results",
+        "cancel_file":"CANCEL",
+    })
+    return {
+        "profile.simc":pathlib.Path(paths["profile_simc"]).read_bytes(),
+        "scenario.json":(json.dumps(cfg,sort_keys=True,
+                                     separators=(",",":"),ensure_ascii=False)
+                         +"\n").encode("utf8"),
+        "fillers.json":pathlib.Path(paths["fillers_json"]).read_bytes(),
+        "manifest.json":(json.dumps(copied,sort_keys=True,
+                                    separators=(",",":"),ensure_ascii=False)
+                         +"\n").encode("utf8"),
+    }
+
+
+
 def stage_extended_manifest(ready, manifest_path, max_native_calls, *,
                             source_loader=None, research_scout_floor=None):
     """Fork a verified *input only*, not the old v094/v291 result/cache.
@@ -1321,36 +1369,9 @@ def stage_extended_manifest(ready, manifest_path, max_native_calls, *,
          "paths" in ready and "plan" in ready,
          "VERIFIED_V096_ENTRY_REQUIRED")
     paths=ready["paths"]
-    cfg=read_json(paths["scenario_json"])
-    existing=cfg["runtime"]["max_native_calls"]
-    need(type(existing) is int and 1<=existing<max_native_calls,
-         "ONLY_INCREASE_VERIFIED_RUNTIME_BUDGET")
-    cfg["runtime"]["max_native_calls"]=max_native_calls
-    # Bounded research-only opt-in for the fixed-N comparison. Re-authenticate
-    # the new runtime via v096 instead of mutating an accepted identity.
-    # Normal user staging and old session paths are byte-compatible.
-    if research_scout_floor is not None:
-        need(type(research_scout_floor) is int and research_scout_floor==32
-             and cfg["runtime"]["scout_iterations"]==35
-             and cfg["runtime"]["confirm_iterations"]==320,
-             "V331_EXPLICIT_RESEARCH_SCOUT_FLOOR_32_ONLY")
-        cfg["runtime"]["scout_iterations"]=research_scout_floor
-    original=ready["manifest"]
-    need(type(original) is dict and original["native_limit"]>=6 and
-         original["native_limit"]<=max_native_calls,
-         "EXISTING_TYPED_NATIVE_LIMIT_NOT_COMPATIBLE")
-    copied=dict(original)
-    copied.update({
-        "profile_simc":"profile.simc",
-        "scenario_json":"scenario.json",
-        "fillers_json":"fillers.json",
-        "static_cache_json":(
-            str(paths["static_cache_json"])
-            if paths["static_cache_json"] is not None else None),
-        "native_binary":str(paths["native_binary"]),
-        "output_dir":"simc_results",
-        "cancel_file":"CANCEL",
-    })
+    inputs=_extended_manifest_inputs(
+        ready["manifest"],paths,max_native_calls,
+        research_scout_floor=research_scout_floor)
     directory=manifest_path.parent/(
         ("v291_longrun_%d"%max_native_calls) if research_scout_floor is None
         else ("v331_research_longrun_%d_floor%d"%(max_native_calls,research_scout_floor)))
@@ -1363,16 +1384,6 @@ def stage_extended_manifest(ready, manifest_path, max_native_calls, *,
              "LONGRUN_STAGED_SESSION_SOURCE_DRIFT")
         if not path.exists():
             path.write_bytes(data)
-    inputs={
-        "profile.simc":pathlib.Path(paths["profile_simc"]).read_bytes(),
-        "scenario.json":(json.dumps(cfg,sort_keys=True,
-                                     separators=(",",":"),ensure_ascii=False)
-                         +"\n").encode("utf8"),
-        "fillers.json":pathlib.Path(paths["fillers_json"]).read_bytes(),
-        "manifest.json":(json.dumps(copied,sort_keys=True,
-                                    separators=(",",":"),ensure_ascii=False)
-                         +"\n").encode("utf8"),
-    }
     for file,content in inputs.items():
         write_identical(directory/file,content)
     if source_loader is None:

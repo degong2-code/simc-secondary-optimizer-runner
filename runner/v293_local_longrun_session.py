@@ -123,9 +123,86 @@ def fresh_unestablished(folder, budget):
             and not any(generated.glob("v291_longrun_*")))
 
 
+def _existing_selected_stage(folder, budget, manifest, saved):
+    """Recheck a complete selected v436 runtime fork, not a cached admission.
+
+    Parent establishment already made the exact fork. In the worker verify
+    ALL four staged input files against the current original writer bytes;
+    then v096 independently replays v217/v212/v098/v435 on that staged
+    manifest, including its original manifest/typed scenario ownership and
+    cap-only rule. The base cap is at least the selected native_limit of 6.
+    No parent plan/receipt is trusted as authorization.
+    """
+    if saved is None or saved["native_budget"]!=budget:
+        return None
+    stage=stage_path(folder,budget)
+    names=("profile.simc","scenario.json","fillers.json","manifest.json")
+    if (stage.is_symlink() or not stage.is_dir() or
+            any((stage/name).is_symlink() or not (stage/name).is_file()
+                for name in names)):
+        # Keep original creation/partial repair and error semantics.
+        return None
+    original=entry.read_object(manifest)
+    if (type(original) is not dict or
+            original.get("schema")!=entry.SCHEMA or
+            entry.SELECTED_FRESH_SEASON_FIELD not in original or
+            any(original.get(field)!=name for field,name in (
+                ("profile_simc","profile.simc"),("scenario_json","scenario.json"),
+                ("fillers_json","fillers.json"),("output_dir","simc_results"),
+                ("cancel_file","CANCEL"))) or
+            type(original.get("native_limit")) is not int or
+            original["native_limit"]!=6):
+        return None
+    season=original[entry.SELECTED_FRESH_SEASON_FIELD]
+    # Only the real v436 writer's absolute external source paths qualify.
+    # Other (including historical) layouts retain the original two passes.
+    external=(original.get("static_cache_json"),original.get("native_binary"),
+              season.get("installed_environment_path") if type(season) is dict else None)
+    if not all(type(value) is str and pathlib.Path(value).is_absolute()
+               for value in external):
+        return None
+    paths={key:entry.path_for(manifest.parent,original[key])
+           for key in ("profile_simc","scenario_json","fillers_json",
+                       "static_cache_json","native_binary")}
+    if any((manifest.parent/name).is_symlink() or
+           not (manifest.parent/name).is_file() for name in names):
+        return None
+    # The original lower cap must itself satisfy v096's selected 6-call
+    # minimum. The staged admission checks the exact original normalized
+    # scenario against replay, with ONLY this bounded cap increased.
+    baseline=entry.read_object(paths["scenario_json"])
+    cap=(baseline.get("runtime",{}).get("max_native_calls")
+         if type(baseline) is dict and type(baseline.get("runtime")) is dict
+         else None)
+    if type(cap) is not int or not 6<=cap<budget:
+        return None
+    inputs=durable._extended_manifest_inputs(original,paths,budget)
+    for name,data in inputs.items():
+        durable.need((stage/name).read_bytes()==data,
+                     "LONGRUN_STAGED_SESSION_SOURCE_DRIFT")
+    # Do not accept a config whose original manifest changed during checking.
+    need(saved["manifest_sha256"]==source_identity(folder),
+         "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
+    upgraded=entry.source(stage/"manifest.json")
+    need(upgraded["plan"].get("budget_source")==
+             "ADMITTED_SELECTED_FRESH_SEASON_B8_V436" and
+         upgraded["plan"].get("selected_source_replay_recomputed_at_native_entry") is True
+         and upgraded["paths"]["output_dir"]==stage/"simc_results"
+         and upgraded["paths"]["cancel_file"]==stage/"CANCEL"
+         and upgraded["context"]["bundle"]["prepared"]["scenario"][
+             "scenario"]["runtime"]["max_native_calls"]==budget,
+         "V293_STAGE_OR_APPROVED_BUDGET_DRIFT")
+    return upgraded
+
+
 def prepare(folder, budget):
     """Re-authenticate the product source and typed budget; zero Native."""
     manifest = source_manifest(folder)
+    saved=config(folder)
+    staged=_existing_selected_stage(folder,budget,manifest,saved)
+    if staged is not None:
+        return dict(staged,context=rebind_scout_iterations(
+            staged["context"],selected_scout_iterations(saved)))
     ready = entry.source(manifest)
     original_cap = ready["context"]["bundle"]["prepared"]["scenario"][
         "scenario"]["runtime"]["max_native_calls"]
