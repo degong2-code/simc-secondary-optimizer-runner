@@ -232,14 +232,9 @@ def _precision_action(by_vector, identities, *, scout_iterations,
     return None
 
 
-def next_plan(observations, *, total, lower, upper, native_calls_used,
-              max_native_calls, scout_iterations=64,
-              confirmation_iterations=320, max_iterations=5120):
-    """Plan one exact SimC request, permitting budgets well beyond 6 calls.
-
-    Native results, observation order and requested iteration identity are
-    supplied by the caller. No session writes, subprocesses or Native here.
-    """
+def _validated_inputs(observations,total,lower,upper,native_calls_used,
+                      max_native_calls,scout_iterations,confirmation_iterations,
+                      max_iterations):
     need(type(total) is int and 1 <= total <= 100000 and
          type(lower) in (tuple, list) and type(upper) in (tuple, list)
          and len(lower) == len(upper) == 4 and
@@ -258,22 +253,107 @@ def next_plan(observations, *, total, lower, upper, native_calls_used,
     need(type(observations) is list, "NATIVE_OBSERVATIONS_LIST")
     by_vector, identities = _best_by_vector(
         observations, total, lower, upper)
+    return lower, upper, by_vector, identities
+
+
+def _phase_flags(unique, observed_count, max_native_calls):
+    desired_global = min(64, max(8, math.ceil(2 * math.sqrt(max_native_calls))))
+    small_budget_precision_due = (
+        10 <= max_native_calls <= 16
+        and unique >= max(8, max_native_calls - 4))
+    periodic_precision_due = (
+        observed_count % 16 in (14, 15)
+        and unique >= min(32, max(8, desired_global // 2)))
+    global_due = unique < desired_global or (
+        observed_count % 23 == 0 and observed_count > desired_global)
+    return desired_global, small_budget_precision_due or periodic_precision_due, global_due
+
+
+def _global_scout_candidate(total, lower, upper, desired_global, observed):
+    if not observed:
+        return _apportion(total, lower, upper, (1,1,1,1)), "GLOBAL_BALANCED_BASELINE_FIRST"
+    candidate = _unobserved_global_maximin(
+        total,lower,upper,desired_global,observed)
+    return candidate, "GLOBAL_MAXIMIN_SIMPLEX_COVERAGE" if candidate is not None else None
+
+
+def independent_global_prefix(observations, *, total, lower, upper,
+                              native_calls_used, max_native_calls, max_group,
+                              invocation_calls_remaining, pending_exists,
+                              scout_iterations=64, confirmation_iterations=320,
+                              max_iterations=5120):
+    """Research-only: exact score-independent prefix of ordinary v290.
+
+    Caller must supply already validated committed observations and the exact
+    attempt budget. No pseudo-observations, DPS/SEM predictions, Native calls,
+    new policy, worker admission, cache or journal changes. Not called by v291.
+    Stop BEFORE any possible precision or DPS-dependent decision, even if the
+    sequential planner could sometimes fall through to another global scout.
+    A pre-existing pending request belongs to the original recovery path.
+    """
+    lower, upper, by_vector, _ = _validated_inputs(
+        observations,total,lower,upper,native_calls_used,max_native_calls,
+        scout_iterations,confirmation_iterations,max_iterations)
+    need(type(max_group) is int and 1 <= max_group <= 64,
+         "RESEARCH_PREFIX_GROUP_LIMIT")
+    need(type(invocation_calls_remaining) is int and invocation_calls_remaining >= 0,
+         "RESEARCH_PREFIX_INVOCATION_LIMIT")
+    need(type(pending_exists) is bool,"RESEARCH_PREFIX_PENDING_FLAG")
+    actions=[]
+    observed=set(by_vector)
+    stop="PENDING_REQUIRES_ORIGINAL_RECOVERY" if pending_exists else None
+    while stop is None:
+        k=len(actions)
+        if native_calls_used+k>=max_native_calls:
+            stop="TOTAL_BUDGET";break
+        if k>=invocation_calls_remaining:
+            stop="INVOCATION_BUDGET";break
+        if k>=max_group:
+            stop="GROUP_LIMIT";break
+        desired,precision_due,global_due=_phase_flags(
+            len(observed),len(observations)+k,max_native_calls)
+        if precision_due:
+            stop="POSSIBLE_PRECISION_DECISION";break
+        if not global_due:
+            stop="DPS_DEPENDENT_DECISION";break
+        candidate,decision=_global_scout_candidate(total,lower,upper,desired,observed)
+        if candidate is None:
+            stop="GLOBAL_POOL_EXHAUSTED";break
+        need(legacy.eligible(candidate,total,lower,upper) and candidate not in observed,
+             "PROPOSED_CANDIDATE_NOT_NEW_AND_FEASIBLE")
+        actions.append({"index":len(observations)+k,
+                        "native_calls_used_before":native_calls_used+k,
+                        "decision":decision,
+                        "next_request":{"phase":"scout","target":legacy.to_target(candidate),
+                                        "iterations":scout_iterations,
+                                        "interpretation":"UNMEASURED_NATIVE_CANDIDATE"}})
+        # Geometry only. Never add an unmeasured vector to actual observations.
+        observed.add(candidate)
+    return {"schema":"lab128_independent_global_prefix_research_v1",
+            "actions":actions,"stop_reason":stop,
+            "native_calls_reserved_if_executed":len(actions),
+            "observations_created":0,"native_execution_authorized":False}
+
+
+def next_plan(observations, *, total, lower, upper, native_calls_used,
+              max_native_calls, scout_iterations=64,
+              confirmation_iterations=320, max_iterations=5120):
+    """Plan one exact SimC request, permitting budgets well beyond 6 calls.
+
+    Native results, observation order and requested iteration identity are
+    supplied by the caller. No session writes, subprocesses or Native here.
+    """
+    lower, upper, by_vector, identities = _validated_inputs(
+        observations,total,lower,upper,native_calls_used,max_native_calls,
+        scout_iterations,confirmation_iterations,max_iterations)
     if native_calls_used >= max_native_calls:
         return {"schema": SCHEMA, "status": "BUDGET_EXHAUSTED",
                 "native_calls_used": native_calls_used,
                 "global_optimum_proven": False, "next_request": None}
     unique = len(by_vector)
-    desired_global = min(64, max(8, math.ceil(2 * math.sqrt(max_native_calls))))
-    # Small typed sessions need a selected-pair confirmation *before*
-    # exhausting their Native-call budget. Keep the established long-run
-    # exploration/precision cadence unchanged.
-    small_budget_precision_due = (
-        10 <= max_native_calls <= 16
-        and unique >= max(8, max_native_calls - 4))
-    periodic_precision_due = (
-        len(observations) % 16 in (14, 15)
-        and unique >= min(32, max(8, desired_global // 2)))
-    if small_budget_precision_due or periodic_precision_due:
+    desired_global,precision_due,global_due = _phase_flags(
+        unique,len(observations),max_native_calls)
+    if precision_due:
         precision = _precision_action(
             by_vector, identities, scout_iterations=scout_iterations,
             confirmation_iterations=confirmation_iterations,
@@ -288,21 +368,11 @@ def next_plan(observations, *, total, lower, upper, native_calls_used,
     # v063 normalizes only genuine JSON2 add_non_zero omissions to zero,
     # while still requiring real Native stats and exact rating reconciliation.
     # Explore the actual feasible floor, including a legal zero boundary.
-    global_due = unique < desired_global or (
-        len(observations) % 23 == 0 and len(observations) > desired_global)
     candidate = None
     decision = None
     if global_due:
-        if not observed:
-            # Maximin without an observed center is undefined/informationally
-            # tied; a balanced baseline is the useful first measurement.
-            candidate = _apportion(total, lower, upper, (1,1,1,1))
-            decision = "GLOBAL_BALANCED_BASELINE_FIRST"
-        else:
-            candidate = _unobserved_global_maximin(
-                total,lower,upper,desired_global,observed)
-            if candidate is not None:
-                decision = "GLOBAL_MAXIMIN_SIMPLEX_COVERAGE"
+        candidate,decision = _global_scout_candidate(
+            total,lower,upper,desired_global,observed)
     if candidate is None and observed:
         ranked = sorted(by_vector, key=lambda v:(
             -(by_vector[v]["dps_mean"] -

@@ -1,0 +1,23 @@
+name: Design Lab128 score-independent prefix offline
+on:
+  push:
+    branches: [research/design-lab128-independent-prefix-20261214]
+    paths: ['runner/v290_multiscale_adaptive_policy.py','tests/test_design_lab128_independent_prefix.py','.github/workflows/design_lab128_prefix.yml']
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Compare original exact v290 and score-independent prefix
+        env:
+          PYTHONPATH: runner:integration_probes:.
+        run: python -m unittest -v tests.test_design_lab128_independent_prefix
