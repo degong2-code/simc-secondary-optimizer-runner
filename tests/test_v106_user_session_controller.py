@@ -307,7 +307,7 @@ class UserSessionControls(unittest.TestCase):
         from collections import Counter
         root,binary,_=self.fixture()
         user=ux.user_scenario(ux.standard_controls(("mage","fire")))
-        source=root/"v213_exact_test_catalog.json"
+        source=(root/"v213_exact_test_catalog.json").resolve()
         bridge=ux.source_catalog_bridge
         doc={"schema":bridge.SCHEMA,
              "status":"SOURCE_TO_CATALOG_JOINED_NOT_USER_PUBLISHED",
