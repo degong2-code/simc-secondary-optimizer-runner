@@ -144,24 +144,25 @@ def fresh_unestablished(folder, budget):
 
 
 def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing=None):
-    """Recheck a complete selected v436 runtime fork, not a cached admission.
+    """Authenticate a canonical selected v436 runtime fork in one replay.
 
-    Parent establishment already made the exact fork. In the worker verify
-    ALL four staged input files against the current original writer bytes;
-    then v096 independently replays v217/v212/v098/v435 on that staged
-    manifest, including its original manifest/typed scenario ownership and
-    cap-only rule. The base cap is at least the selected native_limit of 6.
-    No parent plan/receipt is trusted as authorization.
+    For a never-staged session, write only the exact derived INPUT bytes;
+    they are not an admitted session until v096 independently replays the
+    original owner, profile, budget and cap-only change. Existing stages
+    still require their sealed config and all four exact input bytes.
+    The worker independently repeats this verification as before.
     """
-    if saved is None or saved["native_budget"]!=budget:
+    fresh=saved is None and fresh_unestablished(folder,budget)
+    if not fresh and (saved is None or saved["native_budget"]!=budget):
         return None
     stage=stage_path(folder,budget)
     names=("profile.simc","scenario.json","fillers.json","manifest.json")
-    if (stage.is_symlink() or not stage.is_dir() or
+    if not fresh and (stage.is_symlink() or not stage.is_dir() or
             any((stage/name).is_symlink() or not (stage/name).is_file()
                 for name in names)):
-        # Keep original creation/partial repair and error semantics.
+        # Keep original partial repair and historical error semantics.
         return None
+    original_sha=source_identity(folder) if fresh else saved["manifest_sha256"]
     original=entry.read_object(manifest)
     if (type(original) is not dict or
             original.get("schema")!=entry.SCHEMA or
@@ -197,24 +198,57 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
     if type(cap) is not int or not 6<=cap<budget:
         return None
     inputs=durable._extended_manifest_inputs(original,paths,budget)
-    for name,data in inputs.items():
-        durable.need((stage/name).read_bytes()==data,
-                     "LONGRUN_STAGED_SESSION_SOURCE_DRIFT")
-    # Do not accept a config whose original manifest changed during checking.
-    need(saved["manifest_sha256"]==source_identity(folder),
+    need(original_sha==source_identity(folder),
          "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
-    if _prepare_timing is not None:_prepare_timing("V293_STAGED_BYTES_VERIFIED")
-    upgraded=entry.source(stage/"manifest.json",
-        **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
-    need(upgraded["plan"].get("budget_source")==
-             "ADMITTED_SELECTED_FRESH_SEASON_B8_V436" and
-         upgraded["plan"].get("selected_source_replay_recomputed_at_native_entry") is True
-         and upgraded["paths"]["output_dir"]==stage/"simc_results"
-         and upgraded["paths"]["cancel_file"]==stage/"CANCEL"
-         and upgraded["context"]["bundle"]["prepared"]["scenario"][
-             "scenario"]["runtime"]["max_native_calls"]==budget,
-         "V293_STAGE_OR_APPROVED_BUDGET_DRIFT")
-    return upgraded
+    created=[]
+    if fresh:
+        # No existing stage is overwritten. These are unadmitted inputs,
+        # not a fabricated ready context or a persisted verification proof.
+        stage.mkdir(exist_ok=False)
+    try:
+        for name,data in inputs.items():
+            path=stage/name
+            if fresh:
+                with path.open("xb") as stream:
+                    created.append((path,data))
+                    stream.write(data)
+            durable.need(path.read_bytes()==data,
+                         "LONGRUN_STAGED_SESSION_SOURCE_DRIFT")
+        if _prepare_timing is not None:_prepare_timing("V293_STAGED_BYTES_VERIFIED")
+        upgraded=entry.source(stage/"manifest.json",
+            **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
+        need(upgraded["plan"].get("budget_source")==
+                 "ADMITTED_SELECTED_FRESH_SEASON_B8_V436" and
+             upgraded["plan"].get("selected_source_replay_recomputed_at_native_entry") is True
+             and upgraded["paths"]["output_dir"]==stage/"simc_results"
+             and upgraded["paths"]["cancel_file"]==stage/"CANCEL"
+             and upgraded["context"]["bundle"]["prepared"]["scenario"][
+                 "scenario"]["runtime"]["max_native_calls"]==budget,
+             "V293_STAGE_OR_APPROVED_BUDGET_DRIFT")
+        if fresh:
+            need(original_sha==source_identity(folder),
+                 "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
+            durable.need(inputs==durable._extended_manifest_inputs(original,paths,budget)
+                         and all(not (stage/name).is_symlink() and
+                                 (stage/name).read_bytes()==data for name,data in inputs.items()),
+                         "LONGRUN_STAGED_SESSION_SOURCE_DRIFT")
+        return upgraded
+    except Exception:
+        if fresh and not stage.is_symlink():
+            # Best effort: discard only our unchanged unadmitted inputs.
+            # On interruption/drift, retain the partial stage for the old
+            # fail-closed repair path. Never publish a config on failure.
+            for path,data in created:
+                try:
+                    if not path.is_symlink() and path.read_bytes()==data:
+                        path.unlink()
+                except OSError:
+                    pass
+            try:
+                stage.rmdir()
+            except OSError:
+                pass
+        raise
 
 
 def prepare(folder, budget, *, _prepare_timing=None):
