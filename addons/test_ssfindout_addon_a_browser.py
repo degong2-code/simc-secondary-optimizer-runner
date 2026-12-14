@@ -261,6 +261,7 @@ def main():
                   root.querySelector('.lab83-current').textContent.includes('1 / 2') &&
                   bar?.getAttribute('role')==='progressbar' &&
                   bar.getAttribute('aria-valuenow')==='2' &&
+                  bar.style.maskImage.includes('repeating-linear-gradient') &&
                   bar.getAttribute('aria-valuemax')==='64' &&
                   bar.firstChild.style.flexBasis==='3.125%';
             """)
@@ -282,6 +283,7 @@ def main():
                      !root.querySelector('.lab83-current').textContent.includes('2 / 4')||
                      !root.textContent.includes('0 / 2개')||
                      bar.getAttribute('aria-valuenow')!==String(n)||
+                     !bar.style.maskImage.includes('repeating-linear-gradient')||
                      bar.firstChild.style.flexBasis!==String(n/64*100)+'%')return false;
                 }
                 draw(65,65,64);
