@@ -465,6 +465,7 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
     if independent_target_level:
         identity["independent_target_level"]=True
     stage_fingerprint={}
+    pure_snapshot=None
     if current_season_product:
         # These additions affect opt-in sessions only. Old session identity
         # bytes are IDENTICAL to existing v106 across all prior modes.
@@ -497,6 +498,12 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
                 stage.TIER_PATH.read_bytes())
             identity["current_season_budget_sha256"]=sha(
                 stage.BUDGET_PATH.read_bytes())
+        pure_path=pathlib.Path(bootstrap.pure.DEFAULT_CATALOG)
+        pure_raw=pure_path.read_bytes()
+        pure_sha=sha(pure_raw)
+        identity["source_first_base_catalog_sha256"]=pure_sha
+        pure_snapshot={"path":pure_path.resolve(),"raw":pure_raw,
+                       "value":{"sha256":pure_sha,"size":len(pure_raw)}}
         source_identity=source_catalog_identity(
             source_catalog_path,revision,package_manifest_path,
             _stage_fingerprint=stage_fingerprint)
@@ -510,11 +517,8 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
         independent_target_level=independent_target_level,
         current_season_product=current_season_product,
         source_catalog_path=source_catalog_path,
-        _source_catalog_fingerprint=stage_fingerprint or None)
-    if current_season_product:
-        # The stage has already validated and hashed the pure season bytes.
-        identity["source_first_base_catalog_sha256"]=identity["profile_stage"][
-            "data_fingerprints"]["pure_season_catalog"]["sha256"]
+        _source_catalog_fingerprint=stage_fingerprint or None,
+        _pure_catalog_snapshot=pure_snapshot)
     return sha(canonical(identity).encode("utf8"))[:20],identity
 
 
