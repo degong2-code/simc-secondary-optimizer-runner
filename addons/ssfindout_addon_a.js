@@ -324,7 +324,13 @@ document.addEventListener("DOMContentLoaded",()=>{
   function previewCount(pool=combinedCraftPool()){const t=isT()?rawPairs(trinkets,2):1;
     const c=isC()?craftPreviewCount(pool):1;
     return {t,c,total:t*c};}
+  let guidanceIssue117='',guidanceKey117=null;
   function refreshAAdmission(n=previewCount(),enabled=toggleT.checked||toggleC.checked,stale=scope!==null&&scope!==currentScope()){
+    guidanceIssue117=!enabled?'':stale?'조건 변경 · 후보 초기화 필요':
+      toggleC.checked&&sharedIssue?sharedIssue:
+      toggleC.checked&&pendingDrafts.size?'미완성 장식 후보를 확인하세요.':
+      toggleT.checked&&trinkets.size<2?'장신구 후보를 두 개 이상 선택하세요.':
+      n.total===0?'현재 잠정 조합 없음':'';
     const sharedBlocked=state.busy||state.running||Boolean(state.pendingStartId)||state.executionStatusUncertain||!state.token;
     createBtn.disabled=busy||running||cancelPending||sharedBlocked||!enabled||stale||Boolean(toggleC.checked&&(pendingDrafts.size||sharedIssue))||Boolean(toggleT.checked&&trinkets.size<2)||n.total===0;
     runBtn.disabled=busy||running||cancelPending||sharedBlocked||!campaign||knownStatus?.current===null;
@@ -353,6 +359,8 @@ document.addEventListener("DOMContentLoaded",()=>{
     estimate.textContent=enabled&&toggleC.checked&&pendingDrafts.size?'미완성 후보 제외 · 구성 완료 후 잠정 비용 확인':enabled&&n.total?`잠정 최대 ${n.total.toLocaleString('ko-KR')}조합 · Native 상한 ${(n.total*64).toLocaleString('ko-KR')}회 (실제 비용 아님)`:'후보를 선택하면 잠정 비용을 표시합니다.';
     tDetails.hidden=!toggleT.checked;cDetails.hidden=false;
     coreActions.hidden=enabled||running||cancelPending;planActions.hidden=!enabled;
+    const requirement=toggleT.checked?'2개 이상':'2개 필수';
+    if(trinketRequirement&&trinketRequirement.textContent!==requirement)trinketRequirement.textContent=requirement;
     refreshAAdmission(n,enabled,stale);
     createBtn.textContent=preparationStage83?"준비 중…":running?"계산 중": "최적 조합 찾기";
     for(const row of [...listT.querySelectorAll('.lab63-pool-row'),...listC.querySelectorAll('.lab63-pool-row')]){const pin=row.querySelector('input[type=checkbox]');if(pin)pin.disabled=stale||busy||running||cancelPending;for(const b of row.querySelectorAll('button')){if(stale||busy||running||cancelPending){if(!b.disabled)b.dataset.lab67Busy='1';b.disabled=true;}else if(b.dataset.lab67Busy){b.disabled=false;delete b.dataset.lab67Busy;}}}
@@ -597,10 +605,9 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(enabled){const n=preview||previewCount(),stale=scope!==null&&scope!==currentScope(),missing=toggleC.checked?(pendingDrafts.size+(sharedIssue?1:0)):0;
       const head=node('div','','lab83-progress-head');head.append(node('strong','탐색 설정'),node('small','현재 선택'));
       const rows=[head];const row=(label,value)=>{const e=node('div','','lab83-progress-meta');e.append(node('span',label),node('strong',value));return e;};
-      if(toggleT.checked)rows.push(row('장신구 후보',trinkets.size+'개'));
       if(toggleC.checked){rows.push(row('공용 제작부위',sharedSlots.size+'개'));rows.push(row('장식 효과',sharedEffects.size+'개'));rows.push(row('물리 후보',(poolSize??combinedCraftPool().size)+'개'));}
       const incomplete=stale||missing||toggleT.checked&&trinkets.size<2;
-      rows.push(row('부위 충돌 제외 상한',incomplete?'미확정':n.total.toLocaleString('ko-KR')+'개'));
+      rows.push(row(toggleC.checked?'부위 충돌 제외 상한':'조합 상한',incomplete?'미확정':n.total.toLocaleString('ko-KR')+'개'));
       if(!incomplete&&n.total>0)rows.push(node('p','Native 최대 '+(n.total*64).toLocaleString('ko-KR')+'회 · 실제 비용 아님','lab83-muted'));
       else rows.push(node('p',stale?'조건 변경 · 후보 초기화 필요':toggleC.checked&&sharedIssue?sharedIssue:missing?'장식 '+missing+'개 구성 필요':toggleT.checked&&trinkets.size<2?'장신구 후보 2개 이상 선택':'현재 잠정 조합 없음','lab83-error'));
       draftRail83.replaceChildren(...rows);
@@ -618,12 +625,19 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(active)renderAddonProgress83(campaignProgress83,{snapshot,planned:plannedCount83,driving:running,stopping:cancelPending,checking:busy,error:actionError83});
     railStop.disabled=cancelBtn.disabled;railStop.textContent=cancelPending?"중단 요청 중":"계산 중단";
     updatePreparationNotice83();
+    // On actual presentation changes only. Case-count polling never rebuilds
+    // the common summary or guide. View changes already refresh the guide.
+    if(currentView==='optimizer'&&designAddonATrinketView?.guidance){
+      const key=JSON.stringify(designAddonATrinketView.guidance());
+      if(key!==guidanceKey117){guidanceKey117=key;updateUserGuide();}
+    }
   }
 
   mini.after(estimate);estimate.hidden=true;
   const buildToggle=(selector,label)=>{const section=document.querySelector(selector);const heading=section.querySelector('.gear-section-heading');const l=node('label','','lab65-toggle');const input=node('input');input.type='checkbox';input.setAttribute('role','switch');input.setAttribute('aria-label',label);l.append(node('span',label),input);heading.append(l);return {section,input};};
   const t=buildToggle('.gear-trinkets','최적 장신구 탐색'),c=buildToggle('.gear-embellishments','최적 장식 탐색');
   const toggleT=t.input,toggleC=c.input;toggleT.id='lab65-search-trinkets';toggleC.id='lab65-search-crafts';
+  const trinketRequirement=t.section.querySelector('.gear-section-heading>span');
   const attach=(section,box)=>{const det=node('details','','lab65-candidates');const title=node('summary');const info=node('span','','lab65-count');title.append(node('strong','탐색 후보 설정'),info);det.append(title,box);section.append(det);det.hidden=true;return [det,info];};
   const cDetails=node('div','','lab67-craft-explore lab68-unified');const infoC=node('strong','','lab65-count lab67-craft-count');
   const craftHeader=node('div','','lab67-craft-header');const craftNotice=node('p','','hint lab67-craft-notice');
@@ -943,6 +957,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   designAddonATrinketView={
     active:()=>toggleT.checked,craftActive:()=>toggleT.checked||toggleC.checked,
+    guidance:()=>({searchTrinkets:toggleT.checked,searchCrafts:toggleC.checked,
+      trinketCount:trinkets.size,stale:scope!==null&&scope!==currentScope(),
+      issue:guidanceIssue117,disabled:createBtn.disabled,
+      active:Boolean(campaign&&(running||cancelPending||["ACTIVE","LAUNCHING","PREPARING"].includes(knownStatus?.current?.state)))}),
     selected:id=>trinkets.has(Number(id)),locked:id=>trinkets.get(Number(id))?.lock===true,
     disabled:()=>busy||running||cancelPending||(scope!==null&&scope!==currentScope()),
     reason:id=>trinkets.has(Number(id))?'탐색 후보 · 다시 클릭하여 제외':'탐색 후보 추가 · 실제 조합은 계획에서 확인',
