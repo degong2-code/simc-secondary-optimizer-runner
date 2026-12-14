@@ -19,6 +19,7 @@ on:
       - integration_probes/addon_a_actual_warm_pilot_71423_once.py
       - integration_probes/p1_static_oil_installed_71423_once.py
       - integration_probes/p1_static_g_installed_71423_once.py
+      - integration_probes/p1_exact_source_reuse_cost_once.py
       - integration_probes/p2_native_report_profileset_71423_once.py
       - integration_probes/addon_b_live_compatibility_once.py
       - integration_probes/addon_b_rebind_observed_once.py
@@ -1225,3 +1226,28 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+
+  exact-source-reuse-cost-once:
+    if: contains(github.event.head_commit.message, '[exact-source-reuse-cost-once]')
+    runs-on: windows-2022
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    env:
+      PYTHONPATH: runner;integration_probes;.
+      SIMC_SOURCE_GITHUB_API_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Actual one-file prior and current source acquisition comparison
+        run: python -u integration_probes/p1_exact_source_reuse_cost_once.py --out out/exact-source-cost
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: exact-source-reuse-cost-receipt
+          path: out/exact-source-cost/
+          retention-days: 30
+          if-no-files-found: warn
