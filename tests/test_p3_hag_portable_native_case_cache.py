@@ -129,7 +129,12 @@ class PortableReuse(unittest.TestCase):
             patches=self.patched()
             with patches[0] as execute,patches[1],patches[2],patches[3],patches[4]:
                 report=reuse.runner.run(context,F,binary,dest,max_native_calls=12,
-                    max_new_native_this_invocation=0,local_reuse_root=root)
+                    max_new_native_this_invocation=0,local_reuse_root=root,
+                    case_timing_trace=True)
+                lookup=report["experimental_local_cache_lookup"]
+                self.assertEqual(lookup["outcome"],"IMPORTED")
+                self.assertEqual(lookup["verified_imported_cases"],4)
+                self.assertGreaterEqual(lookup["elapsed_seconds"],0)
                 self.assertEqual(report["completed_cases"],4)
                 self.assertEqual(report["new_native_this_invocation"],0)
                 self.assertEqual(report["verified_cache_cases_this_invocation"],4)
@@ -146,6 +151,7 @@ class PortableReuse(unittest.TestCase):
                         (reuse.runner.case_folder(dest,i)/"result.json").read_bytes())
                 result=reuse.runner.run(context,F,binary,dest,max_native_calls=12,
                     max_new_native_this_invocation=1,local_reuse_root=root)
+                self.assertNotIn("experimental_local_cache_lookup",result)
                 self.assertEqual(result["completed_cases"],5)
                 self.assertEqual(result["new_native_this_invocation"],1)
                 self.assertEqual(result["verified_cache_cases_this_invocation"],4)
@@ -233,11 +239,20 @@ class PortableReuse(unittest.TestCase):
             with patches[0],patches[1],patches[3],patches[4],mock.patch.object(
                     reuse.runner.engine.evaluator,"verify_disk_cache",side_effect=verify):
                 report=reuse.runner.run(context,F,binary,dest,max_native_calls=12,
-                    max_new_native_this_invocation=1,local_reuse_root=root)
+                    max_new_native_this_invocation=1,local_reuse_root=root,
+                    case_timing_trace=True)
+                lookup=report["experimental_local_cache_lookup"]
+                self.assertEqual(lookup["outcome"],"NO_IMPORT")
+                self.assertEqual(lookup["verified_imported_cases"],0)
+                self.assertGreaterEqual(lookup["elapsed_seconds"],0)
                 self.assertEqual(report["completed_cases"],1)
                 self.assertEqual(report["new_native_this_invocation"],1)
                 self.assertFalse((dest/"V292_IMPORT.json").exists())
                 self.assertFalse(any(dest.parent.glob(".v292-local-*")))
+                resumed=reuse.runner.run(context,F,binary,dest,max_native_calls=12,
+                    max_new_native_this_invocation=0,local_reuse_root=root,
+                    case_timing_trace=True)
+                self.assertNotIn("experimental_local_cache_lookup",resumed)
             self.assertEqual(case.read_bytes(),raw+b" ")
             # Different admitted context must not open the old case bytes.
             case.write_bytes(raw)
