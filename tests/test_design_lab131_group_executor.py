@@ -11,8 +11,9 @@ class GroupIntegration(unittest.TestCase):
     def test_existing_policy_hash_and_profile_fallback(self):
         import subprocess
         p=pathlib.Path(runner.search.__file__)
-        old=subprocess.check_output(["git","show","7f20c3a2fbb1eaccbb6eea0f9005b734b9207620:runner/v290_multiscale_adaptive_policy.py"],cwd=p.parent.parent)
-        self.assertEqual(p.read_bytes(),old)
+        raw=p.read_bytes()
+        self.assertEqual(hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest(),
+                         "ca67d5ae6c12ca9528de00c400a925442c093eb6")
         with tempfile.TemporaryDirectory() as d:
             ctx,binary,out=self.fixture(d)
             with mock.patch.object(runner.engine,"execute_one",side_effect=fake_native) as single, mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes):
@@ -49,7 +50,12 @@ class GroupIntegration(unittest.TestCase):
                     outputs[0].write_text("{}")
                     return mock.Mock(returncode=1)
                 for i,p in enumerate(outputs):
-                    p.write_text(json.dumps({"slot":i,"sim":{"options":{"seed":100+i,"iterations":35,"threads":1}}}))
+                    sim={"options":{"seed":100+i,"iterations":35,"threads":1}}
+                    if i==0:
+                        sim["profilesets"]={"results":[{"name":"candidate_%03d"%j,
+                            "mean":100000+j,"mean_stddev":500,"iterations":35}
+                            for j in range(1,len(outputs))]}
+                    p.write_text(json.dumps({"slot":i,"sim":sim}))
                 stop.write_text("cancel")
                 return mock.Mock(returncode=0)
             def ingest(req,raw):
@@ -63,10 +69,23 @@ class GroupIntegration(unittest.TestCase):
                 self.assertFalse((out/"V291_JOURNAL.jsonl").exists())
                 self.assertTrue((out/"groups/group_00000/attempt_000001/case_000.json").exists())
                 fail[0]=False
-                r=runner.run(ctx,F,binary,out,**kw)
+                original_atomic=group.atomic_bytes
+                def crash_before_journal(path,raw):
+                    if path.name=="V291_JOURNAL.jsonl":
+                        raise OSError("test-only interruption before atomic journal commit")
+                    return original_atomic(path,raw)
+                with mock.patch.object(group,"atomic_bytes",side_effect=crash_before_journal):
+                    with self.assertRaisesRegex(OSError,"before atomic journal"):
+                        runner.run(ctx,F,binary,out,**kw)
+                self.assertFalse((out/"V291_JOURNAL.jsonl").exists())
+                self.assertTrue((out/"groups/group_00000/complete.json").is_file())
+                self.assertEqual(len(calls),2)
+                stop.unlink()
+                r=runner.run(ctx,F,binary,out,**(kw|{"cache_only":True}))
                 self.assertEqual(r["completed_cases"],4)
                 self.assertEqual(r["native_attempts_cumulative"],4)
-                self.assertEqual(r["status"],"PAUSED_USER_CANCEL")
+                self.assertEqual(r["status"],"PAUSED_CACHE_ONLY")
+                self.assertEqual(r["new_native_this_invocation"],0)
                 self.assertEqual(r["experimental_profileset_group"]["group_process_launch_intents"],2)
                 self.assertEqual(r["experimental_profileset_group"]["group_candidate_slots_requested_including_retries"],8)
                 self.assertEqual(len(calls),2)
@@ -75,18 +94,28 @@ class GroupIntegration(unittest.TestCase):
                 actual_input=calls[-1].read_bytes()
                 self.assertTrue(all(x["input_sha256"]==hashlib.sha256(actual_input).hexdigest() for x in rows))
                 self.assertEqual(len({x["case_key"] for x in rows}),4)
-                stop.unlink()
                 replay=runner.run(ctx,F,binary,out,**(kw|{"max_new_native_this_invocation":0,"cache_only":True}))
                 self.assertEqual(replay["completed_cases"],4)
                 self.assertEqual(len(calls),2)
-                # Restore lost atomic journal after complete receipt: no new process.
-                (out/"V291_JOURNAL.jsonl").unlink()
-                restored=runner.run(ctx,F,binary,out,**(kw|{"cache_only":True}))
-                self.assertEqual(restored["completed_cases"],4)
-                self.assertEqual(len(calls),2)
                 self.assertEqual(runner._load_journal(out/"V291_JOURNAL.jsonl"),rows)
+                # Existing pending state plus deleted committed history is
+                # corruption, not a supported receipt-before-journal restart.
+                journal=out/"V291_JOURNAL.jsonl"
+                saved=journal.read_bytes()
+                journal.unlink()
+                with self.assertRaisesRegex(ValueError,"PENDING_CASE_NOT_CONTIGUOUS"):
+                    runner.run(ctx,F,binary,out,**(kw|{"cache_only":True}))
+                journal.write_bytes(saved)
+                # Normal cancel is observed after one complete group.
+                second=out.with_name("normal_cancel")
+                paused=runner.run(ctx,F,binary,second,**kw)
+                self.assertEqual(paused["status"],"PAUSED_USER_CANCEL")
+                self.assertEqual(paused["completed_cases"],4)
+                self.assertEqual(paused["new_native_this_invocation"],4)
+                self.assertEqual(len(calls),3)
+                stop.unlink()
                 p=out/"groups/group_00000/attempt_000002/case_001.json"
                 p.write_bytes(p.read_bytes()+b" ")
                 with self.assertRaisesRegex(ValueError,"GROUP_RECEIPT_DRIFT"):
                     runner.run(ctx,F,binary,out,**kw)
-                self.assertEqual(len(calls),2)
+                self.assertEqual(len(calls),3)

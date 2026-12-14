@@ -146,8 +146,9 @@ def group_root(output,index):
 
 def eligible_profile(request):
     lines=request["input"].splitlines()
-    return ("report_details=0" in lines and "collect_action_sequence=0" in lines and
-            "threads=1" in lines and not any(x.startswith(("profileset.","profileset_","seed=")) for x in lines))
+    return (all([l for l in lines if l.startswith(key+"=")]==[key+"="+value]
+                for key,value in (("report_details","0"),("collect_action_sequence","0"),("threads","1"))) and
+            not any(x.startswith(("profileset.","profileset_","seed=")) for x in lines))
 
 def make_batch(requests,attempt):
     """Reuse exact per-case source; only gear ratings and destination vary."""
@@ -194,7 +195,8 @@ def checked_results(requests,attempt):
     need((attempt/"input.simc").read_bytes()==body,"LAB131_EXECUTED_INPUT_DRIFT")
     values=[]
     seeds=set()
-    for req,path in zip(projected,paths):
+    summary=None
+    for slot,(req,path) in enumerate(zip(projected,paths)):
         need(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<50_000_000,
              "LAB131_CASE_JSON2_MISSING_OR_SIZE")
         raw=path.read_bytes()
@@ -205,6 +207,19 @@ def checked_results(requests,attempt):
              "LAB131_SEED_ITERATION_THREAD_DRIFT")
         seeds.add(seed)
         actual["simc_seed"]=seed
+        if slot==0:
+            records=doc["sim"]["profilesets"]["results"]
+            need(type(records) is list and len(records)==len(paths)-1,
+                 "LAB131_PARENT_SUMMARY_COUNT")
+            summary={row["name"]:row for row in records}
+            need(set(summary)=={"candidate_%03d"%i for i in range(1,len(paths))},
+                 "LAB131_PARENT_SUMMARY_NAMES")
+        else:
+            row=summary["candidate_%03d"%slot]
+            need(row["mean"]==actual["dps_mean"] and
+                 row["mean_stddev"]==actual["dps_sem"] and
+                 row["iterations"]==req["iterations"],
+                 "LAB131_PARENT_CHILD_RESULT_DRIFT")
         values.append(actual)
     return projected,values
 
