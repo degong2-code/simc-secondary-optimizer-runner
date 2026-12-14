@@ -307,7 +307,11 @@ class UserSessionControls(unittest.TestCase):
         from collections import Counter
         root,binary,_=self.fixture()
         user=ux.user_scenario(ux.standard_controls(("mage","fire")))
-        source=(root/"v213_exact_test_catalog.json").resolve()
+        source=(root/"_fresh_season_sources"/"wago_12.1.7.71423"/
+                "fresh_source"/"v213_candidate_catalog.json").resolve()
+        source.parent.mkdir(parents=True)
+        folder=root/("d"*20)
+        folder.mkdir()
         bridge=ux.source_catalog_bridge
         doc={"schema":bridge.SCHEMA,
              "status":"SOURCE_TO_CATALOG_JOINED_NOT_USER_PUBLISHED",
@@ -352,10 +356,27 @@ class UserSessionControls(unittest.TestCase):
         self.assertEqual(identity["source_first_base_catalog_sha256"],
                          data["pure_season_catalog"]["sha256"])
         self.assertEqual(original,ux.sha(ux.canonical(identity).encode("utf8"))[:20])
+        def existing_key():
+            return ux.session_key(user,binary,"a"*40,current_season_product=True,
+                fresh_installed_manifest_sha256="b"*64,
+                _installed_source_owner=(identity,folder))
+        # Same actual v106 verifier supplies locator, base identity and
+        # v218 fingerprint in one pass for the original installed source.
+        reads.clear()
+        with mock.patch.object(pathlib.Path,"read_bytes",bytes_read), \
+             mock.patch.object(pathlib.Path,"read_text",text_read):
+            self.assertEqual(existing_key(),(original,identity))
+        self.assertEqual(reads,Counter({source:1,pure:1}))
+        with self.assertRaisesRegex(ux.SessionBlocked,"FRESH_INSTALLED_SOURCE_OWNER_SCOPE_INVALID"):
+            ux.session_key(user,binary,"a"*40,current_season_product=True,
+                fresh_installed_manifest_sha256="e"*64,
+                _installed_source_owner=(identity,folder))
         # No cross-call reuse: even valid equivalent JSON with new raw bytes
         # changes the sealed session identity, and invalid original data fails.
         source.write_text(json.dumps(doc,indent=2),encoding="utf8")
         self.assertNotEqual(key()[0],original)
+        with self.assertRaisesRegex(ux.SessionBlocked,"FRESH_INSTALLED_WORKER_CATALOG_MISSING"):
+            existing_key()
         source.write_text(json.dumps(dict(doc,game_build="invalid")),encoding="utf8")
         with self.assertRaisesRegex(ux.SessionBlocked,"V213_SOURCE_CATALOG_INVALID"):
             key()
