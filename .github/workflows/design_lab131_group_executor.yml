@@ -1,0 +1,23 @@
+name: Design Lab131 existing runner group lifecycle
+on:
+  push:
+    branches: [research/design-lab131-group-executor-20261214]
+    paths: ['runner/lab131_profileset_group.py','runner/v291_durable_multiscale_native_runner.py','tests/test_design_lab131_group_executor.py','.github/workflows/design_lab131_group_executor.yml']
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Existing runner regression and group lifecycle
+        env:
+          PYTHONPATH: runner:tests:integration_probes:.
+        run: python -m unittest -v test_design_lab131_group_executor.GroupIntegration test_p3_hx_durable_longrun_offline

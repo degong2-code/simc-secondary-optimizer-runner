@@ -1,0 +1,92 @@
+"""Focused offline integration: actual v291 orchestration, synthetic subprocess/JSON only."""
+import hashlib,json,pathlib,tempfile,unittest
+from unittest import mock
+import v291_durable_multiscale_native_runner as runner
+import lab131_profileset_group as group
+from test_p3_hx_durable_longrun_offline import V291LongRun,F,fake_native,fake_ingest_bytes
+
+class GroupIntegration(unittest.TestCase):
+    def fixture(self,d):
+        return V291LongRun().fixture(d,cap=16)
+    def test_existing_policy_hash_and_profile_fallback(self):
+        import subprocess
+        p=pathlib.Path(runner.search.__file__)
+        old=subprocess.check_output(["git","show","7f20c3a2fbb1eaccbb6eea0f9005b734b9207620:runner/v290_multiscale_adaptive_policy.py"],cwd=p.parent.parent)
+        self.assertEqual(p.read_bytes(),old)
+        with tempfile.TemporaryDirectory() as d:
+            ctx,binary,out=self.fixture(d)
+            with mock.patch.object(runner.engine,"execute_one",side_effect=fake_native) as single, mock.patch.object(runner.oil,"ingest_native_bytes",side_effect=fake_ingest_bytes):
+                r=runner.run(ctx,F,binary,out,max_native_calls=16,max_new_native_this_invocation=2,research_profileset_group_size=14)
+                self.assertEqual(single.call_count,2)
+                self.assertEqual(r["completed_cases"],2)
+                self.assertEqual(r["experimental_profileset_group"]["group_process_launch_intents"],0)
+    def test_actual_group_lifecycle(self):
+        # The original fixture uses historical full report. Add explicit lean
+        # flags to request output for this offline control test only.
+        with tempfile.TemporaryDirectory() as d:
+            ctx,binary,out=self.fixture(d)
+            original=runner._request
+            def request(*a,**k):
+                q,p=original(*a,**k)
+                q["input"]=q["input"].replace("threads=2","threads=1")
+                if "threads=1" not in q["input"].splitlines():
+                    q["input"]="\n".join("threads=1" if l.startswith("threads=") else l for l in q["input"].splitlines())+"\n"
+                q["input"]+="report_details=0\ncollect_action_sequence=0\n"
+                q["input_sha256"]=hashlib.sha256(q["input"].encode()).hexdigest()
+                return q,p
+            calls=[]
+            fail=[True]
+            stop=pathlib.Path(d)/"CANCEL"
+            def process(args,**kw):
+                path=pathlib.Path(args[1]);raw=path.read_bytes()
+                calls.append(path)
+                # Synthetic JSON2 carrying the projected identity; no DPS evidence.
+                import re
+                lines=raw.decode().splitlines()
+                outputs=[pathlib.Path(l.split("=",1)[1]) for l in lines if l.startswith("json2=")]
+                outputs += [pathlib.Path(l.split("+=json2=",1)[1]) for l in lines if "+=json2=" in l]
+                if fail[0]:
+                    outputs[0].write_text("{}")
+                    return mock.Mock(returncode=1)
+                for i,p in enumerate(outputs):
+                    p.write_text(json.dumps({"slot":i,"sim":{"options":{"seed":100+i,"iterations":35,"threads":1}}}))
+                stop.write_text("cancel")
+                return mock.Mock(returncode=0)
+            def ingest(req,raw):
+                doc=json.loads(raw)
+                return {"case_key":req["case_key"],"native_json_sha256":hashlib.sha256(raw).hexdigest(),
+                    "dps_mean":100000+doc["slot"],"dps_sem":500,"dps_samples":34},doc
+            kw=dict(max_native_calls=16,max_new_native_this_invocation=4,research_profileset_group_size=14,cancel_file=stop)
+            with mock.patch.object(runner,"_request",side_effect=request), mock.patch.object(group.subprocess,"run",side_effect=process), mock.patch.object(group.oil,"ingest_native_bytes",side_effect=ingest), mock.patch.object(runner.engine,"execute_one") as single:
+                with self.assertRaisesRegex(ValueError,"LAB131_NATIVE_EXIT"):
+                    runner.run(ctx,F,binary,out,**kw)
+                self.assertFalse((out/"V291_JOURNAL.jsonl").exists())
+                self.assertTrue((out/"groups/group_00000/attempt_000001/case_000.json").exists())
+                fail[0]=False
+                r=runner.run(ctx,F,binary,out,**kw)
+                self.assertEqual(r["completed_cases"],4)
+                self.assertEqual(r["native_attempts_cumulative"],4)
+                self.assertEqual(r["status"],"PAUSED_USER_CANCEL")
+                self.assertEqual(r["experimental_profileset_group"]["group_process_launch_intents"],2)
+                self.assertEqual(r["experimental_profileset_group"]["group_candidate_slots_requested_including_retries"],8)
+                self.assertEqual(len(calls),2)
+                self.assertEqual(single.call_count,0)
+                rows=runner._load_journal(out/"V291_JOURNAL.jsonl")
+                actual_input=calls[-1].read_bytes()
+                self.assertTrue(all(x["input_sha256"]==hashlib.sha256(actual_input).hexdigest() for x in rows))
+                self.assertEqual(len({x["case_key"] for x in rows}),4)
+                stop.unlink()
+                replay=runner.run(ctx,F,binary,out,**(kw|{"max_new_native_this_invocation":0,"cache_only":True}))
+                self.assertEqual(replay["completed_cases"],4)
+                self.assertEqual(len(calls),2)
+                # Restore lost atomic journal after complete receipt: no new process.
+                (out/"V291_JOURNAL.jsonl").unlink()
+                restored=runner.run(ctx,F,binary,out,**(kw|{"cache_only":True}))
+                self.assertEqual(restored["completed_cases"],4)
+                self.assertEqual(len(calls),2)
+                self.assertEqual(runner._load_journal(out/"V291_JOURNAL.jsonl"),rows)
+                p=out/"groups/group_00000/attempt_000002/case_001.json"
+                p.write_bytes(p.read_bytes()+b" ")
+                with self.assertRaisesRegex(ValueError,"GROUP_RECEIPT_DRIFT"):
+                    runner.run(ctx,F,binary,out,**kw)
+                self.assertEqual(len(calls),2)
