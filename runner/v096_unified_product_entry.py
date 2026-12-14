@@ -1089,7 +1089,9 @@ def source(manifest_path):
          and type(user["native_limit"]) is int and user["native_limit"]>=1
          and type(user["step"]) is int and user["step"]>0,"RUN_BOUNDS_INVALID")
     need(paths["native_binary"].is_file(),"SIMC_BINARY_NOT_PRESENT")
-    binary_sha=hashlib.sha256(paths["native_binary"].read_bytes()).hexdigest()
+    # Preserve the exact executable SHA without a full-size allocation.
+    with paths["native_binary"].open("rb") as executable:
+        binary_sha=hashlib.file_digest(executable,"sha256").hexdigest()
     selected_fixed_E=(verified_enchant.read()[0]["static_enchant_E"]
                       if NATIVE_ENCHANT_FIELD in user else None)
     selected_fresh=(SELECTED_FRESH_SEASON_FIELD in user)
