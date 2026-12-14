@@ -21,6 +21,7 @@ on:
       - integration_probes/p1_static_g_installed_71423_once.py
       - integration_probes/p1_exact_source_reuse_cost_once.py
       - integration_probes/p1_worker_startup_cost_once.py
+      - integration_probes/p1_code_closure_cost_once.py
       - integration_probes/p2_native_report_profileset_71423_once.py
       - integration_probes/addon_b_live_compatibility_once.py
       - integration_probes/addon_b_rebind_observed_once.py
@@ -1273,3 +1274,24 @@ jobs:
           python-version: '3.12'
       - name: Real worker CLI, import graph and session-code fingerprint timing
         run: python -u integration_probes/p1_worker_startup_cost_once.py
+
+  code-closure-cost-once:
+    # Exact-source developer diagnostic only. No Native or environment build.
+    if: contains(github.event.head_commit.message, '[code-closure-cost-once]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Exact code closure variants and stage attribution
+        run: python -u integration_probes/p1_code_closure_cost_once.py
