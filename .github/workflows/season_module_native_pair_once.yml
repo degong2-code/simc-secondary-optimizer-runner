@@ -1277,7 +1277,7 @@ jobs:
 
   code-closure-cost-once:
     # Exact-source developer diagnostic only. No Native or environment build.
-    if: contains(github.event.head_commit.message, '[code-closure-cost-once]')
+    if: contains(github.event.head_commit.message, '[code-closure-cost-once]') || contains(github.event.head_commit.message, '[code-closure-production-once]')
     strategy:
       fail-fast: false
       matrix:
@@ -1294,4 +1294,11 @@ jobs:
         with:
           python-version: '3.12'
       - name: Exact code closure variants and stage attribution
+        if: contains(github.event.head_commit.message, '[code-closure-cost-once]')
         run: python -u integration_probes/p1_code_closure_cost_once.py
+      - name: Actual production profile closure and installed code scopes
+        if: contains(github.event.head_commit.message, '[code-closure-production-once]')
+        run: python -u integration_probes/p1_code_closure_cost_once.py --production
+      - name: Scoped fingerprint, session, selected replay and historical A7 regressions
+        if: contains(github.event.head_commit.message, '[code-closure-production-once]')
+        run: python -m unittest -v tests.test_v217_stage_execution_engine tests.test_v106_user_session_controller tests.test_v436_selected_v096_admission tests.test_v187_current_season_tier_overlay
