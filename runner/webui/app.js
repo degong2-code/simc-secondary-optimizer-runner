@@ -638,6 +638,13 @@ function designEquipmentSearchMatches(item,query){
 }
 // Lab66: optional presentation adapter; ordinary slots stay core-owned.
 let designAddonATrinketView=null;
+// Lab117: advisory projection only. A owns its candidate state; ordinary/B
+// retain the original fixed-slot validation and request construction.
+function designAddonAContext(){
+  if(currentView!=="optimizer"||state.running)return null;
+  const view=designAddonATrinketView?.guidance?.();
+  return view&&(view.searchTrinkets||view.searchCrafts||view.active)?view:null;
+}
 // Search is display-only. Every non-search caller retains the full shared refresh.
 function drawInlineEquipment(searchKind=null){
   const searchOnly=searchKind==="trinket"||searchKind==="special";
@@ -6693,6 +6700,11 @@ function updateUserGuide(needsEnvironment){
         detail=$("user-guide-detail"),action=$("user-guide-action"),
         checklist=$("user-guide-steps");
   if(!panel||!title||!detail||!action||!checklist)return;
+  const addon=designAddonAContext();
+  // The ordinary button still owns its exact blocker/aria description.
+  // Its note is not the advice for an independently selected A search.
+  const submitNote=$("optimizer-submit-note");
+  if(submitNote)submitNote.hidden=Boolean(addon);
   let heading="",message="",label="",next="",tone="normal",resultQuiet=false,resultAttention=false;
   const rows=[];
   const row=(name,value="",status="todo",compact=false)=>rows.push({name,value,status,compact});
@@ -6705,6 +6717,9 @@ function updateUserGuide(needsEnvironment){
     message=$("progress-label").textContent+" · "+$("progress-pct").textContent;
     row("계산 완료까지 프로그램을 유지하세요","","active",true);
     label="진행 상황 보기";next="results";
+  }else if(addon?.active&&!state.busy&&!hasError&&!state.pendingStartId&&!state.executionStatusUncertain){
+    // The existing campaign rail is the live status owner. No second guide.
+    resultQuiet=true;
   }else if(state.busy){
     const season=building&&!building.hidden&&$("season-build-elapsed").textContent;
     const preparing=state.simcPrepareActivity===true;
@@ -6787,7 +6802,8 @@ function updateUserGuide(needsEnvironment){
     const needs=needsEnvironment??optimizerNeedsSeasonPreparation();
     const link=Boolean(field("binary")&&field("revision"));
     const spec=Boolean(field("spec")),race=Boolean(field("race")),level=validTargetIlevel();
-    const gearIssue=knownSelectedEquipmentIssue(),oilTarget=missingOilChoiceTarget();
+    const gearIssue=knownSelectedEquipmentIssue(addon||{}),oilTarget=missingOilChoiceTarget();
+    const addonSlotIssue=addon?selectedPhysicalSlotConflict(addon.searchCrafts):null;
     const socketIssue=selectedSocketInputIssue();
     const charRows=()=>{
       row("직업 확인",inputLabel("class-choice")||"선택 필요",field("class-choice")?"check":"todo",!field("class-choice"));
@@ -6807,6 +6823,9 @@ function updateUserGuide(needsEnvironment){
       const socketBlocked=socketIssue&&["USER_SOCKET_TOTAL_INVALID","USER_SPECIAL_GEM_ID_INVALID"].includes(craft?.error_code);
       label=rowIndex>=0?"문제 제작장비 입력 위치":socketBlocked?"보석 선택 확인":"오류 보기";
       next=rowIndex>=0?"craft-"+rowIndex:socketBlocked?"sockets":"notice";tone="error";
+    }else if(addon&&(state.pendingStartId||state.executionStatusUncertain)){
+      heading="기존 실행 상태 확인";message="이전 실행 요청·상태를 먼저 확인하세요.";
+      label="계산 조건 보기";next="conditions";tone="attention";
     }else if(!link){
       heading="1. SimulationCraft 준비";
       row("설정에서 SimC 자동 확보·설치","","todo",true);
@@ -6824,6 +6843,9 @@ function updateUserGuide(needsEnvironment){
       heading="제작장비 선택 확인";message=gearIssue.message;
       row("제작장비 ItemID","현재 후보와 불일치","todo",true);
       label="문제 제작장비 입력 위치";next="craft-"+gearIssue.row.dataset.index;
+    }else if(addon&&(gearIssue||addonSlotIssue)){
+      heading="장비 선택 확인";message=(gearIssue||addonSlotIssue).message;
+      label="장비 선택 위치";next="equipment";tone="attention";
     }else if(oilTarget&&selectedOilInputIssue()){
       heading="무기 기름 선택 필요";message=missingOilChoiceMessage(oilTarget);
       row(oilTarget==="oil-off"?"보조무기 기름":"주무기 기름","선택 필요","todo",true);
@@ -6838,6 +6860,21 @@ function updateUserGuide(needsEnvironment){
       row("2. 시즌 환경 준비","준비 필요","todo",true);
       row("장비·소모품 선택","환경 준비 후","optional");
       label="선택 확인 · 시즌 환경 준비";next="prepare";
+    }else if(addon&&(addon.searchTrinkets||addon.searchCrafts)){
+      if(!addon.searchTrinkets&&(!field("trinket1")||!field("trinket2")||field("trinket1")===field("trinket2"))){
+        heading="장신구 선택";message="장식 탐색에 사용할 서로 다른 장신구 두 개를 선택하세요.";
+        label="장비 선택 위치";next="equipment";
+      }else if(addon.issue){
+        heading="탐색 후보 확인";message=addon.issue;
+        label="장비 선택 위치";next="equipment";tone="attention";
+      }else if(addon.disabled){
+        heading="조합 실행 상태 확인";message="현재 요청·실행 상태를 확인하세요.";
+        label="계산 조건 보기";next="conditions";
+      }else{
+        // This is a plan action, not a claim of final profile admission.
+        heading="최적 조합 찾기";message="현재 선택으로 계산 계획을 확인하세요.";
+        next="addon-start";label="계산 시작 위치";
+      }
     }else if(!field("trinket1")||!field("trinket2")||field("trinket1")===field("trinket2")){
       heading="3. 장비 선택";
       message="시즌 환경이 준비되었습니다. 서로 다른 장신구 두 개를 선택하세요.";
@@ -6878,10 +6915,10 @@ function updateUserGuide(needsEnvironment){
       (currentView==="results"&&!$("filled-result").hidden&&!resultAttention))));
   if(designUi.ready){designSummary(needsEnvironment);designEnvironmentSummary();}
   action.dataset.next=next;
-  action.hidden=!next||(next==="start"&&!state.busy&&!state.running&&!hasError&&tone!=="error");
+  action.hidden=!next||(["start","addon-start"].includes(next)&&!state.busy&&!state.running&&!hasError&&tone!=="error");
   if(action.textContent!==label)action.textContent=label;
   // Only collapse routine guidance, never active work or an actionable failure.
-  const readyGuide=next==="start"&&!state.running&&!state.busy&&!hasError&&tone!=="error";
+  const readyGuide=["start","addon-start"].includes(next)&&!state.running&&!state.busy&&!hasError&&tone!=="error";
   panel.dataset.readyCompact=String(readyGuide);
   const disclosure=$("design-guide-checklist");
   if(disclosure){
@@ -6936,7 +6973,7 @@ function followUserGuide(){
     settings:["settings","season-build-running"],
     season:["settings","season-build-btn"],remedy:["settings","season-build-remedy"],
     character:["optimizer","input-title"],equipment:["optimizer","equipment-title"],
-    start:["optimizer","start-btn"],conditions:["optimizer","conditions-title"],
+    start:["optimizer","start-btn"],"addon-start":["optimizer","addon-a-create"],conditions:["optimizer","conditions-title"],
     history:["history","design-history-page-title"]
   };
   if(next==="notice"){const target=$("lab61-critical-alert")&&!$("lab61-critical-alert").hidden?$("lab61-alert-ack"):$("notice");target.scrollIntoView({block:"center"});target.focus?.({preventScroll:true});return;}
@@ -13024,24 +13061,26 @@ function designSummary(needs){
   if(!designUi.ready)return;
   const spec=field("spec"),race=field("race"),level=field("ilevel");
   const label=spec?classLabel(field("class-choice"))+" · "+specLabel(spec):"전문화 선택 필요";
+  const addon=designAddonAContext();
   const trinkets=[field("trinket1"),field("trinket2")].filter(Boolean).length;
   const specials=[...$("special-rows").querySelectorAll('[data-field="item_id"]')].filter(x=>x.value).length;
   const crafts=[...$("crafted-rows").querySelectorAll('[data-field="embellishment"]')].filter(x=>x.value).length;
   designText("design-summary-character",label);
   designText("design-summary-combat",[race?displayRace(simcRace(race)):"종족 미선택",level?"ilvl "+level:"목표 미입력",field("targets")?field("targets")+" 대상":"대상 미입력",field("duration")?field("duration")+"초":"시간 미입력"].join(" · "));
-  designText("design-summary-gear","장신구 "+trinkets+"/2 · 특수효과 "+specials+" · 제작 장식 "+crafts);
+  designText("design-summary-gear",(addon?.searchTrinkets?"장신구 후보 "+addon.trinketCount+"개":"장신구 "+trinkets+"/2")+" · 특수효과 "+specials+(addon?.searchCrafts?" · 장식 탐색":" · 제작 장식 "+crafts));
   const gem=Boolean(Number(field("season-existing-special-gem-id")));
   const validTrinkets=trinkets===2&&field("trinket1")===field("trinket2")?1:trinkets;
   const slotRoot=$("design-ready-slots");
   // Same existing shared-limit calculation, only when actual gear selection/catalog changes.
-  const limitKey=JSON.stringify([field("trinket1"),field("trinket2"),[...$("special-rows").querySelectorAll('[data-field="item_id"]')].map(e=>e.value),[...$("crafted-rows").querySelectorAll('[data-field="embellishment"]')].map(e=>e.value)]);
-  if(designReadyLimitCache.gear!==state.seasonGear||designReadyLimitCache.key!==limitKey){
+  const candidateDependent=Boolean(addon?.searchTrinkets||addon?.searchCrafts);
+  const limitKey=candidateDependent?null:JSON.stringify([field("trinket1"),field("trinket2"),[...$("special-rows").querySelectorAll('[data-field="item_id"]')].map(e=>e.value),[...$("crafted-rows").querySelectorAll('[data-field="embellishment"]')].map(e=>e.value)]);
+  if(!candidateDependent&&(designReadyLimitCache.gear!==state.seasonGear||designReadyLimitCache.key!==limitKey)){
     const selection=equipmentLimitSelection(),limit=projectedEquipmentLimits(selection);
     const pending=selection.trinketIds.filter(Boolean).some(x=>!selection.byTrinket.has(x)||selection.byTrinket.get(x)?.source_crafted_equipment&&!selection.byTrinket.get(x)?.equipment_limit)||selection.specialIds.some(x=>!selection.bySpecial.has(x))||selection.craftTokens.some(x=>/^inherent_craft_/.test(x)&&!selection.byCraft.has(x));
     designReadyLimitCache={gear:state.seasonGear,key:limitKey,status:{...limit,pending}};
   }
   const limit=designReadyLimitCache.status;
-  const statuses=[["장신구",validTrinkets,2],["장식 (공유)",limit.total,limit.cap,limit.pending?"확인 필요":limit.embellishmentBlocked?"한도 초과":""],["특수보석",Number(gem),1],["특수효과 장비",specials,null]];
+  const statuses=[addon?.searchTrinkets?["장신구 후보",addon.trinketCount,null]:["장신구",validTrinkets,2],candidateDependent?["장식 (공유)","조합별 확인",null]:["장식 (공유)",limit.total,limit.cap,limit.pending?"확인 필요":limit.embellishmentBlocked?"한도 초과":""],["특수보석",Number(gem),1],["특수효과 장비",specials,null]];
   const socketCount=Number(field("season-target-socket-count"));
   const flaskId=field("season-selected-flask-id")||field("season-verified-flask");
   const mainOil=field("optimizer-oil-main-id")||field("season-oil-main-id");
@@ -13093,7 +13132,7 @@ function designSummary(needs){
     slotRoot.append(group);
   }
 
-  const inputs=Boolean(spec&&race&&validTargetIlevel()&&trinkets===2&&field("trinket1")!==field("trinket2"));
+  const inputs=Boolean(spec&&race&&validTargetIlevel()&&(addon?.searchTrinkets?addon.trinketCount>=2&&!addon.stale:trinkets===2&&field("trinket1")!==field("trinket2")));
   const env=needs??(state.token?optimizerNeedsSeasonPreparation():null);
   designText("design-input-state",inputs?"캐릭터·장신구 지정":"선택 확인 필요");
   designText("design-env-state",!state.token?"연결 확인 중":env?"준비 필요":"기존 환경 확인");
