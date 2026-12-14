@@ -250,14 +250,15 @@ def main():
             wait.until(lambda d:"계산 중 1" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
             # Active polls expose real core counts without rebuilding locked
             # input/catalog DOM. Check two more real HTTP polls.
-            wait.until(lambda d:"2 / 64 사례" in d.find_element(By.CSS_SELECTOR,
+            wait.until(lambda d:"2 / 64" in d.find_element(By.CSS_SELECTOR,
                 ".lab83-progress").text)
             # Real HTTP active snapshot is rendered as a full-plan position
             # and an accessible committed-case bar, not an elapsed-time ETA.
             assert driver.execute_script("""
                 const root=document.querySelector('.lab83-progress');
                 const bar=root.querySelector('.lab83-case-track');
-                return root.querySelector('.lab83-current').textContent.includes('1 / 2') &&
+                return root.querySelectorAll('.lab83-track').length===1 &&
+                  root.querySelector('.lab83-current').textContent.includes('1 / 2') &&
                   bar?.getAttribute('role')==='progressbar' &&
                   bar.getAttribute('aria-valuenow')==='2' &&
                   bar.getAttribute('aria-valuemax')==='64' &&
@@ -277,15 +278,16 @@ def main():
                 for(const n of [0,32,64]){
                   draw(n,n,64);
                   const bar=root.querySelector('.lab83-case-track');
-                  if(!root.querySelector('.lab83-current').textContent.includes('2 / 4')||
+                  if(root.querySelectorAll('.lab83-track').length!==1||
+                     !root.querySelector('.lab83-current').textContent.includes('2 / 4')||
                      !root.textContent.includes('0 / 2개')||
                      bar.getAttribute('aria-valuenow')!==String(n)||
                      bar.firstChild.style.flexBasis!==String(n/64*100)+'%')return false;
                 }
                 draw(65,65,64);
-                if(root.querySelector('.lab83-case-track'))return false;
+                if(root.querySelector('.lab83-track'))return false;
                 renderAddonProgress83(root,{snapshot,planned:4,driving:true});
-                if(root.querySelector('.lab83-case-track'))return false;
+                if(root.querySelector('.lab83-track'))return false;
                 renderAddonProgress83(root,{snapshot:{counts:{COMPLETE:2,EXCLUDED:2},
                   current:null,paused:false},planned:4});
                 return root.dataset.tone==='complete'&&root.textContent.includes('조합 계산 완료');
