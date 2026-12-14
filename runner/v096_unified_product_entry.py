@@ -881,7 +881,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
                                    user_scenario, flask_F, oil_hands,
                                    profile, fillers, cache_path, binary,
                                    seed_targets,weapon_layout,
-                                   _reuse_verified_cache=False):
+                                   _reuse_verified_cache=False,
+                                   _prepare_timing=None):
     """Selected v212 runtime source: re-run actual v098/v432/v434/v435.
 
     A copied SHA-filled numeric preview is never sufficient. Re-read the
@@ -898,8 +899,10 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
          and not cache_path.is_symlink() and
          type(fillers) is list and type(profile) is str,
          "B8_SELECTED_V096_EXACT_CACHE_AND_FILLERS_REQUIRED")
+    if _prepare_timing is not None:_prepare_timing("V217_INSTALLED_VERIFY_BEGIN")
     doc,bound=_verified_installed_fresh_v217(
         manifest_path=manifest_path,season=season)
+    if _prepare_timing is not None:_prepare_timing("V217_INSTALLED_VERIFY_END")
     # Selected J layouts may differ from the representative receipt.
     # Validate only after recomputing the exact final source below.
     need(season["selected_replay_file"]=="v436_selected_source_replay.json",
@@ -941,6 +944,7 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
              and type(parsed) is dict,
              "SELECTED_REPLAY_CACHE_SNAPSHOT_DRIFT")
         cache_snapshot.append((sha,parsed))
+    if _prepare_timing is not None:_prepare_timing("V098_SELECTED_PREVIEW_BEGIN")
     computed=bootstrap.preview_from_environment_build(
         replay["user"],replay_owner,binary,revision,
         environment_result=replay["environment_result"],
@@ -948,7 +952,9 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
         selected_static_cache_path=cache_path,
         allow_existing_effect_refresh=False,
         **({"_selected_cache_consumer":capture_cache}
-           if _reuse_verified_cache else {}))
+           if _reuse_verified_cache else {}),
+        **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
+    if _prepare_timing is not None:_prepare_timing("V098_SELECTED_PREVIEW_END")
     need(computed.get("status")==
              "B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED"
          and computed.get("fresh_installed_v212_source_reused") is True
@@ -1071,8 +1077,9 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
                if signed is not None else {})}
 
 
-def source(manifest_path):
+def source(manifest_path, *, _prepare_timing=None):
     """Build the existing typed and SHA-locked Native context; zero SimC calls."""
+    if _prepare_timing is not None:_prepare_timing("V096_SOURCE_BEGIN")
     manifest_path=pathlib.Path(manifest_path).resolve()
     user=read_object(manifest_path)
     base_allowed=(FIELDS,FIELDS|{MANUAL_FIELD},FIELDS|{STAGE_FIELD},
@@ -1159,7 +1166,8 @@ def source(manifest_path):
             binary=paths["native_binary"],
             seed_targets=user["seed_targets_B"],
             weapon_layout=user["weapon_layout"],
-            _reuse_verified_cache=True)
+            _reuse_verified_cache=True,
+            **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
         if selected_fresh else
         _admitted_season_source(
             manifest_path=manifest_path,season=user[SEASON_FIELD],
@@ -1179,6 +1187,7 @@ def source(manifest_path):
         need(selected_fixed_E is None,
              "FRESH_SIGNED_E_CONFLICTS_WITH_LEGACY_E")
         selected_fixed_E=dict(season_source["signed_installed_E"])
+    if _prepare_timing is not None:_prepare_timing("V091_RUNTIME_PREPARE_BEGIN")
     prepared=oil_adapter.prepare(
         profile,doc,fillers,cache,
         user["weapon_layout"],user["oil_hands"],
@@ -1261,6 +1270,7 @@ def source(manifest_path):
             "environment_manifest_sha256":
                 season_source["season_source_identity"][
                     "environment_manifest_sha256"]}
+    if _prepare_timing is not None:_prepare_timing("V093_ADAPTIVE_CONTEXT_BEGIN")
     context=adaptive.prepare(prepared,binary_sha,user["native_revision"])
     normalized=prepared["prepared"]["scenario"]
     # The same identity-owned v093 E floor is reused by v094 seed/scout,
@@ -1376,6 +1386,7 @@ def source(manifest_path):
     elif manual_T is not None:
         plan["user_manual_final_T"]=manual_T
         plan["legacy_v061_base_B"]=B
+    if _prepare_timing is not None:_prepare_timing("V096_SOURCE_END")
     return {"manifest":user,"context":context,"seeds":seeds,
             "flask":user["flask_F"],"paths":paths,"plan":plan}
 
