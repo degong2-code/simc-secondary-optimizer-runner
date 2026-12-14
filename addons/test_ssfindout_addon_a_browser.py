@@ -152,6 +152,38 @@ def main():
             assert driver.execute_script("return !!document.querySelector('#view-history #addon-a-panel')")
             assert driver.find_element(By.ID,"start-btn").is_displayed()
             assert not driver.find_element(By.CSS_SELECTOR,".lab65-plan-actions").is_displayed()
+            # Real shared execution settings, not a fixture default.
+            # Keep legacy field absence and detailed/action fallback.
+            assert driver.execute_script("return readExecutionReviewControls()")=={}
+            review=driver.find_element(By.ID,"execution-review-settings")
+            click(review.find_element(By.TAG_NAME,"summary"))
+            mode=Select(driver.find_element(By.ID,"execution-report-mode"))
+            group=Select(driver.find_element(By.ID,"execution-profileset-size"))
+            assert not group._el.is_enabled()
+            mode.select_by_value("lean")
+            assert group._el.is_enabled()
+            group.select_by_value("14")
+            lean={"report_options":{"report_details":False,"collect_action_sequence":False},
+                  "research_profileset_group_size":14}
+            assert driver.execute_script("return readExecutionReviewControls()")==lean
+            mode.select_by_value("details")
+            assert not group._el.is_enabled()
+            assert driver.execute_script("return readExecutionReviewControls()")=={
+                "report_options":{"report_details":True,"collect_action_sequence":False}}
+            mode.select_by_value("full")
+            assert driver.execute_script("return readExecutionReviewControls()")=={
+                "report_options":{"report_details":True,"collect_action_sequence":True}}
+            mode.select_by_value("legacy")
+            assert driver.execute_script("return readExecutionReviewControls()")=={}
+            restored={**lean,"research_profileset_group_size":4}
+            driver.execute_script("setExecutionReviewControls(arguments[0])",restored)
+            assert driver.execute_script("return readExecutionReviewControls()")==restored
+            driver.execute_script("setExecutionReviewControls({})")
+            assert driver.execute_script("return readExecutionReviewControls()")=={}
+            mode.select_by_value("lean");group.select_by_value("14")
+            controls.update(driver.execute_script("return readExecutionReviewControls()"))
+            click(review.find_element(By.TAG_NAME,"summary"))
+            print("LAB155_EXECUTION_CONTROLS_BROWSER_PASS",flush=True)
             # Exact existing season selection ownership is tested elsewhere.
             # Here supply a synthetic catalogue and typed request, while the
             # actual addon browser code, API, token and SQLite are unchanged.

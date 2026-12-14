@@ -1537,6 +1537,45 @@ function valueInt(id) {
 }
 // Only an actual execution option control owns these inputs; historical
 // saved v098 scenarios implicitly used 0% / fixed time.
+function syncExecutionReviewControls(){
+  const mode=$("execution-report-mode"),group=$("execution-profileset-size");
+  if(!mode||!group)return;
+  group.disabled=mode.value!=="lean";
+  if(group.disabled)group.value="0";
+}
+function readExecutionReviewControls(){
+  const mode=$("execution-report-mode"),group=$("execution-profileset-size");
+  if(!mode||!group)return {};
+  const pairs={lean:{report_details:false,collect_action_sequence:false},
+    details:{report_details:true,collect_action_sequence:false},
+    full:{report_details:true,collect_action_sequence:true}};
+  if(mode.value==="legacy")return {};
+  if(!Object.hasOwn(pairs,mode.value))throw Error("EXECUTION_REPORT_MODE_INVALID");
+  const out={report_options:pairs[mode.value]};
+  if(mode.value==="lean"&&group.value!=="0"){
+    const size=Number(group.value);
+    if(!Number.isInteger(size)||size<2||size>64)throw Error("EXECUTION_PROFILESET_SIZE_INVALID");
+    out.research_profileset_group_size=size;
+  }
+  return out;
+}
+function setExecutionReviewControls(source){
+  const mode=$("execution-report-mode"),group=$("execution-profileset-size");
+  if(!mode||!group)return;
+  const p=source?.report_options,size=source?.research_profileset_group_size;
+  mode.value=p?.report_details===false&&p?.collect_action_sequence===false?"lean":
+    p?.report_details===true&&p?.collect_action_sequence===false?"details":
+    p?.report_details===true&&p?.collect_action_sequence===true?"full":"legacy";
+  group.querySelectorAll("option[data-restored]").forEach(o=>o.remove());
+  if(mode.value==="lean"&&Number.isInteger(size)&&size>=2&&size<=64){
+    if(!Array.from(group.options).some(o=>o.value===String(size))){
+      const o=document.createElement("option");
+      o.value=String(size);o.textContent="사용 (최대 "+size+"개)";o.dataset.restored="true";group.append(o);
+    }
+    group.value=String(size);
+  }else group.value="0";
+  syncExecutionReviewControls();
+}
 function readCombatExecutionControls(){
   const variation=$("combat-variation"),fixed=$("combat-fixed-time");
   const out={};
@@ -2576,6 +2615,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
     $("targets").value=item.targets;
     $("duration").value=item.duration_seconds;
     setCombatExecutionControls(item,20);
+    setExecutionReviewControls(item);
     $("raid_buffs").checked=item.raid_buffs;
     $("design-pi-preview").checked=false;
     setSeasonModuleDraft([]);
@@ -4322,6 +4362,7 @@ function fillSessionInputs(payload) {
   $("targets").value=b.targets;
   $("duration").value=b.duration_seconds;
   setCombatExecutionControls(b,0);
+  setExecutionReviewControls(b);
   $("raid_buffs").checked=b.raid_buffs;
   $("design-pi-preview").checked=b.power_infusion===true;
   oilUseIntent=u.oil_hands.length>0;
@@ -6030,6 +6071,7 @@ function buildRequest() {
       hand=>$(hand==="main_hand"?"oil_main":"oil_off").checked),
     targets:valueInt("targets"),duration_seconds:valueInt("duration"),
     ...readCombatExecutionControls(),
+    ...readExecutionReviewControls(),
     raid_buffs:$("raid_buffs").checked,
     ...($("design-pi-preview").checked?{power_infusion:true}:{}),
     special_items:selectedGear("special-rows","special_items"),
@@ -8994,7 +9036,8 @@ function renderProgress(data) {
   $("progress-pct").textContent=number(pct,0)+"%";
   $("progress-bar").style.width=Math.max(0,Math.min(100,pct))+"%";
   if(designUi.ready){const el=$("design-run-metrics"),facts=[];
-    for(const [label,value] of [["누적 Native 시도",p.native_attempts],["이번 회차 캐시",p.cache_hits]]){
+    for(const [label,value] of [["누적 후보 시도",p.native_attempts],["이번 회차 캐시",p.cache_hits],
+      ["묶음 실행 요청",data.active?null:data.profileset_execution?.group_process_launch_intents]]){
       if(Number.isSafeInteger(value)&&value>=0)facts.push(designNode("span","",label+" "+number(value)));}
     el.replaceChildren(...facts);el.hidden=!facts.length;
   }
@@ -9027,7 +9070,7 @@ function renderProgress(data) {
   const environmentText=environment?" · 환경 "+environment.status:"";
   showEnvironmentBuild(data?.environment_build,"execution");
   $("stage-text").textContent=state.cancelPending?
-    "중단 요청이 접수되었습니다. 현재 후보의 계산이 끝나면 중단합니다. 완료된 계산은 보존됩니다.":
+    (data.research_profileset_group_size?"중단 요청이 접수되었습니다. 현재 실행 중인 후보 또는 묶음이 끝나면 중단합니다. 완료된 계산은 보존됩니다.":"중단 요청이 접수되었습니다. 현재 후보의 계산이 끝나면 중단합니다. 완료된 계산은 보존됩니다."):
     data.active?"SimC에서 후보를 평가 중입니다. 현재 "+n+"회 완료 / 세션 상한 "+limit+"회 · 확정된 관측만 결과에 표시합니다.":
     interrupted?"작업자가 실행 중이지 않습니다 · 저장된 세션을 재개할 수 있습니다":
     ({BUDGET_EXHAUSTED:finished?"탐색 완료":"탐색 상한 도달 · 결과 확인 필요",PAUSED_USER_CANCEL:"중단됨 · 재개 가능",PAUSED_ELAPSED_BUDGET:"시간 제한 도달 · 재개 가능",PAUSED_INVOCATION_NATIVE_BUDGET:"중단된 계산 · 재개 가능",PAUSED_CACHE_ONLY:"캐시 조회 완료 · 재개 가능",NOT_STARTED:"계산 대기"})[worker]||status;
@@ -12155,8 +12198,9 @@ async function requestSessionCancel() {
   if(state.cancelPending)return;
   const id=state.session;
   const path="/api/v1/sessions/"+id+(state.longrunEnabled?"/longrun/cancel":"/cancel");
+  let acknowledgement;
   try{
-    await api(path,{method:"POST",payload:{}});
+    acknowledgement=await api(path,{method:"POST",payload:{}});
   }catch(err){
     // A worker may have finished between the last status and the click.
     // Re-read once; never retry the cancellation or claim it was accepted.
@@ -12175,8 +12219,9 @@ async function requestSessionCancel() {
   if(state.session!==id)return;
   state.cancelPending=true;
   $("run-label").textContent="중단 요청됨";
-  $("stage-text").textContent="중단 요청이 접수되었습니다. 현재 후보의 계산이 끝나면 중단합니다. 완료된 계산은 보존됩니다.";
-  setNotice("중단 요청됨 · 현재 후보 완료 후 중단");
+  const boundary=acknowledgement?.cancel_boundary==="candidate_or_group"?"현재 후보 또는 묶음":"현재 후보";
+  $("stage-text").textContent="중단 요청이 접수되었습니다. "+boundary+"의 계산이 끝나면 중단합니다. 완료된 계산은 보존됩니다.";
+  setNotice("중단 요청됨 · "+boundary+" 완료 후 중단");
   try{await pollOnce();}catch(error){handlePollFailure(error,id);throw error;}
 }
 function renderEnvironmentWorkspace(workspace){
@@ -12248,6 +12293,8 @@ async function requestEnvironmentWorkspaceChange(action){
   }
 }
 function registerHandlers() {
+  $("execution-report-mode")?.addEventListener("change",syncExecutionReviewControls);
+  syncExecutionReviewControls();
   $("season-module-refresh").addEventListener("click",prepareSeasonModuleModels);
   $("season-module-discover").addEventListener("click",discoverSeasonInputs);
   $("season-local-create").addEventListener("click",createManualSeasonInputModel);
@@ -12265,7 +12312,7 @@ function registerHandlers() {
   const resultBoundInputIds=new Set([
     "class-choice","spec","race","talents","ilevel","manual-t-mode","final_T",
     "max-single-stat-percent","trinket1","trinket2","targets","duration",
-    "combat-variation","combat-fixed-time","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
+    "combat-variation","combat-fixed-time","execution-report-mode","execution-profileset-size","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
     "season-target-socket-count","season-existing-special-gem-id",
     "season-selected-flask-id","season-verified-flask",
     "optimizer-oil-enabled","optimizer-oil-use-mode","optimizer-oil-loadout",

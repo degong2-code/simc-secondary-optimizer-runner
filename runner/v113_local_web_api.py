@@ -5197,7 +5197,9 @@ class LocalJobs:
                 folder,saved["native_budget"])/"CANCEL"
             flag.touch(exist_ok=True)
             return {"session_id":folder.name,
-                    "status":"LONGRUN_CANCEL_REQUESTED_AFTER_CURRENT_NATIVE"}
+                    "status":"LONGRUN_CANCEL_REQUESTED_AFTER_CURRENT_NATIVE",
+                    **({"cancel_boundary":"candidate_or_group"}
+                       if "research_profileset_group_size" in saved else {})}
 
     def longrun_result(self, folder):
         try:
