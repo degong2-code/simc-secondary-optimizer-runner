@@ -230,6 +230,31 @@ def replace_assignments(profile,settings,slots,*,resolve_item_names=False):
                       row["ilevel"],row["options"],resolve_name=resolve_item_names))
     return "\n".join(result).rstrip()+"\n"
 
+def apply_runtime_report_options(profile,cfg,options):
+    """Apply an explicit pair before profile seal, after static probes.
+    
+    An omitted pair is handled by the caller without changing historical bytes.
+    Keep existing positions, reject duplicate source assignments, append missing
+    SimC options deterministically. No effect or numerical model here.
+    """
+    options=scenario.checked_report_options(options)
+    lines=[]; seen=set()
+    for line in profile.splitlines():
+        key,sep,_=line.partition("=")
+        if sep and key.strip() in options:
+            key=key.strip()
+            need(key not in seen,"TEMPLATE_DUPLICATE_SETTING:"+key)
+            seen.add(key)
+            line=key+"="+str(int(options[key]))
+        lines.append(line)
+    for key in ("report_details","collect_action_sequence"):
+        if key not in seen:
+            lines.append(key+"="+str(int(options[key])))
+    result="\n".join(lines)+"\n"
+    cfg["combat"]["report_options"]=options
+    cfg["source"]["profile_sha256"]=hashlib.sha256(result.encode("utf8")).hexdigest()
+    return result
+
 def preserve_existing_v104_gear_order(key,rows,folder):
     """Read-only replay compatibility for a previously sealed v104 plan.
 
@@ -1816,7 +1841,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
     combat=user["combat"]
     required_combat={"targets","duration_seconds","raid_buffs"}
     need(type(combat) is dict and required_combat<=set(combat)<=
-         required_combat|{"power_infusion","vary_combat_length_pct","fixed_time"},
+         required_combat|{"power_infusion","vary_combat_length_pct","fixed_time","report_options"},
          "USER_COMBAT_FIELDS")
     need(type(combat["targets"]) is int and 1<=combat["targets"]<=40
          and type(combat["duration_seconds"]) is int
@@ -1824,6 +1849,12 @@ def build(user,folder,binary,revision,static_cache_path=None,
          and type(combat["raid_buffs"]) is bool
          and type(combat.get("power_infusion",False)) is bool,"USER_COMBAT_INVALID")
     power_infusion=combat.get("power_infusion",False)
+    report_options=None
+    if "report_options" in combat:
+        try:
+            report_options=scenario.checked_report_options(combat["report_options"])
+        except scenario.ScenarioInvalid as exc:
+            raise UserScenarioBlocked(str(exc)) from exc
     execution_combat={}
     if "vary_combat_length_pct" in combat or "fixed_time" in combat:
         variation=combat.get("vary_combat_length_pct",0)
@@ -2402,6 +2433,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
             if v.split(":")[0]!="power_infusion"]+[token]
         cfg["source"]["profile_sha256"]=hashlib.sha256(
             profile.encode("utf8")).hexdigest()
+    if report_options is not None:
+        profile=apply_runtime_report_options(profile,cfg,report_options)
     if season_selected_static_cache_path is not None:
         selected_result=_selected_season_profile_budget_preflight(
             user=user,profile=profile,cfg=cfg,rows=rows,

@@ -1,0 +1,27 @@
+name: Design Lab125 report contract offline
+on:
+  push:
+    branches:
+      - research/design-lab125-report-contract-20261214
+    paths:
+      - 'runner/**'
+      - 'tests/test_design_lab125_report_options.py'
+      - '.github/workflows/design_lab125_report_contract.yml'
+permissions:
+  contents: read
+jobs:
+  report-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Focused offline contract and replay regression
+        env:
+          PYTHONPATH: runner:integration_probes:.
+        run: |
+          python -m unittest -v tests.test_design_lab125_report_options tests.test_v061_scenario_contract tests.test_v063_numeric_injection tests.test_v098_target_user_scenario_bootstrap tests.test_v106_user_session_controller

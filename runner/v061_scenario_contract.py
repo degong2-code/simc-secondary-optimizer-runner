@@ -43,6 +43,14 @@ def keys_exact(obj,keys,label):
     need(type(obj) is dict and set(obj)==set(keys),label+"_FIELDS")
     return obj
 
+def checked_report_options(value):
+    """Explicit report scope only; absence remains historical absence."""
+    keys_exact(value,("report_details","collect_action_sequence"),"REPORT_OPTIONS")
+    need(all(type(v) is bool for v in value.values()),"REPORT_OPTIONS_BOOLEAN")
+    need(value["report_details"] or not value["collect_action_sequence"],
+         "REPORT_ACTION_REQUIRES_DETAILS")
+    return dict(value)
+
 def text_token(val,label,nullable=False):
     if val is None and nullable:return None
     need(type(val) is str and bool(TOKEN_RE.fullmatch(val)),label+"_TOKEN")
@@ -210,10 +218,12 @@ def normalize(doc):
     combat=doc["combat"]
     combat_required={"fight_style","targets","duration_seconds","vary_combat_length_pct",
                      "raid_buffs","bloodlust","external_buffs","events"}
-    need(type(combat) is dict and combat_required<=set(combat)<=combat_required|{"fixed_time"},
+    need(type(combat) is dict and combat_required<=set(combat)<=combat_required|{"fixed_time","report_options"},
          "COMBAT_FIELDS")
     if "fixed_time" in combat:
         need(type(combat["fixed_time"]) is bool,"COMBAT_FIXED_TIME")
+    if "report_options" in combat:
+        checked_report_options(combat["report_options"])
     text_token(combat["fight_style"],"FIGHT_STYLE")
     positive_int(combat["targets"],"TARGETS",1,40)
     positive_int(combat["duration_seconds"],"DURATION",1,3600)
