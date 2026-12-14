@@ -1,0 +1,31 @@
+name: Design Lab125 integration boundary offline
+on:
+  push:
+    branches: [research/design-lab125-report-contract-20261214]
+    paths:
+      - 'tests/test_design_lab125_integration.py'
+      - '.github/workflows/design_lab125_integration.yml'
+      - 'runner/**'
+      - 'addons/**'
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Preserve fixture LF
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install existing HTTP test dependencies
+        run: python -m pip install -r requirements-web-test.txt
+      - name: Report options HTTP and source replay boundaries
+        run: python -m unittest -v tests.test_design_lab125_integration
+        env:
+          PYTHONPATH: runner;addons;integration_probes;.
