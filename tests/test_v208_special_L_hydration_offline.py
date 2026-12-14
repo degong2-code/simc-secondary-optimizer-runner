@@ -637,7 +637,8 @@ class SelectedMeasuredOilContract(unittest.TestCase):
             "binary_sha256":"a"*64,"source_profile_sha256":"b"*64,
             "native_case_receipt_sha256":["c"*64,"d"*64],
             "static_CHMV_vector_unadmitted":new_o}}
-        def read_variant(_cache,identity):
+        def read_variant(_cache,identity,*,installed_document=None):
+            self.assertIs(installed_document,doc)
             return {"rating":{**zero,"crit_rating":
                     100 if identity["item_id"]==456 else 80},
                     "static_digest":"a"*64}
