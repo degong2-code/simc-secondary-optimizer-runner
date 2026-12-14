@@ -4122,8 +4122,9 @@ class LocalJobs:
         return fresh
 
     def plan(self, params, *, plain_trinket_preparation=None, progress=None,
-             _selected_preparation=None):
+             _selected_preparation=None, detail_timing=None):
         try:
+            if detail_timing is not None:detail_timing("PREP_FINAL_INPUT")
             user,params = self._effective_user(params)
             # Reuse the same current-season approval as /options BEFORE
             # creating sessions or resolving any exact-static-L Native.
@@ -4132,6 +4133,7 @@ class LocalJobs:
             # selected special/embellishment preview. Previously this result
             # was discarded and the preview revalidated without its registry,
             # rejecting an option already approved for this same installation.
+            if detail_timing is not None:detail_timing("PREP_FINAL_OPTIONAL")
             season_optional_controls=(
                 _v680_preflight_optional_consumables(self.root,params,user)
                 if params.current_season_product else None)
@@ -4237,6 +4239,7 @@ class LocalJobs:
                     params.installed_manifest_sha256)
             if requested_G_track!="general":
                 variant_args["required_reference_G_track"]=requested_G_track
+            if detail_timing is not None:detail_timing("PREP_FINAL_SOURCE")
             if current_season and (
                 pinned_build is not None or
                 fresh is None or
@@ -4319,6 +4322,7 @@ class LocalJobs:
             if (plain_trinket_preparation is not None and fresh is not None
                     and not selected_fresh):
                 if progress is not None:progress("OPTIMIZER_STATIC")
+                if detail_timing is not None:detail_timing("PREP_PLAIN_STATIC")
                 with self.static_lock:
                     acquired=exact_L.hydrate_plain_trinkets(
                         user,self.root,binary,params.revision,
@@ -4341,6 +4345,7 @@ class LocalJobs:
                     raise environment_manifest.EnvironmentBlocked(
                         "WEB_SELECTED_B8_EXACT_STATIC_CACHE_REQUIRED")
                 controls=season_optional_controls
+                if detail_timing is not None:detail_timing("PREP_SELECTED_PROFILE")
                 preview=bootstrap.preview_from_environment_build(
                     user,self.root/"_b8_unwritten_preview",
                     binary,params.revision,environment_result=fresh,
@@ -4362,6 +4367,7 @@ class LocalJobs:
                     raise environment_manifest.EnvironmentBlocked(reason)
                 # Derive v435 once, at the store's full validation boundary.
                 # v436/v096 independently reconstruct it after writing.
+                if detail_timing is not None:detail_timing("PREP_SELECTED_IDENTITY")
                 folder,selected_v435=sessions.store_selected_fresh_session(
                     user,self.root,binary,params.revision,resolved_static,
                     selected_source=preview,
@@ -4374,6 +4380,7 @@ class LocalJobs:
                 if selected_v435.get("session_key_preview")!=folder.name:
                     raise environment_manifest.EnvironmentBlocked(
                         "WEB_SELECTED_B8_SEPARATE_SESSION_KEY_REQUIRED")
+                if detail_timing is not None:detail_timing("PREP_SELECTED_REPLAY")
                 with self.profile_stage_lock:
                     bootstrap_result=(
                         bootstrap.materialize_selected_verified_environment(
@@ -4390,6 +4397,7 @@ class LocalJobs:
                     "native_calls":0,"network_calls":0,
                     "session_key":folder.name}
             else:
+                if detail_timing is not None:detail_timing("PREP_PLAIN_IDENTITY")
                 folder = sessions.store_session(user,self.root,binary,params.revision,
                                                 resolved_static,
                                                 independent_334=independent,
@@ -4419,6 +4427,7 @@ class LocalJobs:
                         if (old.is_file() and _static_cache_bytes_equal(
                                 old, pathlib.Path(resolved_static))):
                             resolved_static=saved
+                if detail_timing is not None:detail_timing("PREP_PLAIN_PROFILE")
                 with self.profile_stage_lock:
                     bootstrap_result, profile_stage_receipt = profile_stage.build_or_reuse(
                         user=user,session_folder=folder,binary=binary,
@@ -4428,6 +4437,7 @@ class LocalJobs:
                         current_season_product=current_season,
                         source_catalog_path=source_catalog_path,
                         verified_fresh_environment_result=fresh)
+            if detail_timing is not None:detail_timing("PREP_ENVIRONMENT_SUMMARY")
             plan=bootstrap_result["plan"]
             environment=(self._fresh_environment_summary(folder,fresh)
                          if fresh is not None else
@@ -4517,7 +4527,7 @@ class LocalJobs:
             path=pathlib.Path(verified["source_compilation"]["source_catalog_path"])
         return (path,verified) if with_environment else path
 
-    def prepare_with_internal_special_L(self, params, *, progress=None):
+    def prepare_with_internal_special_L(self, params, *, progress=None,detail_timing=None):
         """Share the existing exact static-L hydration for both explicit starts.
 
         Never measure special item effects; SimC owns those. Only static L is
@@ -4525,6 +4535,7 @@ class LocalJobs:
         """
         season_controls=None
         if progress is not None:progress("OPTIMIZER_INPUT")
+        if detail_timing is not None:detail_timing("PREP_INITIAL_INPUT")
         try:
             user,params=self._effective_user(params)
             needs_hydration=bool(params.current_season_product and (
@@ -4538,6 +4549,7 @@ class LocalJobs:
                 # Before possible static Native, approve the exact optional
                 # choices. A plain start has no work before plan(), which
                 # already performs this preflight itself.
+                if detail_timing is not None:detail_timing("PREP_INITIAL_OPTIONAL")
                 season_controls=_v680_preflight_optional_consumables(
                     self.root,params,user)
         except Exception as exc:
@@ -4569,6 +4581,7 @@ class LocalJobs:
                 try:
                     if params.installed_season_game_build and params.installed_manifest_sha256:
                         reuse_proof={"scope":self._selected_preparation_scope(params,user)}
+                    if detail_timing is not None:detail_timing("PREP_INITIAL_SOURCE")
                     selected_catalog,verified=self._catalog_for_selected_special_L(
                         user,params,with_environment=True,
                         **({"_reuse_proof":reuse_proof} if reuse_proof is not None else {}))
@@ -4583,7 +4596,8 @@ class LocalJobs:
                         source_catalog_path=selected_catalog,
                         **({"environment_result":verified,
                             "season_controls":season_controls}
-                           if verified is not None else {}))
+                           if verified is not None else {}),
+                        **({"detail_timing":detail_timing} if detail_timing is not None else {}))
                 except Exception as exc:
                     raise blocked(exc) from None
                 prepared_params=params.model_copy(update={
@@ -4592,13 +4606,16 @@ class LocalJobs:
         if needs_plain_trinkets:
             plain_preparation={}
             prepared=self.plan(prepared_params,plain_trinket_preparation=plain_preparation,
-                               progress=progress)
+                               progress=progress,**({"detail_timing":detail_timing}
+                                                   if detail_timing is not None else {}))
             hydrated=plain_preparation or None
         else:
             prepared=self.plan(prepared_params,**(
                 {"_selected_preparation":reuse_proof,
                  **({"progress":progress} if progress is not None else {})}
-                if reuse_proof is not None else {}))
+                if reuse_proof is not None else {}),
+                **({"detail_timing":detail_timing} if detail_timing is not None else {}))
+        if detail_timing is not None:detail_timing("PREP_START_RECEIPT_PERSIST")
         folder=self.folder(prepared["session_id"])
         receipt_info=None
         if hydrated and "start_receipt" in hydrated:
@@ -5041,7 +5058,7 @@ class LocalJobs:
                        "fresh_v212_installed_manifest_sha256") is not None
                    else {})}
 
-    def _longrun_stage(self, request, *, progress=None):
+    def _longrun_stage(self, request, *, progress=None,detail_timing=None):
         """Common source/profile preparation; no long-run replay or spawn."""
         if request.current_season_product is not True:
             raise HTTPException(422,detail={"code":"V293_VERIFIED_SEASON_REQUIRED"})
@@ -5065,7 +5082,8 @@ class LocalJobs:
             installed_manifest_sha256=request.installed_manifest_sha256)
         folder,hydrated,environment,receipt_info=(
             self.prepare_with_internal_special_L(params,**(
-                {"progress":progress} if progress is not None else {})))
+                {"progress":progress} if progress is not None else {}),
+                **({"detail_timing":detail_timing} if detail_timing is not None else {})))
         if progress is not None:progress("OPTIMIZER_SESSION")
         response={"session_id":folder.name,
                   "status":"LONGRUN_SOURCE_PREPARED_NO_DPS_NATIVE",
@@ -5091,7 +5109,7 @@ class LocalJobs:
         return folder,response
 
     def longrun_prepare(self, request, *, progress=None,
-                        defer_worker_validation=False):
+                        defer_worker_validation=False,detail_timing=None):
         """Explicit source-bound session setup; no optimization DPS Native.
 
         Internal Addon A only: on a fresh unestablished worker, leave the
@@ -5100,7 +5118,9 @@ class LocalJobs:
         parent. Ordinary /prepare and all established sessions keep their
         original semantics. No validation or lock is removed from launch.
         """
-        folder,response=self._longrun_stage(request,progress=progress)
+        folder,response=self._longrun_stage(request,progress=progress,
+            **({"detail_timing":detail_timing} if detail_timing is not None else {}))
+        if detail_timing is not None:detail_timing("PREP_PARENT_CHECKPOINT")
         with self.lock:
             if self.is_active(folder):
                 raise HTTPException(409,detail={"code":"SESSION_ALREADY_RUNNING"})

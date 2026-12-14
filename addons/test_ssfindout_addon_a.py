@@ -1106,6 +1106,11 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.shared_calculation_lane=True
         self.assertTrue(lr.fresh_unestablished(target,64))
         kwargs=dict(defer_worker_validation=True,check_lane=True,measure_timing=True)
+        def traced_prepare(request,**options):
+            options["detail_timing"]("PREP_SELECTED_PROFILE")
+            options["detail_timing"]("PREP_SELECTED_REPLAY")
+            return self.jobs.longrun_prepare.return_value
+        self.jobs.longrun_prepare.side_effect=traced_prepare
         first=self.advance(self.folder,self.jobs,**kwargs)
         self.assertEqual(first["state"],"PREPARED")
         self.assertTrue(self.jobs.longrun_prepare.call_args.kwargs["defer_worker_validation"])
@@ -1126,6 +1131,8 @@ class AddonAExecution(unittest.TestCase):
         self.assertEqual([r["phase"] for r in log],["PREPARED","LAUNCHED","COMPLETED"])
         self.assertTrue(log[0]["worker_validation_deferred"])
         self.assertEqual(log[0]["selected_oil_native_calls_this_start"],2)
+        labels=[m["stage"] for m in log[0]["marks"]]
+        self.assertLess(labels.index("PREP_SELECTED_PROFILE"),labels.index("PREP_SELECTED_REPLAY"))
         self.assertEqual(log[2]["native_calls"],64)
 
     def test_deferred_checkpoint_does_not_relaunch_on_worker_evidence(self):

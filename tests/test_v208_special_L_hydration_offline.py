@@ -68,7 +68,11 @@ class OneExactSpecialHydration(unittest.TestCase):
 
     def test_no_cached_exact_L_one_native_snapshot_then_cache_only(self):
         with mock.patch.object(hydrate.subprocess,"run",side_effect=self.fake_native):
-            first=hydrate.hydrate(self.user,self.root/"runs",self.binary,"710c2408bf")
+            marks=[]
+            first=hydrate.hydrate(self.user,self.root/"runs",self.binary,"710c2408bf",
+                                  detail_timing=marks.append)
+            self.assertEqual(marks,["PREP_STATIC_PROFILE","PREP_STATIC_CACHE",
+                "PREP_STATIC_MEASUREMENT","PREP_STATIC_SNAPSHOT","PREP_STATIC_RECEIPT"])
             self.assertEqual(first["native_new_calls"],1)
             self.assertEqual(first["observed_selected_variants"],1)
             self.assertEqual(self.calls,1)

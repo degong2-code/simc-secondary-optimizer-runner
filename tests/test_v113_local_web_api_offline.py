@@ -689,8 +689,13 @@ class LocalWebAPIOffline(unittest.TestCase):
                   side_effect=web.environment_manifest.EnvironmentBlocked("STOP_AFTER_SELECTED_PREVIEW")) as preview,
               mock.patch.object(web.subprocess,"Popen",side_effect=AssertionError("NO_NATIVE"))):
             with self.assertRaises(HTTPException) as caught:
-                jobs.prepare_with_internal_special_L(params)
+                marks=[]
+                jobs.prepare_with_internal_special_L(params,detail_timing=marks.append)
         self.assertEqual(caught.exception.detail["code"],"STOP_AFTER_SELECTED_PREVIEW")
+        self.assertEqual(marks,["PREP_INITIAL_INPUT","PREP_INITIAL_OPTIONAL",
+            "PREP_INITIAL_SOURCE","PREP_FINAL_INPUT","PREP_FINAL_OPTIONAL",
+            "PREP_FINAL_SOURCE","PREP_SELECTED_PROFILE"])
+        self.assertEqual(hydrate.call_args.kwargs["detail_timing"],marks.append)
         loader.assert_called_once()
         hydrate.assert_called_once()
         reuse_check.assert_called_once()

@@ -636,7 +636,8 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                 prepared=jobs.longrun_prepare(request,
                     **({"defer_worker_validation":True}
                        if defer_worker_validation and schema in A_SCHEMAS else {}),
-                    **({"progress":timing.mark} if timing.enabled else {}))
+                    **({"progress":timing.mark,"detail_timing":timing.mark}
+                       if timing.enabled else {}))
             except Exception as exc:
                 timing.record(row["ordinal"],"PREPARE_FAILED")
                 reason=_prepare_conflict(exc) if schema in A_SCHEMAS else None

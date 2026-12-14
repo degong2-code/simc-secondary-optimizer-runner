@@ -569,8 +569,11 @@ def hydrate_plain_trinkets(user,root,binary,revision,existing=None,*,
 
 def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             source_catalog_path=None,environment_result=None,
-            season_controls=None,discover_existing=False):
-    """Return snapshot path and Native count; NEVER mutate earlier cache bytes."""
+            season_controls=None,discover_existing=False,detail_timing=None):
+    """Return snapshot path and Native count; NEVER mutate earlier cache bytes.
+
+    Optional detail_timing only marks existing boundaries, not identities or requests.
+    """
     root=pathlib.Path(root).expanduser().resolve()
     binary=pathlib.Path(binary).expanduser().resolve()
     need(type(user) is dict and
@@ -580,6 +583,7 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
     need(binary.is_file(),"SIMC_BINARY_NOT_PRESENT")
     need(type(revision) is str and len(revision)>=7,"SIMC_REVISION_REQUIRED")
     need(type(timeout) is int and 1<=timeout<=MAX_SECONDS,"STATIC_NATIVE_TIMEOUT_BOUND")
+    if detail_timing is not None:detail_timing("PREP_STATIC_PROFILE")
     if environment_result is None:
         staged=bootstrap.build(user,root.parent/"static-item-prebudget-no-write",
                                binary,revision,static_special_probe_only=True,
@@ -590,6 +594,7 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             user,root.parent/"static-item-prebudget-no-write",binary,revision,
             environment_result=environment_result,season_controls=season_controls,
             static_special_probe_only=True)
+    if detail_timing is not None:detail_timing("PREP_STATIC_CACHE")
     if existing is None and discover_existing:
         existing,initial=source_cache(root,None,with_cache=True)
     else:
@@ -634,6 +639,7 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
         return [r for r in trinkets if budget.get_native_secondary(cache,r) is None]
     initial_trinket_misses=missing_trinkets(initial)
     optional_outcome={}
+    if detail_timing is not None:detail_timing("PREP_STATIC_MEASUREMENT")
     measured_oil_calls=0
     if "selected_oil_measurement_request" in staged:
         _,measured_oil_calls=bootstrap.resolve_selected_oil_measurements(
@@ -678,6 +684,7 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
         if records:
             merged=dict(initial)
             item_cache.merge_native(merged,records)
+    if detail_timing is not None:detail_timing("PREP_STATIC_SNAPSHOT")
     if merged is initial and existing is not None:
         target=pathlib.Path(existing).resolve()
     else:
@@ -705,6 +712,7 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
                       observed_selected_variants=len({
                           item_cache.digest(budget.exact_identity(row))
                           for row in special_missing}))
+    if detail_timing is not None:detail_timing("PREP_STATIC_RECEIPT")
     receipt=build_start_receipt(
         staged,initial,merged,result,target,binary,revision,source_catalog_path)
     if delta is not None:
