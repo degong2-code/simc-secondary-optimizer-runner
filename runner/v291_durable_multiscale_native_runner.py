@@ -247,6 +247,30 @@ def _finish_verified_journal_tail(path, tail, req, actual, plan):
     return row
 
 
+def _group_execution_cost(output):
+    """Saved process exit durations only; not full optimization wall time."""
+    import lab131_profileset_group as groups
+    cost=groups.physical_cost(output)
+    succeeded=failed=0
+    success_wall=failed_wall=0.0
+    for path in (output/"groups").glob("group_*/attempt_*/exit.json"):
+        record=read_json(path)
+        elapsed=record["wall_seconds"]
+        need(type(elapsed) in (float,int) and math.isfinite(elapsed) and elapsed>=0,
+             "LAB153_GROUP_EXIT_DURATION")
+        if record["returncode"]==0:
+            succeeded+=1
+            success_wall+=elapsed
+        else:
+            failed+=1
+            failed_wall+=elapsed
+    cost.update(group_successful_process_exits=succeeded,group_failed_process_exits=failed,
+        group_process_wall_seconds_successful_exits=success_wall,
+        group_process_wall_seconds_failed_exits=failed_wall,
+        group_launch_intents_without_exit_record=cost["group_process_launch_intents"]-succeeded-failed)
+    return cost
+
+
 def _count_attempts(output):
     parent = output / "cases"
     attempts = 0
@@ -1327,7 +1351,7 @@ def run(context, flask_vector, binary, output, *,
                 "error": type(exc).__name__ + ":" + str(exc),
                 "completed_cases": len(observations),
                 "native_attempts_cumulative": (_count_attempts(output)+sum("profileset_group_start" in row for row in observations) if grouped else _count_attempts(output)),
-                **({"experimental_profileset_group":groups.physical_cost(output)} if grouped else {}),
+                **({"experimental_profileset_group":_group_execution_cost(output)} if grouped else {}),
                 "global_optimum_proven": False})
         except Exception as persist_error:
             # Failure reporting is best-effort. Even recounting the original
@@ -1370,7 +1394,7 @@ def run(context, flask_vector, binary, output, *,
               "no_global_optimum_proof": True,
               "native_cases_not_to_be_confused_with_iterations": True}
     if grouped:
-        report["experimental_profileset_group"]=groups.physical_cost(output)|{
+        report["experimental_profileset_group"]=_group_execution_cost(output)|{
             "logical_candidate_count":attempts,"max_group_size":research_profileset_group_size,
             "cancel":"finish_group_then_pause","product_portable_cache_admission":False}
     if case_timing_trace:
@@ -1409,6 +1433,8 @@ def run(context, flask_vector, binary, output, *,
         "native_attempts_cumulative": attempts,
         "new_native_this_invocation": new_this_invocation,
         "verified_cached_this_invocation": cached_this_invocation,
+        **({"experimental_profileset_group":report["experimental_profileset_group"]}
+           if grouped else {}),
         "global_optimum_proven": False})
     if open_folder and os.name == "nt":
         try:
