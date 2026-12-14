@@ -128,7 +128,14 @@ class AdaptivePort(unittest.TestCase):
             req=port.make_request(self.c,self.b,self.k,self.profile,SIMC_SHA,
                                   CHMV1,60,pathlib.Path(folder)/"json2.json")
             doc=fake_doc(req["input"])
-            del doc["sim"]["players"][0]["collected_data"]["buffed_stats"]["stats"]["haste_rating"]
+            stats=doc["sim"]["players"][0]["collected_data"]["buffed_stats"]["stats"]
+            del stats["haste_rating"]
+            # SimC JSON2 omits genuine zero rating fields. A single absent
+            # nonzero target still fails exact target parity, not observation.
+            with self.assertRaisesRegex(calibration.InjectionError,"FINAL_NUMERIC_RATING_MISMATCH"):
+                port.ingest_native(req,doc,self.k)
+            # Entirely unobserved rating data is independently rejected.
+            stats.clear()
             with self.assertRaisesRegex(calibration.InjectionError,"NATIVE_RATING_UNOBSERVED"):
                 port.ingest_native(req,doc,self.k)
     def test_bad_proposed_budget_or_floor_refused(self):
