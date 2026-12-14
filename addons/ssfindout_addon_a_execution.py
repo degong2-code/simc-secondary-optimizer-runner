@@ -549,7 +549,9 @@ def read_research_slice_history(folder,ordinal):
 def _launch(db,jobs,row,request,*,admit=None,timing=None,research_slice_attempts=None):
     if admit is not None:admit(row)
     folder=_session(jobs,row)
+    if timing is not None:timing.mark("ADDON_LAUNCH_SOURCE_VERIFY")
     _verify_launch_source(jobs,row,request,folder)
+    if timing is not None:timing.mark("ADDON_LAUNCH_SOURCE_VERIFIED")
     batch=request.max_new_native_this_invocation;continuous=request.continuous
     if research_slice_attempts is not None:
         core.need(request.max_native_calls==64 and type(research_slice_attempts) is int and
@@ -626,12 +628,14 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                 exact_two=None
                 _check_talent_binary(plan,request)
                 if _needs_exact_two_source(plan,request):
+                    timing.mark("ADDON_EXACT_TWO_SOURCE")
                     binding=verify_exact_two(jobs.root,request)
                     exact_two={"selected_refresh_binding":binding}
                     check=plan.get("source_check") or {}
                     if (check.get("fixed_refresh_binding") is not None or
                             check.get("selected_craft_refresh_generation") is not None):
                         core.need(binding is not None,"ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING")
+                    timing.mark("ADDON_EXACT_TWO_SOURCE_READY")
                 timing.mark("CORE_SOURCE_PREPARE")
                 prepared=jobs.longrun_prepare(request,
                     **({"defer_worker_validation":True}

@@ -1758,6 +1758,7 @@ class AddonAExecution(unittest.TestCase):
         self.jobs.longrun_launch.assert_not_called()
 
     def test_inherent_source_rechecked_before_prepare_and_launch(self):
+        import json
         import v216_environment_build_coordinator as owner
         trinkets=[{"item_id":i,"category":"trinket"} for i in (11,22)]
         catalog={"catalog":{"gear":{"slot_groups":{"trinket":trinkets}}}}
@@ -1769,15 +1770,28 @@ class AddonAExecution(unittest.TestCase):
                                return_value=(LEGACY_INSTALL,catalog)), \
              mock.patch.object(owner,"read_trinket_equipment_limits",return_value=limits) as reader:
             self.create(self.folder,self.request,[11,22],mode="trinkets",sessions_root=self.jobs.root)
-            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"PREPARED")
+            self.assertEqual(self.advance(self.folder,self.jobs,measure_timing=True)["state"],"PREPARED")
             self.assertEqual(reader.call_count,2)
             reader.return_value={}
             with self.assertRaisesRegex(ux.SessionBlocked,"EXACT_TWO_EFFECT_SOURCE_PENDING"):
-                self.advance(self.folder,self.jobs)
+                self.advance(self.folder,self.jobs,measure_timing=True)
             self.jobs.longrun_launch.assert_not_called()
             reader.return_value=limits
-            self.assertEqual(self.advance(self.folder,self.jobs)["state"],"ACTIVE")
+            self.assertEqual(self.advance(self.folder,self.jobs,measure_timing=True)["state"],"ACTIVE")
             self.jobs.longrun_launch.assert_called_once()
+            self.assertEqual(reader.call_count,4)
+            log=[json.loads(line) for line in
+                 (self.folder/"V_ADDON_A_PHASE_TIMINGS.jsonl").read_text().splitlines()]
+            self.assertEqual([r["phase"] for r in log],["PREPARED","LAUNCHED"])
+            prepare,launch=[[m["stage"] for m in r["marks"]] for r in log]
+            self.assertLess(prepare.index("ADDON_EXACT_TWO_SOURCE"),
+                            prepare.index("ADDON_EXACT_TWO_SOURCE_READY"))
+            self.assertLess(prepare.index("ADDON_EXACT_TWO_SOURCE_READY"),
+                            prepare.index("CORE_SOURCE_PREPARE"))
+            self.assertLess(launch.index("ADDON_LAUNCH_SOURCE_VERIFY"),
+                            launch.index("ADDON_LAUNCH_SOURCE_VERIFIED"))
+            self.assertLess(launch.index("ADDON_LAUNCH_SOURCE_VERIFIED"),
+                            launch.index("CORE_LAUNCH"))
 
 
     def test_all_nine_lock_counts_and_exact_inclusion(self):
