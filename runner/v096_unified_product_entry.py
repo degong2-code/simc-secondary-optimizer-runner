@@ -880,7 +880,8 @@ def _selected_replay_session_identity(owner, future, expected_sha):
 def _admitted_selected_fresh_source(*, manifest_path, season, revision,
                                    user_scenario, flask_F, oil_hands,
                                    profile, fillers, cache_path, binary,
-                                   seed_targets,weapon_layout):
+                                   seed_targets,weapon_layout,
+                                   _reuse_verified_cache=False):
     """Selected v212 runtime source: re-run actual v098/v432/v434/v435.
 
     A copied SHA-filled numeric preview is never sufficient. Re-read the
@@ -933,12 +934,21 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
          replay["user"]["target"].get("ilevel")==doc["target_ilevel"],
          "B8_SELECTED_V096_USER_LAYOUT_OR_LEVEL_REQUIRED")
     import v098_target_user_scenario_bootstrap as bootstrap
+    cache_snapshot=[]
+    def capture_cache(path,sha,parsed):
+        need(not cache_snapshot and path==cache_path.resolve() and
+             type(sha) is str and re.fullmatch(r"[a-f0-9]{64}",sha) is not None
+             and type(parsed) is dict,
+             "SELECTED_REPLAY_CACHE_SNAPSHOT_DRIFT")
+        cache_snapshot.append((sha,parsed))
     computed=bootstrap.preview_from_environment_build(
         replay["user"],replay_owner,binary,revision,
         environment_result=replay["environment_result"],
         season_controls=replay["season_controls"],
         selected_static_cache_path=cache_path,
-        allow_existing_effect_refresh=False)
+        allow_existing_effect_refresh=False,
+        **({"_selected_cache_consumer":capture_cache}
+           if _reuse_verified_cache else {}))
     need(computed.get("status")==
              "B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED"
          and computed.get("fresh_installed_v212_source_reused") is True
@@ -981,6 +991,17 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
          components.get("simc_revision")==revision,
          "SELECTED_REPLAY_BINARY_IDENTITY_DRIFT")
     preflight=computed["v096_selected_source_only_preflight"]
+    if _reuse_verified_cache:
+        # v433 binds the exact file bytes, v434 checks raw/parsed equality,
+        # and v435 independently hashes the current cache path. The parsed
+        # object is request-local, not a persisted or caller-supplied proof.
+        need(len(cache_snapshot)==1 and
+             cache_snapshot[0][0]==
+                 computed["bound_source_identity"]["static_cache_content_sha256"]==
+                 preflight["static_cache_content_sha256"]==
+                 session_identity.get("static_cache_sha256")==
+                 components.get("selected_static_cache_content_sha256"),
+             "SELECTED_REPLAY_CACHE_IDENTITY_DRIFT")
     budget=computed["budget_preflight"]
     inputs=replay["environment_result"]["source_compilation"][
         "v098_source_only_profile_inputs_unadmitted"]
@@ -1037,6 +1058,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
             "fresh_selected_v436_admitted":True,
             "selected_session_identity_sha256":future["identity_sha256"],
             "selected_native_binary_sha256":binary_sha,
+            **({"_selected_runtime_cache":cache_snapshot[0][1]}
+               if _reuse_verified_cache else {}),
             "user_manual_final_T":replay["user"]["target"]["final_T"],
             **({"signed_installed_E":dict(budget["fixed_E"]),
                 "signed_installed_E_identity_sha256":signed["identity_sha256"],
@@ -1090,8 +1113,10 @@ def source(manifest_path):
     doc=read_object(paths["scenario_json"])
     fillers=read_object(paths["fillers_json"])
     need(type(fillers) is list,"EXACT_FILLER_ROWS_LIST")
-    cache=(item_cache.empty_cache() if paths["static_cache_json"] is None
-           else item_cache.load(paths["static_cache_json"]))
+    selected_fresh=(SELECTED_FRESH_SEASON_FIELD in user)
+    if not selected_fresh:
+        cache=(item_cache.empty_cache() if paths["static_cache_json"] is None
+               else item_cache.load(paths["static_cache_json"]))
     contract.vector(user["flask_F"],"DECLARED_FLASK_VECTOR")
     need(type(user["oil_hands"]) is list,"OIL_HANDS_LIST")
     need(type(user["seed_targets_B"]) is list
@@ -1105,7 +1130,6 @@ def source(manifest_path):
          and type(user["native_limit"]) is int and user["native_limit"]>=1
          and type(user["step"]) is int and user["step"]>0,"RUN_BOUNDS_INVALID")
     need(paths["native_binary"].is_file(),"SIMC_BINARY_NOT_PRESENT")
-    selected_fresh=(SELECTED_FRESH_SEASON_FIELD in user)
     # The selected replay below recomputes v435, which owns the exact
     # same binary hash. Every other source keeps its original direct read.
     # Independent worker execution/replay binary verification is unchanged.
@@ -1134,7 +1158,8 @@ def source(manifest_path):
             cache_path=paths["static_cache_json"],
             binary=paths["native_binary"],
             seed_targets=user["seed_targets_B"],
-            weapon_layout=user["weapon_layout"])
+            weapon_layout=user["weapon_layout"],
+            _reuse_verified_cache=True)
         if selected_fresh else
         _admitted_season_source(
             manifest_path=manifest_path,season=user[SEASON_FIELD],
@@ -1149,6 +1174,7 @@ def source(manifest_path):
         if FRESH_SEASON_FIELD in user else None)
     if selected_fresh:
         binary_sha=season_source["selected_native_binary_sha256"]
+        cache=season_source.pop("_selected_runtime_cache")
     if season_source is not None and "signed_installed_E" in season_source:
         need(selected_fixed_E is None,
              "FRESH_SIGNED_E_CONFLICTS_WITH_LEGACY_E")
