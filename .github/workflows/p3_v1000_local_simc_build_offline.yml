@@ -8,6 +8,9 @@ on:
       - runner/v660_simc_one_click_provision.py
       - runner/v113_local_web_api.py
       - runner/webui/app.js
+      - runner/webui/index.html
+      - tests/webui_behavior_harness.js
+      - tests/webui_behavior_fixtures.js
       - tests/test_v1000_local_simc_source_build.py
       - tests/test_v1000_source_inventory.py
       - runner/season_source_inventory.py
