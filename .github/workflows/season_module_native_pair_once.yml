@@ -1058,3 +1058,39 @@ jobs:
           path: out/a-warm-pilot/
           retention-days: 30
           if-no-files-found: warn
+
+  static-rating-scope-71423-once:
+    if: contains(github.event.head_commit.message, '[static-rating-scope-71423-once]')
+    runs-on: windows-2022
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: runner;integration_probes;.
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install py7zr
+      - uses: actions/download-artifact@v5
+        with:
+          name: live-update-71423-cli-review
+          run-id: 49071847828
+          github-token: ${{ github.token }}
+          path: out/static-scope-cli
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-a-71423-warm-archive-pilot
+          run-id: 49133244991
+          github-token: ${{ github.token }}
+          path: out/static-scope-archived
+      - name: Compare original Native static oil pair on three physical inputs
+        run: python -u integration_probes/p1_static_rating_scope_71423_once.py --cli-zip out/static-scope-cli/simc-win64-cli-801e4fd-12.1.7.71423.zip --archived out/static-scope-archived --out out/static-scope
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: static-rating-scope-71423-native-receipts
+          path: out/static-scope/
+          retention-days: 30
+          if-no-files-found: warn
