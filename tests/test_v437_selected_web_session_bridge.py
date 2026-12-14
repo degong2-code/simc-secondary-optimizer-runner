@@ -40,10 +40,15 @@ class SelectedWebSession(unittest.TestCase):
             static_cache=str(self.cache))
         self.preview={
             "status":"B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED",
-            "v435_future_v106_session_key_unadmitted":{
-                "identity_sha256":"a"*64,
-                "session_key_preview":self.folder.name},
             "native_execution_authorized":False}
+        self.future={
+            "schema":"v435_selected_fresh_session_key_preview_v1",
+            "status":"B8_SELECTED_SESSION_KEY_SOURCE_ONLY_NOT_ADMITTED",
+            "identity_sha256":"a"*64,
+            "session_key_preview":self.folder.name,
+            "native_execution_authorized":False,
+            "runtime_manifest_created":False,
+            "session_folder_created":False}
         self.materialized={
             "schema":web.bootstrap.SCHEMA,
             "status":"READY_SELECTED_SOURCE_LOCKED_V096_MANIFEST_ZERO_NATIVE",
@@ -63,7 +68,7 @@ class SelectedWebSession(unittest.TestCase):
                 "preview_from_environment_build",
                 return_value=self.preview) as preview,
             mock.patch.object(web.sessions,"store_selected_fresh_session",
-                return_value=self.folder) as store,
+                return_value=(self.folder,self.future)) as store,
             mock.patch.object(web.sessions,"store_session",
                 side_effect=AssertionError("NO_OLD_SESSION")) as old,
             mock.patch.object(web.profile_stage,"build_or_reuse",
@@ -80,10 +85,16 @@ class SelectedWebSession(unittest.TestCase):
         self.assertEqual(response["session_id"],self.folder.name)
         self.assertEqual(response["plan"]["base_B"],3100)
         preview.assert_called_once()
+        self.assertIs(preview.call_args.kwargs["_defer_selected_session_key"],True)
         store.assert_called_once()
         self.assertEqual(store.call_args.kwargs["selected_source"],self.preview)
+        self.assertIs(store.call_args.kwargs["_return_preview"],True)
+        self.assertNotIn("v435_future_v106_session_key_unadmitted",self.preview)
         writer.assert_called_once()
-        self.assertIs(writer.call_args.kwargs["preview_result"],self.preview)
+        prepared=writer.call_args.kwargs["preview_result"]
+        self.assertIs(prepared["v435_future_v106_session_key_unadmitted"],self.future)
+        self.assertTrue(prepared["v435_isolated_selected_dps_cache_identity_preview_only"])
+        self.assertFalse(prepared["native_execution_authorized"])
         self.assertEqual(writer.call_args.kwargs["folder"],
                          self.folder/"generated")
         self.assertFalse(old.called)

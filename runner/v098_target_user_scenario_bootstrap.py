@@ -2892,7 +2892,13 @@ def _attach_selected_future_session_identity_unadmitted(
         selected_source=result,
         source_catalog_path=compilation["source_catalog_path"],
         installed_manifest_sha256=installed["manifest_sha256"])
-    need(future.get("schema")==
+    return _bind_selected_future_session_identity_unadmitted(result,future)
+
+
+def _bind_selected_future_session_identity_unadmitted(result,future):
+    """Attach the source-only v435 proof, never a runtime authorization."""
+    need(type(future) is dict and
+         future.get("schema")==
              "v435_selected_fresh_session_key_preview_v1" and
          future.get("status")==
              "B8_SELECTED_SESSION_KEY_SOURCE_ONLY_NOT_ADMITTED" and
@@ -3139,7 +3145,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                                    static_special_probe_only=False,
                                    plain_trinket_probe_only=False,
                                    plain_static_cache_path=None,
-                                   allow_existing_effect_refresh=True):
+                                   allow_existing_effect_refresh=True,
+                                   _defer_selected_session_key=False):
     """Normal v216 source → v098 preview without manual gear/tier/J/F bundling.
 
     The v216 zero-history Build already compiles v191/v213 gear/tier and
@@ -3168,6 +3175,13 @@ def preview_from_environment_build(user,folder,binary,revision,*,
              "SEASON_V216_READY_WITHOUT_ORIGINAL_FRESH_INSTALL")
         installed_path=installed["stage_output_path"]
     selected_items=bool(user.get("special_items") or user.get("embellishments"))
+    # Internal web plan may leave v435 generation to the actual v106 store.
+    # Standalone previews and independent v096 replay keep the default.
+    need(type(_defer_selected_session_key) is bool and
+         (not _defer_selected_session_key or
+          (selected_items and not static_special_probe_only and
+           not plain_trinket_probe_only)),
+         "B8_DEFERRED_SESSION_KEY_SELECTED_WEB_SCOPE")
     need(type(plain_trinket_probe_only) is bool and
          (not plain_trinket_probe_only or (installed_path is not None and
           not selected_items and not static_special_probe_only and
@@ -3437,7 +3451,7 @@ def preview_from_environment_build(user,folder,binary,revision,*,
         return result
     # The selected v434 profile+budget must never inherit the old v106
     # session folder/DPS cache key. This is an identity-only preview.
-    if selected_items:
+    if selected_items and not _defer_selected_session_key:
         result=_attach_selected_future_session_identity_unadmitted(
             user=user,binary=binary,revision=revision,
             cache_path=selected_static_cache_path,

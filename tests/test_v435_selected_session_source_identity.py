@@ -280,7 +280,7 @@ class SelectedFutureSessionKey(unittest.TestCase):
                     result=self.selected)
 
 
-    def _stored(self):
+    def _stored(self,*,return_preview=False):
         with (
             mock.patch.object(sessions,"source_catalog_identity",
                               return_value={"game_build":"12.1.5.70783"}),
@@ -294,7 +294,22 @@ class SelectedFutureSessionKey(unittest.TestCase):
                 self.binary,"c"*40,self.static,
                 selected_source=self.selected,
                 source_catalog_path=self.source,
-                installed_manifest_sha256=self.install)
+                installed_manifest_sha256=self.install,
+                _return_preview=return_preview)
+
+    def test_store_returns_exact_preview_from_one_derivation(self):
+        expected=self.preview()
+        with mock.patch.object(sessions,"preview_selected_fresh_session_identity",
+                wraps=sessions.preview_selected_fresh_session_identity) as derive:
+            folder,proof=self._stored(return_preview=True)
+        derive.assert_called_once()
+        self.assertEqual(proof,expected)
+        self.assertEqual(folder.name,proof["session_key_preview"])
+        import json
+        self.assertEqual(json.loads((folder/"V106_SESSION_IDENTITY.json").read_text("utf8")),
+                         proof["full_session_identity"])
+        self.assertFalse((folder/"generated"/"manifest.json").exists())
+        self.assertFalse(proof["native_execution_authorized"])
 
     def test_selected_session_store_persists_only_new_full_identity(self):
         folder=self._stored()

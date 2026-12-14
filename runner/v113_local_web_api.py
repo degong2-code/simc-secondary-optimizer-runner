@@ -4345,7 +4345,8 @@ class LocalJobs:
                     user,self.root/"_b8_unwritten_preview",
                     binary,params.revision,environment_result=fresh,
                     season_controls=controls,
-                    selected_static_cache_path=resolved_static)
+                    selected_static_cache_path=resolved_static,
+                    _defer_selected_session_key=True)
                 if preview.get("status")!=(
                         "B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED"):
                     # Oil-off and selected physical variants are independent.
@@ -4359,18 +4360,20 @@ class LocalJobs:
                         if observed=="V216_TO_V098_SOURCE_PROFILE_PENDING"
                         else "WEB_SELECTED_B8_PROFILE_OR_STATIC_VARIANTS_PENDING")
                     raise environment_manifest.EnvironmentBlocked(reason)
-                selected_v435=preview.get(
-                    "v435_future_v106_session_key_unadmitted")
-                if type(selected_v435) is not dict:
-                    raise environment_manifest.EnvironmentBlocked(
-                        "WEB_SELECTED_B8_SEPARATE_SESSION_KEY_REQUIRED")
-                folder=sessions.store_selected_fresh_session(
+                # Derive v435 once, at the store's full validation boundary.
+                # v436/v096 independently reconstruct it after writing.
+                folder,selected_v435=sessions.store_selected_fresh_session(
                     user,self.root,binary,params.revision,resolved_static,
                     selected_source=preview,
                     source_catalog_path=source_catalog_path,
                     installed_manifest_sha256=fresh[
                         "source_compilation"]["verified_environment_install"][
-                            "manifest_sha256"])
+                            "manifest_sha256"],_return_preview=True)
+                preview=bootstrap._bind_selected_future_session_identity_unadmitted(
+                    preview,selected_v435)
+                if selected_v435.get("session_key_preview")!=folder.name:
+                    raise environment_manifest.EnvironmentBlocked(
+                        "WEB_SELECTED_B8_SEPARATE_SESSION_KEY_REQUIRED")
                 with self.profile_stage_lock:
                     bootstrap_result=(
                         bootstrap.materialize_selected_verified_environment(

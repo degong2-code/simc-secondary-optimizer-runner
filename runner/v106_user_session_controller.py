@@ -696,7 +696,7 @@ def preview_selected_fresh_session_identity(user,binary,revision,static_cache,*,
 
 def store_selected_fresh_session(user,root,binary,revision,static_cache, *,
                                  selected_source,source_catalog_path,
-                                 installed_manifest_sha256):
+                                 installed_manifest_sha256,_return_preview=False):
     """Store only the separately keyed source-backed selected session.
 
     No Native and no V094/old-session migration. v096 replays the original
@@ -707,6 +707,11 @@ def store_selected_fresh_session(user,root,binary,revision,static_cache, *,
         selected_source=selected_source,
         source_catalog_path=source_catalog_path,
         installed_manifest_sha256=installed_manifest_sha256)
+    # Apply the same source-only proof validation before the first write.
+    # The web caller may receive this very derivation, never a caller-supplied
+    # cached key. All other callers retain the original Path return contract.
+    if _return_preview:
+        bootstrap._bind_selected_future_session_identity_unadmitted(selected_source,proof)
     identity=proof["full_session_identity"]
     key=proof["session_key_preview"]
     need(sha(canonical(identity).encode("utf8"))[:20]==key,
@@ -728,7 +733,7 @@ def store_selected_fresh_session(user,root,binary,revision,static_cache, *,
         target=folder/name
         if not target.exists():
             target.write_text(expected,encoding="utf8")
-    return folder
+    return (folder,proof) if _return_preview else folder
 
 
 def session_path(user,root,binary,revision,static_cache=None,*,
