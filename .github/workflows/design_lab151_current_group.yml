@@ -1,0 +1,22 @@
+name: Lab151 current product runner group port
+on:
+  push:
+    branches: [research/design-lab151-current-runner-group-port-20261214]
+    paths: ['runner/lab131_profileset_group.py','runner/v291_durable_multiscale_native_runner.py','tests/test_design_lab151_current_group.py','.github/workflows/design_lab151_current_group.yml']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Current ordinary cache and group lifecycle regression
+        env:
+          PYTHONPATH: runner:tests:integration_probes:.
+        run: python -m unittest -v test_design_lab151_current_group test_p3_hx_durable_longrun_offline test_p3_hag_portable_native_case_cache
