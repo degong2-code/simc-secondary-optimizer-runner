@@ -156,6 +156,57 @@ class SeasonOilStaticSource(unittest.TestCase):
         with self.assertRaisesRegex(oil.OilSourceBlocked,"IDENTITY_DRIFT"):
             join({**measured,"simc_revision":"a"*40})
 
+
+    def test_research_player_scaled_scope_real_71423_shape(self):
+        # Verbatim numeric fields from ad4ae62... generated DBC rows
+        # 5199-5200; only the display labels are shortened in this fixture.
+        # This is a source dependency test, not an actual Native measurement.
+        revision="ad4ae62e518c48fa2f7306c58f968a4d9bbb2eec"
+        build="12.1.7.71423"
+        raw=(
+          "// Item enchantment data, wow build "+build+"\n"
+          '{ 8051, 0, -7, 0, 80, 120, 0, 0, 0, '
+          '{ 5, 5, 0 }, { 12, 0, 0 }, { 32, 36, 0 }, '
+          '{ 0.3865f, 0.3865f, 0.0000f }, 0, "Oil quality 1" },\n'
+          '{ 8052, 0, -7, 0, 80, 120, 0, 0, 0, '
+          '{ 5, 5, 0 }, { 12, 0, 0 }, { 32, 36, 0 }, '
+          '{ 0.4757f, 0.4757f, 0.0000f }, 0, "Oil quality 2" },\n'
+        )
+        def parse(text=raw):
+            return oil.extract(generated_text=text,game_build=build,
+                simc_revision=revision,enchant_ids={8051,8052},
+                oil_application=True,include_source_rows=True)
+        def scope(source=None,level=80,ident=8052,rev=revision):
+            return oil.research_player_scaled_scope(
+                source=parse() if source is None else source,
+                enchant_id=ident,effective_player_level=level,
+                audited_revision=rev)
+        base=scope()
+        self.assertIsNotNone(base)
+        self.assertEqual(base["effective_scaling_level"],80)
+        self.assertEqual(base,scope(level=90))
+        self.assertNotEqual(base,scope(level=79))
+        self.assertNotEqual(base,scope(ident=8051))
+        self.assertIsNone(scope(rev="a"*40))
+        self.assertIsNone(scope(level=None))
+        # A linked spell or mixed stat/proc record must remain on old path.
+        self.assertIsNone(scope(parse(raw.replace(
+            '0, "Oil quality 2"', '1237006, "Oil quality 2"'))))
+        self.assertIsNone(scope(parse(raw.replace(
+            "{ 5, 5, 0 }","{ 5, 3, 0 }"))))
+        self.assertIsNone(scope(parse(raw.replace(
+            "0, 80, 120, 0, 0, 0,",
+            "0, 80, 120, 0, 1, 10,"))))
+        bad=parse()
+        bad["exact_enchant_source_rows"][1]["max_scaling_level"]=79
+        self.assertIsNone(scope(bad))
+        self.assertIsNone(scope(oil.extract(generated_text=raw,
+            game_build=build,simc_revision=revision,enchant_ids={8051,8052},
+            oil_application=True)))
+        # Original numeric ownership is unchanged; neither 12 nor 16
+        # is invented by the new dependency classifier.
+        self.assertIsNone(parse()["items"][1]["static_CHMV_vector"])
+
     def test_build_change_and_missing_8052_fail(self):
         with self.assertRaises(oil.OilSourceBlocked):
             oil.extract(generated_text=FIXTURE,game_build="12.2.0.71000",

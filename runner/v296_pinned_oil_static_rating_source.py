@@ -207,6 +207,63 @@ def from_v275(*,pinned_source,stage_root,game_build,
          "O_RAW_V275_SOURCE_SHA_DRIFT")
     return answer
 
+
+# Research-only dependency projection. No admission, numeric calculation,
+# cache writes or changes to the default extract/project paths. The revision
+# is supplied by the developer after reviewing its SimC dependency chain.
+def research_player_scaled_scope(*,source,enchant_id,effective_player_level,
+                                 audited_revision):
+    """Candidate reuse key for pure player-level-scaled CHMV enchantments.
+
+    Caller must supply the actual effective player level (including timewalk),
+    not a weapon ilevel. Source must be the original authenticated v296
+    extraction with include_source_rows=True. This does not authenticate the
+    binary, certify applicability, or prove equality of measured vectors.
+    Keep the old Native pair as the numeric owner and provenance.
+    """
+    if (type(source) is not dict or source.get("schema")!=SCHEMA
+            or source.get("source_unbuffed") is not True
+            or type(audited_revision) is not str
+            or REV.fullmatch(audited_revision) is None
+            or source.get("simc_revision")!=audited_revision
+            or type(effective_player_level) is not int
+            or not 1<=effective_player_level<=100
+            or type(enchant_id) is not int):
+        return None
+    if source.get("manifest_sha256")!=sha(canonical({
+            k:v for k,v in source.items() if k!="manifest_sha256"
+            }).encode("utf8")):
+        return None
+    originals=[r for r in source.get("exact_enchant_source_rows",[])
+               if r.get("id")==enchant_id]
+    options=[r for r in source.get("items",[])
+             if r.get("enchant_id")==enchant_id]
+    if len(originals)!=1 or len(options)!=1:
+        return None
+    row,option=originals[0],options[0]
+    # Only the audited no-linked-spell fallback of
+    # item_database::item_enchantment_effect_stats(player,...). A linked
+    # spell, mixed effect or profession condition needs its original route.
+    if (row["id_spell"]!=0 or row["id_gem"]!=0
+            or row["req_skill"]!=0 or row["req_skill_value"]!=0
+            or row["id_scaling"]==0
+            or option.get("source_reason_codes")!=[
+                "SIMC_ITEM_ENCHANT_SCALING_REQUIRED"]
+            or not option.get("unresolved_simc_scaled_static_stats")):
+        return None
+    cap=row["max_scaling_level"]
+    level=min(effective_player_level,cap) if cap>0 else effective_player_level
+    # The exact DBC source is retained as provenance. Weapon masks, hand
+    # and min/max weapon ilevel still need the existing applicability check.
+    # No character name, spec, race, talents, other gear or full profile SHA.
+    return {"schema":"research_player_scaled_CHMV_scope_v1",
+            "game_build":source["game_build"],
+            "simc_revision":audited_revision,
+            "enchant_id":enchant_id,
+            "scaling_id":row["id_scaling"],
+            "effective_scaling_level":level,
+            "enchant_source_sha256":source["source_sha256"]}
+
 def project_source_oils(*,source,worklist,native_numeric,
                         scaled_simc_gear_measurements=None):
     """Replace buffed-JSON2 oil candidates with original unbuffed DBC points.
