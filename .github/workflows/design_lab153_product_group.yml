@@ -5,6 +5,7 @@ on:
     paths:
       - 'runner/**'
       - 'tests/test_design_lab153*.py'
+      - 'tests/test_v064_adaptive_evaluator_port.py'
       - 'integration_probes/v181_windows_beta_packager.py'
       - '.github/workflows/design_lab153_product_group.yml'
 permissions:
