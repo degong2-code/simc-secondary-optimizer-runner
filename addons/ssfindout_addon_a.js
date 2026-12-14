@@ -64,6 +64,15 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
        ref.track=E('div','','lab83-track lab83-case-track');ref.track.style.gap='0';
        ref.track.setAttribute('role','progressbar');ref.track.setAttribute('aria-label','현재 조합 완료 사례 (상한 기준)');
        ref.track.setAttribute('aria-valuemin','0');ref.track.setAttribute('aria-valuemax',String(liveCase.native_budget));
+       // Lab116: one visual segment per admitted case-budget unit.
+       // Keep the same two DOM elements; the mask clips BOTH empty track and
+       // committed fill at exact fractional boundaries. No new timers or reads.
+       if(liveCase.native_budget<=64){
+         const step=100/liveCase.native_budget;
+         const edge=`calc(${step}% - min(0.8px, ${step*0.20}%))`;
+         ref.track.style.maskImage=`repeating-linear-gradient(to right,#000 0,#000 ${edge},transparent ${edge},transparent ${step}%)`;
+         ref.track.style.borderRadius='0';ref.track.style.height='8px';
+       }
        ref.fill=E('span');ref.fill.style.flexGrow='0';ref.track.append(ref.fill);root.append(ref.track);
      }
      ref.info=E('p','','lab83-muted');root.append(ref.info);updateCase(ref);
