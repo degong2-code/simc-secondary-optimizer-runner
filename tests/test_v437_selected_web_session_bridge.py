@@ -197,17 +197,12 @@ class SelectedWebSession(unittest.TestCase):
         check={k:v for k,v in identity.items() if k!="v435_selected_source_identity"}
         child=mock.Mock()
         child.poll.return_value=0
-        # Keep the real v106 immutable generation resolver; only the
-        # semantic identity of this deliberately synthetic v213 is mocked.
-        catalog_raw=self.base.catalog.read_bytes()
-        def exact_catalog(source,revision):
-            self.assertEqual(source.resolve(),self.base.catalog.resolve())
-            self.assertEqual(source.read_bytes(),catalog_raw)
-            self.assertEqual(revision,"abcdef0")
-            return identity["current_season_source_catalog"]
+        # The exact resolver now runs inside the real session_key, covered
+        # by v106's catalogue read-count and drift regression. Here keep the
+        # web orchestration fixture synthetic and test its owner handoff.
         with (
-            mock.patch.object(web.sessions,"source_catalog_identity",
-                              side_effect=exact_catalog) as catalog_identity,
+            mock.patch.object(web.sessions,"_installed_source_paths",
+                              side_effect=AssertionError("NO_DUPLICATE_WEB_LOOKUP")),
             mock.patch.object(web.environment_manifest,
                               "verify_fresh_installed_environment"),
             mock.patch.object(web.environment_build,
@@ -226,7 +221,10 @@ class SelectedWebSession(unittest.TestCase):
             self.assertEqual(self.jobs.args_for_existing(folder),
                              (self.binary.resolve(),"abcdef0",str(self.cache)))
             self.assertEqual((verify.call_count,source.call_count),(1,1))
-            catalog_identity.assert_called_once()
+            session_key.assert_called_once()
+            self.assertEqual(session_key.call_args.kwargs["_installed_source_owner"],
+                             (identity,folder))
+            self.assertIsNone(session_key.call_args.kwargs["source_catalog_path"])
             self.assertEqual(self.jobs.launch(folder)["status"],"WORKER_STARTED")
             self.assertEqual((verify.call_count,source.call_count),(2,2))
             self.assertEqual(self.jobs.longrun_launch(folder,budget=64)["status"],
@@ -243,6 +241,8 @@ class SelectedWebSession(unittest.TestCase):
                 self.assertEqual((verify.call_count,source.call_count),(4,4))
                 self.assertEqual((session_key.call_count,spawn.call_count,
                                   establish.call_count),(4,2,2))
+                for call in session_key.call_args_list:
+                    self.assertEqual(call.kwargs["_installed_source_owner"],(identity,folder))
                 # The prepare result may be valid but the persisted v435
                 # seal may have changed: do not bypass the original reader.
                 manifest[web.bootstrap.entry.SELECTED_FRESH_SEASON_FIELD][
