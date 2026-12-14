@@ -494,8 +494,9 @@ def run(context, flask_vector, binary, output, *,
     runtime = normalized["scenario"]["runtime"]
     need(max_native_calls <= runtime["max_native_calls"],
          "TOTAL_NATIVE_BUDGET_EXCEEDS_TYPED_SCENARIO")
-    need(hashlib.sha256(binary.read_bytes()).hexdigest() ==
-         identity["binary_sha256"], "SIMC_BINARY_SHA_CHANGED")
+    with binary.open("rb") as executable:
+        binary_sha=hashlib.file_digest(executable,"sha256").hexdigest()
+    need(binary_sha == identity["binary_sha256"], "SIMC_BINARY_SHA_CHANGED")
     need(adaptive.identity(context["bundle"], identity["binary_sha256"],
          identity["revision"], identity["scout_iterations"],
          identity["confirm_iterations"]) == identity,
