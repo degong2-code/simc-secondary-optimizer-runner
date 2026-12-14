@@ -20,6 +20,7 @@ on:
       - integration_probes/p1_static_oil_installed_71423_once.py
       - integration_probes/p1_static_g_installed_71423_once.py
       - integration_probes/p1_exact_source_reuse_cost_once.py
+      - integration_probes/p1_worker_startup_cost_once.py
       - integration_probes/p2_native_report_profileset_71423_once.py
       - integration_probes/addon_b_live_compatibility_once.py
       - integration_probes/addon_b_rebind_observed_once.py
@@ -1251,3 +1252,24 @@ jobs:
           path: out/exact-source-cost/
           retention-days: 30
           if-no-files-found: warn
+
+  worker-startup-cost-once:
+    # Developer-only startup attribution. No installation, SimC or collection.
+    if: contains(github.event.head_commit.message, '[worker-startup-cost-once]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Real worker CLI, import graph and session-code fingerprint timing
+        run: python -u integration_probes/p1_worker_startup_cost_once.py
