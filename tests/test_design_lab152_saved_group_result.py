@@ -3,6 +3,7 @@ import copy
 import io
 import json
 import pathlib
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -23,11 +24,13 @@ def write(path,obj):
 
 
 class SavedGroupResult(unittest.TestCase):
-    def fixture(self,d,winner=1,ordinary=False):
+    def fixture(self,d,winner=1,ordinary=False,identity_variant=None):
         rev="0123456789abcdef0123456789abcdef01234567"
         user={"character":{"talents":"test_talent"}}
         identity={"schema":local.sessions.SCHEMA,"user":user,
                   "simc_binary_sha256":"a"*64,"simc_revision":rev}
+        if identity_variant is not None:
+            identity["test_source_variant"]=identity_variant
         folder=pathlib.Path(d)/local.sessions.sha(local.sessions.canonical(identity).encode("utf8"))[:20]
         folder.mkdir()
         write(folder/"V106_SESSION_IDENTITY.json",identity)
@@ -202,3 +205,18 @@ class SavedGroupResult(unittest.TestCase):
                 local.result_context(folder)
             path.write_bytes(old)
             self.assertEqual(local.result_context(folder)["profileset_evidence"]["slot"],1)
+
+    def test_relocated_session_allowed_but_foreign_session_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            parent=pathlib.Path(d)
+            first=parent/"first";first.mkdir()
+            second=parent/"second";second.mkdir()
+            folder,out,_,rows,_=self.fixture(first)
+            moved=parent/"moved"/folder.name
+            shutil.copytree(folder,moved)
+            self.assertEqual(local.result_context(moved)["profileset_evidence"]["slot"],1)
+            other,other_out,_,_,_=self.fixture(second,identity_variant="other-source")
+            shutil.rmtree(other_out)
+            shutil.copytree(out,other_out)
+            with self.assertRaisesRegex(ValueError,"LAB152_BATCH_SESSION_PATH"):
+                local.result_context(other)
