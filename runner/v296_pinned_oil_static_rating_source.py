@@ -336,6 +336,7 @@ def valid_measured_player_scaled_scope(proof,oil,*,game_build=None,revision=None
     level=observed["effective_player_level"]
     receipts=proof["native_case_receipt_sha256"]
     return (k["schema"]=="research_player_scaled_CHMV_scope_v1"
+        and type(k["simc_revision"]) is str
         and k["simc_revision"] in AUDITED_PLAYER_SCALING_REVISIONS
         and (revision is None or k["simc_revision"]==revision)
         and type(k["game_build"]) is str and bool(k["game_build"])

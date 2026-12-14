@@ -85,6 +85,27 @@ class GearStatOwner(unittest.TestCase):
             self.assertTrue(all("flask=disabled" in r["profile"]
                                 for r in used))
             self.assertFalse(got["weapon_and_hand_applicability_verified"])
+            # The original numeric result is identical with optional level
+            # provenance on; missing or differing raw observations do not
+            # block the established measurement or manufacture a scope.
+            import json
+            self.assertNotIn("observed_player_level_scope",got)
+            for folder in folders.values():
+                (folder/"native.json").write_text(json.dumps({"sim":{
+                    "options":{"timewalk":-1},"players":[{"level":90}]}}))
+            args=dict(stage_root=root,source_profile_path=profile,binary=binary,
+                simc_revision="c"*40,game_build="12.1.5.70783",target_ilevel=334,
+                oil_token="main_hand:thalassian_phoenix_oil_2",enchant_id=8052,
+                capture_player_level_scope=True,cache_only=True)
+            with mock.patch.object(simc.native_pair,"run_case",side_effect=cached):
+                scoped=simc.measure(**args)
+                self.assertEqual(scoped["observed_player_level_scope"],
+                    {"mode":"compiled_default","effective_player_level":90})
+                self.assertEqual({k:v for k,v in scoped.items() if
+                    k!="observed_player_level_scope"},got)
+                (folders["active"]/"native.json").write_text(json.dumps({"sim":{
+                    "options":{"timewalk":-1},"players":[{"level":79}]}}))
+                self.assertEqual(simc.measure(**args),got)
     def test_selected_weapon_identity_rejects_before_any_native_and_counts_failed_delta(self):
         import tempfile
         from unittest import mock

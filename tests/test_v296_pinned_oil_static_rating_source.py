@@ -263,6 +263,40 @@ class SeasonOilStaticSource(unittest.TestCase):
         legacy=manifest._selected_verified_O_source({k:v for k,v in component.items()
             if k!="reusable_static_scopes_by_hand"},vec)
         self.assertNotIn("reusable_static_scopes_by_hand",legacy)
+        # Exercise the actual v098 runtime decision and v432 direct owner,
+        # not a mock of the decision. No actual binary execution.
+        import tempfile,hashlib,copy
+        from v098_target_user_scenario_bootstrap import _reuse_installed_static_oil
+        from v432_selected_4pc_budget_bridge import _verified_direct_oil_for_changed_weapon
+        with tempfile.TemporaryDirectory() as td:
+            binary=pathlib.Path(td)/"simc"
+            binary.write_bytes(b"synthetic verified binary")
+            binary_sha=hashlib.sha256(binary.read_bytes()).hexdigest()
+            physical=copy.deepcopy(meta)
+            physical["reusable_static_scopes_by_hand"]["main_hand"]["binary_sha256"]=binary_sha
+            final={"item_id":765,"ilevel":330}
+            binding={"main_hand":{"weapon_id":765,"ilevel":330,"oil":row,
+                                  "requires_measurement":True}}
+            def run(physical,profile):
+                hands=["main_hand"]; bound=copy.deepcopy(binding)
+                diagnostics=_reuse_installed_static_oil(
+                    physical_o=physical,bindings=bound,measured_hands=hands,
+                    profile=profile,binary=binary,game_build=build,revision=revision)
+                return hands,bound,diagnostics
+            hands,bound,diagnostics=run(physical,"mage=test\nrace=human\n")
+            self.assertEqual(hands,[])
+            self.assertEqual(diagnostics,{"main_hand":"REUSE_VERIFIED_STATIC_SCOPE"})
+            self.assertEqual(_verified_direct_oil_for_changed_weapon(
+                bound,"main_hand",final,{"official_O_physical_source":physical})["oil"],row)
+            for old,profile in ((legacy,"mage=test\n"),(physical,"mage=test\nlevel=70\n")):
+                hands,bound,diagnostics=run(old,profile)
+                self.assertEqual(hands,["main_hand"])
+                self.assertEqual(bound,binding)
+            binary.write_bytes(b"different binary")
+            hands,bound,diagnostics=run(physical,"mage=test\n")
+            self.assertEqual(hands,["main_hand"])
+            self.assertEqual(diagnostics,{"main_hand":"SCOPED_BINARY_MISMATCH"})
+            self.assertEqual(bound,binding)
 
     def test_build_change_and_missing_8052_fail(self):
         with self.assertRaises(oil.OilSourceBlocked):

@@ -670,6 +670,36 @@ def _assert_final_season_oil_weapon_scope(*, inputs, rows, gear,
     return direct
 
 
+def _reuse_installed_static_oil(*,physical_o,bindings,measured_hands,profile,
+                                binary,game_build,revision):
+    """Use the existing direct binding only for a verified sealed O scope.
+
+    The caller has already authenticated v212 and checked each weapon mask.
+    Return diagnostics only; never alter the installed document or vector.
+    """
+    scoped=physical_o.get("reusable_static_scopes_by_hand",{})
+    candidates=[hand for hand in measured_hands if hand in scoped]
+    if not candidates:
+        return {}
+    from v296_pinned_oil_static_rating_source import reusable_player_scaled_scope_reason
+    from v278_sealed_simc_consumable_native_pair import file_sha
+    # Hash once, only when an eligible installed proof exists.
+    try:
+        actual_binary_sha=file_sha(pathlib.Path(binary).resolve())
+    except (OSError,TypeError,ValueError):
+        return {hand:"SCOPED_BINARY_UNAVAILABLE" for hand in candidates}
+    diagnostics={}
+    for hand in candidates:
+        reason=reusable_player_scaled_scope_reason(
+            scoped[hand],physical_o["oil_by_hand"][hand],profile=profile,
+            binary_sha256=actual_binary_sha,game_build=game_build,revision=revision)
+        diagnostics[hand]=reason
+        if reason=="REUSE_VERIFIED_STATIC_SCOPE":
+            bindings[hand].pop("requires_measurement")
+            measured_hands.remove(hand)
+    return diagnostics
+
+
 def resolve_selected_oil_measurements(request,binary,revision,*,cache_only):
     """Original v297/v278 pair; Start may execute, plan/replay never may."""
     import v297_sealed_simc_oil_gear_delta as owner
@@ -2251,6 +2281,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
     scenario.normalize(cfg)
     selected_oil_request=None
     final_measured_oil_binding=None
+    oil_scope_diagnostics={}
     if measured_hands:
         # Exact installed physical oil authority before any Start request.
         # Plan and replay only read the original v278 receipts.
@@ -2263,23 +2294,11 @@ def build(user,folder,binary,revision,static_cache_path=None,
              type(physical_o) is dict and physical_o.get("oil_by_hand")
                  ==season_profile_inputs["oil_by_hand"],
              "B8_SELECTED_MEASURED_OIL_INSTALLED_SOURCE_DRIFT")
-        # Only the exact sealed installed O owner may bypass remeasurement.
-        # The earlier v286 check still verifies the FINAL weapon masks/range.
-        scoped=physical_o.get("reusable_static_scopes_by_hand",{})
-        if any(hand in scoped for hand in measured_hands):
-            from v296_pinned_oil_static_rating_source import reusable_player_scaled_scope_reason
-            from v278_sealed_simc_consumable_native_pair import file_sha
-            actual_binary_sha=file_sha(pathlib.Path(binary).resolve())
-            for hand in list(measured_hands):
-                if hand in scoped and reusable_player_scaled_scope_reason(
-                        scoped[hand],physical_o["oil_by_hand"][hand],
-                        profile=profile,binary_sha256=actual_binary_sha,
-                        game_build=actual_season_build,revision=revision)==(
-                            "REUSE_VERIFIED_STATIC_SCOPE"):
-                    # Existing direct O binding retains the installed vector.
-                    # Do not pretend a final-profile measurement took place.
-                    final_direct_oil_binding[hand].pop("requires_measurement")
-                    measured_hands.remove(hand)
+        # Only the sealed installed owner can use the existing direct path.
+        oil_scope_diagnostics=_reuse_installed_static_oil(
+            physical_o=physical_o,bindings=final_direct_oil_binding,
+            measured_hands=measured_hands,profile=profile,binary=binary,
+            game_build=actual_season_build,revision=revision)
         if measured_hands:
             selected_oil_request={"stage_root":str(install_path.parent.parent),
                 "game_build":actual_season_build,"profile":profile,
@@ -2345,6 +2364,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
                 **delta,
                 **({"selected_oil_measurement_request":selected_oil_request}
                    if selected_oil_request is not None else {}),
+                **({"selected_oil_static_scope_diagnostics":oil_scope_diagnostics}
+                   if oil_scope_diagnostics else {}),
                 "profile":probe_profile,
                 "special_rows":[copy.deepcopy(rows[s]) for s in sorted(chosen_slots)],
                 **({"trinket_rows":[copy.deepcopy(rows[s]) for s in ("trinket1","trinket2")]}
@@ -2397,6 +2418,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
             final_measured_oil_binding=final_measured_oil_binding,
             **({"selected_enchant_budget":joint_enchant_budget}
                if joint_enchant_budget is not None else {}))
+        if oil_scope_diagnostics:
+            selected_result["selected_oil_static_scope_diagnostics"]=oil_scope_diagnostics
         if final_J_socket_layout is not None:
             selected_result["final_J_socket_layout"]=final_J_socket_layout
         if season_socket_origin is not None:
