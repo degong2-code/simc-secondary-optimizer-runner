@@ -145,6 +145,7 @@ from . import ignored_relative
                      (("memo",(True,False)),("prune",(False,True)),("both",(True,True)))}
             expected=outcome(ORIGINAL,ep)
             assert expected[0]=="error"
+            if "production" in methods:reduced["production"]=methods["production"]
             for fn in reduced.values():assert outcome(fn,ep)==expected
             count+=1
     return dict(fixture_cases=count,symlink_skipped=symlink_skipped)
@@ -185,5 +186,48 @@ def main():
         instrumented=measurements,**fixtures,native_attempts=0,
         environment_builds=0,production_integration=False),sort_keys=True))
 
+def production_main():
+    # Measure actual integrated v218, not a source-derived stand-in.
+    import v216_environment_build_coordinator as owner
+    actual=profile._profile_module_dependency_fingerprint
+    fixtures=fixture_checks({"production":actual})
+    reference=ORIGINAL(ENTRIES)
+    methods={"original":ORIGINAL,"production":actual}
+    times={k:[] for k in methods}
+    names=list(methods)
+    for i in range(5):
+        for name in names[i%2:]+names[:i%2]:
+            t=time.perf_counter()
+            result=methods[name](ENTRIES)
+            times[name].append(time.perf_counter()-t)
+            assert result==reference,name
+    profile._code_contract.cache_clear()
+    assert profile._code_contract()==reference
+    # The most relevant installed A7/effect compiler closures never
+    # depended on v218 in the previous tree if absent now: only v218
+    # production bytes changed, with an extra standard-library import.
+    scopes={}
+    for name,entries in (
+            ("a7",[owner.a7_source_contract.__file__,owner.source_gear_pool.__file__,
+                    owner.product_gear_db.__file__,engine.__file__]),
+            ("effect",[owner.bonus_effect_review.__file__,owner.product_gear_db.__file__,
+                        owner.source_gear_pool.__file__,engine.__file__])):
+        closure=ORIGINAL(entries)
+        scopes[name]=dict(sha256=closure["sha256"],module_count=closure["module_count"],
+            includes_profile_adapter=pathlib.Path(profile.__file__).name in closure["files"])
+    print("CODE_CLOSURE_PRODUCTION_DIAGNOSTIC "+json.dumps(dict(
+        status="PRODUCTION_EQUIVALENCE_COMPLETE",platform=platform.system(),
+        python=platform.python_version(),module_count=reference["module_count"],
+        sha256=reference["sha256"],samples_s=times,
+        median_s={k:statistics.median(v) for k,v in times.items()},
+        installed_code_scopes=scopes,**fixtures,native_attempts=0,
+        environment_builds=0,production_integration=True),sort_keys=True))
+
+
 if __name__=="__main__":
-    main()
+    if sys.argv[1:]==["--production"]:
+        production_main()
+    elif not sys.argv[1:]:
+        main()
+    else:
+        raise SystemExit("UNKNOWN_PROBE_ARGUMENT")
