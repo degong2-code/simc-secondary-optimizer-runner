@@ -50,6 +50,22 @@ class AdaptivePort(unittest.TestCase):
             self.assertIn("id=250224",req["input"])
             self.assertIn("embellishment=arcanoweave_lining",req["input"])
             self.assertEqual(req["raw_gear_override"]["haste_rating"],235)
+    def test_explicit_report_option_profile_binding(self):
+        for pair in ({"report_details":False,"collect_action_sequence":False},
+                     {"report_details":True,"collect_action_sequence":False},
+                     {"report_details":True,"collect_action_sequence":True}):
+            cfg=copy.deepcopy(self.c)
+            cfg["scenario"]["combat"]["report_options"]=pair
+            profile=self.profile+"".join(k+"="+str(int(v))+"\n" for k,v in pair.items())
+            port.verify_profile_binding(cfg,self.b,profile)
+            for key,value in pair.items():
+                token=key+"="+str(int(value))+"\n"
+                for bad in (profile.replace(token,""),profile.replace(token,key+"="+str(int(not value))+"\n")):
+                    with self.assertRaisesRegex(port.PortBlocked,"PROFILE_REPORT_OPTION_DRIFT"):
+                        port.verify_profile_binding(cfg,self.b,bad)
+        # Old scenarios do not invent explicit report flags.
+        port.verify_profile_binding(self.c,self.b,self.profile)
+
     def test_real_profile_selection_integrity(self):
         with tempfile.TemporaryDirectory() as folder:
             altered=self.profile.replace("id=250224","id=250244")
