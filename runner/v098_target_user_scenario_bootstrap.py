@@ -3203,7 +3203,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                                    plain_static_cache_path=None,
                                    allow_existing_effect_refresh=True,
                                    _defer_selected_session_key=False,
-                                   _selected_cache_consumer=None):
+                                   _selected_cache_consumer=None,
+                                   _prepare_timing=None):
     """Normal v216 source → v098 preview without manual gear/tier/J/F bundling.
 
     The v216 zero-history Build already compiles v191/v213 gear/tier and
@@ -3478,6 +3479,7 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             stage_root=compilation["stage_root"],build=scope["game_build"],item_ids=ids,
             diagnostic=diagnostic)
         return recovered,diagnostic
+    if _prepare_timing is not None:_prepare_timing("V098_PROFILE_BUDGET_BUILD_BEGIN")
     result=build(user,folder,binary,revision,
                  **({"static_cache_path":plain_static_cache_path} if plain_static_cache_path is not None else {}),
                  **({"plain_trinket_probe_only":True} if plain_trinket_probe_only else {}),
@@ -3516,11 +3518,14 @@ def preview_from_environment_build(user,folder,binary,revision,*,
         return result
     # The selected v434 profile+budget must never inherit the old v106
     # session folder/DPS cache key. This is an identity-only preview.
+    if _prepare_timing is not None:_prepare_timing("V098_PROFILE_BUDGET_BUILD_END")
     if selected_items and not _defer_selected_session_key:
+        if _prepare_timing is not None:_prepare_timing("V435_SESSION_IDENTITY_BEGIN")
         result=_attach_selected_future_session_identity_unadmitted(
             user=user,binary=binary,revision=revision,
             cache_path=selected_static_cache_path,
             compilation=compilation,result=result)
+        if _prepare_timing is not None:_prepare_timing("V435_SESSION_IDENTITY_END")
     proof=result["original_v191_gear_tier_source_unadmitted"]
     need(proof["source_catalog_artifact_sha256"]==
              calc.get("source_catalog_artifact_sha256") and
