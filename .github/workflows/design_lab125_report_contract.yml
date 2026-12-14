@@ -8,6 +8,8 @@ on:
       - 'addons/**'
       - 'tests/design_lab125_report_ui.js'
       - 'tests/test_design_lab125_report_options.py'
+      - 'tests/test_v064_adaptive_evaluator_port.py'
+      - 'integration_probes/design_lab125_consume_report_evidence.py'
       - '.github/workflows/design_lab125_report_contract.yml'
 permissions:
   contents: read
