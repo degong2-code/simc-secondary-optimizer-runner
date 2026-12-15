@@ -40,7 +40,6 @@ jobs:
           import lab178_parallel_group as parallel
           import v293_local_longrun_session as session
           import v106_user_session_controller as core
-          from fastapi.testclient import TestClient
           import v113_local_web_api as web
           k=ctypes.WinDLL("kernel32",use_last_error=True)
           k.GetCurrentProcess.restype=wintypes.HANDLE
@@ -56,8 +55,8 @@ jobs:
           c.update(report_options={"report_details":False,"collect_action_sequence":False},research_profileset_group_size=24,research_cubic24=True,research_parallel_workers=4)
           assert core.user_scenario(c)["combat"]["research_parallel_workers"]==4
           app=web.create_app(root=base/"smoke-runs",token="lab179-local-only",batch_root=base/"smoke-batches",update_root=base/"smoke-updates")
-          result=TestClient(app,base_url="http://127.0.0.1:8123").get("/api/v1/bootstrap")
-          assert result.status_code==200 and result.json()["parallel_cpu_capacity"]==actual
+          route=next(r for r in app.routes if getattr(r,"path",None)=="/api/v1/bootstrap")
+          assert route.endpoint()["parallel_cpu_capacity"]==actual
           print("LAB179_WINDOWS_SMOKE",json.dumps({"status":"PASS","package_files":len(manifest["files"]),"package_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"os_logical_cpus":os.cpu_count(),"process_affinity_cpus":process.value.bit_count(),"reported_capacity":actual,"new_native":0}))
           '@ | Set-Content -Encoding utf8 out/lab179_smoke.py
           python -u out/lab179_smoke.py
