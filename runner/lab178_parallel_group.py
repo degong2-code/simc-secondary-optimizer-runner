@@ -174,4 +174,3 @@ def execute_or_replay(root,plans,requests,binary,*,workers,cache_only=False):
     engine.write_atomic(done,{"schema":SCHEMA,"manifest":expected,"attempt":attempt_id,
                              "exit":exit_record,"results":actual})
     return projected,actual,True
-
