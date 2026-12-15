@@ -197,15 +197,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build exact combined REVIEW ZIP
         run: |
-          python integration_probes/v181_windows_beta_packager.py --include-addon-b --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF36_GENERIC_PARALLEL_REVIEW_20261215.zip
+          python integration_probes/v181_windows_beta_packager.py --include-addon-b --out dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF41_EXTENDED_PARALLEL_REVIEW_20261216.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import hashlib,pathlib; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF36_GENERIC_PARALLEL_REVIEW_20261215.zip'); print('AB_REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size)"
+          python -c "import hashlib,pathlib; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF41_EXTENDED_PARALLEL_REVIEW_20261216.zip'); print('AB_REVIEW_ZIP_SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'bytes',p.stat().st_size)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import json,pathlib,runpy,zipfile; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF36_GENERIC_PARALLEL_REVIEW_20261215.zip'); verify=runpy.run_path('addons/test_ssfindout_addon_a_package.py')['verify']; z=zipfile.ZipFile(p); prefix='SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA/'; m=json.loads(z.read(prefix+'V181_PACKAGE_MANIFEST.json')); verify(p,m); assert m['optional_extensions']==['addon_a','addon_b']; assert all(z.read(prefix+r['path'])==pathlib.Path(r['path']).read_bytes() for r in m['files']); print('AB_REVIEW_EXACT_CHECKOUT_MANIFEST_PASS',m['file_count']); z.close()"
+          python -c "import json,pathlib,runpy,zipfile; p=pathlib.Path('dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF41_EXTENDED_PARALLEL_REVIEW_20261216.zip'); verify=runpy.run_path('addons/test_ssfindout_addon_a_package.py')['verify']; z=zipfile.ZipFile(p); prefix='SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA/'; m=json.loads(z.read(prefix+'V181_PACKAGE_MANIFEST.json')); verify(p,m); assert m['optional_extensions']==['addon_a','addon_b']; assert all(z.read(prefix+r['path'])==pathlib.Path(r['path']).read_bytes() for r in m['files']); print('AB_REVIEW_EXACT_CHECKOUT_MANIFEST_PASS',m['file_count']); z.close()"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v6
         with:
-          name: ssfindout-ab-perf36-generic-parallel-review-20261215
-          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF36_GENERIC_PARALLEL_REVIEW_20261215.zip
+          name: ssfindout-ab-perf41-extended-parallel-review-20261216
+          path: dist/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA_AB_PERF41_EXTENDED_PARALLEL_REVIEW_20261216.zip
           if-no-files-found: error
           retention-days: 30
