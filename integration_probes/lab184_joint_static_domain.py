@@ -75,6 +75,7 @@ class Domain:
         fixed={k:vec(v) for k,v in fixed.items()}
         self.fixed=plus(*fixed.values())
         choices={}
+        supplied=set()
         floors={}
         seen_token={}
         require(isinstance(allowed,(tuple,list)) and allowed,"NO_ALLOWED_JOINT_OPTIONS")
@@ -90,6 +91,7 @@ class Domain:
                 require(key not in seen_token or seen_token[key]==x.key(),"AMBIGUOUS_OPTION_TOKEN")
                 seen_token[key]=x.key()
             key=tuple(x.key() for x in opts)
+            supplied.add(key)
             physical=plus(self.fixed,*(x.rating for x in opts))
             floor=tuple(max(x,y) for x,y in zip(physical,self.lower))
             if sum(floor)>self.total or not within(floor,ZERO,self.upper):
@@ -105,7 +107,7 @@ class Domain:
         self._choices=tuple(choices[k] for k in sorted(choices))
         self.identity=digest({"schema":SCHEMA,"scope":scope,"T":total_T,"O":self.oil,
             "lower":self.lower,"upper":self.upper,"totals":totals,"fixed":fixed,
-            "choices":sorted(choices)})
+            "allowed":sorted(supplied)})
         self._pools={}
         self._geometry_stats={"global_pool_builds":0,"global_pool_points":0}
 
