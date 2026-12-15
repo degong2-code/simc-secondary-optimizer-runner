@@ -63,6 +63,7 @@ MANDATORY=(
     "runner/v212_environment_manifest.py",
     "runner/v216_environment_build_coordinator.py",
     "runner/v848_embellishment_recipe_source.py",
+    "runner/joint_static_recipe_source.py",
     "runner/v217_stage_execution_engine.py",
     "runner/v218_v098_profile_stage_adapter.py",
     "runner/v094_durable_inclusive_adaptive_runner.py",

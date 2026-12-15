@@ -4468,6 +4468,17 @@ def _fresh_embellishment_source(*,stage_root,build,expansion_id,wago_stage,
         transport=transport,calls=calls)
 
 
+def read_selected_crafted_stat_sources(*,stage_root,game_build,item_ids):
+    """Explicit joint-allocation preparation only. Reuse existing source owners.
+
+    The selected-preparation caller supplies its authenticated installed
+    build and exact selected crafted items. Source relation is not numeric
+    admission; this helper is not used by legacy fixed preparation.
+    """
+    from joint_static_recipe_source import read_existing
+    return read_existing(stage_root,game_build,item_ids)
+
+
 def _discover_equipment_limit_sources(item_ids,paths):
     """Observe DB2 item-limit links, not variant legality or quantity.
 

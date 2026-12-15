@@ -1,0 +1,273 @@
+"""Selected crafted stat-only recipe relationships from existing season sources.
+
+This is the source half of explicit joint static allocation, not a new DB
+or option admission. The current environment owner supplies its game build.
+Only selected equipment is projected; no HTTP, SimC, writes or per-candidate
+work. Exact level/slot/effect/rating evidence belongs to selected preparation.
+"""
+import csv
+import json
+import re
+from collections import defaultdict
+from pathlib import Path
+from urllib.parse import urlencode
+
+import v217_stage_execution_engine as stages
+import v848_embellishment_recipe_source as recipes
+
+SCHEMA = "joint_static_selected_recipe_source_v1"
+# DB2/SimC stat identifier semantics, not seasonal bonus IDs or ratings.
+CHMV = frozenset((32,36,49,40))
+CRAFT_TABLES = (
+    "ModifiedCraftingSpellSlot", "ModifiedCraftingReagentSlot",
+    "MCRSlotXMCRCategory", "ModifiedCraftingReagentItem", "CraftingReagentQuality",
+)
+BONUS_TABLES = ("ItemBonusTreeNode", "ItemBonus")
+TABLES = ("CraftingData", "SpellEffect", *CRAFT_TABLES, *BONUS_TABLES)
+
+
+def need(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def selected_ids(values):
+    need(type(values) in (list, tuple) and 1 <= len(values) <= 2 and
+         all(type(v) is int and v > 0 for v in values), "JOINT_CRAFT_SELECTED_IDS")
+    return tuple(sorted(set(values)))
+
+
+def rows(path, fields, predicate, *, large=False):
+    """Read one table once; retain only the selected foreign-key closure."""
+    path = Path(path)
+    need(path.is_file() and not path.is_symlink() and
+         0 < path.stat().st_size <= 210_000_000, "JOINT_CRAFT_SOURCE_FILE")
+    limit = 2_500_000 if large else recipes.MAX_ROWS
+    found = []
+    seen = set()
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        need(set(fields) | {"ID"} <= set(reader.fieldnames or ()),
+             "JOINT_CRAFT_SOURCE_COLUMNS:" + path.name)
+        for n, row in enumerate(reader):
+            need(n < limit, "JOINT_CRAFT_SOURCE_ROW_LIMIT:" + path.name)
+            if not predicate(row):
+                continue
+            ident = int(row["ID"])
+            need(ident > 0 and ident not in seen, "JOINT_CRAFT_SOURCE_DUPLICATE:" + path.name)
+            seen.add(ident)
+            found.append(row)
+    return found
+
+
+def index(records, key):
+    result = defaultdict(list)
+    for row in records:
+        result[int(row[key])].append(row)
+    return result
+
+
+def project(paths, item_ids):
+    """Project source-only relationships for at most two selected item IDs.
+
+    Contextual, mixed-effect, ambiguous, unsupported and missing variants
+    remain absent/pending. Names do not establish legality. The raw quality
+    rows bind the category, but are not an independent reagent legality or
+    numeric rating proof.
+    """
+    ids = selected_ids(item_ids)
+    need(set(paths) == set(TABLES), "JOINT_CRAFT_SOURCE_TABLE_SET")
+    def read(table, fields, pred, **kw):
+        return rows(paths[table], fields, pred, **kw)
+    def i(r, k):
+        return int(r[k])
+    craft = index(read("CraftingData", ("CraftedItemID","Type","ItemBonusTreeID"),
+        lambda r: i(r,"CraftedItemID") in ids and i(r,"Type")==recipes.EQUIPMENT_CRAFT_TYPE),
+        "CraftedItemID")
+    craft_ids = {i(r,"ID") for group in craft.values() for r in group}
+    effects = index(read("SpellEffect", ("Effect","EffectMiscValue_0","DifficultyID","SpellID"),
+        lambda r: i(r,"Effect")==recipes.CRAFT_EFFECT and
+        i(r,"EffectMiscValue_0") in craft_ids and i(r,"DifficultyID")==0, large=True),
+        "EffectMiscValue_0")
+    spell_ids = {i(r,"SpellID") for group in effects.values() for r in group}
+    mappings = index(read("ModifiedCraftingSpellSlot", ("SpellID","ModifiedCraftingReagentSlotID","Slot","ReagentCount"),
+        lambda r: i(r,"SpellID") in spell_ids), "SpellID")
+    slot_ids = {i(r,"ModifiedCraftingReagentSlotID") for group in mappings.values() for r in group}
+    slots = index(read("ModifiedCraftingReagentSlot", ("ReagentType","PlayerConditionID","Flags"),
+        lambda r: i(r,"ID") in slot_ids), "ID")
+    links = index(read("MCRSlotXMCRCategory", ("ModifiedCraftingReagentSlotID","ModifiedCraftingCategoryID"),
+        lambda r: i(r,"ModifiedCraftingReagentSlotID") in slot_ids), "ModifiedCraftingReagentSlotID")
+    cats = {i(r,"ModifiedCraftingCategoryID") for group in links.values() for r in group}
+    reagents = index(read("ModifiedCraftingReagentItem", ("ModifiedCraftingCategoryID","Flags","ItemContextOffset","ItemBonusTreeID"),
+        lambda r: i(r,"ModifiedCraftingCategoryID") in cats), "ModifiedCraftingCategoryID")
+    qualities = index(read("CraftingReagentQuality", ("ModifiedCraftingCategoryID","ItemID","CurrencyTypesID","OrderIndex","MaxDifficultyAdjustment","ReagentEffectPct"),
+        lambda r: i(r,"ModifiedCraftingCategoryID") in cats), "ModifiedCraftingCategoryID")
+    tree_ids = {i(r,"ItemBonusTreeID") for group in reagents.values() for r in group}
+    # Full context columns are retained and checked; unknown nonzero fields
+    # cannot be treated as unconditional stat-only source evidence.
+    nodes = index(read("ItemBonusTreeNode", ("ParentItemBonusTreeID","ChildItemBonusListID",
+        "ChildItemBonusTreeID","ChildItemBonusListGroupID","ChildItemLevelSelectorID",
+        "ItemContext","ItemCreationContextGroupID","Flags","IblGroupPointsModSetID",
+        "MinMythicPlusLevel","MaxMythicPlusLevel"),
+        lambda r: i(r,"ParentItemBonusTreeID") in tree_ids), "ParentItemBonusTreeID")
+    bonus_ids = {i(r,"ChildItemBonusListID") for group in nodes.values() for r in group
+                 if i(r,"ChildItemBonusListID") > 0}
+    bonuses = index(read("ItemBonus", ("ParentItemBonusListID","Type","Value_0","Value_1","Value_2","Value_3","OrderIndex"),
+        lambda r: i(r,"ParentItemBonusListID") in bonus_ids), "ParentItemBonusListID")
+
+    result = []
+    for item in ids:
+        options = []
+        reason = None
+        cs = craft[item]
+        if len(cs) != 1:
+            reason = "JOINT_CRAFT_OUTPUT_UNRESOLVED"
+        elif len(effects[i(cs[0],"ID")]) != 1:
+            reason = "JOINT_CRAFT_SPELL_UNRESOLVED"
+        else:
+            c = cs[0]
+            e = effects[i(c,"ID")][0]
+            spell = i(e,"SpellID")
+            ms = mappings[spell]
+            if len({i(m,"Slot") for m in ms}) != len(ms):
+                reason = "JOINT_CRAFT_SPELL_SLOT_AMBIGUOUS"
+            else:
+                for m in ms:
+                    sid = i(m,"ModifiedCraftingReagentSlotID")
+                    ss = slots[sid]
+                    if len(ss)!=1 or i(ss[0],"ReagentType")!=0 or i(ss[0],"PlayerConditionID")!=0 or i(m,"ReagentCount")!=1:
+                        continue
+                    for link in links[sid]:
+                        cat = i(link,"ModifiedCraftingCategoryID")
+                        rs = reagents[cat]
+                        if len(rs)!=1 or i(rs[0],"Flags")!=0 or i(rs[0],"ItemContextOffset")!=0:
+                            continue
+                        reagent = rs[0]
+                        tree = i(reagent,"ItemBonusTreeID")
+                        ns = nodes[tree]
+                        if len(ns)!=1:
+                            continue
+                        node = ns[0]
+                        if any(i(node,k)!=0 for k in node if k not in
+                               ("ID","ParentItemBonusTreeID","ChildItemBonusListID")):
+                            continue
+                        bonus = i(node,"ChildItemBonusListID")
+                        br = sorted(bonuses[bonus],key=lambda r:i(r,"OrderIndex"))
+                        if bonus<=0 or len(br)!=2 or any(i(r,"Type")!=25 or
+                            i(r,"Value_1")!=100 or i(r,"Value_2")!=0 or i(r,"Value_3")!=0 for r in br):
+                            continue
+                        pair = tuple(i(r,"Value_0") for r in br)
+                        if tuple(i(r,"OrderIndex") for r in br)!=(0,1) or len(set(pair))!=2 or not set(pair)<=CHMV:
+                            continue
+                        qs = qualities[cat]
+                        if not qs or any(i(q,"ItemID")<=0 or i(q,"CurrencyTypesID")!=0 for q in qs):
+                            continue
+                        if len({i(q,"ItemID") for q in qs}) != len(qs):
+                            continue
+                        options.append({"craft_data_id":i(c,"ID"),"recipe_tree":i(c,"ItemBonusTreeID"),
+                            "recipe_spell":spell,"recipe_slot_id":sid,"recipe_slot_index":i(m,"Slot"),
+                            "slot_flags":i(ss[0],"Flags"),"category_id":cat,
+                            "category_link_row_id":i(link,"ID"),"reagent_record_id":i(reagent,"ID"),
+                            "reagent_tree":tree,"tree_node_id":i(node,"ID"),"bonus_id":bonus,
+                            "pair":list(pair),"bonus_rows":[i(r,"ID") for r in br],
+                            "quality_rows":[{"id":i(q,"ID"),"item_id":i(q,"ItemID"),
+                                "order":i(q,"OrderIndex"),"difficulty_adjustment":q["MaxDifficultyAdjustment"],
+                                "effect_pct":q["ReagentEffectPct"]} for q in sorted(qs,key=lambda q:(i(q,"OrderIndex"),i(q,"ID")))]})
+                if len({tuple(sorted(x["pair"])) for x in options})!=len(options) or len({x["recipe_slot_id"] for x in options})>1:
+                    reason = "JOINT_CRAFT_STAT_OPTION_AMBIGUOUS"
+                    options = []
+                elif not options:
+                    reason = "JOINT_CRAFT_NO_STAT_ONLY_RELATION"
+        result.append({"item_id":item,"status":"SOURCE_RELATION_ONLY" if options else "PENDING",
+                       "reason":reason,"options":sorted(options,key=lambda x:(x["pair"],x["bonus_id"])),
+                       "exact_level_option_applicability_verified":False,"numeric_rating":None,
+                       "direct_reagent_item_join_verified":False})
+    return result
+
+
+def _subset(root, sid, version, expected):
+    paths, path = stages._safe_paths(root,sid,expected)
+    receipt = stages._read_receipt(path)
+    need(receipt.get("status")=="COMPLETE" and receipt.get("stage_id")==sid and
+         receipt.get("stage_version")==version and all(receipt.get("output_paths",{}).get(k)==v
+         for k,v in expected.items()), "JOINT_CRAFT_ORIGINAL_STAGE_SCOPE:"+sid)
+    records,_ = stages._snapshot(paths)
+    need(all(receipt["outputs"].get(k)==v for k,v in records.items()),
+         "JOINT_CRAFT_ORIGINAL_STAGE_BYTES:"+sid)
+    return {k:p for k,(_,p) in paths.items()},receipt,records
+
+
+def _raw(root, build, table, family):
+    sid = "season-"+family+"-raw-"+table
+    rel = "source/raw_"+table+".csv"
+    url = "https://wago.tools/db2/"+table+"/csv?"+urlencode({"build":build,"locale":"enUS"})
+    paths,receipt,records = _subset(root,sid,"same-build-raw-v1",{"raw":rel})
+    safe,_ = stages._safe_paths(root,sid,{"raw":rel})
+    stages._check_identity(receipt,sid,"same-build-raw-v1",
+        stages._input_sha(sid,"same-build-raw-v1",{"game_build":build,"source_url":url}),safe)
+    return paths["raw"],receipt["receipt_sha256"],records["raw"]["sha256"]
+
+
+def read_existing(stage_root, game_build, item_ids):
+    """Use v161, v281/v284, v848 and bonus raw owners already built by v216.
+
+    Do not fetch missing tables, infer options from prior seasons or add a
+    second stage ledger. The caller handles pending source and memoizes this
+    selected projection for the whole preparation, never per candidate.
+    """
+    ids = selected_ids(item_ids)
+    need(type(game_build) is str and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+",game_build),
+         "JOINT_CRAFT_BUILD_REQUIRED")
+    root = Path(stage_root)
+    need(root.name=="wago_"+game_build,"JOINT_CRAFT_ROOT_BUILD_DRIFT")
+    paths = {}
+    stamps = {}
+    def bind(table,path,stamp,sha):
+        paths[table]=path
+        stamps[table]={"receipt_sha256":stamp,"raw_sha256":sha}
+    wago,wr,records = _subset(root,"fresh-wago-db2","v161-normal-collector-1",
+        {"receipt":"wago/receipt.json","CraftingData":"wago/CraftingData.csv"})
+    original = json.loads(wago["receipt"].read_text("utf8"))
+    need(original.get("schema")=="v161_wago_zero_seed_csv_snapshot_v1" and
+         original.get("build")==game_build and original.get("locale")=="enUS" and
+         original["tables"]["CraftingData"]["sha256"]==records["CraftingData"]["sha256"] and
+         original["tables"]["CraftingData"]["bytes"]==records["CraftingData"]["size"],
+         "JOINT_CRAFT_WAGO_BUILD_DRIFT")
+    bind("CraftingData",wago["CraftingData"],wr["receipt_sha256"],records["CraftingData"]["sha256"])
+    spell = None
+    for sid,version,expected in (
+        ("fresh-consumable-simc-spell-effect-source-other","v281-real-other-consumables-v2",
+         {"spell_effect":"source/v284_SpellEffect.csv","candidate":"source/v284_simc_consumable_relations.json"}),
+        ("fresh-consumable-simc-spell-effect-source","v281-same-build-db2-simc-source-join-v1",
+         {"spell_effect":"source/v281_SpellEffect.csv","candidate":"source/v281_simc_consumable_relations.json"})):
+        if not (root/".stage_receipts"/(sid+".json")).exists():
+            continue
+        spell,receipt,records = _subset(root,sid,version,expected)
+        candidate = json.loads(spell["candidate"].read_text("utf8"))
+        need(candidate.get("simc_relation_source",{}).get("game_build")==game_build,
+             "JOINT_CRAFT_SPELL_BUILD_DRIFT")
+        bind("SpellEffect",spell["spell_effect"],receipt["receipt_sha256"],records["spell_effect"]["sha256"])
+        break
+    need(spell is not None,"JOINT_CRAFT_SPELL_SOURCE_PENDING")
+    for table in CRAFT_TABLES:
+        bind(table,*_raw(root,game_build,table,"crafting"))
+    for table in BONUS_TABLES:
+        if table=="ItemBonusTreeNode" and not (root/".stage_receipts"/"season-bonus-raw-ItemBonusTreeNode.json").exists():
+            # Existing v250 fallback used by v216's embellishment source.
+            expected={table:"source/v250_bonus_"+table+".csv",
+                      "result":"source/v250_raid_bonus_corroboration.json"}
+            legacy="fresh-v250-raid-bonus-corroboration"
+            rr=stages._read_receipt(root/".stage_receipts"/(legacy+".json"))
+            data,receipt,records=_subset(root,legacy,rr["stage_version"],expected)
+            info=json.loads(data["result"].read_text("utf8"))
+            need(info.get("game_build")==game_build and
+                 info.get("source_evidence",{}).get(table+"_sha256")==records[table]["sha256"],
+                 "JOINT_CRAFT_LEGACY_BONUS_BUILD_DRIFT")
+            bind(table,data[table],receipt["receipt_sha256"],records[table]["sha256"])
+        else:
+            bind(table,*_raw(root,game_build,table,"bonus"))
+    result={"schema":SCHEMA,"game_build":game_build,"sources":stamps,
+            "items":project(paths,ids),"numeric_admission":False,
+            "network_calls":0,"native_calls":0}
+    result["source_projection_sha256"]=stages.digest(stages.canonical(result).encode("utf8"))
+    return result
