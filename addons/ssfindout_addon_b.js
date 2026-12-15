@@ -345,6 +345,15 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(d.conversion)status.textContent+=" · 신규 특성 초기화 "+d.conversion.counters.profile_init_attempts+"회";
   }),"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
+  // Lab168 research: wake only the driver's idle wait, never abort an HTTP request.
+  let driverPollWake=null;
+  function waitForDriverPoll(){
+    if(stopRequested)return Promise.resolve();
+    return new Promise(resolve=>{
+      const finish=()=>{clearTimeout(timer);driverPollWake=null;resolve();};
+      const timer=setTimeout(finish,1500);driverPollWake=finish;
+    });
+  }
   async function drive(){
     if(!campaign||running||busy||cancelPending)return;
     if(ordinaryBusy()){showError(Error("기존 실행 상태를 확인하고 다시 재개하세요."));return;}
@@ -367,14 +376,14 @@ document.addEventListener("DOMContentLoaded",()=>{
         renderCampaignStatus(snapshot,step.detail??progressDetailOverride?.detail??snapshot?.current?.detail??null);
         busy=false;draw();
         if(terminal.has(step.state)&&!(step.state==="COMPLETE"&&step.ordinal!==undefined))break;
-        if(step.state==="ACTIVE"||step.state==="LAUNCHING")await new Promise(r=>setTimeout(r,1500));
+        if(step.state==="ACTIVE"||step.state==="LAUNCHING")await waitForDriverPoll();
       }
       if(!stopRequested)await compare();
     }catch(e){showError(e);}finally{running=false;busy=false;draw();}
   }
   const runBtn=btn("addon-b-run","순차 계산 시작 / 재개",()=>{driver=drive();},"btn primary");
   const stopBtn=btn("addon-b-cancel","중단",async()=>{
-    if(cancelPending||!campaign||snapshot?.current===null)return;cancelPending=true;stopRequested=true;draw();
+    if(cancelPending||!campaign||snapshot?.current===null)return;cancelPending=true;stopRequested=true;driverPollWake?.();draw();
     try{if(driver)await driver;await action(async()=>{await api(url()+"/cancel",{method:"POST",payload:{}});await refreshStatus();await compare();},{cancel:true});}
     finally{cancelPending=false;draw();}
   });

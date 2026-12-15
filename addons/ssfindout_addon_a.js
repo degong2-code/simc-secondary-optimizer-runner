@@ -522,6 +522,15 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   const createBtn=button("최적 조합 찾기",()=>{void findBestCombination();},"btn primary");
   const terminal=new Set(["COMPLETE","NO_ELIGIBLE_CANDIDATES","PARTIAL_SOURCE_PENDING","HELD","PAUSED","CAMPAIGN_PAUSED"]);
+  // Lab168 research: wake only the driver's idle wait, never abort an HTTP request.
+  let driverPollWake=null;
+  function waitForDriverPoll(){
+    if(stopRequested)return Promise.resolve();
+    return new Promise(resolve=>{
+      const finish=()=>{clearTimeout(timer);driverPollWake=null;resolve();};
+      const timer=setTimeout(finish,1500);driverPollWake=finish;
+    });
+  }
   async function drive(approvedCampaign=null){
     if(!campaign||busy||running||cancelPending||state.busy||state.running||state.pendingStartId||state.executionStatusUncertain){
       if(campaign&&!busy&&!running&&!cancelPending)error(Error("계획은 저장됐지만 기존 실행 상태 때문에 계산을 시작하지 않았습니다. 계산 기록에서 확인 후 시작하세요."));
@@ -558,7 +567,7 @@ document.addEventListener("DOMContentLoaded",()=>{
             (knownStatus.counts?.COMPLETE||0)>0&&!(knownStatus.counts?.UNRESOLVED||0);
           break;
         }
-        if(step.state==="ACTIVE"||step.state==="LAUNCHING")await new Promise(resolve=>setTimeout(resolve,1500));
+        if(step.state==="ACTIVE"||step.state==="LAUNCHING")await waitForDriverPoll();
       }
       if(!stopRequested&&lastStep!=="CAMPAIGN_PAUSED:"+String(knownStatus?.current?.ordinal??"")){
         await renderComparison();
@@ -575,7 +584,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     // Never race a mutation against the campaign's own lock. Stop the
     // browser driver first; explicit retry is required if network fails.
     if(cancelPending||!campaign||knownStatus?.current===null)return;
-    cancelPending=true;stopRequested=true;draw();
+    cancelPending=true;stopRequested=true;driverPollWake?.();draw();
     try{
       // Wait only for the current in-flight request; no next candidate
       // is requested. Existing core cancels after the current case.
