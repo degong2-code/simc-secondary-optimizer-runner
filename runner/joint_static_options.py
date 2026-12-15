@@ -239,7 +239,9 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     crafts=cfg["equipment"]["crafted"]
     # Fixed-source crafted items with no variable pair are not introduced
     # into the joint option owners; their existing selected budget remains.
-    variable={r["slot"]:r for r in crafts if "crafted_stats" in r["options"]}
+    all_crafts={r["slot"]:r for r in crafts}
+    need(len(all_crafts)==len(crafts)<=2,"JOINT_SELECTED_CRAFT_SLOT_SCOPE")
+    variable={k:r for k,r in all_crafts.items() if "crafted_stats" in r["options"]}
     intent=checked_intent(intent,variable)
     need(intent is not None,"JOINT_EXPLICIT_INTENT_REQUIRED")
     root=pathlib.Path(stage_root)
@@ -252,13 +254,23 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     lines={}
     for line in profile.splitlines():
         k,sep,v=line.partition("=")
-        if sep and k in {"flask",*variable}:
+        if sep and k in {"flask",*all_crafts}:
             need(k not in lines,"JOINT_DUPLICATE_SELECTED_LINE");lines[k]=v
-    need(set(lines)=={"flask",*variable},"JOINT_SELECTED_LINES")
+    need(set(lines)=={"flask",*all_crafts},"JOINT_SELECTED_LINES")
     flask=project_flasks(rows=fsource["rows"],selected_token=lines["flask"],
                          owner_total=proof["F"],mode=intent["flask"])
     need(next(o.rating for o in flask["options"] if o.token==lines["flask"])==
          vector(verified["flask_F"]),"JOINT_SELECTED_F_VECTOR_DRIFT")
+    fixed_crafts={}
+    for slot,row in sorted(all_crafts.items()):
+        if slot in variable:continue
+        _,opts=cache.parse_encoded(lines[slot])
+        need(int(opts["id"])==row["item_id"] and int(opts["ilevel"])==row["ilevel"] and
+             {k:v for k,v in opts.items() if k not in ("id","ilevel","source")}==row["options"],
+             "JOINT_FIXED_CRAFT_PHYSICAL_DRIFT")
+        record=_record(checked_cache,slot,opts,bare_static=True)
+        need(record is not None,"JOINT_FIXED_CRAFT_STATIC_PENDING")
+        fixed_crafts["craft_fixed:"+slot]=vector(record["static"]["secondary"])
     owners=[]
     if variable:
         ids=[r["item_id"] for r in variable.values()]
@@ -310,7 +322,8 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     B=proof["base_B"];T=proof["final_T"];O=vector(proof["fixed_O"])
     L=vector(proof["fixed_L_in_G_once"]);E=vector(proof["fixed_E"])
     need(B==T-sum(O) and B>=proof["J"]+proof["F"]+sum(L)+sum(E)+
-         sum(r["owner_total"] for r in owners),"JOINT_PHYSICAL_BUDGET_INFEASIBLE")
+         sum(r["owner_total"] for r in owners)+sum(sum(v) for v in fixed_crafts.values()),
+         "JOINT_PHYSICAL_BUDGET_INFEASIBLE")
     # Do not reuse obsolete selected-F floor. Preserve user's actual
     # min_fraction/minimum_rating and exact existing final-T caps.
     constraints=cfg["constraints"]
@@ -318,12 +331,12 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
           math.ceil(constraints["min_fraction"][s]*B-1e-9)) for s in STATS)
     upper=vector(verified["upper_B"])
     domain=prepare_domain(total_T=T,oil=O,lower=lower,upper=upper,
-        fixed={"L":L,"E":E},flask=flask,crafts=owners,allowed=allowed_tokens,
+        fixed={"L":L,"E":E,**fixed_crafts},flask=flask,crafts=owners,allowed=allowed_tokens,
         scope={"selected_final_source_sha256":selected["final_source_identity_sha256"],
                "source_profile_sha256":selected["source_profile_sha256"],
                "F_sources":fsource,"intent":intent})
     return {"schema":SCHEMA,"status":"JOINT_SELECTED_DOMAIN_PREPARED_NOT_ADMITTED",
-            "domain":domain,"flask":flask,"crafted":owners,"intent":intent,
+            "domain":domain,"flask":flask,"crafted":owners,"fixed_crafts":fixed_crafts,"intent":intent,
             "flask_source_pending":fsource["pending"],"geometry_pending":geometry_pending,
             "source_profile":profile,"new_native_calls":0,"network_calls":0,
             "runtime_native_authorized":False}

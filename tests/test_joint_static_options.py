@@ -1,5 +1,10 @@
 """Focused joint owner preparation; synthetic season-neutral static records."""
 import unittest
+from unittest import mock
+import pathlib
+import v098_target_user_scenario_bootstrap as bootstrap
+import v216_environment_build_coordinator as environment
+import joint_static_recipe_source as recipe
 import v046_static_item_cache as cache
 import joint_static_options as options
 import joint_static_method_policy as planner
@@ -87,6 +92,67 @@ class JointOptions(unittest.TestCase):
         self.assertEqual(len(project(line,geo)["options"]),2) # unknown bonus: no derivation
         geo["item"]["stat_allocations_from_simc_source"][1]["allocation"]=3499
         self.assertEqual(len(project(line2,geo)["options"]),2)
+
+    def test_selected_owner_preparation_binds_real_profile_and_existing_cache(self):
+        root,other,pending,source,c=fixture()
+        root=root+",gem_id=99";other=other+",gem_id=99"
+        zero=vec(0,0,0,0);L=vec(10,0,0,0);O=vec(0,50,0,0);E=vec(0,0,10,0)
+        k="1"*64;alt="2"*64;build="99.1.2.34567"
+        def doc(key,token,rating,identity):
+            return {"manifest_sha256":key,"game_build":build,"target_ilevel":501,
+                "official_F":90,"official_F_physical_source":{"physical_item_id":12 if key==k else 13,
+                 "simc_input_token":token,"static_CHMV_vector":rating,"crafting_quality":2,"F_rating":90,
+                 "original_F_source_sha256":identity,"v278_native_pair_receipt_sha256":["a"*64,"b"*64],
+                 "source_verification":"EXACT_NATIVE","source_authentication_created_here":False,
+                 "other_flask_effects_unverified_here":True},
+                 "trusted_budget_component_source_identities":{"F":{"source_sha256":identity,
+                 "source_verification":"EXACT_NATIVE"}}}
+        ds={k:doc(k,"flask_a",vec(0,0,0,90),"c"*64),
+            alt:doc(alt,"flask_b",vec(0,90,0,0),"d"*64)}
+        def installed(*args,**kw):return ds[kw["expected_installed_manifest_sha256"]],{}
+        _,raw_opts=cache.parse_encoded(root)
+        profile="flask=flask_a\nwrists="+root+"\n"
+        profile_sha=cache.digest(profile.encode())
+        changed={"slot":"wrists","selected_id":90001,"selected_static":{
+            "rating":vec(37,37,0,0),"static_digest":cache.digest(
+                next(v["static"] for v in c["variants"].values() if v["identity"]["options"]["bonus_id"]=="12/777"))}}
+        cfg={"equipment":{"crafted":[{"slot":"wrists","item_id":90001,"ilevel":501,
+             "options":{k:v for k,v in raw_opts.items() if k not in ("id","ilevel","source")}}]},
+             "constraints":{"minimum_rating":zero,"min_fraction":zero}}
+        proof={"base_B":1000,"final_T":1050,"fixed_O":O,"fixed_E":E,"fixed_L_in_G_once":L,
+            "J":80,"F":90,"static_cache_season":c["season"],"game_build":build,"target_ilevel":501,
+            "installed_v212_manifest_sha256":k,"selected_budget_identity_sha256":"7"*64,
+            "changed_physical_slots":[changed]}
+        verified={**{n:proof[n] for n in ("base_B","final_T","fixed_O","fixed_E",
+                 "selected_budget_identity_sha256","installed_v212_manifest_sha256")},
+             "status":"B8_V096_SOURCE_ONLY_PROFILE_AND_STATIC_BOUNDS_VALIDATED",
+             "source_profile_sha256":profile_sha,"flask_F":vec(0,0,0,90),"upper_B":vec(600,550,600,600)}
+        selected={"status":"B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED",
+             "budget_preflight":proof,"v096_selected_source_only_preflight":verified,
+             "source_profile_sha256":profile_sha,"profile_simc":profile,"scenario_source_only":cfg,
+             "final_source_identity_sha256":"8"*64}
+        def old_prepare(**kw):
+            kw["_selected_cache_consumer"](pathlib.Path("static.json"),"9"*64,c)
+            return selected
+        before=cache.digest(c)
+        with mock.patch.object(bootstrap,"_selected_season_profile_budget_preflight",side_effect=old_prepare) as old, \
+             mock.patch.object(environment,"find_verified_installed_season_environment",side_effect=installed) as lookup, \
+             mock.patch.object(environment,"read_selected_crafted_stat_sources",return_value={
+                  "items":[source],"source_projection_sha256":"a"*64}) as recipes, \
+             mock.patch.object(recipe,"read_selected_geometry",side_effect=ValueError("GEOMETRY_PENDING")) as geo:
+            out=bootstrap.prepare_joint_selected_profile_source_only(
+                intent={"flask":"auto","crafted":{"wrists":"auto"}},
+                sessions_root=pathlib.Path("test"),stage_root=pathlib.Path("wago_"+build),
+                flask_manifest_shas=[k,alt],allowed_tokens=[{"flask":"flask_a","wrists":root},
+                    {"flask":"flask_b","wrists":other}])
+        old.assert_called_once();self.assertEqual(lookup.call_count,2)
+        recipes.assert_called_once();geo.assert_called_once()
+        self.assertEqual(out["geometry_pending"],"GEOMETRY_PENDING")
+        self.assertFalse(out["runtime_native_authorized"])
+        self.assertEqual(out["domain"].total,1000)
+        self.assertFalse(out["domain"].feasible((600,0,400,0)))
+        self.assertEqual(cache.digest(c),before)
+        self.assertEqual(out["source_profile"],profile)
 
     def flasks(self,mode="auto"):
         return options.project_flasks(rows=[

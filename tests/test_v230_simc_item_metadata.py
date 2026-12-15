@@ -59,6 +59,16 @@ class SimCExactItemMetadataTests(unittest.TestCase):
         self.assertEqual(result["G"],None)
         self.assertEqual(result["native_calls"],0)
 
+    def test_explicit_stat_allocations_preserve_legacy_projection(self):
+        raw=synthetic_item_data()
+        legacy=item.parse_exact(raw,build=BUILD,item_ids=[9001,9012])
+        opt=item.parse_exact(raw,build=BUILD,item_ids=[9001,9012],
+                             include_stat_allocations=True)
+        self.assertEqual(opt["items"][0].pop("stat_allocations_from_simc_source"),
+                         [{"modifier":4,"allocation":100,"socket_factor":"0.0"}])
+        self.assertEqual(opt["items"][1].pop("stat_allocations_from_simc_source"),[])
+        self.assertEqual(opt,legacy)
+
     def test_nontier_ordinary_not_inferred_from_item_id(self):
         result=item.parse_exact(
             synthetic_item_data(),build=BUILD,item_ids=[9011,9012])
