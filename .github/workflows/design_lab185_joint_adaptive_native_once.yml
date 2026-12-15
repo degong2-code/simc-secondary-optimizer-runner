@@ -42,10 +42,16 @@ jobs:
           run-id: 49530064362
           github-token: ${{ github.token }}
           path: out/lab185-cli
-      - name: Two actual equal-budget adaptive arms
+      - uses: actions/download-artifact@v5
+        with:
+          name: lab185-joint-adaptive-results
+          run-id: 49561089377
+          github-token: ${{ github.token }}
+          path: out/lab185-partial
+      - name: Revalidate original 40 results and continue remaining matched waves
         env:
           PYTHONPATH: runner;integration_probes;.
-        run: python -u integration_probes/lab185_joint_adaptive_native_once.py --lab out/lab185-root --option out/lab185-options --prior out/lab185-prior --cli out/lab185-cli --out out/lab185-results
+        run: python -u integration_probes/lab185_joint_adaptive_native_once.py --lab out/lab185-root --option out/lab185-options --prior out/lab185-prior --cli out/lab185-cli --out out/lab185-results --partial out/lab185-partial
       - uses: actions/upload-artifact@v6
         if: always()
         with:
