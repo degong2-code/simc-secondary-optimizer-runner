@@ -79,6 +79,18 @@ class PreparationMetadata(unittest.TestCase):
             self.assertEqual(memo.read(self.root,ids),bootstrap._SelectedPreparationItemMetadata().read(self.root,ids))
             self.assertEqual(scan.call_count,1)
 
+    def test_equal_numeric_keys_never_bypass_exact_id_validation(self):
+        class IntegerSubclass(int):pass
+        for valid,invalid in ((9001,9001.0),(1,True),(9001,IntegerSubclass(9001))):
+            with self.subTest(valid=valid,invalid=invalid):
+                memo=bootstrap._SelectedPreparationItemMetadata()
+                expected=memo.read(self.root,[valid])
+                for read in (lambda:item.from_seed(directory=self.root,item_ids=[invalid],allow_missing=True),
+                             lambda:memo.read(self.root,[invalid])):
+                    with self.assertRaisesRegex(item.ItemMetadataBlocked,'V230_EXACT_ITEM_REQUEST_IDS_INVALID'):
+                        read()
+                self.assertEqual(memo.read(self.root,[valid]),expected)
+
     def test_replay_cannot_accept_preparation_memo(self):
         fresh={'normal_build_entry':True,'zero_history_build':{'environment_ready':True},
                'source_compilation':{'verified_environment_install':{

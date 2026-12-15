@@ -3181,7 +3181,10 @@ class _SelectedPreparationItemMetadata:
         root=pathlib.Path(directory)
         ids=tuple(item_ids)
         key=(root.resolve(),ids)
-        if self._previous is not None and self._previous[0]==key:
+        # Numeric equality is not exact ID identity (int == float/bool).
+        # Non-integer requests must reach the original v230 validation.
+        if (all(type(i) is int for i in ids) and
+                self._previous is not None and self._previous[0]==key):
             observed=self._previous[1]
             receipt=json.loads(seed.bounded_read(root/seed.RECEIPT,2_000_000))
             if receipt.get("receipt_sha256")==observed["source_receipt_sha256"]:
