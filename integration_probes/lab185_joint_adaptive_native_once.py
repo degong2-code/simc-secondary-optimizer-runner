@@ -2,7 +2,7 @@
 Fixed physical F/craft witness vs joint allowed options on exact Fire scope.
 No product runtime/cache, no new compile; no reuse of historical DPS scores.
 """
-import argparse, itertools, math, pathlib, subprocess, time
+import argparse, itertools, math, pathlib, subprocess, time, hashlib, shutil
 from collections import Counter
 from lab182_183_static_native_once import REV,BUILD,CLI_SHA,STATS,need,file_sha,read,save,value,replace_one,rating,observed_gear
 from lab184_joint_static_domain import Domain,Option,ZERO
@@ -21,7 +21,7 @@ def vector(d):
     return tuple(d.get(k,0) for k in STATS)
 def buffed(v):
     # Scope-specific archived observation, not product/rating-effect implementation.
-    return tuple(round(x*1.02) for x in v)
+    return tuple(math.floor(x*1.02+0.5) for x in v)
 def source(lab,option,prior,cli,receipt):
     for p,h in ((lab/"receipt.json",ROOT_RECEIPT),(option/"receipt.json",OPTION_RECEIPT),(prior/"receipt.json",HISTORY_RECEIPT)):
         need(file_sha(p)==h,"SOURCE_RECEIPT_SHA:"+str(p))
@@ -94,8 +94,9 @@ def source(lab,option,prior,cli,receipt):
     receipt["option_sources"]={k:{t:o.key() for t,o in v.items()} for k,v in choices.items()}
     return root,old,binary,domains
 
-def wave(folder,root,old,binary,domain,props,record,receipt,receipt_path,seeds):
-    folder.mkdir(parents=True)
+def wave(folder,root,old,binary,domain,props,record,receipt,receipt_path,seeds,archived=None):
+    if archived is None:folder.mkdir(parents=True)
+    else:shutil.copytree(archived[0],folder)
     it=props[0]["iterations"]; lines=[]; allocations=[]
     orig=old["sim"]["players"][0];opts0=old["sim"]["options"]
     prep=time.perf_counter()
@@ -110,22 +111,35 @@ def wave(folder,root,old,binary,domain,props,record,receipt,receipt_path,seeds):
             replace_one(s,k,value(s,k).replace("crafted_stats=49/36","crafted_stats="+choices[k]["token"]))
         replace_one(s,"json2",str(folder/("case_%03d.json"%i)))
         replace_one(s,"iterations",str(it));replace_one(s,"threads",str(WORKERS if i==0 else 1))
-        path=folder/("proposal_%03d.simc"%i);path.write_bytes(("\n".join(s)+"\n").encode())
+        path=folder/("proposal_%03d.simc"%i);expected_bytes=("\n".join(s)+"\n").encode()
+        if archived is None:path.write_bytes(expected_bytes)
+        else:need(path.read_bytes()==expected_bytes,"ARCHIVED_PROPOSAL_DRIFT")
         lines.append(s);allocations.append(a)
     body=lines[0]+["profileset_work_threads=1","profileset_init_threads=1"]
     for i,s in enumerate(lines[1:],1):
         for k in ("json2","flask","waist","wrists",*("gear_"+k for k in STATS)):
             if value(s,k)!=value(lines[0],k):
                 body.append('profileset."candidate_%03d"+=%s=%s'%(i,k,value(s,k)))
-    inp=folder/"input.simc";inp.write_bytes(("\n".join(body)+"\n").encode())
+    inp=folder/"input.simc";expected_bytes=("\n".join(body)+"\n").encode()
+    if archived is None:inp.write_bytes(expected_bytes)
+    else:need(inp.read_bytes()==expected_bytes,"ARCHIVED_BATCH_DRIFT")
     w={"wave":len(record["waves"]),"count":len(props),"iterations":it,"requested":len(props)*it,"input_sha":file_sha(inp),
        "prepare_seconds":time.perf_counter()-prep,"status":"LAUNCH_REQUESTED","rows":[]}
-    record["waves"].append(w);receipt["launches"]+=1;save(receipt_path,receipt)
-    t=time.perf_counter()
-    with (folder/"stdout.txt").open("wb") as so,(folder/"stderr.txt").open("wb") as se:
-        p=subprocess.run([str(binary),str(inp)],cwd=binary.parent,stdin=subprocess.DEVNULL,stdout=so,stderr=se,timeout=420)
-    w.update(exit=p.returncode,native_seconds=time.perf_counter()-t,stdout_sha=file_sha(folder/"stdout.txt"),stderr_sha=file_sha(folder/"stderr.txt"))
-    save(receipt_path,receipt);need(p.returncode==0,"NATIVE_EXIT")
+    record["waves"].append(w)
+    if archived is None:
+        receipt["launches"]+=1;receipt["new_launches"]+=1;save(receipt_path,receipt)
+        t=time.perf_counter()
+        with (folder/"stdout.txt").open("wb") as so,(folder/"stderr.txt").open("wb") as se:
+            p=subprocess.run([str(binary),str(inp)],cwd=binary.parent,stdin=subprocess.DEVNULL,stdout=so,stderr=se,timeout=420)
+        w.update(exit=p.returncode,native_seconds=time.perf_counter()-t,stdout_sha=file_sha(folder/"stdout.txt"),stderr_sha=file_sha(folder/"stderr.txt"),source="NEW_NATIVE")
+    else:
+        previous=archived[1]
+        need(all(w[k]==previous[k] for k in ("wave","count","iterations","requested","input_sha")) and previous["exit"]==0
+             and file_sha(folder/"stdout.txt")==previous["stdout_sha"] and file_sha(folder/"stderr.txt")==previous["stderr_sha"],"ARCHIVED_LAUNCH_DRIFT")
+        w.update(exit=0,native_seconds=previous["native_seconds"],original_prepare_seconds=previous["prepare_seconds"],
+                 stdout_sha=previous["stdout_sha"],stderr_sha=previous["stderr_sha"],source="REVALIDATED_ORIGINAL_NATIVE")
+        receipt["revalidated_launches"]+=1
+    save(receipt_path,receipt);need(w["exit"]==0,"NATIVE_EXIT")
     t=time.perf_counter()
     docs=[read(folder/("case_%03d.json"%i)) for i in range(len(props))]
     summary={s["name"]:s for s in docs[0]["sim"]["profilesets"]["results"]}
@@ -165,12 +179,25 @@ def wave(folder,root,old,binary,domain,props,record,receipt,receipt_path,seeds):
 def main():
     p=argparse.ArgumentParser()
     for k in ("lab","option","prior","cli","out"):p.add_argument("--"+k,type=pathlib.Path,required=True)
+    p.add_argument("--partial",type=pathlib.Path,required=True)
     a=p.parse_args();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False);rp=out/"receipt.json"
-    receipt={"schema":"lab185_native_matched_scope_v1","status":"STARTED","launches":0,"compile":0,"domains":{},"arms":{},
+    receipt={"schema":"lab185_native_matched_scope_v1","status":"STARTED","launches":2,"new_launches":0,"revalidated_launches":0,"compile":0,"domains":{},"arms":{},
              "candidate_ceiling":128,"requested_ceiling":11392,"workers":WORKERS,"scope":"two physical feasible arms; no production admission; conditional composition"}
     save(rp,receipt)
     try:
         root,old,binary,domains=source(a.lab,a.option,a.prior,a.cli.resolve(),receipt);save(rp,receipt)
+        # Exact authenticated 87-member partial archive; both original
+        # Native launches exited 0. Replay all 40 raw rows including the
+        # partially checked second wave, with corrected source rounding.
+        partial=a.partial.resolve()
+        members=sorted(p.relative_to(partial).as_posix() for p in partial.rglob("*") if p.is_file())
+        manifest=hashlib.sha256("".join(k+"\t"+file_sha(partial/k)+"\n" for k in members).encode()).hexdigest()
+        need(len(members)==87 and manifest=="50b5cb49a282843edee0165603fbe748a229fddebfd99053859d7a886e52fdc0","PARTIAL_MANIFEST")
+        first=read(partial/"receipt.json")
+        need(first["status"]=="FAIL_OR_BLOCKED" and first["problem"]=="STATIC_TARGET" and first["launches"]==2
+             and first["domains"]==receipt["domains"],"PARTIAL_SCOPE")
+        receipt["prior_failure"]={"manifest_sha":manifest,"receipt_sha":file_sha(partial/"receipt.json"),"original_launches":2,"original_candidates":40,
+            "cause":"Python ties-to-even versus SimC util::round floor(arg+0.5); V375 -> 383, not 382"}
         seeds=set()
         for name,d in domains.items():
             start=time.perf_counter();r={"name":name,"waves":[],"planner_seconds":0};receipt["arms"][name]=r;rows=[]
@@ -179,7 +206,8 @@ def main():
                 props=planner.plans(rows,method="cubic24",total=d.total,lower=d.lower,upper=d.upper,domain=d)
                 r["planner_seconds"]+=time.perf_counter()-t
                 need(len(props)==[24,16,16,8][i],"WAVE_SIZE")
-                rows.extend(wave(out/name/("wave_%02d"%i),root,old,binary,d,props,r,receipt,rp,seeds))
+                archived=(partial/name/("wave_%02d"%i),first["arms"][name]["waves"][i]) if name=="fixed" and i<2 else None
+                rows.extend(wave(out/name/("wave_%02d"%i),root,old,binary,d,props,r,receipt,rp,seeds,archived))
             need(len(rows)==64 and len({vector(x["target"]) for x in rows[:56]})==56 and sum(x["iterations"] for x in rows)==5696
                  and all(x["allocation"]==d.allocate(vector(x["target"])) for x in rows),"FINAL_BUDGET")
             ranked=sorted(rows[56:],key=lambda x:(-x["dps_mean"],x["index"]))
@@ -193,6 +221,7 @@ def main():
         delta=y["dps_mean"]-x["dps_mean"];half=1.96*math.hypot(x["dps_sem"],y["dps_sem"])
         receipt["comparison"]={"delta":delta,"percent":100*delta/x["dps_mean"],"nominal_selected_pair95":[delta-half,delta+half],
              "joint_leader_feasible_fixed":domains["fixed"].feasible(vector(y["target"])),"selected_pair_not_global_proof":True}
+        need(receipt["launches"]==8 and receipt["new_launches"]==6 and receipt["revalidated_launches"]==2,"TOTAL_LAUNCHES")
         receipt["status"]="PASS_SCOPED_MATCHED_BUDGET";save(rp,receipt);print("LAB185_RESULT",receipt["comparison"],flush=True)
     except Exception as e:
         receipt.update(status="FAIL_OR_BLOCKED",problem=str(e));save(rp,receipt);raise
