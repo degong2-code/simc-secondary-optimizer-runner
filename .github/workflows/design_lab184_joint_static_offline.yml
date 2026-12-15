@@ -1,0 +1,42 @@
+name: Design Lab184 joint static domain offline
+on:
+  push:
+    branches: [research/design-lab182-static-native-20261215]
+    paths: [.github/workflows/design_lab184_joint_static_offline.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  offline:
+    if: contains(github.event.head_commit.message, '[lab184-offline-once]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        with:
+          name: lab135-method-results
+          run-id: 49221012022
+          github-token: ${{ github.token }}
+          path: out/lab184-prior
+      - uses: actions/download-artifact@v5
+        with:
+          name: lab182-183-static-native-results
+          run-id: 49542031969
+          github-token: ${{ github.token }}
+          path: out/lab184-observed
+      - name: Exact oracle and existing Cubic64 geometry replay
+        env:
+          PYTHONPATH: runner:integration_probes:.
+        run: python -u integration_probes/lab184_joint_static_domain_test.py --lab out/lab184-observed --prior out/lab184-prior --out out/lab184-results
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: lab184-joint-static-domain-results
+          path: out/lab184-results/
+          retention-days: 30
+          if-no-files-found: warn
