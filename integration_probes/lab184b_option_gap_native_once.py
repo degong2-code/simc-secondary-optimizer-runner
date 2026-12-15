@@ -12,7 +12,7 @@ PAIRS=((32,36),(32,49),(32,40),(36,40),(49,40))
 def vpair(pair,n):
     return dict(zip(STATS,(n if k in pair else 0 for k in MODS)))
 def check_root(p,sha,raw,rawsha):
-    need(file_sha(p)==sha and file_sha(raw)==rawsha,"ROOT_SOURCE_HASH")
+    need(file_sha(p)==sha and file_sha(raw)==rawsha,"ROOT_SOURCE_HASH:"+str({"profile_expected":sha,"profile_actual":file_sha(p),"raw_expected":rawsha,"raw_actual":file_sha(raw)}))
     lines=[s for s in p.read_text(encoding="utf8").splitlines()
            if not s.startswith(("profileset.","profileset_"))]
     need(value(lines,"threads")=="1" and value(lines,"report_details")=="0"
@@ -114,7 +114,13 @@ def main():
     try:
         binary=a.cli.resolve()/"simc.exe";ident=read(a.cli/"identity.json")
         need(file_sha(binary)==CLI_SHA==ident["binary_sha256"] and ident["source_revision"]==REV and ident["game_build"]==BUILD,"CLI")
-        root,old=check_root(a.lab/"serial/proposal_000.simc",FIRE_ROOT_SHA,a.lab/"serial/case_000.json",FIRE_RAW_SHA)
+        # Resolve member pins from the verified immutable Lab182 receipt;
+        # never accept a current hash as its own expected hash.
+        prior_receipt=a.lab/"receipt.json"
+        need(file_sha(prior_receipt)=="a063bd01893b6554f82bf5aa0461bf1c01f546615281ac31ded5ea02c28a6337","LAB182_RECEIPT_SHA:"+file_sha(prior_receipt))
+        witness=read(prior_receipt)["waves"][0]["rows"][0]
+        need(witness["slot"]==0,"LAB182_ROOT_SLOT")
+        root,old=check_root(a.lab/"serial/proposal_000.simc",witness["proposal_sha256"],a.lab/"serial/case_000.json",witness["raw_sha256"])
         # 5 additional pairs each on both selected slots, remaining C/M flask directions.
         variants=[fire_variant(root,f,p,p) for f,p in zip((0,2,3,1,3),PAIRS)]
         run(out/"fire_options",binary,variants,1,56,old,receipt,"fire_options")
