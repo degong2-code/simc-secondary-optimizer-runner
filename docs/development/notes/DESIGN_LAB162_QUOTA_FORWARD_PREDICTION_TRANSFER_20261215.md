@@ -1,0 +1,48 @@
+# Lab162 — retained Cubic64 quota contribution, forward prediction and transfer screen
+2026-12-15 KST. User continued Lab161. Latest production observed HEAD7afa23a0d9fe403394c415adc0ddfec8c68f946a, main owns PERF24 source sync, UX feedback and common preparation costs. Independent research, no production/default/immutable/Project UI changes, no Native/compile/environment/WCL, no new product package. This is a retrospective analysis and proposal screen, not a prospective algorithm benchmark.
+
+## Actual evidence scope
+Reopened exact archives, CRC all PASS, scoped 960 raw JSON2 SHA, actual actor DPS/SEM (rel tol1e-12), sample count, full integer seed, requested iterations, bounds/sum, unique target+iteration and distinct64 seeds/arm PASS. 11 fixed Cubic64 arms (704 rows), 4 v290 arms (256 rows); other arms in archives not re-audited. Historical diagnostic budgets are NOT new installed G/J/F/O/T evidence. Repeated related profiles and independent stochastic trajectories, only four specs, not 11 independent specs or all26. Historical Lab142 fixed arms used, not adaptive branches. Lab147 fixed cap64 search only, excludes independent holdout and prior128. Actual PC raw private archives stay private. Exact Lab158 packaged policy SHA d499adef4b3ab3a86a14fed8a5adb28f75f436a08343b897b941575efc8e7a52 and v312 model SHA659ec3c86d7e2ed7120895a9f8ddbaf81b980a1a6814cd348f2d2200112a64c4. Actual production Lab135 blob3bde33366baf2f3efc78d0c31b626759a671dc31. Recomputed every actual Cubic wave from chronological prior measured rows: 44/44 exact target/phase/iterations plans. Thus quota classification by ordered slots is grounded, not just guessed from phase labels.
+
+| source | artifact | arm | winner scout (1-based) | winner scout rank | winner quota | regional/model/novelty finalists |
+|---|---|---|---:|---:|---|---|
+|135 Fire craft|16720763671|Cubic|52|5|fine model|1/4/3|
+|136 Fire trinket|16722180388|Cubic|51|4|fine model|0/5/3|
+|137 Shadow|16722371436|Cubic|51|5|fine model|0/6/2|
+|137 Fury|16722930230|Cubic|50|2|fine model|0/6/2|
+|144 Feral|16729548657|Cubic|50|3|fine model|0/5/3|
+|142 Shadow|16730410262|Cubic|51|2|fine model|0/8/0|
+|142 Fury|16729397806|Cubic|36|2|medium model|0/7/1|
+|147 Feral low ST B2000|16732712271|Cubic|33|3|medium model|0/7/1|
+|147 Feral high AoE B5000 targets3|16732304373|Cubic|47|7|fine model|0/6/2|
+|156 Fire manual|16760500147|Cubic|42|6|fine region|1/6/1|
+|PERF24 Fire PC|private 101020|Cubic|35|5|medium model|0/7/1|
+|137 Shadow|16722371436|v290|20|4|n/a|6 precision|
+|137 Fury|16722930230|v290|44|3|n/a|8 precision|
+|157 Fire manual|16760214794|v290|29|6|n/a|8 precision|
+|PERF24 Fire PC|private 100828|v290|38|1|n/a|8 precision|
+
+Exact public developer archive SHA for Lab135/136/137/142/144/147/156/157 in original notes and receipts; no re-upload of source. Local audit Python /tmp/lab162.py, receipt /tmp/lab162_receipt.json; separate quota screen /tmp/lab162_quota.py and receipt /tmp/lab162_quota_receipt.json. Reproduction: use exact archived planner/model, normalize target stat order C/H/M/V; verify CRC, SHA(raw), mean/mean_std_dev/count/seed/iterations vs row and geometry. Replay lab135.plans on prefixes0/24/40/56. For journal group raw path use complete attempt and group start slot; for historical use row.raw_path. No counterfactual DPS filled.
+
+## Quota contribution and confirmation
+All eleven fixed Cubic arms had final confirmed eight exactly equal top8 observed scout ranks (not universal contract; current confirmation algorithm retains challenger/diversity logic). Total616 scouts and88 N320 finalists. Initial264 ->0 finalists; regional88 ->2 (2.27%); model176 ->67 (38.07%); novelty88 ->19 (21.59%). Model quota owns 67/88 finalists (76.14%), 10/11 observed confirmed leaders; one actual leader comes from fine region (Lab156). Top3 confirmed across arms: model29/33, novelty3/33, region1/33. Medium wave contributed37/88 finalists, fine51/88; final leaders medium3/11, fine8/11, initial0/11. These are outcomes after the policy generated/evaluated its own selected points; early global/region/novelty influence fit and spacing, cannot infer they are useless. Novelty is strong novelty-weighted utility, not posterior uncertainty. Region leader is direct negative case against removing all regional safeguards.
+Observed eventual winner's scout rank sorted [2,2,2,3,3,4,5,5,5,6,7]. Retrospective retention if only top1/2/3/4/5/6/8 scout ranks confirmed:0/3/5/6/9/10/11 out of11, respectively. Top4 would miss 5/11 actual observed confirmed winners; top6 still misses one. This is measured winner retention, NOT true loss estimate for reduced policy, nor proof other unconfirmed targets inferior. Keep eight confirmation and fine wave; no auto-stop at24/40, no lower cap based on these observations.
+
+## Forward model prediction on actual next-wave observations
+On each original prefix24 or40, fit exact weighted degree3 model using only prior actual scouts (no future rows); predict un-clipped DPS on the next actual16 coordinates before fitting them. Compare to actual N56 noisy measurements. 352 forward observations, 22 folds; points chosen by policy, not random holdout or latent true DPS. Across eleven arms medians:
+| next wave | Spearman rank rho | RMSE / actual mean | RMSE / median actual SEM | signed prediction bias / actual mean | predicted vs measured top4 overlap |
+|---|---:|---:|---:|---:|---:|
+| medium (prefix24)|.7088|.5912%|1.4757|-.3839%|1/4|
+| fine (prefix40)|.4176|.4420%|1.2759|+.0057%|2/4|
+Fine wave rank rho ranges .0235 to .8206, including very weak discrimination on historical Fire despite smaller normalized error. Restricted near-peak range and measurement noise matter; cannot conclude model inherently deteriorates or estimate noise-free predictive accuracy from this. Model useful for narrowing region, NOT precise final ranking or confidence. Keep measured N320. Model predictions never stored as observations.
+
+## Minimal proposal-only quota ablation
+Research choice: test **2 region / 10 model / 4 novelty** as an isolated candidate quota alternative to existing4/8/4, same 16 slots, geometry/fit/score/spacing/novelty coefficients and deterministic tie break. Retain novelty and at least2 measured regions. Implemented locally by exact inspected _model_batch source replacing regional[:4]→[:2], range(12)→range(14), i<8→i<10. No runtime/product patch. For each of the22 original measured prefixes, generate alternative 16 via lab135.plans with this single helper replacement; exact geometry/unique check passes22/22. Compare to actually evaluated original *same wave* points. Does not run alternative trajectory or invent outcomes; later original prefix is not alternate prefix.
+| wave | original/alternate common points | changed slots | original eventual finalists retained | original eventual winner retained |
+|---|---:|---:|---:|---:|
+| medium24→40|154/176 (each14/16)|22|37/37|3/3 originating here|
+| fine40→56|140/176|36|43/51|6/8 originating here|
+Medium-only change is reasonable narrow next prospective comparator, not both waves. Fine change loses 2 actual original winner vectors in same-prefix replay (Lab135 Fire and Lab137 Shadow), and8 original finalist slots, so no basis for blanket quota shift. New coordinates' actual performance unknown. Medium alternative preserves historical selected finalists in its same-prefix wave, but changing earlier observations changes later fit/trajectory, hence not a noninferiority result. Test only if useful, keep same64/5696/four groups, preserve current production policy. Prefer medium-only 2/10/4 and original fine4/8/4 rather than broad parameter sweep. Exact shared original24 prefix and only40 new alternative candidates per selected diagnostic arm when authentic archive/binary available; distinguish cross-run timing and research reuse from production cache. Do not rerun original full64 or current PC simply for research.
+
+## Cross-combination proposal hints: actual early signal and negative case
+Compare Lab135 craft_change and Lab136 craft_and_trinket_change (same archived Fire talent, B3107/lower0,0,0,165/cap1864, same revision/binary, different trinket pair; distinct actual DPS responses). Exact common first24 global vectors. Rank Spearman .95652, top4 overlap3/4, top8 overlap7/8. Yet their actual final confirmed B winners (0,1187,977,943) and (0,1697,512,898) differ by510 rating moved =16.41%B. Source winner nearest scout in other trajectory185 and277 rating away, respectively. High early agreement is a plausible transferable region hint but NOT proof same optimal allocation, do not import raw DPS/cache or lock center. Only two related historical combos, not broad cross-combo validation. Actual PERF23 six-combination private raw archive named in main CURRENT not accessible through current conversation/library exact-title search; main aggregate evidence remains, don't invent raw. Next higher value independent research: compare hint/ranking transfer from more actual same-season, same spec/talent/combat differing trinket/embellishment contexts with existing raw (e.g. retained Lab133/704). Keep geometry-valid diverse global anchors, use at most a few mapped prior targets as new proposed measurements, no foreign observed values, strict source identity. Offline screen first, then minimal prospective trial only if enough signal. Prior Lab142 adaptive wave and Lab147/149 cap extensions had no demonstrated clear gain, do not repeat threshold sweep or unconditional cap128. No extra PC task requested. Main continues independent prep reduction and UX fixes; existing Cubic64 remains unchanged.
