@@ -3172,6 +3172,18 @@ class _RequestSelectedEnchantSourceConsumer:
         self.metadata_factory=metadata_factory
         self.metadata_view=None
 
+    def read_socket_metadata(self,directory,item_ids):
+        """Share one authenticated final physical item scan within this preview.
+
+        The socket owner verifies build/revision and source receipts before
+        continuing. The enchant owner still checks its own exact masks and
+        the same pinned identity. No observation survives this consumer.
+        """
+        view=self.metadata_factory(item_ids)
+        observed=view.read(directory,item_ids)
+        self.metadata_view=view
+        return observed
+
     def prepare_final_rows(self,rows,choice):
         need(type(rows) is dict,"FRESH_FINAL_USER_ENCHANT_PHYSICAL_ITEM_REQUIRED")
         ids=set()
@@ -3182,10 +3194,16 @@ class _RequestSelectedEnchantSourceConsumer:
                  and item["item_id"]>0,
                  "FRESH_FINAL_USER_ENCHANT_PHYSICAL_ITEM_REQUIRED")
             ids.add(item["item_id"])
-        self.metadata_view=self.metadata_factory(ids)
+        if self.metadata_view is None or not ids.issubset(self.metadata_view.item_ids):
+            self.metadata_view=self.metadata_factory(ids)
 
     def __call__(self,slot,item_id,enchant_id):
-        return self.consume(slot,item_id,enchant_id,self.metadata_view)
+        view=self.metadata_view
+        # A single enchant without a socket scan keeps the original strict
+        # lookup. A changed physical ID outside the shared scope cannot use it.
+        if view is not None and item_id not in view.item_ids:
+            view=None
+        return self.consume(slot,item_id,enchant_id,view)
 
 
 def _request_selected_enchant_source_consumer(*, user, installed_path,
@@ -3486,8 +3504,12 @@ def preview_from_environment_build(user,folder,binary,revision,*,
         ids=sorted({r["item_id"] for s,r in rows.items()
                     if not s.startswith("trinket")})
         try:
-            observed=item_source.from_seed(directory=seed["source_dir"],
-                                           item_ids=ids,allow_missing=True)
+            if isinstance(selected_enchant_consumer,_RequestSelectedEnchantSourceConsumer):
+                observed=selected_enchant_consumer.read_socket_metadata(
+                    seed["source_dir"],ids)
+            else:
+                observed=item_source.from_seed(directory=seed["source_dir"],
+                                               item_ids=ids,allow_missing=True)
         except (OSError,ValueError,KeyError,TypeError) as exc:
             raise UserScenarioBlocked("FINAL_SOCKET_PINNED_ITEM_SOURCE_INVALID") from exc
         need(observed["game_build"]==calc["game_build"] and
