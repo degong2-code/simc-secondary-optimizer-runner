@@ -86,7 +86,7 @@ def source(lab,option,prior,cli,receipt):
         d=Domain(total_T=T,oil=ZERO,flask_total=165,craft_totals={"waist":150,"wrists":114},fixed={},
                  lower=ZERO,upper=UPPER,allowed=tuples,scope="Lab185 exact Fire 334; component-observed compatible scope; "+name)
         domains[name]=d
-        receipt["domains"][name]={"sha":d.identity,"regions":len(d.regions),"allowed_count":len(tuples),"envelope":d.envelope,
+        receipt["domains"][name]={"sha":d.identity,"regions":len(d.regions),"allowed_count":len(tuples),"envelope":list(d.envelope),
             "history_feasible":sum(d.feasible(vector(h["target"])) for h in history["arms"]["cubic24"]["rows"])}
     receipt["binary_identity"]=ident
     receipt["root_sha"]=r["proposal_sha256"]
