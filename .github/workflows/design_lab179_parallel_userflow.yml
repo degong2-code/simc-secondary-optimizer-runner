@@ -1,0 +1,63 @@
+name: Design Lab179 Windows CPU and packaging smoke
+on:
+  push:
+    branches: [research/design-lab179-parallel-userflow-20261215]
+    paths: [.github/workflows/design_lab179_parallel_userflow.yml]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: contains(github.event.head_commit.message, '[lab179-userflow-once]')
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-web.txt
+      - name: Existing package builder with opt-in adapter
+        run: python integration_probes/v181_windows_beta_packager.py --include-addon-b --out out/lab179-smoke.zip
+      - name: Inspect exact package and real Windows affinity
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, json, pathlib, zipfile, os, sys, ctypes
+          from ctypes import wintypes
+          p=pathlib.Path("out/lab179-smoke.zip")
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              prefix="SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA/"
+              manifest=json.loads(z.read(prefix+"V181_PACKAGE_MANIFEST.json"))
+              assert all(z.read(prefix+r["path"])==pathlib.Path(r["path"]).read_bytes() and hashlib.sha256(z.read(prefix+r["path"])).hexdigest()==r["sha256"] for r in manifest["files"])
+              assert "runner/lab178_parallel_group.py" in {r["path"] for r in manifest["files"]}
+              z.extractall("out/lab179")
+          base=pathlib.Path("out/lab179/SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA").resolve()
+          sys.path[:0]=[str(base/"runner"),str(base/"addons")]
+          import lab178_parallel_group as parallel
+          import v293_local_longrun_session as session
+          import v106_user_session_controller as core
+          from fastapi.testclient import TestClient
+          import v113_local_web_api as web
+          k=ctypes.WinDLL("kernel32",use_last_error=True)
+          k.GetCurrentProcess.restype=wintypes.HANDLE
+          k.GetProcessAffinityMask.argtypes=(wintypes.HANDLE,ctypes.POINTER(ctypes.c_size_t),ctypes.POINTER(ctypes.c_size_t))
+          k.GetProcessAffinityMask.restype=wintypes.BOOL
+          process=ctypes.c_size_t();system=ctypes.c_size_t()
+          assert k.GetProcessAffinityMask(k.GetCurrentProcess(),ctypes.byref(process),ctypes.byref(system)) and process.value
+          actual=min(os.cpu_count() or 1,process.value.bit_count())
+          assert parallel.available_cpu_count()==actual
+          c=core.standard_controls()
+          old=core.user_scenario(c)
+          assert "research_parallel_workers" not in old["combat"]
+          c.update(report_options={"report_details":False,"collect_action_sequence":False},research_profileset_group_size=24,research_cubic24=True,research_parallel_workers=4)
+          assert core.user_scenario(c)["combat"]["research_parallel_workers"]==4
+          app=web.create_app(root=base/"smoke-runs",token="lab179-local-only",batch_root=base/"smoke-batches",update_root=base/"smoke-updates")
+          result=TestClient(app,base_url="http://127.0.0.1:8123").get("/api/v1/bootstrap")
+          assert result.status_code==200 and result.json()["parallel_cpu_capacity"]==actual
+          print("LAB179_WINDOWS_SMOKE",json.dumps({"status":"PASS","package_files":len(manifest["files"]),"package_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"os_logical_cpus":os.cpu_count(),"process_affinity_cpus":process.value.bit_count(),"reported_capacity":actual,"new_native":0}))
+          '@ | Set-Content -Encoding utf8 out/lab179_smoke.py
+          python -u out/lab179_smoke.py
