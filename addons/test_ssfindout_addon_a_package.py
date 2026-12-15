@@ -72,6 +72,16 @@ def main():
             assert result.returncode==0 and "[READY]" in result.stdout, result.stdout+result.stderr
             assert ("Addon A and B included" if combined else "Addon A included in the unified app") in result.stdout,result.stdout
             print("ADDON_A_WINDOWS_UNIFIED_SETUP_CHECK_PASS",flush=True)
+            # The BAT must still request browser opening, but do not start a
+            # real desktop Edge profile inside this temporary LOCALAPPDATA.
+            # Chrome UI clicks are tested separately in the existing jobs.
+            browser_probe=root/"browser_probe.py"
+            browser_marker=root/"browser_url.txt"
+            browser_probe.write_text(
+                'import pathlib,sys\n'
+                'pathlib.Path(__file__).with_name("browser_url.txt").write_text(sys.argv[1],encoding="utf8")\n',
+                encoding="utf8")
+            env["BROWSER"]=f'"{pathlib.Path(python).as_posix()}" "{browser_probe.as_posix()}" %s'
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",8765 if os.name=="nt" else 0))
             port=sock.getsockname()[1]
@@ -106,6 +116,13 @@ def main():
                 except HTTPError as error:
                     assert error.code==403,error.code
             assert not list(home.rglob("campaign.sqlite3"))
+            if os.name=="nt":
+                for _ in range(100):
+                    if browser_marker.is_file() and browser_marker.read_text("utf8")==base+"/":
+                        break
+                    time.sleep(.05)
+                else:raise AssertionError("unified BAT browser-open URL not observed")
+                print("ADDON_A_WINDOWS_BROWSER_OPEN_URL_PASS",flush=True)
             print("ADDON_A_EXTRACTED_LOOPBACK_PASS Native=0",flush=True)
             if os.name=="nt":print("ADDON_A_ACTUAL_UNIFIED_BAT_LOOPBACK_PASS",flush=True)
         finally:

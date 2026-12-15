@@ -493,9 +493,13 @@ class CurrentSeasonTierReconciliation(unittest.TestCase):
             self.assertIsNone(read())
             reads.clear()
             code_seconds=[];code_original=owner._effect_review_code_sha
-            def timed_code():
+            def timed_code(*, _fingerprint=None):
+                # Forward the real PERF29 reader-local fingerprint provider.
+                # Never replace it with a no-argument legacy spy: TypeError
+                # would be caught by the optional-source reader as a gap.
+                self.assertTrue(callable(_fingerprint))
                 start=time.perf_counter()
-                value=code_original()
+                value=code_original(_fingerprint=_fingerprint)
                 code_seconds.append(time.perf_counter()-start)
                 return value
             with (mock.patch.object(pathlib.Path,"open",observed_open),
