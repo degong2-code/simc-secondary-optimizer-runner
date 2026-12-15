@@ -629,6 +629,15 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
     lane_checked=False
     def clear_metadata():
         if _item_metadata_owner is not None:_item_metadata_owner.clear(folder,schema)
+    @contextlib.contextmanager
+    def clear_on_failure():
+        # Only the advance holding this campaign lock may discard its memo.
+        # Preserve the original exception and existing launch/checkpoint state.
+        try:
+            yield
+        except Exception:
+            clear_metadata()
+            raise
     def admit(row):
         # Reconciliation/status is read-only with respect to the worker.
         # Keep full restart-aware lane admission at every work boundary.
@@ -638,7 +647,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
             timing.mark("LANE_ADMISSION")
             jobs.assert_calculation_idle(except_session=row["session_id"])
             lane_checked=True
-    with _open(folder,schema=schema) as db:
+    with _open(folder,schema=schema) as db, clear_on_failure():
         row=_current(db)
         if resume:clear_metadata()
         if row is None:
