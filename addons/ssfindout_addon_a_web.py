@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, StrictInt, StrictBool
 import v113_local_web_api as web
 from ssfindout_addon_a_execution import (
     create_campaign, advance, cancel, campaign_status, campaign_current, comparison_report,
-    read_completed_result, read_excluded_candidate, DB)
+    read_completed_result, read_excluded_candidate, DB, _CampaignItemMetadataOwner)
 
 script_path="/assets/addon-a.js"
 PREFIX="/api/v1/addon-a"
@@ -93,6 +93,7 @@ def _call(fn):
 
 def mount(app,jobs):
     """All routes share the existing localhost/token/CSP/workspace middleware."""
+    metadata_owner=_CampaignItemMetadataOwner()
     @app.get(script_path)
     def script():
         return FileResponse(pathlib.Path(__file__).with_name("ssfindout_addon_a.js"),
@@ -144,12 +145,12 @@ def mount(app,jobs):
             folder=_folder(jobs,key)
             return _safe_view(advance(folder,jobs,resume=request.resume,
                 defer_worker_validation=True,check_lane=jobs.shared_calculation_lane,
-                measure_timing=True,include_progress=True))
+                measure_timing=True,include_progress=True,_item_metadata_owner=metadata_owner))
         return _call(perform)
 
     @app.post(PREFIX+"/campaigns/{key}/cancel")
     def stop(key:str,request:EmptyRequest):
-        return _call(lambda:_safe_view(cancel(_folder(jobs,key),jobs)))
+        return _call(lambda:_safe_view(cancel(_folder(jobs,key),jobs,_item_metadata_owner=metadata_owner)))
 
     @app.get(PREFIX+"/campaigns/{key}/comparison")
     def compare(key:str):

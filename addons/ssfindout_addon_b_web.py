@@ -17,7 +17,7 @@ import ssfindout_addon_b_evidence as evidence
 import ssfindout_addon_b_wcl as wcl
 from ssfindout_addon_b_source import admitted_converter
 from ssfindout_talent_conversion import normalized_pairs, InitError
-from ssfindout_addon_a_execution import DB
+from ssfindout_addon_a_execution import DB, _CampaignItemMetadataOwner
 
 script_path="/assets/addon-b.js"
 shared_calculation_lane=True
@@ -105,6 +105,7 @@ def _convert_rows(jobs,c,request,rows):
 
 def mount(app,jobs):
     a_web.mount(app,jobs)
+    metadata_owner=_CampaignItemMetadataOwner()
     updater=app.state.simc_updates
     @app.get(script_path)
     def script():
@@ -197,11 +198,11 @@ def mount(app,jobs):
         def perform():
             folder=_folder(jobs,key);current=b.campaign_current(folder)
             jobs.assert_calculation_idle(except_session=current["session_id"] if current else None)
-            return _safe_view(b.advance(folder,jobs,resume=request.resume))
+            return _safe_view(b.advance(folder,jobs,resume=request.resume,_item_metadata_owner=metadata_owner))
         return _call(perform)
     @app.post(PREFIX+"/campaigns/{key}/cancel")
     def cancel(key:str,request:a_web.EmptyRequest):
-        return _call(lambda:_safe_view(b.cancel(_folder(jobs,key),jobs)))
+        return _call(lambda:_safe_view(b.cancel(_folder(jobs,key),jobs,_item_metadata_owner=metadata_owner)))
     @app.get(PREFIX+"/campaigns/{key}/comparison")
     def compare(key:str):return _call(lambda:b.comparison_report(_folder(jobs,key)))
     @app.get(PREFIX+"/campaigns/{key}/completed/{ordinal}")

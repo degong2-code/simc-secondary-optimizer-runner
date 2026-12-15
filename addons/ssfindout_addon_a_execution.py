@@ -15,6 +15,7 @@ import pathlib
 import re
 import sqlite3
 import time
+import threading
 
 import v106_user_session_controller as core
 from ssfindout_addon_a import iter_start_requests,verify_exact_two
@@ -582,9 +583,42 @@ def _launch(db,jobs,row,request,*,admit=None,timing=None,research_slice_attempts
     return _view(row,"ACTIVE")
 
 
+class _CampaignItemMetadataOwner:
+    """One in-memory observation, owned by an optional web mount.
+
+    Never persisted or passed to launch. The v098 reader authenticates raw
+    bytes on every hit; a different physical ID scope scans normally.
+    Campaign locks serialize preparation within a folder; the owner lock
+    only protects switching the single retained observation between folders.
+    """
+    def __init__(self):
+        self._lock=threading.Lock()
+        self._entry=None
+
+    def acquire(self,folder,schema,request):
+        from v098_target_user_scenario_bootstrap import _SelectedPreparationItemMetadata
+        scope=(pathlib.Path(folder).resolve(),schema,
+               request.installed_season_game_build,request.installed_manifest_sha256,
+               request.binary,request.revision)
+        with self._lock:
+            if (schema not in (A_SCHEMA,B_SCHEMA) or not scope[2] or not scope[3] or
+                    not (request.controls.get("special_items") or request.controls.get("embellishments"))):
+                self._entry=None
+                return None
+            if self._entry is None or self._entry[0]!=scope:
+                self._entry=(scope,_SelectedPreparationItemMetadata())
+            return self._entry[1]
+
+    def clear(self,folder,schema):
+        key=(pathlib.Path(folder).resolve(),schema)
+        with self._lock:
+            if self._entry is not None and self._entry[0][:2]==key:
+                self._entry=None
+
+
 def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
             defer_worker_validation=False,check_lane=False,measure_timing=False,
-            include_progress=False):
+            include_progress=False,_item_metadata_owner=None):
     """One explicit step. No background loop, no implicit retry or next launch
     while a previous row is active/paused/held. Use the same LocalJobs owner
     (or its restart-aware lock status) as the local core product.
@@ -593,6 +627,8 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
     timing=_AdvanceTiming(folder,measure_timing and schema in A_SCHEMAS)
     sliced=schema==A_SLICE_SCHEMA
     lane_checked=False
+    def clear_metadata():
+        if _item_metadata_owner is not None:_item_metadata_owner.clear(folder,schema)
     def admit(row):
         # Reconciliation/status is read-only with respect to the worker.
         # Keep full restart-aware lane admission at every work boundary.
@@ -604,9 +640,12 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
             lane_checked=True
     with _open(folder,schema=schema) as db:
         row=_current(db)
+        if resume:clear_metadata()
         if row is None:
+            clear_metadata()
             return _finished(db)
         if db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1":
+            clear_metadata()
             if not resume:
                 return _view(row,"CAMPAIGN_PAUSED")
             # Cancellation is after-current-case. While the old worker is
@@ -622,6 +661,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
         if sliced:_pin_slice(db,row["ordinal"])
         state=row["state"]
         if state in ("PREPARING","HELD"):
+            clear_metadata()
             return _view(row,"HELD")
         plan=json.loads(row["plan"])
         request=LongRunStartRequest.model_validate(plan["start_request"])
@@ -643,12 +683,16 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                         core.need(binding is not None,"ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING")
                     timing.mark("ADDON_EXACT_TWO_SOURCE_READY")
                 timing.mark("CORE_SOURCE_PREPARE")
+                memo=(_item_metadata_owner.acquire(folder,schema,request)
+                      if _item_metadata_owner is not None else None)
                 prepared=jobs.longrun_prepare(request,
+                    **({"_campaign_item_metadata":memo} if memo is not None else {}),
                     **({"defer_worker_validation":True}
                        if defer_worker_validation and schema in A_SCHEMAS else {}),
                     **({"progress":timing.mark,"detail_timing":timing.mark}
                        if timing.enabled else {}))
             except Exception as exc:
+                clear_metadata()
                 timing.record(row["ordinal"],"PREPARE_FAILED")
                 reason=_prepare_conflict(exc) if schema in A_SCHEMAS else None
                 if reason is not None:
@@ -686,6 +730,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                 _record_prepared(db,row,sid,actual,oils,exact_two=exact_two,
                                  worker_validation_deferred=deferred)
             except Exception as exc:
+                clear_metadata()
                 timing.record(row["ordinal"],"PREPARED_CHECK_FAILED")
                 _set(db,row["ordinal"],"HELD",detail=type(exc).__name__+":"+str(exc))
                 raise
@@ -722,6 +767,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
             # An externally launched prepared session is not owned by this
             # campaign. Do not adopt/cancel it while it is still active.
             if state=="PREPARED" and getattr(jobs,"shared_calculation_lane",False) is True:
+                clear_metadata()
                 return {**_view(row,"HELD"),"detail":"CORE_SESSION_ACTIVE_OUTSIDE_CAMPAIGN"}
             # Active polling is normally read-only. Persist only a real
             # state transition or clearing a prior uncertainty diagnostic.
@@ -731,6 +777,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                     **({"native_progress":result}
                        if include_progress and schema in A_SCHEMAS and result is not None else {})}
         if observed=="PAUSED":
+            clear_metadata()
             if sliced:
                 core.need(state!="PREPARED" and type(result) is dict,
                           "ADDON_A_SLICE_UNOWNED_PAUSE")
@@ -762,6 +809,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
         # Keep the recorded launch intent available for later read-only
         # reconciliation; neither NOT_STARTED nor an unknown status proves
         # that a repeat launch is safe. Never advance to another candidate.
+        clear_metadata()
         if state in ("LAUNCHING","ACTIVE"):
             detail="CORE_STATE_UNCONFIRMED:"+observed
             _set(db,row["ordinal"],state,detail=detail)
@@ -770,9 +818,10 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
         return {**_view(row,"HELD"),"detail":"CORE_STATE_UNCONFIRMED:"+observed}
 
 
-def cancel(folder,jobs,*,schema=A_SCHEMA):
+def cancel(folder,jobs,*,schema=A_SCHEMA,_item_metadata_owner=None):
     """Stop campaign progression and request ordinary after-current-case cancel."""
     with _open(folder,schema=schema) as db:
+        if _item_metadata_owner is not None:_item_metadata_owner.clear(folder,schema)
         row=_current(db)
         # A terminal campaign has no remaining executable candidate. Do not
         # rewrite its saved pause flag on an obsolete/repeated stop request.

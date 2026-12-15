@@ -4534,7 +4534,8 @@ class LocalJobs:
             path=pathlib.Path(verified["source_compilation"]["source_catalog_path"])
         return (path,verified) if with_environment else path
 
-    def prepare_with_internal_special_L(self, params, *, progress=None,detail_timing=None):
+    def prepare_with_internal_special_L(self, params, *, progress=None,detail_timing=None,
+                                        _campaign_item_metadata=None):
         """Share the existing exact static-L hydration for both explicit starts.
 
         Never measure special item effects; SimC owns those. Only static L is
@@ -4597,7 +4598,10 @@ class LocalJobs:
                     if reuse_proof is not None and "fresh" not in reuse_proof:
                         reuse_proof=None
                     if reuse_proof is not None and verified is not None:
-                        reuse_proof["item_metadata"]=bootstrap._SelectedPreparationItemMetadata()
+                        reuse_proof["item_metadata"]=(
+                            _campaign_item_metadata if type(_campaign_item_metadata) is
+                            bootstrap._SelectedPreparationItemMetadata else
+                            bootstrap._SelectedPreparationItemMetadata())
                     hydrated=exact_L.hydrate(
                         user,self.root,binary,params.revision,
                         existing=params.static_cache,
@@ -5080,7 +5084,8 @@ class LocalJobs:
                        "fresh_v212_installed_manifest_sha256") is not None
                    else {})}
 
-    def _longrun_stage(self, request, *, progress=None,detail_timing=None):
+    def _longrun_stage(self, request, *, progress=None,detail_timing=None,
+                       _campaign_item_metadata=None):
         """Common source/profile preparation; no long-run replay or spawn."""
         if request.current_season_product is not True:
             raise HTTPException(422,detail={"code":"V293_VERIFIED_SEASON_REQUIRED"})
@@ -5105,7 +5110,9 @@ class LocalJobs:
         folder,hydrated,environment,receipt_info=(
             self.prepare_with_internal_special_L(params,**(
                 {"progress":progress} if progress is not None else {}),
-                **({"detail_timing":detail_timing} if detail_timing is not None else {})))
+                **({"detail_timing":detail_timing} if detail_timing is not None else {}),
+                **({"_campaign_item_metadata":_campaign_item_metadata}
+                   if _campaign_item_metadata is not None else {})))
         if progress is not None:progress("OPTIMIZER_SESSION")
         response={"session_id":folder.name,
                   "status":"LONGRUN_SOURCE_PREPARED_NO_DPS_NATIVE",
@@ -5131,7 +5138,8 @@ class LocalJobs:
         return folder,response
 
     def longrun_prepare(self, request, *, progress=None,
-                        defer_worker_validation=False,detail_timing=None):
+                        defer_worker_validation=False,detail_timing=None,
+                        _campaign_item_metadata=None):
         """Explicit source-bound session setup; no optimization DPS Native.
 
         Internal Addon A only: on a fresh unestablished worker, leave the
@@ -5141,7 +5149,9 @@ class LocalJobs:
         original semantics. No validation or lock is removed from launch.
         """
         folder,response=self._longrun_stage(request,progress=progress,
-            **({"detail_timing":detail_timing} if detail_timing is not None else {}))
+            **({"detail_timing":detail_timing} if detail_timing is not None else {}),
+            **({"_campaign_item_metadata":_campaign_item_metadata}
+               if _campaign_item_metadata is not None else {}))
         if detail_timing is not None:detail_timing("PREP_PARENT_CHECKPOINT")
         with self.lock:
             if self.is_active(folder):
