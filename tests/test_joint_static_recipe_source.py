@@ -54,6 +54,37 @@ class JointRecipeSource(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"JOINT_CRAFT_SOURCE_DUPLICATE"):
                 src.project(paths,[777001])
 
+    def test_selected_geometry_reuses_v230_exact_parser_and_sealed_seed(self):
+        from tests.test_v230_simc_item_metadata import synthetic_item_data, BUILD, REVISION, OLD
+        from tests.test_v229_simc_only_source_seed import raw_sources
+        import v229_simc_only_source_seed as seed
+        import v230_simc_item_metadata as metadata
+        raw=synthetic_item_data()
+        expected=metadata.parse_exact(raw,build=BUILD,item_ids=[9001,9012])
+        value=src._selected_allocations(raw,BUILD,[9001,9012])
+        self.assertEqual(value["items"][0].pop("stat_allocations_from_simc_source"),
+            [{"modifier":4,"allocation":100,"socket_factor":"0.0"}])
+        self.assertEqual(value["items"][1].pop("stat_allocations_from_simc_source"),[])
+        self.assertEqual(value["items"],expected["items"])
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d)/("wago_"+BUILD);root.mkdir()
+            data=raw_sources();data["item_data.inc"]=raw
+            original=seed.inventory(data,simc_revision=REVISION,expected_build=BUILD,
+                previous_game_build=OLD,expected_git_blob={k:seed.git_blob(v) for k,v in data.items()})
+            data[seed.RECEIPT]=json.dumps(original).encode()
+            outputs={k:"source/v256_full_pinned_simc/"+k for k in data}
+            def execute():
+                for k,v in data.items():stages._atomic_write(root/outputs[k],v)
+            stages.execute_stage(root=root,stage_id="fresh-v229-full-item-data-for-one-spec",
+                stage_version="v229-reuse-three-download-one-v1",inputs={},outputs=outputs,execute=execute)
+            result=src.read_selected_geometry(root,BUILD,[9001,9012])
+            self.assertEqual(result["items"][0]["stat_allocations_from_simc_source"][0]["allocation"],100)
+            self.assertEqual(result["simc_revision"],REVISION)
+            self.assertEqual(result,src.read_selected_geometry(root,BUILD,[9001,9012]))
+            (root/outputs["item_data.inc"]).write_bytes(raw+b"\n")
+            with self.assertRaisesRegex(ValueError,"BLOB_DRIFT"):
+                src.read_selected_geometry(root,BUILD,[9001])
+
     def test_read_exact_existing_source_stages(self):
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d);paths,_,_=fixture(base)

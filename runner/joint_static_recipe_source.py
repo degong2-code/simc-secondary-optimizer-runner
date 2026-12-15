@@ -273,10 +273,54 @@ def read_existing(stage_root, game_build, item_ids):
     return result
 
 
-def read_selected_geometry(stage_root,game_build,item_ids):
-    """Reuse v230 exact selected parser on the original sealed v256 source."""
-    import v229_simc_only_source_seed as seed
+def _selected_allocations(raw,build,item_ids):
+    """Reuse original v230 item scan, capture only selected stat pointers.
+    Then read the generated stat-array prefix, not a second item-table scan.
+    Leave v230 and its historical environment fingerprint unchanged.
+    """
+    import io
     import v230_simc_item_metadata as metadata
+    wanted=set(item_ids);pointers={}
+    def select(fields):
+        iid=metadata.number(fields[1],"JOINT_GEOMETRY_ITEM_ID")
+        if iid not in wanted:return False
+        count=metadata.number(fields[18],"JOINT_GEOMETRY_STAT_COUNT")
+        match=metadata.POINTER.fullmatch(fields[17])
+        need(count==0 or match is not None,"JOINT_GEOMETRY_STAT_POINTER")
+        pointers[iid]=(int(match.group(2)) if count else 0,count)
+        return True
+    value=metadata.parse_exact(raw,build=build,candidate_filter=select,
+                               candidate_limit=len(wanted))
+    need(set(pointers)==wanted,"JOINT_GEOMETRY_SELECTED_IDS_PENDING")
+    indices={n for start,count in pointers.values() for n in range(start,start+count)}
+    records={};inside=False;seen=0;total=None
+    for binary_line in io.BytesIO(raw):
+        line=binary_line.decode("utf8").rstrip("\r\n")
+        if not inside:
+            match=metadata.STATS_HEAD.fullmatch(line)
+            if match:
+                inside=True;total=int(match.group(2))
+            continue
+        if line.strip()=="};":break
+        if not line.strip() or line.lstrip().startswith("//"):continue
+        match=metadata.STAT_ROW.fullmatch(line)
+        need(match is not None,"JOINT_GEOMETRY_STAT_ROW")
+        if seen in indices:
+            records[seen]={"modifier":int(match.group(1)),"allocation":int(match.group(2)),
+                           "socket_factor":match.group(3).rstrip("fF")}
+        seen+=1
+    need(inside and seen==total and set(records)==indices,"JOINT_GEOMETRY_STAT_ARRAY")
+    for row in value["items"]:
+        start,count=pointers[row["item_id"]]
+        alloc=[records[n] for n in range(start,start+count)]
+        need([a["modifier"] for a in alloc]==row["stat_modifier_codes"],"JOINT_GEOMETRY_STAT_CODES")
+        row["stat_allocations_from_simc_source"]=alloc
+    return value
+
+
+def read_selected_geometry(stage_root,game_build,item_ids):
+    """Original sealed v256/v229 seed and v230 parser; no new acquisition."""
+    import v229_simc_only_source_seed as seed
     ids=selected_ids(item_ids);root=Path(stage_root)
     need(root.name=="wago_"+game_build,"JOINT_CRAFT_GEOMETRY_BUILD")
     sid="fresh-v229-full-item-data-for-one-spec"
@@ -291,16 +335,24 @@ def read_selected_geometry(stage_root,game_build,item_ids):
     raw=seed.bounded_read(seed_path,2_000_000);doc=json.loads(raw)
     need(receipt["outputs"][seed.RECEIPT]=={
             "path":expected[seed.RECEIPT],"size":len(raw),"sha256":seed.digest(raw)}
-         and doc.get("simc_generated_build")==game_build,"JOINT_CRAFT_GEOMETRY_SEED_SCOPE")
-    value=metadata.from_seed(directory=seed_path.parent,item_ids=list(ids),
-                             include_stat_allocations=True)
-    need(value["game_build"]==game_build and value["source_receipt_sha256"]==doc["receipt_sha256"]
-         and value["simc_revision"]==doc["simc_revision"]
+         and doc.get("schema")==seed.SCHEMA and doc.get("simc_generated_build")==game_build
+         and doc.get("provenance_tree_blob_authenticated") is True
+         and doc.get("environment_ready") is False and doc.get("G") is None
+         and doc.get("receipt_sha256")==seed.digest(seed.canonical({
+             k:v for k,v in doc.items() if k!="receipt_sha256"}).encode("utf8"))
+         and type(doc.get("simc_revision")) is str and seed.REV.fullmatch(doc["simc_revision"]),
+         "JOINT_CRAFT_GEOMETRY_SEED_SCOPE")
+    _,data_path=paths[seed.OPTIONAL_ITEM_FILE]
+    item_raw=seed.bounded_read(data_path,seed.MAX_ITEM_FILE)
+    meta=doc["source_files"][seed.OPTIONAL_ITEM_FILE]
+    need(seed.git_blob(item_raw)==meta["git_blob_sha1"],"JOINT_GEOMETRY_BLOB_DRIFT")
+    value=_selected_allocations(item_raw,game_build,ids)
+    need(value["source_sha256"]==meta["sha256"] and value["source_bytes"]==meta["bytes"]
          and receipt["outputs"][seed.OPTIONAL_ITEM_FILE]=={
             "path":expected[seed.OPTIONAL_ITEM_FILE],"size":value["source_bytes"],
             "sha256":value["source_sha256"]},"JOINT_CRAFT_GEOMETRY_ORIGINAL_SOURCE_DRIFT")
-    out={"game_build":game_build,"simc_revision":value["simc_revision"],
-         "source_sha256":value["source_sha256"],"source_receipt_sha256":value["source_receipt_sha256"],
+    out={"game_build":game_build,"simc_revision":doc["simc_revision"],
+         "source_sha256":value["source_sha256"],"source_receipt_sha256":doc["receipt_sha256"],
          "stage_receipt_sha256":receipt["receipt_sha256"],"items":value["items"]}
     out["geometry_sha256"]=stages.digest(stages.canonical(out).encode("utf8"))
     return out
