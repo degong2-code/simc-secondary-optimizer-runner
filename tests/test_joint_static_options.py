@@ -1,0 +1,99 @@
+"""Focused joint owner preparation; synthetic season-neutral static records."""
+import unittest
+import v046_static_item_cache as cache
+import joint_static_options as options
+import joint_static_method_policy as planner
+
+S=cache.STATS
+def vec(*x):return dict(zip(S,x))
+def fixture():
+    root="craft,id=90001,ilevel=501,bonus_id=12/777,crafted_stats=32/36"
+    other="craft,id=90001,ilevel=501,bonus_id=13/777,crafted_stats=36/49"
+    pending="craft,id=90001,ilevel=501,bonus_id=14/777,crafted_stats=32/40"
+    source={"item_id":90001,"status":"SOURCE_RELATION_ONLY","options":[
+        {"bonus_id":12,"pair":[32,36]},{"bonus_id":13,"pair":[36,49]},{"bonus_id":14,"pair":[32,40]}]}
+    c=cache.empty_cache("source_build_99_1_2_34567")
+    for token,rating in ((root,vec(37,37,0,0)),(other,vec(0,37,37,0))):
+        _,opts=cache.parse_encoded(token)
+        ident=options._variant_key(c["season"],"wrists",opts)
+        static={"secondary":rating,"primary_other":{"intellect":100},"weapon_if_native":{}}
+        c["variants"][cache.digest(ident)]={"identity":ident,"static":static,
+            "static_digest":cache.digest(static),"source_kind":"NATIVE_JSON2_RESOLVED_VARIANT",
+            "observed_slot":"wrists","metadata":{"native_json_sha256":"b"*64},
+            "eligible_for_gear_sum_only_in_exact_same_variant":True}
+    return root,other,pending,source,cache.check_cache(c)
+
+class JointOptions(unittest.TestCase):
+    def test_intent(self):
+        self.assertIsNone(options.checked_intent(None,[]))
+        self.assertEqual(options.checked_intent({"flask":"auto","crafted":{"wrists":"locked"}},["wrists"]),
+                         {"flask":"auto","crafted":{"wrists":"locked"}})
+        for raw in ({"flask":"disabled","crafted":{}},{"flask":"auto","crafted":{}},
+                    {"flask":True,"crafted":{"wrists":"auto"}}):
+            with self.assertRaises(ValueError):options.checked_intent(raw,["wrists"])
+    def craft(self,mode="auto"):
+        root,other,pending,source,c=fixture()
+        r=options.project_craft(slot="wrists",selected_line=root,source_item=source,
+            checked_cache=c,owner_total=74,source_sha="a"*64,mode=mode)
+        return r,root,other,pending
+    def test_exact_variant_and_locked(self):
+        r,root,other,pending=self.craft()
+        self.assertEqual({o.token for o in r["options"]},{root,other})
+        self.assertEqual(r["pending"],[{"pair":[32,40],"bonus_id":14,"token":pending,
+                                      "reason":"EXACT_STATIC_VARIANT_PENDING"}])
+        locked,*_=self.craft("locked")
+        self.assertEqual([o.token for o in locked["options"]],[root])
+    def test_wrong_scope_and_nonstat(self):
+        root,other,_,source,c=fixture()
+        def project(line=root,total=74):
+            return options.project_craft(slot="wrists",selected_line=line,source_item=source,
+                checked_cache=c,owner_total=total,source_sha="a"*64,mode="auto")
+        for line,total in ((root.replace("501","502"),74),(root+",enchant_id=99",74),(root,75)):
+            with self.assertRaises(ValueError):project(line,total)
+        _,opts=cache.parse_encoded(other)
+        row=c["variants"][cache.digest(options._variant_key(c["season"],"wrists",opts))]
+        row["static"]["primary_other"]["intellect"]+=1
+        row["static_digest"]=cache.digest(row["static"])
+        self.assertIn("NON_SECONDARY_STATIC_CHANGED",[p["reason"] for p in project()["pending"]])
+        row["source_kind"]="USER_REQUESTED_MANUAL_CORRECTION"
+        self.assertIn("EXACT_STATIC_VARIANT_PENDING",[p["reason"] for p in project()["pending"]])
+    def flasks(self,mode="auto"):
+        return options.project_flasks(rows=[
+            {"token":"flask_a","rating":vec(0,0,0,90),"evidence_sha256":"c"*64},
+            {"token":"flask_b","rating":vec(0,90,0,0),"evidence_sha256":"d"*64},
+            {"token":"different_total","rating":vec(0,0,0,99),"evidence_sha256":"e"*64}],
+            selected_token="flask_a",owner_total=90,mode=mode)
+    def test_joint_domain_cubic_schedule(self):
+        craft,root,other,_=self.craft();flask=self.flasks()
+        self.assertEqual(len(flask["options"]),2)
+        self.assertEqual(flask["pending"][0]["reason"],"UNEQUAL_F_TOTAL")
+        self.assertEqual(len(self.flasks("locked")["options"]),1)
+        args={"total_T":1050,"oil":(0,50,0,0),"lower":(0,0,0,0),
+              "upper":(600,600,600,600),"fixed":{"L":(10,0,0,0),"E":(0,0,10,0)},
+              "flask":flask,"crafts":[craft],"allowed":[{"flask":"flask_a","wrists":root},
+                   {"flask":"flask_b","wrists":other}],"scope":{"build":"99.1.2.34567"}}
+        domain=options.prepare_domain(**args)
+        self.assertEqual(domain.total,1000)
+        self.assertFalse(domain.feasible((600,0,400,0)))
+        rows=[];targets=set()
+        for n in (24,16,16,8):
+            plans=planner.plans(rows,method="cubic24",total=1000,lower=domain.lower,
+                upper=domain.upper,scout_iterations=56,confirmation_iterations=320,domain=domain)
+            self.assertEqual(len(plans),n)
+            for p in plans:
+                target=tuple(p["target"][s] for s in S)
+                self.assertTrue(domain.feasible(target))
+                witness=domain.allocate(target)
+                self.assertEqual(witness,domain.allocate(target))
+                self.assertEqual(sum(witness["final"]),1050)
+                self.assertEqual(sum(witness["residual"]),1000-20-90-74)
+                if p["phase"]!="precision":targets.add(target)
+                rows.append({**p,"base_target":p["target"],"dps_mean":100000+target[1]*2,
+                             "dps_sem":500,"dps_samples":p["iterations"]-1})
+        self.assertEqual(len(targets),56)
+        self.assertEqual(sum(p["iterations"] for p in rows),5696)
+        self.assertNotEqual(domain.identity,options.prepare_domain(**{**args,
+            "allowed":[*args["allowed"],{"flask":"flask_a","wrists":other}]}).identity)
+        with self.assertRaisesRegex(ValueError,"JOINT_UNVERIFIED_TUPLE"):
+            options.prepare_domain(**{**args,"allowed":[{"flask":"flask_a","wrists":"missing"}]})
+if __name__=="__main__":unittest.main()
