@@ -1,0 +1,47 @@
+name: Design Lab184B targeted option gaps Native
+on:
+  push:
+    branches: [research/design-lab182-static-native-20261215]
+    paths: [.github/workflows/design_lab184b_option_gap_native_once.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  targeted:
+    if: contains(github.event.head_commit.message, '[lab184b-native-once]')
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        with:
+          name: lab182-183-static-native-results
+          run-id: 49542031969
+          github-token: ${{ github.token }}
+          path: out/lab184b-fire
+      - uses: actions/download-artifact@v5
+        with:
+          name: lab144-cross-feral
+          run-id: 49243535908
+          github-token: ${{ github.token }}
+          path: out/lab184b-feral
+      - uses: actions/download-artifact@v5
+        with:
+          name: perf35-5f689a4-reusable-qa-cli
+          run-id: 49530064362
+          github-token: ${{ github.token }}
+          path: out/lab184b-cli
+      - name: Verify remaining options and targeted precision
+        run: python -u integration_probes/lab184b_option_gap_native_once.py --lab out/lab184b-fire --feral out/lab184b-feral --cli out/lab184b-cli --out out/lab184b-results
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: lab184b-option-gap-results
+          path: out/lab184b-results/
+          retention-days: 30
+          if-no-files-found: warn
