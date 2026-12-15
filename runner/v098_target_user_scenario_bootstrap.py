@@ -3182,8 +3182,8 @@ class _SelectedPreparationItemMetadata:
 
     A new preview re-authenticates the pinned receipt and item bytes. Only
     parsing is reused; no profile, mask, budget or admission is reused.
-    The optional materialization-plan replay may reuse only this exact parse.
-    Never persisted, passed to launch, or reused by a worker process.
+    The optional materialization and fresh parent launch plan replays may
+    reuse only this exact parse. Never persisted or passed to a worker.
     """
     def __init__(self):
         self._previous=None
@@ -3373,8 +3373,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
          allow_existing_effect_refresh and
          (static_special_probe_only or _defer_selected_session_key)),
          "B8_PREPARATION_ITEM_METADATA_SELECTED_START_ONLY")
-    # Only the immediate plan-only v436 materialization replay may borrow
-    # the pure parsed item metadata. Reauthenticate original receipt and raw
+    # Internal plan-only v436 materialization or fresh parent launch
+    # replay may borrow pure parsed item metadata. Reauthenticate receipt and raw
     # bytes on each hit; all profile, budget and source checks run again.
     need(_plan_replay_item_metadata is None or (
          type(_plan_replay_item_metadata) is _SelectedPreparationItemMetadata and

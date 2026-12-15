@@ -556,7 +556,8 @@ def read_research_slice_history(folder,ordinal):
                 "native_budget":64,"partial_is_not_complete":True}
 
 
-def _launch(db,jobs,row,request,*,admit=None,timing=None,research_slice_attempts=None):
+def _launch(db,jobs,row,request,*,admit=None,timing=None,research_slice_attempts=None,
+            _campaign_item_metadata=None):
     if admit is not None:admit(row)
     folder=_session(jobs,row)
     if timing is not None:timing.mark("ADDON_LAUNCH_SOURCE_VERIFY")
@@ -577,6 +578,8 @@ def _launch(db,jobs,row,request,*,admit=None,timing=None,research_slice_attempts
         jobs.longrun_launch(folder,budget=request.max_native_calls,
             batch=batch,
             elapsed=request.max_elapsed_seconds,continuous=continuous,
+            **({"_campaign_item_metadata":_campaign_item_metadata}
+               if _campaign_item_metadata is not None else {}),
             **({"progress":timing.mark,"detail_timing":timing.mark} if timing is not None and timing.enabled else {}))
     except Exception:
         if timing is not None:timing.record(row["ordinal"],"LAUNCH_FAILED")
@@ -589,7 +592,8 @@ def _launch(db,jobs,row,request,*,admit=None,timing=None,research_slice_attempts
 class _CampaignItemMetadataOwner:
     """One in-memory observation, owned by an optional web mount.
 
-    Never persisted or passed to launch. The v098 reader authenticates raw
+    Never persisted or passed to a worker. Fresh deferred launch planning
+    may borrow the existing parse; the v098 reader authenticates raw
     bytes on every hit; a different physical ID scope scans normally.
     Campaign locks serialize preparation within a folder; the owner lock
     only protects switching the single retained observation between folders.
@@ -598,7 +602,7 @@ class _CampaignItemMetadataOwner:
         self._lock=threading.Lock()
         self._entry=None
 
-    def acquire(self,folder,schema,request):
+    def acquire(self,folder,schema,request,*,existing_only=False):
         from v098_target_user_scenario_bootstrap import _SelectedPreparationItemMetadata
         scope=(pathlib.Path(folder).resolve(),schema,
                request.installed_season_game_build,request.installed_manifest_sha256,
@@ -606,9 +610,10 @@ class _CampaignItemMetadataOwner:
         with self._lock:
             if (schema not in (A_SCHEMA,B_SCHEMA) or not scope[2] or not scope[3] or
                     not (request.controls.get("special_items") or request.controls.get("embellishments"))):
-                self._entry=None
+                if not existing_only:self._entry=None
                 return None
             if self._entry is None or self._entry[0]!=scope:
+                if existing_only:return None
                 self._entry=(scope,_SelectedPreparationItemMetadata())
             return self._entry[1]
 
@@ -815,8 +820,14 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
             _set(db,row["ordinal"],"PAUSED")
             return _launch(db,jobs,row,request,admit=admit,timing=timing) if resume else _view(row,"PAUSED")
         if observed=="NOT_STARTED" and state=="PREPARED":
+            # Only the first deferred ordinary A launch may borrow the
+            # in-process observation; no allocation on restart or resume.
+            memo=(_item_metadata_owner.acquire(folder,schema,request,existing_only=True)
+                  if _item_metadata_owner is not None and schema==A_SCHEMA and
+                  not resume and plan.get("worker_validation_deferred") is True else None)
             return _launch(db,jobs,row,request,admit=admit,timing=timing,
-                           research_slice_attempts=0 if sliced else None)
+                           research_slice_attempts=0 if sliced else None,
+                           **({"_campaign_item_metadata":memo} if memo is not None else {}))
         # A new LocalJobs owner can observe the spawn-to-worker-lock gap.
         # Keep the recorded launch intent available for later read-only
         # reconciliation; neither NOT_STARTED nor an unknown status proves

@@ -4977,7 +4977,8 @@ class LocalJobs:
 
     def longrun_launch(self, folder, *, budget=None, batch=4, elapsed=900,
                        cache_only=False, archive=None, sha=None, continuous=False,
-                       expected_environment=None, progress=None,detail_timing=None):
+                       expected_environment=None, progress=None,detail_timing=None,
+                       _campaign_item_metadata=None):
         with self.lock:
             if self.shared_calculation_lane:self.assert_calculation_idle(except_session=folder.name)
             if self.is_active(folder):
@@ -5009,6 +5010,9 @@ class LocalJobs:
                         raise longrun_sessions.LocalLongRunBlocked(
                             "V293_LONGRUN_START_REQUIRED")
                     longrun_sessions.establish(folder,budget,
+                        **({"_plan_replay_item_metadata":_campaign_item_metadata}
+                           if _campaign_item_metadata is not None and
+                           not cache_only and archive is None else {}),
                         **({"_prepare_timing":lambda name:detail_timing("ESTABLISH_"+name)}
                            if detail_timing is not None else {}))
                 else:

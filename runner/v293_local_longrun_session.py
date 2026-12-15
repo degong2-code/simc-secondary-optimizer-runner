@@ -167,7 +167,8 @@ def fresh_unestablished(folder, budget):
             and not any(generated.glob("v291_longrun_*")))
 
 
-def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing=None):
+def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing=None,
+                             _plan_replay_item_metadata=None):
     """Authenticate a canonical selected v436 runtime fork in one replay.
 
     For a never-staged session, write only the exact derived INPUT bytes;
@@ -240,6 +241,8 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
                          "LONGRUN_STAGED_SESSION_SOURCE_DRIFT")
         if _prepare_timing is not None:_prepare_timing("V293_STAGED_BYTES_VERIFIED")
         upgraded=entry.source(stage/"manifest.json",
+            **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
+               if fresh and _plan_replay_item_metadata is not None else {}),
             **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
         need(upgraded["plan"].get("budget_source")==
                  "ADMITTED_SELECTED_FRESH_SEASON_B8_V436" and
@@ -275,12 +278,14 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
         raise
 
 
-def prepare(folder, budget, *, _prepare_timing=None):
+def prepare(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata=None):
     """Re-authenticate the product source and typed budget; zero Native."""
     manifest = source_manifest(folder)
     saved=config(folder)
     if _prepare_timing is not None:_prepare_timing("V293_CONFIG_VERIFIED")
     staged=_existing_selected_stage(folder,budget,manifest,saved,
+        **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
+           if saved is None and _plan_replay_item_metadata is not None else {}),
         **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
     if staged is not None:
         if _prepare_timing is not None:_prepare_timing("V293_SCOUT_REBIND_BEGIN")
@@ -309,7 +314,7 @@ def prepare(folder, budget, *, _prepare_timing=None):
     return dict(staged,context=rebind_scout_iterations(staged["context"],n))
 
 
-def establish(folder, budget, *, _prepare_timing=None):
+def establish(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata=None):
     """Seal one opt-in long-run budget per existing v106 session."""
     existing = config(folder)
     group_size,cubic,workers=requested_execution_mode(folder)
@@ -323,6 +328,8 @@ def establish(folder, budget, *, _prepare_timing=None):
         need(existing["native_budget"] == budget,
              "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
     prepared = prepare(folder, budget,
+        **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
+           if existing is None and _plan_replay_item_metadata is not None else {}),
         **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
     if cubic:
         durable.cubic_preflight(prepared["context"],prepared["flask"],
