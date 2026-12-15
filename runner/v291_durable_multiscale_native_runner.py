@@ -163,6 +163,9 @@ def _compact(req, native, source, plan):
         "samples": native["dps_samples"], "source": source,
         "simc_seed": native.get("simc_seed"),
     }
+    if "reported_iterations" in native:
+        row.update(reported_iterations=native["reported_iterations"],
+                   actual_threads=native["actual_threads"])
     if "adaptive_stage" in plan:
         need(all(key in plan for key in V304_METADATA),
              "V304_PENDING_REGION_METADATA_MISSING")
@@ -391,7 +394,8 @@ def run(context, flask_vector, binary, output, *,
         adaptive_initial_global_calls=160, adaptive_confirmation_calls=8,
         case_timing_trace=False, sem_precision_priority_optin=False,
         local_reuse_root=None, warm_start_vectors=None,
-        research_profileset_group_size=None, research_cubic24=False):
+        research_profileset_group_size=None, research_cubic24=False,
+        research_parallel_workers=None):
     """Resume an exact source-bound session, or execute one Native per plan.
 
     A previously committed journal is always re-validated against ORIGINAL
@@ -631,8 +635,11 @@ def run(context, flask_vector, binary, output, *,
     grouped=research_profileset_group_size is not None
     need(type(research_cubic24) is bool and (not research_cubic24 or grouped),
          "LAB154_EXPLICIT_GROUP_MODE_REQUIRED")
+    need(research_parallel_workers is None or research_cubic24,
+         "LAB178_PARALLEL_REQUIRES_CUBIC64")
     if grouped:
         import lab131_profileset_group as groups
+        execute_group=groups.execute_or_replay
         need(type(research_profileset_group_size) is int and
              2<=research_profileset_group_size<=64 and not
              (special_enabled or percent_enabled or sem_precision_priority_optin or
@@ -643,6 +650,19 @@ def run(context, flask_vector, binary, output, *,
             "source_sha256":hashlib.sha256(pathlib.Path(groups.__file__).read_bytes()).hexdigest(),
             "cancel":"finish_group_then_pause","retry":"whole_incomplete_group",
             "ordinary_portable_cache_admission":False}
+    if research_parallel_workers is not None:
+        import functools
+        import lab178_parallel_group as parallel
+        parallel.checked_workers(research_parallel_workers)
+        need(identity["revision"]==parallel.SUPPORTED_REVISION,
+             "LAB178_UNVERIFIED_SIMC_REVISION")
+        execute_group=functools.partial(parallel.execute_or_replay,
+                                       workers=research_parallel_workers)
+        seal["experimental_profileset_parallel"]={
+            "schema":parallel.SCHEMA,"workers":research_parallel_workers,
+            "child_threads":1,"source_sha256":hashlib.sha256(
+                pathlib.Path(parallel.__file__).read_bytes()).hexdigest(),
+            "requested_iterations_preserved":True,"counted_samples_preserved":True}
     if research_cubic24:
         import lab135_method_policy as cubic
         cubic_kwargs,cubic_initial=cubic_preflight(context,flask_vector,output,
@@ -920,7 +940,7 @@ def run(context, flask_vector, binary, output, *,
                 verified_group_start=start
                 verified_group_end=start+len(group_plans)
                 group_requests=[_request(context,flask_vector,output,p)[0] for p in group_plans]
-                projected,actuals,_=groups.execute_or_replay(root,group_plans,group_requests,binary,cache_only=True)
+                projected,actuals,_=execute_group(root,group_plans,group_requests,binary,cache_only=True)
                 verified_groups[start]=[
                     _compact(q,a,"NEW_NATIVE",p)|{"profileset_group_start":start}
                     for q,a,p in zip(projected,actuals,group_plans)]
@@ -1205,7 +1225,7 @@ def run(context, flask_vector, binary, output, *,
                                 status="PAUSED_CACHE_ONLY";break
                             if cancel_file and pathlib.Path(cancel_file).exists():
                                 status="PAUSED_USER_CANCEL";break
-                            projected,actuals,fresh=groups.execute_or_replay(
+                            projected,actuals,fresh=execute_group(
                                 root,plans,requests,binary,cache_only=cache_only)
                             rows=[_compact(q,a,"NEW_NATIVE",p)|{"profileset_group_start":len(observations)}
                                   for q,a,p in zip(projected,actuals,plans)]
@@ -1469,6 +1489,11 @@ def run(context, flask_vector, binary, output, *,
         report["experimental_profileset_group"]=_group_execution_cost(output)|{
             "logical_candidate_count":attempts,"max_group_size":research_profileset_group_size,
             "cancel":"finish_group_then_pause","product_portable_cache_admission":False}
+    if research_parallel_workers is not None:
+        report["experimental_profileset_parallel"]=seal["experimental_profileset_parallel"] | {
+            "requested_iterations":sum(r["iterations"] for r in observations),
+            "reported_iterations":sum(r["reported_iterations"] for r in observations),
+            "counted_samples":sum(r["samples"] for r in observations)}
     if case_timing_trace:
         if local_lookup_trace is not None:
             report["experimental_local_cache_lookup"]=local_lookup_trace
