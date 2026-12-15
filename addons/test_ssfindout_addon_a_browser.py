@@ -157,23 +157,43 @@ def main():
             assert driver.execute_script("return readExecutionReviewControls()")=={}
             review=driver.find_element(By.ID,"execution-review-settings")
             click(review.find_element(By.TAG_NAME,"summary"))
-            mode=Select(driver.find_element(By.ID,"execution-report-mode"))
+            def report_mode(target):
+                if target=="legacy":
+                    driver.execute_script("setExecutionReviewControls({})")
+                    return
+                driver.execute_script("designSetTask('enhance')")
+                current=lambda:driver.execute_script("return $('execution-report-mode').value")
+                detail=driver.find_element(By.ID,"report-detail-check")
+                action=driver.find_element(By.ID,"report-action-check")
+                if current()=="legacy":click(detail)
+                if target=="lean" and current() in ("details","full"):click(detail)
+                if target in ("details","full") and current()=="lean":click(detail)
+                if target=="details" and current()=="full":click(action)
+                if target=="full" and current()=="details":click(action)
+                assert current()==target
+                driver.execute_script("designSetTask('character')")
+            def consent(approve,title):
+                dialog=wait.until(lambda d:d.find_element(By.CSS_SELECTOR,"dialog.lab118-consent[open]"))
+                assert title in dialog.text,dialog.text
+                facts=dialog.text
+                click(dialog.find_element(By.CSS_SELECTOR,".lab118-actions .primary" if approve else ".lab118-actions button:not(.primary)"))
+                return facts
             group=Select(driver.find_element(By.ID,"execution-profileset-size"))
             assert not group._el.is_enabled()
-            mode.select_by_value("lean")
+            report_mode("lean")
             assert group._el.is_enabled()
             group.select_by_value("14")
             lean={"report_options":{"report_details":False,"collect_action_sequence":False},
                   "research_profileset_group_size":14}
             assert driver.execute_script("return readExecutionReviewControls()")==lean
-            mode.select_by_value("details")
+            report_mode("details")
             assert not group._el.is_enabled()
             assert driver.execute_script("return readExecutionReviewControls()")=={
                 "report_options":{"report_details":True,"collect_action_sequence":False}}
-            mode.select_by_value("full")
+            report_mode("full")
             assert driver.execute_script("return readExecutionReviewControls()")=={
                 "report_options":{"report_details":True,"collect_action_sequence":True}}
-            mode.select_by_value("legacy")
+            report_mode("legacy")
             assert driver.execute_script("return readExecutionReviewControls()")=={}
             restored={**lean,"research_profileset_group_size":4}
             driver.execute_script("setExecutionReviewControls(arguments[0])",restored)
@@ -182,7 +202,7 @@ def main():
             assert driver.execute_script("return readExecutionReviewControls()")=={}
             method=Select(driver.find_element(By.ID,"execution-search-method"))
             assert not method._el.is_enabled()
-            mode.select_by_value("lean");group.select_by_value("14")
+            report_mode("lean");group.select_by_value("14")
             assert not method._el.is_enabled()
             group.select_by_value("64")
             assert method._el.is_enabled()
@@ -194,9 +214,9 @@ def main():
             assert driver.execute_script("return readExecutionReviewControls()")==lean
             driver.execute_script("setExecutionReviewControls(arguments[0])",cubic)
             assert driver.execute_script("return readExecutionReviewControls()")==cubic
-            mode.select_by_value("details")
+            report_mode("details")
             assert not method._el.is_enabled()
-            mode.select_by_value("lean");group.select_by_value("14")
+            report_mode("lean");group.select_by_value("14")
             assert driver.execute_script("return readExecutionReviewControls()")==lean
             print("PERF23_CUBIC24_UI_ROUNDTRIP_PASS",flush=True)
             controls.update(driver.execute_script("return readExecutionReviewControls()"))
@@ -207,8 +227,9 @@ def main():
             # actual addon browser code, API, token and SQLite are unchanged.
             driver.execute_script("""
                 const request=arguments[0];
-                window.addonConfirms=[];window.addonConsent=false;
-                window.confirm=msg=>{window.addonConfirms.push(msg);return window.addonConsent;};
+                window.addonConfirms=[];
+                const originalConsent=requestCalculationConsent118;
+                requestCalculationConsent118=opts=>{window.addonConfirms.push(opts);return originalConsent(opts);};
                 state.seasonGear={...state.seasonGear,season_build:'12.1.7.71319',
                   choices:{...state.seasonGear?.choices,trinket:[11,22,33].map(item_id=>
                     ({item_id,name:'Fixture '+item_id}))}};
@@ -262,10 +283,12 @@ def main():
                 window.addonPreparationHalt=false;window.addonPreparationWait=null;window.addonPreparationCalls=[];
             """)
             click(primary)
+            facts=consent(False,"조합 계산 시작")
+            assert "계산 대상" in facts and "2개" in facts and "경량" in facts,facts
             wait.until(lambda d:"계산 시작 취소" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
             assert driver.find_element(By.ID,"addon-a-panel").get_dom_attribute("open") is not None
             prompts=driver.execute_script("return window.addonConfirms")
-            assert len(prompts)==1 and "계산 대기 2개" in prompts[0] and "128회" in prompts[0],prompts
+            assert len(prompts)==1 and ["계산 대상","2개"] in prompts[0]["facts"],prompts
             assert driver.execute_script("return window.addonApiCalls")==[["/api/v1/addon-a/campaigns","POST"]]
             assert "계산 시작 취소" in driver.find_element(By.ID,"addon-a-rail-notice").text
             assert driver.execute_script("return window.addonBuildArgs")=={
@@ -294,13 +317,17 @@ def main():
             """)==0
             # New one-action entry: explicit consent starts the existing driver
             # exactly once, with no second confirmation or manual plan button.
-            driver.execute_script("window.addonConsent=true")
             click(driver.find_element(By.CSS_SELECTOR,".nav-item[data-view=optimizer]"))
             click(driver.find_element(By.ID,"addon-a-create"))
+            consent(True,"조합 계산 시작")
+            wait.until(lambda d:d.execute_script("return currentView==='results'"))
+            wait.until(lambda d:"2 / 64" in d.find_element(By.ID,"lab160-count").text)
+            assert "Fixture 11" in driver.find_element(By.ID,"lab160-combination-items").text
+            click(driver.find_element(By.ID,"lab160-back"))
             wait.until(lambda d:"계산 중 1" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
             # Active polls expose real core counts without rebuilding locked
             # input/catalog DOM. Check two more real HTTP polls.
-            wait.until(lambda d:"2 / 64 사례" in d.find_element(By.CSS_SELECTOR,
+            wait.until(lambda d:"2 / 64" in d.find_element(By.CSS_SELECTOR,
                 ".lab83-progress").text)
             # Real HTTP active snapshot is rendered as a full-plan position
             # and an accessible committed-case bar, not an elapsed-time ETA.
@@ -355,7 +382,7 @@ def main():
             """)
             print("ADDON_A_ACTIVE_POLL_LIVE_CORE_COUNTS_NO_DRAFT_REBUILD_PASS")
             prompts=driver.execute_script("return window.addonConfirms")
-            assert len(prompts)==2 and "계산 대기 2개" in prompts[1],prompts
+            assert len(prompts)==2 and ["계산 대상","2개"] in prompts[1]["facts"],prompts
             second=[p for p in pathlib.Path(home).rglob("campaign.sqlite3") if p!=files[0]]
             assert len(second)==1,second
             files=second;key=files[0].parent.name
@@ -389,8 +416,8 @@ def main():
             print("ADDON_A_ACTUAL_CHROME_ONE_ACTION_CONSENT_DECLINE_START_CANCEL_RESTORE_PASS candidates=2 Native=0")
             # Same browser, actual saved campaign and HTTP advance. Core
             # outcomes are injected at LocalJobs, not fabricated by the UI.
-            driver.execute_script("window.confirm=()=>true")
             click(driver.find_element(By.ID,"addon-a-run"))
+            consent(True,"조합 계산 재개")
             wait.until(lambda d:len(d.find_elements(By.CSS_SELECTOR,
                 "#addon-a-result-panel .lab82-row:not(.lab82-head)"))==2)
             with sqlite3.connect(files[0]) as db:
@@ -451,7 +478,8 @@ def main():
                     other_effect:{name:'Shared B',slots:['wrists','feet']},
                     only_wrists:{name:'Wrist Only',slots:['wrists']}}};
                 window.sharedConsent=[];
-                window.confirm=msg=>{window.sharedConsent.push(msg);return false;};
+                const originalConsent=requestCalculationConsent118;
+                requestCalculationConsent118=opts=>{window.sharedConsent.push(opts);return originalConsent(opts);};
                 validateOptimizerPreparationInput=()=>{};
                 prepareSeasonBeforeOptimizerStart=async()=>false;
                 prepareMissingCraftedDefault=async()=>{};
@@ -482,6 +510,7 @@ def main():
             wait.until(lambda d:primary.is_enabled())
             old_paths=set(pathlib.Path(home).rglob("campaign.sqlite3"))
             click(primary)
+            consent(False,"조합 계산 시작")
             wait.until(lambda d:len(d.execute_script("return window.sharedConsent"))==1)
             wait.until(lambda d:"계산 시작 취소" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
             new_paths=set(pathlib.Path(home).rglob("campaign.sqlite3"))-old_paths

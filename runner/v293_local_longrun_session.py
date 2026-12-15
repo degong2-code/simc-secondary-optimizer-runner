@@ -297,7 +297,7 @@ def prepare(folder, budget, *, _prepare_timing=None):
     return dict(staged,context=rebind_scout_iterations(staged["context"],n))
 
 
-def establish(folder, budget):
+def establish(folder, budget, *, _prepare_timing=None):
     """Seal one opt-in long-run budget per existing v106 session."""
     existing = config(folder)
     group_size,cubic=requested_group_mode(folder)
@@ -309,7 +309,8 @@ def establish(folder, budget):
              "LAB153_GROUP_MODE_IMMUTABLE")
         need(existing["native_budget"] == budget,
              "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
-    prepared = prepare(folder, budget)
+    prepared = prepare(folder, budget,
+        **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
     if cubic:
         durable.cubic_preflight(prepared["context"],prepared["flask"],
             prepared["paths"]["output_dir"],max_native_calls=budget,group_size=group_size)

@@ -1,5 +1,6 @@
 /* Lab83: status presentation from existing campaign receipts only. */
 const addonProgressRenderKey92=new WeakMap();
+const addonProgressCompact115=new WeakMap();
 function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,stopping=false,checking=false,error='',kind='조합'}={}){
  const E=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;};
  const num=n=>Number.isInteger(n)&&n>=0,fmt=n=>num(n)?n.toLocaleString('ko-KR'):'—';
@@ -17,6 +18,70 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
  const live=kind==='조합'&&p&&num(p.completed_cases)&&num(p.native_attempts)&&num(p.native_budget)&&
    p.completed_cases<=p.native_attempts&&p.native_attempts<=p.native_budget&&p.native_budget>0?p:null;
  const eligible=validCounts?total-(counts.EXCLUDED??0)-(counts.UNRESOLVED??0):null;
+ // A: the full-plan ordinal is a location, never another progress bar.
+ if(kind==='조합'){
+   const current=snapshot?.current;
+   const exactPosition=validCounts&&(!num(planned)||planned===total)&&num(current?.ordinal)&&current.ordinal>0&&current.ordinal<=total;
+   const position=exactPosition?fmt(current.ordinal)+' / '+fmt(total):num(current?.ordinal)&&current.ordinal>0?'#'+fmt(current.ordinal):null;
+   const coverage=validCounts&&eligible>0&&done<=eligible?fmt(done)+' / '+fmt(eligible)+'개':null;
+   const currentState=labels[current?.state]||current?.state||'';
+   const liveCase=current?.state==='ACTIVE'?live:null;
+   const bar=Boolean(liveCase&&liveCase.worker_running===true&&!error&&!snapshot?.paused);
+   const displayTitle=error||stopping||snapshot?.paused?title:currentState||title;
+   const summary=entries.filter(([k,n])=>!(k==='COMPLETE'&&coverage)&&!(k===current?.state&&n===1&&displayTitle===currentState)).map(([k,n])=>(labels[k]||k)+' '+fmt(n)).join(' · ');
+   const structural=JSON.stringify([displayTitle,tone,error,position,coverage,summary,num(planned)?planned:null,total,validCounts,currentState,current?.detail??null,Boolean(error&&snapshot),liveCase?.native_budget??null,bar,liveCase?.worker_running??null]);
+   const prev=addonProgressCompact115.get(root);
+   function updateCase(ref){
+     if(!liveCase||!ref.value)return;
+     const val=fmt(liveCase.completed_cases)+' / '+fmt(liveCase.native_budget);
+     const info=[liveCase.native_attempts!==liveCase.completed_cases?'측정 시도 '+fmt(liveCase.native_attempts)+'회':'',bar?'':'마지막 확인 기록'].filter(Boolean).join(' · ');
+     if(ref.info.hidden!==!info)ref.info.hidden=!info;
+     if(ref.value.textContent!==val)ref.value.textContent=val;
+     if(ref.info.textContent!==info)ref.info.textContent=info;
+     if(ref.track){
+       const now=String(liveCase.completed_cases),width=(100*liveCase.completed_cases/liveCase.native_budget)+'%',status=liveCase.completed_cases===liveCase.native_budget?'COMPLETE':'ACTIVE';
+       if(ref.track.getAttribute('aria-valuenow')!==now)ref.track.setAttribute('aria-valuenow',now);
+       if(ref.fill.style.flexBasis!==width)ref.fill.style.flexBasis=width;
+       if(ref.fill.dataset.state!==status)ref.fill.dataset.state=status;
+     }
+   }
+   if(prev?.structural===structural&&root.firstChild===prev.head){updateCase(prev);return;}
+   root.replaceChildren();root.classList.add('lab83-progress');root.dataset.tone=tone;
+   const head=E('div','','lab83-progress-head');head.append(E('strong','조합 실행'),E('span',displayTitle,'lab83-state'));root.append(head);
+   const ref={structural,head};
+   const row=(label,value,cls='lab83-progress-meta')=>{const el=E('div','',cls);el.append(E('span',label),E('strong',value));root.append(el);return el;};
+   if(error)root.append(E('p',error,'lab83-error'));
+   if(position)row('현재 조합',position,'lab83-current');
+   if(!exactPosition)row(num(planned)?'확정 계획':'상태 집계',fmt(num(planned)?planned:total)+'개');
+   if(coverage)row('계산 대상 완료',coverage);
+   if(summary)root.append(E('p',summary,'lab83-muted'));
+   if(!validCounts)root.append(E('p','조합 상태 집계 미확인','lab83-muted'));
+   else if(num(planned)&&planned!==total)root.append(E('p','계획 수와 상태 집계가 다릅니다.','lab83-muted'));
+   if(currentState&&displayTitle!==currentState&&!error)root.append(E('p','현재 상태 · '+currentState,'lab83-muted'));
+   if(liveCase){
+     const line=row(bar?'현재 조합 측정':liveCase.worker_running?'마지막 확인 사례':'작업자 실행 확인 중','');ref.value=line.lastChild;
+     ref.value.style.fontSize='16px';
+     if(bar){
+       ref.track=E('div','','lab83-track lab83-case-track');ref.track.style.gap='0';
+       ref.track.setAttribute('role','progressbar');ref.track.setAttribute('aria-label','현재 조합 측정 완료 / 측정 한도');
+       ref.track.setAttribute('aria-valuemin','0');ref.track.setAttribute('aria-valuemax',String(liveCase.native_budget));
+       // Lab116: one visual segment per admitted case-budget unit.
+       // Keep the same two DOM elements; the mask clips BOTH empty track and
+       // committed fill at exact fractional boundaries. No new timers or reads.
+       if(liveCase.native_budget<=64){
+         const step=100/liveCase.native_budget;
+         const edge=`calc(${step}% - min(0.8px, ${step*0.20}%))`;
+         ref.track.style.maskImage=`repeating-linear-gradient(to right,#000 0,#000 ${edge},transparent ${edge},transparent ${step}%)`;
+         ref.track.style.borderRadius='0';ref.track.style.height='8px';
+       }
+       ref.fill=E('span');ref.fill.style.flexGrow='0';ref.track.append(ref.fill);root.append(ref.track);
+     }
+     ref.info=E('p','','lab83-muted');root.append(ref.info);updateCase(ref);
+   }
+   if(current?.detail)root.append(E('p',String(current.detail),'lab83-detail-text'));
+   if(error&&snapshot)root.append(E('p','위 집계는 마지막 확인 기록입니다.','lab83-muted'));
+   addonProgressCompact115.set(root,ref);addonProgressRenderKey92.delete(root);return;
+ }
  // Cache only the actual rendered projection, not the server status or polling.
  const key=JSON.stringify([kind,title,tone,error,num(planned)?planned:null,total,validCounts,entries,
    snapshot?.current?.ordinal??null,snapshot?.current?.state??null,snapshot?.current?.detail??null,Boolean(error&&snapshot),live]);
@@ -31,34 +96,7 @@ function renderAddonProgress83(root,{snapshot=null,planned=null,driving=false,st
    const legend=E('div','','lab83-legend');for(const [k,n] of entries){const el=E('span');const dot=E('i');dot.dataset.state=k;el.append(dot,E('span',labels[k]||k),E('strong',fmt(n)));legend.append(el);}root.append(legend);
    if(num(planned)&&planned!==total)root.append(E('p','계획 수와 상태 집계가 다릅니다.','lab83-muted'));
  }else root.append(E('p',kind+' 상태 집계 미확인','lab83-muted'));
- if(snapshot?.current?.ordinal!=null){
-   const ordinal=snapshot.current.ordinal;
-   // The ordinal is the position in the full saved plan, including exclusions.
-   // The separate coverage row below counts only eligible combinations.
-   const position=kind==='조합'&&validCounts&&(!num(planned)||planned===total)&&num(ordinal)&&ordinal>0&&ordinal<=total
-     ?fmt(ordinal)+' / '+fmt(total):'#'+String(ordinal);
-   const current=E('div','','lab83-current');current.append(E('span','현재 '+kind),E('strong',position+' · '+(labels[snapshot.current.state]||snapshot.current.state||'상태 미확인')));root.append(current);
- }
- if(kind==='조합'&&validCounts&&eligible>0){
-   const coverage=E('div','','lab83-progress-meta');
-   coverage.append(E('span','현재 계산 대상 완료'),E('strong',fmt(done)+' / '+fmt(eligible)+'개'));
-   root.append(coverage);
- }
- if(live){
-   const label=live.worker_running?'탐색 작업자 실행 중':'작업자 실행 확인 중';
-   const line=E('div','','lab83-progress-meta');line.append(E('span',label),E('strong',fmt(live.completed_cases)+' / '+fmt(live.native_budget)+' 사례'));
-   root.append(line);
-   // Count committed cases, not attempted calls or inferred elapsed time.
-   // No bar is rendered when the existing receipt has no valid counters.
-   const track=E('div','','lab83-track lab83-case-track');track.style.gap='0';
-   track.setAttribute('role','progressbar');track.setAttribute('aria-label','현재 조합 완료 사례 (상한 기준)');
-   track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax',String(live.native_budget));
-   track.setAttribute('aria-valuenow',String(live.completed_cases));
-   const fill=E('span');fill.dataset.state=live.completed_cases===live.native_budget?'COMPLETE':'ACTIVE';
-   fill.style.flexBasis=(100*live.completed_cases/live.native_budget)+'%';fill.style.flexGrow='0';
-   track.append(fill);root.append(track);
-   root.append(E('p','Native 시도 '+fmt(live.native_attempts)+'회 · 상한 기준, 마지막 확인 기록','lab83-muted'));
- }
+ if(snapshot?.current?.ordinal!=null){const current=E('div','','lab83-current');current.append(E('span','현재 '+kind),E('strong','#'+String(snapshot.current.ordinal)+' · '+(labels[snapshot.current.state]||snapshot.current.state||'상태 미확인')));root.append(current);}
  if(snapshot?.current?.detail)root.append(E('p',String(snapshot.current.detail),'lab83-detail-text'));
  if(error&&snapshot)root.append(E('p','위 집계는 마지막 확인 기록입니다.','lab83-muted'));
  addonProgressRenderKey92.set(root,key);
@@ -287,7 +325,14 @@ document.addEventListener("DOMContentLoaded",()=>{
   function previewCount(pool=combinedCraftPool()){const t=isT()?rawPairs(trinkets,2):1;
     const c=isC()?craftPreviewCount(pool):1;
     return {t,c,total:t*c};}
+  let campaignControls160=null;
+  let guidanceIssue117='',guidanceKey117=null;
   function refreshAAdmission(n=previewCount(),enabled=toggleT.checked||toggleC.checked,stale=scope!==null&&scope!==currentScope()){
+    guidanceIssue117=!enabled?'':stale?'조건 변경 · 후보 초기화 필요':
+      toggleC.checked&&sharedIssue?sharedIssue:
+      toggleC.checked&&pendingDrafts.size?'미완성 장식 후보를 확인하세요.':
+      toggleT.checked&&trinkets.size<2?'장신구 후보를 두 개 이상 선택하세요.':
+      n.total===0?'현재 잠정 조합 없음':'';
     const sharedBlocked=state.busy||state.running||Boolean(state.pendingStartId)||state.executionStatusUncertain||!state.token;
     createBtn.disabled=busy||running||cancelPending||sharedBlocked||!enabled||stale||Boolean(toggleC.checked&&(pendingDrafts.size||sharedIssue))||Boolean(toggleT.checked&&trinkets.size<2)||n.total===0;
     runBtn.disabled=busy||running||cancelPending||sharedBlocked||!campaign||knownStatus?.current===null;
@@ -312,10 +357,12 @@ document.addEventListener("DOMContentLoaded",()=>{
     craftHeader.hidden=!toggleC.checked;craftSelected.hidden=!toggleC.checked||!crafts.size;pendingRoot.hidden=!toggleC.checked;editRoot.hidden=!toggleC.checked;syncDraftLocks();
     renderCraftCatalog({matrix,metadata});
     mini.textContent=enabled?(toggleC.checked&&pendingDrafts.size?`장식 ${pendingDrafts.size}개 구성 필요 · 계획 생성 전 확인`:stale?'조건 변경 · 후보 초기화 필요':n.total?`후보 조합 최대 ${n.total.toLocaleString('ko-KR')}개 · 계산 시간 증가`:'후보 추가 필요'):' ';
-    mini.title='선택 후보와 고정을 기준으로 한 조합 상한. 고유 장식·부위·원본 검증 후 실제 계획이 달라집니다. 현재 정책의 조합별 최대 64 Native는 실제 실행 횟수가 아닙니다.';
-    estimate.textContent=enabled&&toggleC.checked&&pendingDrafts.size?'미완성 후보 제외 · 구성 완료 후 잠정 비용 확인':enabled&&n.total?`잠정 최대 ${n.total.toLocaleString('ko-KR')}조합 · Native 상한 ${(n.total*64).toLocaleString('ko-KR')}회 (실제 비용 아님)`:'후보를 선택하면 잠정 비용을 표시합니다.';
+    mini.title='장비 확인 결과에 따라 조합 수가 달라질 수 있습니다.';
+    estimate.textContent=enabled&&toggleC.checked&&pendingDrafts.size?'장식 후보 구성 필요':enabled&&n.total?`최대 ${n.total.toLocaleString('ko-KR')}개 조합`:'후보를 선택하세요.';
     tDetails.hidden=!toggleT.checked;cDetails.hidden=false;
     coreActions.hidden=enabled||running||cancelPending;planActions.hidden=!enabled;
+    const requirement=toggleT.checked?'2개 이상':'2개 필수';
+    if(trinketRequirement&&trinketRequirement.textContent!==requirement)trinketRequirement.textContent=requirement;
     refreshAAdmission(n,enabled,stale);
     createBtn.textContent=preparationStage83?"준비 중…":running?"계산 중": "최적 조합 찾기";
     for(const row of [...listT.querySelectorAll('.lab63-pool-row'),...listC.querySelectorAll('.lab63-pool-row')]){const pin=row.querySelector('input[type=checkbox]');if(pin)pin.disabled=stale||busy||running||cancelPending;for(const b of row.querySelectorAll('button')){if(stale||busy||running||cancelPending){if(!b.disabled)b.dataset.lab67Busy='1';b.disabled=true;}else if(b.dataset.lab67Busy){b.disabled=false;delete b.dataset.lab67Busy;}}}
@@ -352,13 +399,13 @@ document.addEventListener("DOMContentLoaded",()=>{
       updateCampaignRail83();
     }
   }
-  trinketBox.append(node("h3","장신구 후보"),node("p","공통 설정은 그대로 두고 탐색 후보를 선택합니다.","hint"),
+  trinketBox.append(node("h3","장신구 후보"),
     button("현재 선택한 장신구 추가",()=>{try{bindScope();
       if(busy||running||cancelPending)return;const ids=["trinket1","trinket2"].map(id=>Number(field(id))).filter(id=>id>0);
       if(!ids.length||ids.some(id=>!seasonChoice("trinket",id)))throw Error("현재 시즌 장신구를 선택하세요.");
       for(const id of ids)if(!trinkets.has(id))trinkets.set(id,{value:id,lock:false});
       draw(true);}catch(e){error(e);}}),poolDetails,listT);
-  craftBox.append(node("h3","장식 후보"),node("p","공통 장비는 그대로 유지하고 후보별 구성을 지정합니다.","hint"),
+  craftBox.append(node("h3","장식 후보"),
     button("새 후보 구성",()=>openCraftEditor()),editor,listC);
   trinketBox.className="lab63-pool";craftBox.className="lab63-pool"; const pools=node("div","","lab63-pools");pools.append(trinketBox,craftBox);
   const modeLine=node("div","","lab63-mode-line");const ml=node("label","탐색 범위");ml.htmlFor=mode.id;modeLine.append(ml,mode,poolSummary);panel.append(modeLine,pools);
@@ -367,7 +414,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   function view(s){
     // Old terminal pause flags are historical metadata, not a live pause.
     if(s.current===null&&s.paused)s={...s,paused:false};
-    knownStatus=s;actionError83="";planSummary.textContent=Number.isInteger(plannedCount83)?"서버 확정 계획 "+plannedCount83+"건 · 조합별 Native 상한 64회":"저장된 조합 계획 · 아래 상태 집계 기준";
+    knownStatus=s;actionError83="";planSummary.textContent=Number.isInteger(plannedCount83)?"저장된 계획 "+plannedCount83+"개":"저장된 조합 계획";
     const counts=s.counts||{};
     const parts=Object.entries(counts).map(([k,n])=>({
       PENDING:"대기",PREPARING:"준비 중",PREPARED:"준비 완료",ACTIVE:"계산 중",
@@ -446,7 +493,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     // The sole execution consent uses actual server counts, not the draft bound.
     stage("실제 조합 생성 및 저장");
     const doc=await api(prefix,{method:"POST",payload});
-    closeComparison();compareLink.hidden=true;tableWrap.replaceChildren();campaign=doc.campaign_id;plannedCount83=doc.planned_count;knownStatus=null;
+    closeComparison();compareLink.hidden=true;tableWrap.replaceChildren();campaign=doc.campaign_id;replaceProgressOwner160("a",campaign);plannedCount83=doc.planned_count;knownStatus=null;campaignControls160=JSON.parse(JSON.stringify(payload.base_request.controls));
     // The acknowledged POST already owns the new campaign and counts. No
     // restore-list scan or empty comparison GET is required before consent.
     if(!Array.from(restore.options).some(o=>o.value===campaign)){
@@ -459,8 +506,12 @@ document.addEventListener("DOMContentLoaded",()=>{
       status.textContent=preparationNotice83;return;
     }
     stage("계산 시작 확인");
-    const message="서버 확인 조합 "+doc.planned_count+"개 중 계산 대기 "+pending+"개 · 제외 "+excluded+"개 · 원본 확인 필요 "+unresolved+"개.\n\nNative 최대 "+(pending*64).toLocaleString("ko-KR")+"회 (실제 비용 아님). 계산 대기는 최종 프로필 검증 전 상태입니다. 이 PC에서 계산을 시작할까요? 중단할 수 있으며 탭을 닫으면 다음 조합은 시작되지 않습니다. 취소하면 계산하지 않고 저장된 계획만 남깁니다.";
-    if(window.confirm(message))approvedCampaign=campaign;
+    const offeredCampaign=campaign;
+    const approved=await requestCalculationConsent118({title:'조합 계산 시작',secondary:'계획만 저장',
+      facts:[...calculationPlanFacts118(counts,doc.planned_count),...executionFacts160(campaignControls160)],notes:[
+        '장비 확인 결과에 따라 계산 대상이 달라질 수 있습니다.',
+        '중단 후 재개할 수 있습니다. 탭을 닫으면 다음 조합은 시작하지 않습니다.']});
+    if(approved&&campaign===offeredCampaign&&!state.busy&&!state.running&&!state.pendingStartId&&!state.executionStatusUncertain&&!cancelPending)approvedCampaign=offeredCampaign;
     else {preparationNotice83="계산 시작 취소 · 계산 기록에서 다시 시작할 수 있습니다.";status.textContent=preparationNotice83;setNotice(status.textContent,false,"inline");}
     });}finally{
       if(timer!==null)clearInterval(timer);preparationStage83="";preparationStarted83=0;draw();
@@ -477,8 +528,15 @@ document.addEventListener("DOMContentLoaded",()=>{
       return;
     }
     if(approvedCampaign!==null&&approvedCampaign!==campaign){error(Error("계획이 변경되었습니다. 계산 기록에서 확인하세요."));return;}
-    if(approvedCampaign===null&&!window.confirm("저장된 조합을 현재 PC에서 계산할까요? 조합별 Native 상한 64회입니다. 탭을 닫으면 다음 조합은 자동 시작되지 않습니다."))return;
-    actionError83="";preparationNotice83="";liveStep83=null;running=true;stopRequested=false;draw();
+    if(approvedCampaign===null){
+      const offeredCampaign=campaign;
+      busy=true;draw();let approved=false;
+      try{approved=await requestCalculationConsent118({title:knownStatus?.paused?'조합 계산 재개':'저장된 조합 계산',primary:knownStatus?.paused?'계산 재개':'계산 시작',
+        facts:[...calculationPlanFacts118(knownStatus?.counts,plannedCount83,{saved:true}),...executionFacts160(campaignControls160)],notes:['저장된 조건으로 계산합니다. 탭을 닫으면 다음 조합은 시작하지 않습니다.']});}
+      finally{busy=false;draw();}
+      if(!approved||campaign!==offeredCampaign||running||cancelPending||state.busy||state.running||state.pendingStartId||state.executionStatusUncertain||knownStatus?.current===null)return;
+    }
+    actionError83="";preparationNotice83="";liveStep83=null;running=true;stopRequested=false;focusProgress160("a",campaign,campaignControls160);draw();
     let resume=true,lastStep=null,completedCampaign=false;
     try{
       while(!stopRequested){
@@ -527,7 +585,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   });
   const refreshBtn=button("상태·결과 확인",()=>action(async()=>{await list();await refreshStatus();await renderComparison();}));
   restore.addEventListener("change",()=>action(async()=>{
-    if(!restore.value)return;closeComparison();compareLink.hidden=true;tableWrap.replaceChildren();campaign=restore.value;knownStatus=null;plannedCount83=null;planSummary.textContent="저장된 조합 계획 · 상태 확인 중";
+    if(!restore.value)return;closeComparison();compareLink.hidden=true;tableWrap.replaceChildren();campaign=restore.value;replaceProgressOwner160("a",campaign);knownStatus=null;plannedCount83=null;campaignControls160=null;planSummary.textContent="저장된 조합 계획 · 상태 확인 중";
     await refreshStatus();await renderComparison();
   }));
   panel.append(planSummary,restore,status,compareLink);
@@ -546,7 +604,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   const campaignRail83=node('section','','lab83-campaign-rail');campaignRail83.hidden=true;
   const campaignProgress83=node('div');const railStop=button('계산 중단',()=>cancelBtn.click());railStop.id="addon-a-rail-stop";
   const railNotice=node("p","","hint lab83-error");railNotice.id="addon-a-rail-notice";railNotice.setAttribute("role","status");railNotice.hidden=true;
-  campaignRail83.append(campaignProgress83,railStop);planActions.before(campaignRail83);planActions.append(railNotice);
+  const railOpen160=button("진행 보기",()=>{if(progressAvailable160())switchView("results");});railOpen160.hidden=true;
+  campaignRail83.append(campaignProgress83,railOpen160,railStop);planActions.before(campaignRail83);planActions.append(railNotice);
   const draftRail83=node('div','','lab83-draft');mini.before(draftRail83);mini.classList.add('lab83-legacy-estimate');
   function updatePreparationNotice83(){
     const text=actionError83||(preparationStage83?preparationStage83+" · "+Math.floor((Date.now()-preparationStarted83)/1000)+"초 경과":preparationNotice83);
@@ -560,12 +619,10 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(enabled){const n=preview||previewCount(),stale=scope!==null&&scope!==currentScope(),missing=toggleC.checked?(pendingDrafts.size+(sharedIssue?1:0)):0;
       const head=node('div','','lab83-progress-head');head.append(node('strong','탐색 설정'),node('small','현재 선택'));
       const rows=[head];const row=(label,value)=>{const e=node('div','','lab83-progress-meta');e.append(node('span',label),node('strong',value));return e;};
-      if(toggleT.checked)rows.push(row('장신구 후보',trinkets.size+'개'));
-      if(toggleC.checked){rows.push(row('공용 제작부위',sharedSlots.size+'개'));rows.push(row('장식 효과',sharedEffects.size+'개'));rows.push(row('물리 후보',(poolSize??combinedCraftPool().size)+'개'));}
+      if(toggleC.checked){rows.push(row('제작 부위',sharedSlots.size+'개'));rows.push(row('장식 종류',sharedEffects.size+'개'));}
       const incomplete=stale||missing||toggleT.checked&&trinkets.size<2;
-      rows.push(row('부위 충돌 제외 상한',incomplete?'미확정':n.total.toLocaleString('ko-KR')+'개'));
-      if(!incomplete&&n.total>0)rows.push(node('p','Native 최대 '+(n.total*64).toLocaleString('ko-KR')+'회 · 실제 비용 아님','lab83-muted'));
-      else rows.push(node('p',stale?'조건 변경 · 후보 초기화 필요':toggleC.checked&&sharedIssue?sharedIssue:missing?'장식 '+missing+'개 구성 필요':toggleT.checked&&trinkets.size<2?'장신구 후보 2개 이상 선택':'현재 잠정 조합 없음','lab83-error'));
+      rows.push(row('예상 조합',incomplete?'미확정':'최대 '+n.total.toLocaleString('ko-KR')+'개'));
+      if(incomplete||!n.total)rows.push(node('p',stale?'조건 변경 · 후보 초기화 필요':toggleC.checked&&sharedIssue?sharedIssue:missing?'장식 '+missing+'개 구성 필요':toggleT.checked&&trinkets.size<2?'장신구 후보 2개 이상 선택':'현재 잠정 조합 없음','lab83-error'));
       draftRail83.replaceChildren(...rows);
     }
     updateCampaignRail83();
@@ -580,13 +637,22 @@ document.addEventListener("DOMContentLoaded",()=>{
     const snapshot=matching?{...knownStatus,current:{...knownStatus.current,native_progress:liveStep83.native_progress}}:knownStatus;
     if(active)renderAddonProgress83(campaignProgress83,{snapshot,planned:plannedCount83,driving:running,stopping:cancelPending,checking:busy,error:actionError83});
     railStop.disabled=cancelBtn.disabled;railStop.textContent=cancelPending?"중단 요청 중":"계산 중단";
+    railOpen160.hidden=!progressAvailable160()||progressWorkspace160?.owner!=="a"||progressWorkspace160.id!==campaign;
+    campaignProgress160("a",campaign,snapshot,{planned:plannedCount83,driving:running,stopping:cancelPending,error:actionError83,observed:observedComparison});
     updatePreparationNotice83();
+    // On actual presentation changes only. Case-count polling never rebuilds
+    // the common summary or guide. View changes already refresh the guide.
+    if(currentView==='optimizer'&&designAddonATrinketView?.guidance){
+      const key=JSON.stringify(designAddonATrinketView.guidance());
+      if(key!==guidanceKey117){guidanceKey117=key;updateUserGuide();}
+    }
   }
 
   mini.after(estimate);estimate.hidden=true;
   const buildToggle=(selector,label)=>{const section=document.querySelector(selector);const heading=section.querySelector('.gear-section-heading');const l=node('label','','lab65-toggle');const input=node('input');input.type='checkbox';input.setAttribute('role','switch');input.setAttribute('aria-label',label);l.append(node('span',label),input);heading.append(l);return {section,input};};
   const t=buildToggle('.gear-trinkets','최적 장신구 탐색'),c=buildToggle('.gear-embellishments','최적 장식 탐색');
   const toggleT=t.input,toggleC=c.input;toggleT.id='lab65-search-trinkets';toggleC.id='lab65-search-crafts';
+  const trinketRequirement=t.section.querySelector('.gear-section-heading>span');
   const attach=(section,box)=>{const det=node('details','','lab65-candidates');const title=node('summary');const info=node('span','','lab65-count');title.append(node('strong','탐색 후보 설정'),info);det.append(title,box);section.append(det);det.hidden=true;return [det,info];};
   const cDetails=node('div','','lab67-craft-explore lab68-unified');const infoC=node('strong','','lab65-count lab67-craft-count');
   const craftHeader=node('div','','lab67-craft-header');const craftNotice=node('p','','hint lab67-craft-notice');
@@ -886,7 +952,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   // Optional craft editor remains separate: an effect can own a physical item/slot and stats.
   craftBox.querySelector('h3')?.remove();craftBox.querySelector(':scope>p')?.remove();
   const sharedNote=node('p','','hint lab66-shared');sharedNote.hidden=true;cDetails.before(sharedNote);
-  const scopeReset=button('후보 초기화',()=>{if(busy||running||cancelPending)return;trinkets.clear();crafts.clear();scope=null;craftSeeded=false;craftImportError='';discardPending();draw(true);refreshCandidateCards();});scopeReset.classList.add('lab66-small');tTop.append(scopeReset);scopeReset.hidden=true;
+  const scopeReset=button('변경된 조건의 후보 다시 선택',()=>{if(busy||running||cancelPending)return;trinkets.clear();crafts.clear();scope=null;craftSeeded=false;craftImportError='';discardPending();draw(true);refreshCandidateCards();});scopeReset.classList.add('lab66-small');tTop.append(scopeReset);scopeReset.hidden=true;
   let compactReady=true;
   function updateSharedEffectNote(){
     const snap=equipmentLimitSelection();
@@ -897,7 +963,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     sharedNote.hidden=!toggleC.checked&&!toggleT.checked;
     sharedNote.textContent="고유 장식 포함 총 2효과 기준 · 특수효과 장비 고정"+(fixed.inherent?` · 현재 고정 장비에서 확인된 ${fixed.inherent}효과`:"")+(pending?" · 일부 원본 확인 필요":"")+(toggleT.checked?" · 장신구 조합에 따라 제작 장식 수 달라짐":"");
     sharedNote.title="내재 장식·제작 장식·장신구의 실제 효과 한도는 기존 서버 계획에서 판정합니다. 특수효과 장비 자체는 이 버전의 탐색 대상이 아닙니다.";
-    scopeReset.hidden=!trinkets.size&&(scope===null||scope===currentScope());
+    scopeReset.hidden=scope===null||scope===currentScope();
   }
   function refreshCandidateCards(id=null){
     const grid=document.getElementById('equipment-trinket-grid'),y=grid.scrollTop;
@@ -906,6 +972,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   designAddonATrinketView={
     active:()=>toggleT.checked,craftActive:()=>toggleT.checked||toggleC.checked,
+    guidance:()=>({searchTrinkets:toggleT.checked,searchCrafts:toggleC.checked,
+      trinketCount:trinkets.size,stale:scope!==null&&scope!==currentScope(),
+      issue:guidanceIssue117,disabled:createBtn.disabled,
+      active:Boolean(campaign&&(running||cancelPending||["ACTIVE","LAUNCHING","PREPARING"].includes(knownStatus?.current?.state)))}),
     selected:id=>trinkets.has(Number(id)),locked:id=>trinkets.get(Number(id))?.lock===true,
     disabled:()=>busy||running||cancelPending||(scope!==null&&scope!==currentScope()),
     reason:id=>trinkets.has(Number(id))?'탐색 후보 · 다시 클릭하여 제외':'탐색 후보 추가 · 실제 조합은 계획에서 확인',

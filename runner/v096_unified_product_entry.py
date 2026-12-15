@@ -165,8 +165,10 @@ def _verified_installed_fresh_v217(*,manifest_path,season):
     import v212_environment_manifest as installed_manifest
     import v216_environment_build_coordinator as environment
     try:
-        doc,_=installed_manifest.read_json(path,environment.MAX_RECEIPT_BYTES)
-        installed_manifest.verify_fresh_installed_environment(doc)
+        # Read only for the exact locator; the v217 lookup below validates
+        # the same raw bytes, all semantic fields and both source-stage seals.
+        # Never return this document if its bytes changed between reads.
+        doc,raw_sha=installed_manifest.read_json(path,environment.MAX_RECEIPT_BYTES)
         need(path.parent.parent.name=="wago_"+doc["game_build"] and
              path.name=="v212_installed_"+doc["manifest_sha256"][:20]+".json"
              and season["installed_manifest_sha256"]==doc["manifest_sha256"],
@@ -181,6 +183,7 @@ def _verified_installed_fresh_v217(*,manifest_path,season):
             path.parents[3],doc["target_ilevel"],
             expected_game_build=doc["game_build"],
             expected_installed_manifest_sha256=doc["manifest_sha256"],
+            _expected_installed_raw_sha256=raw_sha,
             **({"selected_oil_item_ids_by_hand":selected_ids}
                if selected_ids else {}))
     except (OSError,ValueError,TypeError,KeyError) as exc:
@@ -1441,8 +1444,9 @@ def user_facing_result(report):
             "global_optimum_proven":False}
 
 def run_manifest(manifest_path,*,plan_only=False,cache_only=False,
-                 physical_acceptance_root=None,open_folder=True):
-    ready=source(manifest_path)
+                 physical_acceptance_root=None,open_folder=True,_prepare_timing=None):
+    ready=source(manifest_path,**({"_prepare_timing":_prepare_timing}
+        if _prepare_timing is not None else {}))
     if plan_only:return ready["plan"]
     staged=ready["manifest"].get(STAGE_FIELD) is True
     witness=None

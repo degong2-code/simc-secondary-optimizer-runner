@@ -4351,7 +4351,9 @@ class LocalJobs:
                     binary,params.revision,environment_result=fresh,
                     season_controls=controls,
                     selected_static_cache_path=resolved_static,
-                    _defer_selected_session_key=True)
+                    _defer_selected_session_key=True,
+                    **({"_prepare_timing":lambda name:detail_timing("SELECTED_"+name)}
+                       if detail_timing is not None else {}))
                 if preview.get("status")!=(
                         "B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED"):
                     # Oil-off and selected physical variants are independent.
@@ -4389,7 +4391,9 @@ class LocalJobs:
                             environment_result=fresh,
                             selected_static_cache_path=resolved_static,
                             season_controls=controls,
-                            preview_result=preview))
+                            preview_result=preview,
+                            **({"_prepare_timing":lambda name:detail_timing("REPLAY_"+name)}
+                               if detail_timing is not None else {})))
                 profile_stage_receipt={
                     "schema":"v436_selected_v096_replay_stage_v1",
                     "status":"SELECTED_FRESH_SOURCE_REPLAY_VERIFIED_NO_NATIVE",
@@ -4959,7 +4963,7 @@ class LocalJobs:
 
     def longrun_launch(self, folder, *, budget=None, batch=4, elapsed=900,
                        cache_only=False, archive=None, sha=None, continuous=False,
-                       expected_environment=None, progress=None):
+                       expected_environment=None, progress=None,detail_timing=None):
         with self.lock:
             if self.shared_calculation_lane:self.assert_calculation_idle(except_session=folder.name)
             if self.is_active(folder):
@@ -4990,13 +4994,17 @@ class LocalJobs:
                     if budget is None:
                         raise longrun_sessions.LocalLongRunBlocked(
                             "V293_LONGRUN_START_REQUIRED")
-                    longrun_sessions.establish(folder,budget)
+                    longrun_sessions.establish(folder,budget,
+                        **({"_prepare_timing":lambda name:detail_timing("ESTABLISH_"+name)}
+                           if detail_timing is not None else {}))
                 else:
                     if budget is not None and budget!=previous["native_budget"]:
                         raise longrun_sessions.LocalLongRunBlocked(
                             "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
                     budget=previous["native_budget"]
-                    longrun_sessions.prepare(folder,budget)
+                    longrun_sessions.prepare(folder,budget,
+                        **({"_prepare_timing":lambda name:detail_timing("RESUME_"+name)}
+                           if detail_timing is not None else {}))
                 if archive is not None and longrun_sessions.requested_group_size(folder) is not None:
                     raise longrun_sessions.LocalLongRunBlocked(
                         "LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")

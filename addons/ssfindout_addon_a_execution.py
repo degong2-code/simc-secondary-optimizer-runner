@@ -327,6 +327,12 @@ def _inspect(jobs,row,request,*,research_slices=False):
             progress={"completed_cases":completed,"native_attempts":attempts,
                       "native_budget":budget,
                       "worker_running":worker.get("status")=="RUNNING"}
+            # Reuse the already-read sealed longrun status; no additional I/O.
+            size=status.get("research_profileset_group_size")
+            if type(size) is int and 2<=size<=64:
+                progress["research_profileset_group_size"]=size
+                if status.get("research_cubic24") is True and size>=24 and budget==64:
+                    progress["research_cubic24"]=True
         return "ACTIVE",progress
     core.need(status.get("active") is False,"ADDON_A_CORE_ACTIVITY_UNKNOWN")
     p=status["progress"]
@@ -440,7 +446,7 @@ class _AdvanceTiming:
         self.marks=[]
 
     def mark(self,stage):
-        if (self.enabled and len(self.marks)<40 and type(stage) is str and
+        if (self.enabled and len(self.marks)<96 and type(stage) is str and
                 re.fullmatch(r"[A-Z0-9_]{1,80}",stage)):
             self.marks.append({"stage":stage,
                                "offset_seconds":round(time.perf_counter()-self.started,6)})
@@ -567,7 +573,7 @@ def _launch(db,jobs,row,request,*,admit=None,timing=None,research_slice_attempts
         jobs.longrun_launch(folder,budget=request.max_native_calls,
             batch=batch,
             elapsed=request.max_elapsed_seconds,continuous=continuous,
-            **({"progress":timing.mark} if timing is not None and timing.enabled else {}))
+            **({"progress":timing.mark,"detail_timing":timing.mark} if timing is not None and timing.enabled else {}))
     except Exception:
         if timing is not None:timing.record(row["ordinal"],"LAUNCH_FAILED")
         raise
@@ -797,12 +803,38 @@ def campaign_current(folder,*,schema=A_SCHEMA):
         return _view(row) if row else None
 
 
+def _display_combination(row):
+    """Presentation of the stored candidate, not source/admission authority."""
+    try:
+        controls=json.loads(row["plan"])["controls"]
+        ids=controls.get("trinket_ids",[])
+        crafts=controls.get("embellishments",[])
+        if (not isinstance(ids,list) or len(ids)!=2 or
+            any(type(i) is not int or i<=0 for i in ids) or
+            not isinstance(crafts,list) or len(crafts)>2):
+            return None
+        result=[]
+        for craft in crafts:
+            item,slot=craft["item_id"],craft["slot"]
+            effect=craft.get("options",{}).get("embellishment")
+            if type(item) is not int or item<=0 or type(slot) is not str or (effect is not None and type(effect) is not str):
+                return None
+            result.append({"item_id":item,"slot":slot,"effect":effect})
+        return {"trinket_ids":ids,"embellishments":result}
+    except (KeyError,TypeError,ValueError,AttributeError):
+        return None
+
+
 def campaign_status(folder,*,schema=A_SCHEMA):
     """Read-only checkpoint snapshot, no core/Native calls."""
     with _open(folder,schema=schema) as db:
         counts=dict(db.execute("SELECT state,COUNT(*) FROM candidates GROUP BY state"))
         row=_current(db)
-        return {"counts":counts,"current":_view(row) if row else None,
+        current=_view(row) if row else None
+        if current is not None and schema in A_SCHEMAS:
+            combination=_display_combination(row)
+            if combination is not None:current["combination"]=combination
+        return {"counts":counts,"current":current,
                 "paused":db.execute("SELECT value FROM meta WHERE key='paused'").fetchone()[0]=="1"}
 
 

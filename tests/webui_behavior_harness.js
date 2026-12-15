@@ -24,7 +24,7 @@ function element(tag="div") {
     get value(){return this._value??"";},
     set value(value){this._value=String(value);},
     hidden:false,
-    disabled:false, checked:false, style:{}, dataset:{},
+    disabled:false, checked:false, style:{setProperty(k,v){this[k]=String(v);}}, dataset:{},
     // Match DOM readback for the split numeric/source and icon/text displays.
     get textContent(){return (this._text??"")+this.children.map(c=>typeof c==="string"?c:(c?.textContent??"")).join("");},
     set textContent(value){this._text=String(value);this.children=[];this.options=[];},
@@ -101,7 +101,7 @@ for(const id of ["combat-fixed-time","execution-report-mode","execution-profiles
   select.value=selected?.[0].match(/\bvalue="([^"]*)"/)?.[1]??"";
 }
 const document = {
-  activeElement:null,getElementById:node, querySelector:()=>null, querySelectorAll:()=>[], createElement:element,
+  body:element("body"),activeElement:null,getElementById:node, querySelector:()=>null, querySelectorAll:()=>[], createElement:element,
   createTextNode:text=>({textContent:String(text)}),
   addEventListener(name,fn){assert.equal(name,"DOMContentLoaded");assert.equal(typeof fn,"function");}
 };
@@ -117,6 +117,9 @@ const context = vm.createContext({document,window,localStorage,navigator,console
   assert,node,storage,URLSearchParams,setTimeout,clearTimeout,setInterval,clearInterval});
 (async()=>{
   vm.runInContext(fs.readFileSync(process.argv[2],"utf8"),context,{filename:"app.js"});
+  // Native dialog geometry and buttons are exercised in the actual Chrome tests.
+  // VM tests keep the existing injected consent decision boundary.
+  vm.runInContext("requestCalculationConsent118=async ({title,notes=[]}={})=>window.confirm([title,...notes].join(' '))",context);
   vm.runInContext(fs.readFileSync(require("node:path").join(__dirname,"webui_behavior_fixtures.js"),"utf8"),
     context,{filename:"behavior-fixtures.js"});
   // stdin avoids Windows CreateProcess command-line limits for real catalog fixtures.

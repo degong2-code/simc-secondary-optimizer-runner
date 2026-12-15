@@ -108,6 +108,10 @@ def main():
                         continue
                 raise AssertionError("Actual B click target unreachable: "+id+" "+
                     json.dumps(driver.execute_script(probe,e),ensure_ascii=False))
+            def consent(title):
+                dialog=wait.until(lambda d:d.find_element(By.CSS_SELECTOR,"dialog.lab118-consent[open]"))
+                assert title in dialog.text,dialog.text
+                dialog.find_element(By.CSS_SELECTOR,".lab118-actions .primary").click()
             def ready():
                 wait.until(lambda d:d.execute_script("return !!state.token&&state.pollTimer!==null&&!state.busy"))
                 driver.execute_script("""
@@ -227,9 +231,11 @@ def main():
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
             key=files[0].parent.name
             click("addon-b-run")
-            wait.until(lambda d:"계산 중 1" in find("addon-b-status").text)
-            click("addon-b-cancel")
-            wait.until(lambda d:"일시 중지" in find("addon-b-status").text)
+            consent("특성 비교 시작")
+            wait.until(lambda d:d.execute_script("return currentView==='results'"))
+            wait.until(lambda d:"계산 중" in find("lab160-title").text)
+            click("lab160-stop")
+            wait.until(lambda d:"일시 중지" in find("lab160-title").text)
             driver.refresh()
             # A saved campaign is reachable directly from the top history
             # menu; do not open the setup page and launch a second list GET.
@@ -249,11 +255,8 @@ def main():
             assert "저장 관측 출처 · Fixture encounter · 신화" in find("addon-b-plan").text
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
             click("addon-b-run")
-            # Reload intentionally restores the real confirmation dialog.
-            from selenium.webdriver.support import expected_conditions as EC
-            confirmation=wait.until(EC.alert_is_present())
-            assert "저장된 계획을 순차 계산할까요?" in confirmation.text
-            confirmation.accept()
+            # Reload restores the real app-owned confirmation dialog.
+            consent("특성 비교 재개")
             wait.until(lambda d:len(find("addon-b-results").find_elements(By.CSS_SELECTOR,".lab90-b-result"))==2)
             wait.until(lambda d:not find("addon-b-cancel").is_enabled())
             assert not find("addon-b-run").is_enabled()

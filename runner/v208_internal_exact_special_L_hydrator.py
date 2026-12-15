@@ -593,7 +593,9 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
         staged=bootstrap.preview_from_environment_build(
             user,root.parent/"static-item-prebudget-no-write",binary,revision,
             environment_result=environment_result,season_controls=season_controls,
-            static_special_probe_only=True)
+            static_special_probe_only=True,
+            **({"_prepare_timing":lambda name:detail_timing("STATIC_"+name)}
+               if detail_timing is not None else {}))
     if detail_timing is not None:detail_timing("PREP_STATIC_CACHE")
     if existing is None and discover_existing:
         existing,initial=source_cache(root,None,with_cache=True)

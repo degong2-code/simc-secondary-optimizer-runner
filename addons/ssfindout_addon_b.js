@@ -14,7 +14,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   let skipHistoryOpenLoad=false;
   function showPane(history,{acknowledgedPlan=false}={}){if(history){execution.prepend(status);switchView("history");if(!historyPanel.open&&acknowledgedPlan)skipHistoryOpenLoad=true;historyPanel.open=true;historyPanel.scrollIntoView({block:"start"});}else{panel.insertBefore(status,setup);switchView("addon-b");updateCommon();}}
   const common=node("div","","lab90-b-common"),progress=node("div"),sourceDetails=node("details","","fold lab90-source-details");
-  let progressError="",progressDetailOverride=null;
+  let progressError="",progressDetailOverride=null,campaignControls160=null;
   function updateCommon(){const label=id=>{const el=document.getElementById(id);return el?.value?el.selectedOptions?.[0]?.textContent||"미확정":"미선택";};const level=document.getElementById("ilevel")?.value||"미확정";
     const manual=document.getElementById("manual-t-mode")?.checked, total=document.getElementById("final_T");
     const budget=manual?(total?.value&&total.validity.valid?"수동 최종 T "+total.value+" (기름 포함)":"수동 최종 T 미확정"):"목표 ilvl 기준 자동 예산";
@@ -23,7 +23,8 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(a)common.append(node("p","장신구·장식 탐색 후보는 사용하지 않습니다. 일반 선택 장비로 특성만 비교합니다.","hint"));}
   function updateProgress(){progress.hidden=!snapshot&&!progressError&&!running&&!busy&&!cancelPending;
     const displaySnapshot=progressDetailOverride&&snapshot?.current?{...snapshot,current:{...snapshot.current,detail:progressDetailOverride.detail}}:snapshot;
-    if(!progress.hidden)renderAddonProgress83(progress,{snapshot:displaySnapshot,planned:plan.length||null,driving:running,stopping:cancelPending,checking:busy,error:progressError,kind:"특성"});}
+    if(!progress.hidden)renderAddonProgress83(progress,{snapshot:displaySnapshot,planned:plan.length||null,driving:running,stopping:cancelPending,checking:busy,error:progressError,kind:"특성"});
+    campaignProgress160("b",campaign,displaySnapshot,{planned:plan.length||null,driving:running,stopping:cancelPending,error:progressError,plan,observed:observedComparison});}
   function section(title,cls=""){const e=node("section","","lab90-section "+cls);e.append(node("h3",title));return e;}
   const sourceHeadline=node("p","관측 자료를 선택하세요.","lab90-source-headline");
   
@@ -255,7 +256,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   const convertBtn=btn("addon-b-convert","선택 특성 변환",()=>action(async()=>{
     const p=await payload();if(!p)return;
-    if(!window.confirm("선택 특성 "+p.selected_pairs.length+"개를 변환할까요? DPS 계산은 실행하지 않습니다."))return;
+    if(!window.confirm("선택한 특성 "+p.selected_pairs.length+"개를 변환할까요? 계산은 시작하지 않습니다."))return;
     status.textContent="선택 특성 변환 중";
     const d=await api(prefix+"/convert",{method:"POST",payload:p});
     status.textContent="변환 완료 "+d.conversions.length+"개 · 기존 캐시 "+d.counters.cache_hits+"회 · 신규 초기화 "+d.counters.profile_init_attempts+"회";
@@ -285,10 +286,9 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(!plan.length)return;
     labelRestoredPlan();
     const bound=plan.map(r=>r.evidence?.source),source=bound[0];
-    const ceiling=plan.reduce((n,r)=>n+(r.native_budget||0),0);
-    planBox.append(node("h3","저장된 실행 계획"),node("p",combatLabel(plan.find(r=>r.combat)?.combat),"hint"),node("p","현재 편집값과 별개 · "+plan.length+"개 후보 · 준비 가능한 후보의 DPS Native 상한 합계 "+fmt.format(ceiling)+"회 (실제 신규 호출 수 아님)","hint"));
+    planBox.append(node("h3","저장된 실행 계획"),node("p",combatLabel(plan.find(r=>r.combat)?.combat),"hint"),node("p","저장된 특성 "+plan.length+"개 · 현재 편집값과 별개","hint"));
     if(source&&bound.every(s=>s&&s.encounter_id===source.encounter_id&&s.difficulty===source.difficulty&&s.observed_at===source.observed_at&&s.encounter_name===source.encounter_name))planBox.append(node("p","저장 관측 출처 · "+sourceLabel(source),"hint"));
-    for(const r of plan)planBox.append(node("p","#"+(r.evidence?.row||r.ordinal)+" · "+(r.evidence?.hero_label||"특성")+" · "+(r.evidence?r.evidence.count+"관측 / "+r.evidence.observations+" · ":"")+(stateLabels[r.state]||r.state)+(r.native_budget?" · 상한 "+r.native_budget+"회":""),"hint"));
+    for(const r of plan)planBox.append(node("p","#"+(r.evidence?.row||r.ordinal)+" · "+(r.evidence?.hero_label||"특성")+" · "+(r.evidence?r.evidence.count+"관측 / "+r.evidence.observations+" · ":"")+(stateLabels[r.state]||r.state),"hint"));
   }
   async function refreshStatus(){if(campaign){view(await api(url()));plan=(await api(url()+"/plan")).plan;showPlan();}}
   async function compare(){
@@ -333,9 +333,9 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(doc.rows.length)results.append(node("p","95%는 독립 평균 가정의 명목 비교입니다. 독립성·다중 비교 보정·전역 최적해는 입증되지 않았습니다.","hint"));
   }
   const createBtn=btn("addon-b-create","특성 변환 및 비교 계획 만들기",()=>action(async()=>{
-    const p=await payload();if(!p)return;if(!window.confirm(combatLabel(p.base_request.controls)+" · 선택 특성 "+p.selected_pairs.length+"개를 확인하고 미변환 특성만 변환한 후 비교 계획을 저장할까요? DPS 계산은 실행하지 않습니다."))return;
+    const p=await payload();if(!p)return;if(!window.confirm(combatLabel(p.base_request.controls)+" · 특성 "+p.selected_pairs.length+"개 비교 계획을 저장할까요? 계산은 시작하지 않습니다."))return;
     progressError="";status.textContent="특성 변환 확인 및 비교 계획 준비 중";
-    const d=await api(campaigns,{method:"POST",payload:{...p,convert_missing:true}});clearComparison();campaign=d.campaign_id;plan=d.plan;
+    const d=await api(campaigns,{method:"POST",payload:{...p,convert_missing:true}});clearComparison();campaign=d.campaign_id;replaceProgressOwner160("b",campaign);plan=d.plan;campaignControls160=JSON.parse(JSON.stringify(p.base_request.controls));
     // The new acknowledged plan is enough to show its saved record. Do not
     // block navigation on an unrelated evidence/index read or empty result.
     if(!Array.from(restore.options).some(o=>o.value===campaign)){
@@ -348,8 +348,12 @@ document.addEventListener("DOMContentLoaded",()=>{
   async function drive(){
     if(!campaign||running||busy||cancelPending)return;
     if(ordinaryBusy()){showError(Error("기존 실행 상태를 확인하고 다시 재개하세요."));return;}
-    if(!window.confirm("저장된 계획을 순차 계산할까요? 브라우저를 닫으면 다음 후보는 시작하지 않습니다."))return;
-    running=true;stopRequested=false;progressError="";draw();let resume=true,last=null;
+    const offeredCampaign=campaign;busy=true;draw();let approved=false;
+    try{approved=await requestCalculationConsent118({title:snapshot?.paused?'특성 비교 재개':'특성 비교 시작',primary:snapshot?.paused?'계산 재개':'계산 시작',
+      facts:[...calculationPlanFacts118(snapshot?.counts,plan.length||null,{saved:true}),...executionFacts160(campaignControls160)],notes:['저장된 특성 및 전투 조건으로 계산합니다. 탭을 닫으면 다음 특성은 시작하지 않습니다.']});}
+    finally{busy=false;draw();}
+    if(!approved||campaign!==offeredCampaign||running||cancelPending||ordinaryBusy()||snapshot?.current===null)return;
+    running=true;stopRequested=false;progressError="";focusProgress160("b",campaign,campaignControls160);draw();let resume=true,last=null;
     try{
       while(!stopRequested){
         if(ordinaryBusy())throw Error("일반 실행 상태를 확인하고 다시 재개하세요.");
@@ -375,7 +379,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     finally{cancelPending=false;draw();}
   });
   const refreshBtn=btn("addon-b-refresh","상태·결과 확인",()=>action(async()=>{await lists();await refreshStatus();await compare();}));
-  restore.addEventListener("change",()=>action(async()=>{if(!restore.value)return;clearComparison();campaign=restore.value;plan=[];snapshot=null;progressDetailOverride=null;planBox.replaceChildren();await refreshStatus();await compare();}));
+  restore.addEventListener("change",()=>action(async()=>{if(!restore.value)return;clearComparison();campaign=restore.value;replaceProgressOwner160("b",campaign);plan=[];snapshot=null;campaignControls160=null;progressDetailOverride=null;planBox.replaceChildren();await refreshStatus();await compare();}));
   const actions=(...items)=>{const e=node("div","","actions");e.append(...items);return e;};
   const fallback=node("details","","fold");fallback.append(node("summary","저장 자료 / JSON 가져오기"),evidenceSelect,actions(loadBtn),file,actions(importBtn));
   const left=node("div","","lab90-b-main"),rail=section("측정 조건","lab90-b-rail");

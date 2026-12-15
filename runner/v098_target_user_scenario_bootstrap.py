@@ -3331,6 +3331,7 @@ def preview_from_environment_build(user,folder,binary,revision,*,
     need(season_settings is None or season_controls is None,
          "SEASON_SETTINGS_AMBIGUOUS_EXPLICIT_AND_DERIVED")
     derived_settings=None
+    if _prepare_timing is not None:_prepare_timing("V098_SETTINGS_BEGIN")
     if season_settings is None and inputs is not None:
         derived_settings=_season_settings_from_v216(
             compilation=compilation,numeric_inputs=inputs,
@@ -3354,6 +3355,7 @@ def preview_from_environment_build(user,folder,binary,revision,*,
          inputs.get("schema")=="v098_internal_season_profile_inputs_v1" and
          type(inputs.get("v216_numeric_preview")) is dict,
          "SEASON_V216_SOURCE_PATHS_OR_INPUTS_DRIFT")
+    if _prepare_timing is not None:_prepare_timing("V098_RETARGET_BEGIN")
     inputs=_retarget_fresh_user_inputs(
         inputs=inputs,user=user,compilation=compilation,installed_path=installed_path)
     numeric=inputs["v216_numeric_preview"]
@@ -3377,6 +3379,7 @@ def preview_from_environment_build(user,folder,binary,revision,*,
     # Read the ORIGINAL same-build files selected by v274. v098.build will
     # immediately recheck their v191 raw SHA / actual v213 manifest identity,
     # so a forged season label or file edit cannot become a runnable manifest.
+    if _prepare_timing is not None:_prepare_timing("V098_GEAR_TIER_READ_BEGIN")
     docs={}
     for name in ("gear","tier"):
         path=pathlib.Path(originals[name]).expanduser()
@@ -3401,6 +3404,7 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             "flasks":{"total_F":calc["F"]}}
     bundle={"schema":"v098_internal_season_source_bundle_v1",
             **docs,"budget":budget,"settings":copy.deepcopy(season_settings)}
+    if _prepare_timing is not None:_prepare_timing("V098_REPRESENTATIVE_SOURCE_BEGIN")
     one_spec_candidate=None
     if installed_path is not None:
         source=environment_result.get("fresh_one_spec_simc_representative")
@@ -3429,6 +3433,7 @@ def preview_from_environment_build(user,folder,binary,revision,*,
         other_spec_general_source=False
     # Final item/hand must be read AFTER v101 applied user equipment.
     # This callback is internal Python only, never a browser-supplied proof.
+    if _prepare_timing is not None:_prepare_timing("V098_OPTION_SOURCE_BEGIN")
     selected_enchant_consumer=_request_selected_enchant_source_consumer(
         user=user,installed_path=installed_path,
         environment_result=environment_result,compilation=compilation)
@@ -3558,6 +3563,7 @@ def preview_from_environment_build(user,folder,binary,revision,*,
     if refresh_binding is not None:
         result["selected_refresh_binding"]=refresh_binding
     if static_special_probe_only:
+        if _prepare_timing is not None:_prepare_timing("V098_PROFILE_BUDGET_BUILD_END")
         return result
     # The selected v434 profile+budget must never inherit the old v106
     # session folder/DPS cache key. This is an identity-only preview.
@@ -3603,7 +3609,8 @@ def materialize_selected_verified_environment(*,user,folder,binary,revision,
                                              selected_static_cache_path,
                                              season_controls=None,
                                              exploration_policy=None,
-                                             preview_result=None):
+                                             preview_result=None,
+                                             _prepare_timing=None):
     """v436: write an EXACT independently replayable selected v096 manifest.
 
     This is the internal selected-only counterpart to the original plain
@@ -3716,7 +3723,10 @@ def materialize_selected_verified_environment(*,user,folder,binary,revision,
              "B8_SELECTED_V436_EXISTING_FILE_CHANGED:"+name)
     for name,text_data in file_contents.items():
         put_once(folder/name,text_data)
-    plan=entry.run_manifest(folder/"manifest.json",plan_only=True)
+    if _prepare_timing is not None:_prepare_timing("V436_INDEPENDENT_SOURCE_REPLAY_BEGIN")
+    plan=entry.run_manifest(folder/"manifest.json",plan_only=True,
+        **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
+    if _prepare_timing is not None:_prepare_timing("V436_INDEPENDENT_SOURCE_REPLAY_END")
     need(plan["budget_source"]=="ADMITTED_SELECTED_FRESH_SEASON_B8_V436"
          and plan["base_B"]==typed["base_B"]
          and plan["final_T"]==typed["final_T"]

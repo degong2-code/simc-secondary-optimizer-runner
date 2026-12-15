@@ -288,7 +288,8 @@ def find_verified_installed_season_environment(
         require_unique_unqualified=False,
         required_reference_G_track=None,
         exact_catalog_documents=False,
-        required_ordinary_socket_total=None):
+        required_ordinary_socket_total=None,
+        _expected_installed_raw_sha256=None):
     """Read-only, exact-build v217/v212 reuse across all 26 DPS profiles.
 
     Internal catalogue projection can request the already verified
@@ -339,6 +340,11 @@ def find_verified_installed_season_environment(
           season_budget_contract.SHA.fullmatch(
               expected_installed_manifest_sha256) is not None),
          "V216_REUSE_EXPECTED_INSTALL_SHA_INVALID")
+    need(_expected_installed_raw_sha256 is None or
+         (expected_installed_manifest_sha256 is not None and
+          type(_expected_installed_raw_sha256) is str and
+          season_budget_contract.SHA.fullmatch(_expected_installed_raw_sha256) is not None),
+         "V216_REUSE_EXPECTED_RAW_SHA_SCOPE_INVALID")
     need(required_reference_G_track in (
              None,"general","fury_dual_2h"),
          "V216_REUSE_G_REFERENCE_TRACK_INVALID")
@@ -395,7 +401,10 @@ def find_verified_installed_season_environment(
         try:
             if file.stat().st_size>MAX_RECEIPT_BYTES:
                 continue
-            doc,_=environment_manifest.read_json(file,MAX_RECEIPT_BYTES)
+            doc,installed_raw_sha=environment_manifest.read_json(file,MAX_RECEIPT_BYTES)
+            if (_expected_installed_raw_sha256 is not None and
+                    installed_raw_sha!=_expected_installed_raw_sha256):
+                continue
             # A decoded receipt is only a locator here. Exclude unrelated
             # build/level/track/SHA before expensive manifest verification.
             # No field from a rejected receipt is used as budget evidence.
