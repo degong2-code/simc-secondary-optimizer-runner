@@ -6935,6 +6935,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
         import lab178_parallel_group as parallel
         return {"schema":SCHEMA,"session_token":key,
                 "parallel_cpu_capacity":parallel.available_cpu_count(),
+                "parallel_supported_revision":parallel.SUPPORTED_REVISION,
                 "supported":[{"class":cl,"spec":spec}
                              for cl,spec in sessions.SUPPORTED],
                 "local_only":True,

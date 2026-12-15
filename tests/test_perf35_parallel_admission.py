@@ -1,5 +1,7 @@
 """Product-boundary regression: explicit opt-in, no new SimC process."""
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -56,6 +58,51 @@ class ParallelAdmission(unittest.TestCase):
                     'revision':parallel.SUPPORTED_REVISION})
                 with self.assertRaisesRegex(RuntimeError,'reached existing source boundary'):jobs.longrun_prepare(selected)
                 self.assertEqual(prepare.call_count,2)
+
+
+    def test_bootstrap_exposes_existing_revision_policy_without_native(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app=web.create_app(root=pathlib.Path(tmp)/'runs')
+            route=next(r for r in app.routes if r.path=='/api/v1/bootstrap')
+            with mock.patch.object(parallel,'available_cpu_count',return_value=16):
+                doc=route.endpoint()
+            self.assertEqual(doc['parallel_cpu_capacity'],16)
+            self.assertEqual(doc['parallel_supported_revision'],parallel.SUPPORTED_REVISION)
+
+    @unittest.skipUnless(shutil.which('node'),'Node unavailable for UI regression')
+    def test_revision_ui_admission_and_preserved_stale_intent(self):
+        script=r"""
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('runner/webui/app.js','utf8');
+const a=source.indexOf('function parallelRevisionAvailable(){'),
+      b=source.indexOf('function setExecutionReviewControls(source){',a);
+assert(a>=0&&b>a);
+const supported='b'.repeat(40),state={parallelSupportedRevision:supported,parallelCpuCapacity:16};
+const workers={value:'1',options:[1,2,3,4].map(n=>({value:String(n)}))};
+const nodes={revision:{value:'a'.repeat(40)},'execution-parallel-workers':workers,
+  'execution-parallel-capacity':{},'execution-report-mode':{value:'lean'},
+  'execution-profileset-size':{value:'64'},'execution-search-method':{value:'cubic24'}};
+vm.runInNewContext(source.slice(a,b)+`
+  syncExecutionReviewControls();
+  assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,1,1,1');
+  assert.equal(Object.hasOwn(readExecutionReviewControls(),'research_parallel_workers'),false);
+  workers.value='4';syncParallelRevisionAvailability();
+  assert.equal(workers.value,'4');
+  assert.throws(()=>readExecutionReviewControls(),e=>e.localInputCode==='LAB178_UNVERIFIED_SIMC_REVISION');
+  nodes.revision.value=supported;syncExecutionReviewControls();
+  assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,0,0,0');
+  assert.equal(readExecutionReviewControls().research_parallel_workers,4);
+  state.parallelCpuCapacity=3;syncParallelRevisionAvailability();
+  assert.equal(workers.options[3].disabled,true);
+  assert.throws(()=>readExecutionReviewControls(),/LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE/);
+  workers.value='1';assert.equal(Object.hasOwn(readExecutionReviewControls(),'research_parallel_workers'),false);
+  state.parallelSupportedRevision=undefined;syncParallelRevisionAvailability();
+  assert.equal(workers.options[1].disabled,true);
+`,{state,$:id=>nodes[id],workers,nodes,supported,assert,syncReportCheckboxes160(){}});
+"""
+        result=subprocess.run([shutil.which('node'),'-'],input=script,text=True,
+            capture_output=True,cwd=pathlib.Path(__file__).resolve().parents[1],timeout=30)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

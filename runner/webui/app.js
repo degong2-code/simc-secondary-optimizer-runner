@@ -1702,6 +1702,25 @@ function bindProgressWorkspace160(){
   syncReportCheckboxes160();
 }
 
+function parallelRevisionAvailable(){
+  const supported=state.parallelSupportedRevision;
+  const revision=$("revision")?.value?.trim().toLowerCase();
+  return typeof supported==="string"&&/^[a-f0-9]{40}$/.test(supported)&&revision===supported;
+}
+function syncParallelRevisionAvailability(){
+  const workers=$("execution-parallel-workers");
+  if(!workers)return;
+  const cap=Number.isInteger(state.parallelCpuCapacity)?state.parallelCpuCapacity:1;
+  const supported=parallelRevisionAvailable();
+  for(const option of workers.options){
+    const n=Number(option.value);
+    option.disabled=n!==1&&(!supported||n>Math.min(4,cap));
+  }
+  const hint=$("execution-parallel-capacity");
+  if(hint)hint.textContent="로컬 가용 논리 프로세서 "+cap+"개 · "+(supported?
+    "연구 지원 최대 4개 · revision 조건 충족":
+    "현재 SimC revision은 병렬 검증 범위 밖입니다. 기존 단일 작업자를 선택하세요.");
+}
 function syncExecutionReviewControls(){
   const mode=$("execution-report-mode"),group=$("execution-profileset-size");
   if(!mode||!group)return;
@@ -1716,10 +1735,7 @@ function syncExecutionReviewControls(){
   if(workers){
     workers.disabled=method?.disabled!==false||method.value!=="cubic24";
     if(workers.disabled)workers.value="1";
-    const cap=Number.isInteger(state.parallelCpuCapacity)?state.parallelCpuCapacity:1;
-    for(const option of workers.options)option.disabled=Number(option.value)>Math.min(4,cap);
-    const hint=$("execution-parallel-capacity");
-    if(hint)hint.textContent="로컬 가용 논리 프로세서 "+cap+"개 · 연구 지원 최대 4개 · 검증된 SimC revision 전용";
+    syncParallelRevisionAvailability();
   }
   syncReportCheckboxes160();
 }
@@ -1743,6 +1759,9 @@ function readExecutionReviewControls(){
     out.research_cubic24=true;
     const workers=$("execution-parallel-workers");
     if(workers&&workers.value!=="1"){
+      if(!parallelRevisionAvailable())throw Object.assign(
+        Error("현재 SimC revision은 병렬 검증 범위 밖입니다. CPU 작업자를 기존 단일 작업자로 변경하세요."),
+        {localInputCode:"LAB178_UNVERIFIED_SIMC_REVISION"});
       const n=Number(workers.value);
       if(!Number.isInteger(n)||n<2||n>4||n>(state.parallelCpuCapacity||1))throw Error("LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE");
       out.research_parallel_workers=n;
@@ -6815,6 +6834,7 @@ function clearUserBlocker(){
 function buttonState(active=false,ready=false) {
   state.running=active;
   const busy=state.busy;
+  syncParallelRevisionAvailability();
   window.ssfindoutAddonARefreshAdmission?.();
   window.ssfindoutAddonBRefreshAdmission?.();
   const unresolved=Boolean(state.pendingStartId)||state.executionStatusUncertain;
@@ -12641,6 +12661,7 @@ function registerHandlers() {
     $(id).addEventListener("input",()=>{
       if(state.lastUserBlocker){clearUserBlocker();buttonState(state.running,state.longrunResultReady);}
       if(id==="binary"||id==="revision")state.simcBuildObservation=null;
+      if(id==="revision")syncParallelRevisionAvailability();
       if(id==="revision"||id==="season-game-build"){seasonModuleReadSequence++;renderSeasonModules();}
       if(id!=="season-game-build")state.simcConnectionObservation=null;
       if(id!=="season-game-build")
@@ -13047,6 +13068,7 @@ async function initialize() {
     const boot=await api("/api/v1/bootstrap",{publicRoute:true});
     state.token=boot.session_token;
     state.parallelCpuCapacity=Number.isInteger(boot.parallel_cpu_capacity)&&boot.parallel_cpu_capacity>=1?boot.parallel_cpu_capacity:1;
+    state.parallelSupportedRevision=boot.parallel_supported_revision;
     syncExecutionReviewControls();
     const workspace=boot.environment_workspace;
     renderEnvironmentWorkspace(workspace);
