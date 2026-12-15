@@ -65,6 +65,12 @@ def checked_cubic24(value,group_size):
          "LAB154_CUBIC24_REQUIRES_EXPLICIT_GROUP_AT_LEAST_24")
     return True
 
+def checked_parallel_workers(value,cubic,group_size):
+    """Explicit opt-in CPU cap only; absence keeps the legacy identity."""
+    checked_cubic24(cubic,group_size)
+    need(type(value) is int and 2<=value<=4,"LAB179_PARALLEL_WORKERS_2_TO_4_REQUIRED")
+    return value
+
 def text_token(val,label,nullable=False):
     if val is None and nullable:return None
     need(type(val) is str and bool(TOKEN_RE.fullmatch(val)),label+"_TOKEN")
