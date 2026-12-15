@@ -66,7 +66,8 @@ class PositiveInstalledOil(unittest.TestCase):
                 lookup.assert_called_once_with(
                     root,334,expected_game_build="12.1.5.70783",
                     expected_installed_manifest_sha256=doc["manifest_sha256"],
-                    selected_oil_item_ids_by_hand={"main_hand":243734})
+                    selected_oil_item_ids_by_hand={"main_hand":243734},
+                    _expected_installed_raw_sha256=hashlib.sha256(pathlib.Path(selection["installed_environment_path"]).read_bytes()).hexdigest())
                 self.assertEqual(admitted["season_budget"]["fixed_O"],
                                  doc["official_O"])
                 self.assertEqual(admitted["season_budget"]["base_B"],3150)

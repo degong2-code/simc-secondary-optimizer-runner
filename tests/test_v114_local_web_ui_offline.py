@@ -2456,7 +2456,7 @@ assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION
         self.assertIn("cache-only",js.text)
         self.assertIn("result",js.text)
         self.assertIn('"/api/v1/longrun/start"',js.text)
-        self.assertIn('if(!window.confirm(warning+"이 PC에서 최적화를 시작할까요?',js.text)
+        self.assertIn("if(!await requestCalculationConsent118({title:'최적 스탯 찾기'",js.text)
         self.assertIn('이 효과를 제외한 DPS 조건으로 계산합니다.',js.text)
         self.assertEqual(self.client.get("/assets/missing.js").status_code,403)
 
@@ -3578,7 +3578,12 @@ const scope={game_build:"12.1.5.70961",target_ilevel:334,
 const zero={crit_rating:0,haste_rating:0,mastery_rating:0,versatility_rating:0};
 const base={web_environment_scope:scope,G:2850,J:92,F:165,B:3107,T:3107,O:zero};
 const root=node("season-environment-status-facts");
-function values(){return root.children[1].children.map(row=>row.children[1]);}
+function values(){
+  const main=root.children[1].children;
+  const details=root.children.find(e=>e.className==="fold lab119-budget-details");
+  assert(details,"verified budget remains available in its collapsed details");
+  return [...main,...details.children[1].children].map(row=>row.children[1]);
+}
 displaySeasonEnvironmentFacts(base);
 assert.equal(root.dataset.state,"ok");
 assert.equal(values()[2].textContent,"G 2850 · J 92 · F 165 · O 0");

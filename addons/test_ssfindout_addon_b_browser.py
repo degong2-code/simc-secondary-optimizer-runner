@@ -217,7 +217,7 @@ def main():
             click("addon-b-create")
             wait.until(lambda d:"대기 2" in find("addon-b-status").text)
             wait.until(lambda d:"다중 대상 3명 · 240초" in find("addon-b-plan").text)
-            assert "128회" in find("addon-b-plan").text
+            assert "저장된 특성 2개" in find("addon-b-plan").text
             assert driver.execute_script("return window.addonBPreparationCalls")==3
             files=list((home/"runs"/"_addon_b_campaigns").glob("*/campaign.sqlite3"))
             files=[p for p in files if p!=first[0]]
@@ -227,6 +227,7 @@ def main():
             for plan in plans:
                 expected=dict(request["controls"],talents=plan["controls"]["talents"])
                 assert plan["start_request"]["controls"]==expected
+                assert plan["start_request"]["max_native_calls"]==64
                 assert plan["evidence"]["observations"]==5
             assert driver.execute_script("return performance.getEntriesByType('resource').filter(e=>e.name.includes('/advance')).length")==0
             key=files[0].parent.name

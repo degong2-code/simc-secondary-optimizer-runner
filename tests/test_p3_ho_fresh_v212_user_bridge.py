@@ -106,7 +106,8 @@ class FreshInstalledV096Bridge(unittest.TestCase):
             # v096 resolves the real installed parent before its finder call.
             verify.assert_called_once_with(
                 root.resolve(),334,expected_game_build="12.1.5.70783",
-                expected_installed_manifest_sha256=doc["manifest_sha256"])
+                expected_installed_manifest_sha256=doc["manifest_sha256"],
+                _expected_installed_raw_sha256=__import__("hashlib").sha256(path.read_bytes()).hexdigest())
             self.assertTrue(result["fresh_v212_installed"])
             self.assertEqual(result["season_budget"]["base_B"],3150)
             self.assertEqual(result["season_source_identity"][

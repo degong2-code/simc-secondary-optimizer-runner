@@ -86,7 +86,8 @@ class ManualPositiveOilInstalledBridge(unittest.TestCase):
                 root.resolve(),334,expected_game_build="12.1.5.70783",
                 expected_installed_manifest_sha256=
                     selection["installed_manifest_sha256"],
-                selected_oil_item_ids_by_hand={"main_hand":243734})
+                selected_oil_item_ids_by_hand={"main_hand":243734},
+                _expected_installed_raw_sha256=__import__("hashlib").sha256(pathlib.Path(selection["installed_environment_path"]).read_bytes()).hexdigest())
         return result
 
     def test_manual_T_retarget_and_original_profile_owner_exactly_once(self):

@@ -36,9 +36,10 @@ const document={querySelectorAll(x){
 let scrolls=0,contextChecks=0;
 const window={scrollTo(){scrolls++;}};
 const state={session:null};
-const api=Function("state","$","document","window","designEnsureResultContext",nav+
+const api=Function("state","$","document","window","designEnsureResultContext",
+  "progressAvailable160","calculationConsent118","renderProgressWorkspace160","designUi",nav+
   "\nreturn {resultsAvailable,switchView,refreshResultNavigation,getView:()=>currentView};")(
-  state,id=>items[id],document,window,()=>{contextChecks++;});
+  state,id=>items[id],document,window,()=>{contextChecks++;},()=>false,null,()=>{},{ready:false});
 assert.strictEqual(api.resultsAvailable(),false);
 api.refreshResultNavigation();
 assert.strictEqual(items["results-nav-btn"].hidden,true);

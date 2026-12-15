@@ -19,6 +19,7 @@ function element(tag="div") {
     },
     getClientRects(){return [];},
     getBoundingClientRect(){return {top:0,bottom:0,left:0,right:0,width:0,height:0,x:0,y:0};},
+    get childElementCount(){return this.children.filter(c=>c&&typeof c==="object"&&c.tagName).length;},
     get firstChild(){return this.children[0]??null;},
     get lastChild(){return this.children[this.children.length-1]??null;},
     get value(){return this._value??"";},
@@ -40,6 +41,11 @@ function element(tag="div") {
       }
     },
     appendChild(item){this.append(item);return item;},
+    prepend(...items){
+      for(const item of items)if(item&&typeof item==="object"&&item.parentNode)item.remove();
+      this.children.unshift(...items);
+      for(const item of items)if(item&&typeof item==="object")item.parentNode=this;
+    },
     before(...items){
       const parent=this.parentNode;if(!parent)return;
       for(const item of items)if(item&&typeof item==="object"&&item.parentNode)item.remove();
