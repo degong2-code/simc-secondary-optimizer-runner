@@ -8,9 +8,12 @@ import math, statistics
 METHODS=('global56','region24','cubic24')
 
 SCHEMA="lab135_method_screen_research_v1"
-def plans(rows,*,method,total,lower,upper,scout_iterations=56,confirmation_iterations=320):
+def plans(rows,*,method,total,lower,upper,scout_iterations=56,confirmation_iterations=320,domain=None):
     lower,upper=tuple(lower),tuple(upper)
     seen,ids=base._best_by_vector(rows,total,lower,upper)
+    if domain is not None:
+        domain.validate_geometry(total,lower,upper)
+        base.need(all(domain.feasible(v) for v in seen),"LAB184_OBSERVATION_OUTSIDE_DOMAIN")
     n=len(rows)
     base.need(method in METHODS,"LAB135_METHOD")
     base.need(n in ((0,56,64) if method=="global56" else (0,24,40,56,64)),"LAB135_EXACT_WAVE_BOUNDARY")
@@ -19,8 +22,8 @@ def plans(rows,*,method,total,lower,upper,scout_iterations=56,confirmation_itera
     chosen=[]
     mode=""
     if n==0:
-        pool=set(base._global_pool(total,lower,upper,96))
-        p=base._apportion(total,lower,upper,(1,1,1,1))
+        pool=set(_pool(domain,total,lower,upper,96))
+        p=domain.balanced(base) if domain is not None else base._apportion(total,lower,upper,(1,1,1,1))
         chosen.append(p);pool.discard(p)
         while len(chosen)<(56 if method=="global56" else 24) and pool:
             p=max(pool,key=lambda v:(min(base._distance(v,x) for x in chosen),tuple(-x for x in v)))
@@ -39,7 +42,7 @@ def plans(rows,*,method,total,lower,upper,scout_iterations=56,confirmation_itera
         for v in anchors:
             local=set()
             for f in fractions:
-                local.update(p for p,_ in base._bounded_fraction_neighbors(v,max(1,round(total*f)),total,lower,upper,points))
+                local.update(p for p,_ in _neighbors(domain,v,max(1,round(total*f)),total,lower,upper,points))
             pools.append(local)
         while len(chosen)<count:
             advanced=False
@@ -52,12 +55,13 @@ def plans(rows,*,method,total,lower,upper,scout_iterations=56,confirmation_itera
             if not advanced:break
         # Exhausted local geometry: use existing global maximin, not fake data.
         while len(chosen)<count:
-            p=base._unobserved_global_maximin(total,lower,upper,32,points|set(chosen))
+            p=(domain.maximin(base,32,points|set(chosen)) if domain is not None else
+               base._unobserved_global_maximin(total,lower,upper,32,points|set(chosen)))
             if p is None:break
             chosen.append(p)
         mode="MEASURED_REGIONAL_16" if n==24 else "MEASURED_FINE_16"
         if method=="cubic24":
-            chosen=_model_batch(seen,chosen,total,lower,upper,coarse=n==24)
+            chosen=_model_batch(seen,chosen,total,lower,upper,coarse=n==24,domain=domain)
             mode="CUBIC_DIVERSE_REGIONAL_16" if n==24 else "CUBIC_DIVERSE_FINE_16"
     else:
         # Retain observed leader and optimistic challenger, then diverse
@@ -75,9 +79,19 @@ def plans(rows,*,method,total,lower,upper,scout_iterations=56,confirmation_itera
         mode="MEASURED_CONFIRM_8"
     count=({0:56,56:8} if method=="global56" else {0:24,24:16,40:16,56:8})[n]
     base.need(len(chosen)==count and len(set(chosen))==count,"LAB135_WAVE_POOL_TOO_SMALL_USE_ORDINARY_POLICY")
+    if domain is not None:
+        base.need(all(domain.feasible(v) for v in chosen),"LAB184_PROPOSAL_OUTSIDE_DOMAIN")
     it=confirmation_iterations if n==56 else scout_iterations
     base.need(all(base.legacy.eligible(v,total,lower,upper) and (v,it) not in ids for v in chosen),"LAB135_WAVE_IDENTITY")
     return [{"index":n+i,"phase":"precision" if n==56 else "scout","target":base.legacy.to_target(v),"iterations":it,"decision":mode} for i,v in enumerate(chosen)]
+
+def _pool(domain,total,lower,upper,count):
+    return (base._global_pool(total,lower,upper,count) if domain is None
+            else domain.global_pool(base,count))
+
+def _neighbors(domain,v,step,total,lower,upper,points):
+    return (base._bounded_fraction_neighbors(v,step,total,lower,upper,points)
+            if domain is None else domain.neighbors(base,v,step,points))
 
 def _fit(seen,total):
     # Same features, ridge and weighting as historical v312, without its
@@ -101,12 +115,12 @@ def _fit(seen,total):
     base.need(all(math.isfinite(x) for x in coef),"LAB135_MODEL_NONFINITE")
     return center,coef
 
-def _model_batch(seen,regional,total,lower,upper,*,coarse):
+def _model_batch(seen,regional,total,lower,upper,*,coarse,domain=None):
     # Fixed quota: 4 measured regional points, 8 model-ranked diverse
     # points, 4 uncertainty/diversity points. Geometry and model predictions
     # never enter the observation list. No additional Native or fit per pick.
     fitted=_fit(seen,total);points=set(seen)
-    pool=set(base._global_pool(total,lower,upper,256))
+    pool=set(_pool(domain,total,lower,upper,256))
     pool.update(regional)
     ranked=sorted(seen,key=lambda v:(-(seen[v]["dps_mean"]-.5*seen[v]["dps_sem"]),v))
     anchors=[]
@@ -117,7 +131,7 @@ def _model_batch(seen,regional,total,lower,upper,*,coarse):
     fractions=(.12,.06,.03) if coarse else (.06,.03,.015,.0075)
     for v in anchors:
         for f in fractions:
-            pool.update(p for p,_ in base._bounded_fraction_neighbors(v,max(1,round(total*f)),total,lower,upper,points))
+            pool.update(p for p,_ in _neighbors(domain,v,max(1,round(total*f)),total,lower,upper,points))
     pool-=points
     # Refine near predicted peaks too; retain measured regional alternatives.
     predicted=sorted(pool,key=lambda v:(-model._predict(fitted,v,total),v))
@@ -128,7 +142,7 @@ def _model_batch(seen,regional,total,lower,upper,*,coarse):
             if len(peaks)==4:break
     for v in peaks:
         for f in fractions[-2:]:
-            pool.update(p for p,_ in base._bounded_fraction_neighbors(v,max(1,round(total*f)),total,lower,upper,points))
+            pool.update(p for p,_ in _neighbors(domain,v,max(1,round(total*f)),total,lower,upper,points))
     pool-=points
     scale=max(1.,max(r["dps_mean"] for r in seen.values()))
     ceiling=scale*1.02
