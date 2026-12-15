@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-import lab178_parallel_group as parallel
+import lab178_parallel_group as v1
+import parallel_native_contract as parallel
 import v106_user_session_controller as sessions
 import v113_local_web_api as web
 
@@ -32,18 +33,17 @@ class ParallelAdmission(unittest.TestCase):
         with self.assertRaises(ValueError):
             sessions.user_scenario(dict(c,research_parallel_workers=4,research_cubic24=False))
 
-    def test_wrong_revision_stops_before_source_preparation(self):
+    def test_incomplete_revision_stops_before_source_preparation(self):
         with tempfile.TemporaryDirectory() as tmp:
             jobs=web.LocalJobs(pathlib.Path(tmp)/'runs')
             c=dict(self.controls(),research_parallel_workers=4)
-            r=web.LongRunStartRequest(controls=c,binary='not-executed',revision='a'*40,
+            r=web.LongRunStartRequest(controls=c,binary='not-executed',revision='a'*7,
                 installed_season_game_build='12.1.7.71423',installed_manifest_sha256='b'*64,
                 max_native_calls=64)
             with mock.patch.object(jobs,'prepare_with_internal_special_L') as prepare:
                 with self.assertRaises(web.HTTPException) as caught:jobs.longrun_prepare(r)
                 self.assertEqual(caught.exception.status_code,422)
-                self.assertEqual(caught.exception.detail['code'],'LAB178_UNVERIFIED_SIMC_REVISION')
-                self.assertEqual(caught.exception.detail['supported_revision'],parallel.SUPPORTED_REVISION)
+                self.assertEqual(caught.exception.detail['code'],'PARALLEL_FULL_SIMC_REVISION_REQUIRED')
                 prepare.assert_not_called()
 
     def test_revision_guard_does_not_change_ordinary_admission(self):
@@ -55,7 +55,7 @@ class ParallelAdmission(unittest.TestCase):
             with mock.patch.object(jobs,'prepare_with_internal_special_L',side_effect=RuntimeError('reached existing source boundary')) as prepare:
                 with self.assertRaisesRegex(RuntimeError,'reached existing source boundary'):jobs.longrun_prepare(r)
                 selected=r.model_copy(update={'controls':dict(r.controls,research_parallel_workers=4),
-                    'revision':parallel.SUPPORTED_REVISION})
+                    'revision':'b'*40})
                 with self.assertRaisesRegex(RuntimeError,'reached existing source boundary'):jobs.longrun_prepare(selected)
                 self.assertEqual(prepare.call_count,2)
 
@@ -67,7 +67,23 @@ class ParallelAdmission(unittest.TestCase):
             with mock.patch.object(parallel,'available_cpu_count',return_value=16):
                 doc=route.endpoint()
             self.assertEqual(doc['parallel_cpu_capacity'],16)
-            self.assertEqual(doc['parallel_supported_revision'],parallel.SUPPORTED_REVISION)
+            self.assertEqual(doc['parallel_contract'],parallel.CONTRACT)
+
+    def test_sealed_executor_selection_preserves_historical_v1(self):
+        revision='c'*40
+        adapter,mode=parallel.select(revision,4)
+        self.assertIs(adapter,parallel)
+        self.assertEqual(parallel.select(revision,4,mode),(adapter,mode))
+        old={"schema":v1.SCHEMA,"workers":4,"child_threads":1,
+             "source_sha256":v1.sha(pathlib.Path(v1.__file__).read_bytes()),
+             "requested_iterations_preserved":True,"counted_samples_preserved":True}
+        self.assertIs(parallel.select(v1.SUPPORTED_REVISION,4,old)[0],v1)
+        self.assertIs(parallel.select(v1.SUPPORTED_REVISION,4)[0],parallel)
+        for stale in (old,dict(mode,source_sha256='0'*64),
+                      dict(mode,validator_source_sha256='0'*64),
+                      dict(mode,contract='unknown')):
+            with self.subTest(stale=stale),self.assertRaises(ValueError):
+                parallel.select(revision,4,stale)
 
     @unittest.skipUnless(shutil.which('node'),'Node unavailable for UI regression')
     def test_revision_ui_admission_and_preserved_stale_intent(self):
@@ -77,9 +93,9 @@ const source=fs.readFileSync('runner/webui/app.js','utf8');
 const a=source.indexOf('function parallelRevisionAvailable(){'),
       b=source.indexOf('function setExecutionReviewControls(source){',a);
 assert(a>=0&&b>a);
-const supported='b'.repeat(40),state={parallelSupportedRevision:supported,parallelCpuCapacity:16};
+const supported='b'.repeat(40),state={parallelContract:'native_result_validated_v2',parallelCpuCapacity:16};
 const workers={value:'1',options:[1,2,3,4].map(n=>({value:String(n)}))};
-const nodes={revision:{value:'a'.repeat(40)},'execution-parallel-workers':workers,
+const nodes={revision:{value:'a'.repeat(7)},'execution-parallel-workers':workers,
   'execution-parallel-capacity':{},'execution-report-mode':{value:'lean'},
   'execution-profileset-size':{value:'64'},'execution-search-method':{value:'cubic24'}};
 vm.runInNewContext(source.slice(a,b)+`
@@ -88,7 +104,7 @@ vm.runInNewContext(source.slice(a,b)+`
   assert.equal(Object.hasOwn(readExecutionReviewControls(),'research_parallel_workers'),false);
   workers.value='4';syncParallelRevisionAvailability();
   assert.equal(workers.value,'4');
-  assert.throws(()=>readExecutionReviewControls(),e=>e.localInputCode==='LAB178_UNVERIFIED_SIMC_REVISION');
+  assert.throws(()=>readExecutionReviewControls(),e=>e.localInputCode==='PARALLEL_FULL_SIMC_REVISION_REQUIRED');
   nodes.revision.value=supported;syncExecutionReviewControls();
   assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,0,0,0');
   assert.equal(readExecutionReviewControls().research_parallel_workers,4);
@@ -96,7 +112,7 @@ vm.runInNewContext(source.slice(a,b)+`
   assert.equal(workers.options[3].disabled,true);
   assert.throws(()=>readExecutionReviewControls(),/LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE/);
   workers.value='1';assert.equal(Object.hasOwn(readExecutionReviewControls(),'research_parallel_workers'),false);
-  state.parallelSupportedRevision=undefined;syncParallelRevisionAvailability();
+  state.parallelContract=undefined;syncParallelRevisionAvailability();
   assert.equal(workers.options[1].disabled,true);
 `,{state,$:id=>nodes[id],workers,nodes,supported,assert,syncReportCheckboxes160(){}});
 """

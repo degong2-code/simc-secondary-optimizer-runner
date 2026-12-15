@@ -5097,13 +5097,13 @@ class LocalJobs:
                 request.installed_season_game_build is None):
             raise HTTPException(422,detail={"code":
                 "WEB_PRIMARY_VERIFIED_SEASON_INSTALL_REQUIRED"})
-        # Reject an unsupported explicit parallel opt-in before costly source
-        # preparation. The sealed worker independently verifies the revision.
+        # New experimental mode uses the actual Native wave contract, not a
+        # revision allowlist. Require a full declared commit before preparation.
         if "research_parallel_workers" in request.controls:
-            import lab178_parallel_group as parallel
-            if request.revision.lower()!=parallel.SUPPORTED_REVISION:
-                raise HTTPException(422,detail={"code":"LAB178_UNVERIFIED_SIMC_REVISION",
-                    "supported_revision":parallel.SUPPORTED_REVISION})
+            import parallel_native_contract as parallel
+            try:parallel.checked_revision(request.revision)
+            except ValueError as exc:
+                raise HTTPException(422,detail={"code":str(exc)}) from None
         params=UserRequest(
             controls=request.controls,binary=request.binary,
             revision=request.revision,static_cache=request.static_cache,
@@ -6932,10 +6932,10 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
 
     @app.get("/api/v1/bootstrap")
     def browser_bootstrap():
-        import lab178_parallel_group as parallel
+        import parallel_native_contract as parallel
         return {"schema":SCHEMA,"session_token":key,
                 "parallel_cpu_capacity":parallel.available_cpu_count(),
-                "parallel_supported_revision":parallel.SUPPORTED_REVISION,
+                "parallel_contract":parallel.CONTRACT,
                 "supported":[{"class":cl,"spec":spec}
                              for cl,spec in sessions.SUPPORTED],
                 "local_only":True,

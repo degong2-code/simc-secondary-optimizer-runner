@@ -652,17 +652,14 @@ def run(context, flask_vector, binary, output, *,
             "ordinary_portable_cache_admission":False}
     if research_parallel_workers is not None:
         import functools
-        import lab178_parallel_group as parallel
-        parallel.checked_workers(research_parallel_workers)
-        need(identity["revision"]==parallel.SUPPORTED_REVISION,
-             "LAB178_UNVERIFIED_SIMC_REVISION")
+        import parallel_native_contract as parallel_contract
+        prior_path=output/"V291_SESSION.json"
+        prior_mode=(read_json(prior_path).get("experimental_profileset_parallel")
+                    if prior_path.exists() else None)
+        parallel,mode=parallel_contract.select(identity["revision"],research_parallel_workers,prior_mode)
         execute_group=functools.partial(parallel.execute_or_replay,
                                        workers=research_parallel_workers)
-        seal["experimental_profileset_parallel"]={
-            "schema":parallel.SCHEMA,"workers":research_parallel_workers,
-            "child_threads":1,"source_sha256":hashlib.sha256(
-                pathlib.Path(parallel.__file__).read_bytes()).hexdigest(),
-            "requested_iterations_preserved":True,"counted_samples_preserved":True}
+        seal["experimental_profileset_parallel"]=mode
     if research_cubic24:
         import lab135_method_policy as cubic
         cubic_kwargs,cubic_initial=cubic_preflight(context,flask_vector,output,

@@ -328,9 +328,8 @@ def establish(folder, budget, *, _prepare_timing=None):
         durable.cubic_preflight(prepared["context"],prepared["flask"],
             prepared["paths"]["output_dir"],max_native_calls=budget,group_size=group_size)
     if workers is not None:
-        import lab178_parallel_group as parallel
-        need(prepared["context"]["identity"]["revision"]==parallel.SUPPORTED_REVISION,
-             "LAB178_UNVERIFIED_SIMC_REVISION")
+        import parallel_native_contract as parallel
+        parallel.checked_revision(prepared["context"]["identity"]["revision"])
     document = {"schema": SCHEMA, "native_budget": budget,
                 "manifest_sha256": source_identity(folder)}
     if existing is None:

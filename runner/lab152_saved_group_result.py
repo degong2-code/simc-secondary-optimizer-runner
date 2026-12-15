@@ -41,14 +41,11 @@ def resolve(output, rows, winner, identity, saved, report):
     parallel_mode=seal.get("experimental_profileset_parallel")
     execution_schema=group.SCHEMA
     if workers is not None:
-        import lab178_parallel_group as parallel
-        need(type(workers) is int and 2<=workers<=4 and
-             type(parallel_mode) is dict and parallel_mode.get("schema")==parallel.SCHEMA and
-             parallel_mode.get("workers")==workers and parallel_mode.get("child_threads")==1 and
-             parallel_mode.get("source_sha256")==group.sha(pathlib.Path(parallel.__file__).read_bytes()) and
-             ctx["revision"]==parallel.SUPPORTED_REVISION and
-             report.get("experimental_profileset_parallel",{}).get("workers")==workers,
-             "PARALLEL_SESSION_BINDING")
+        import parallel_native_contract as parallel_contract
+        need(type(parallel_mode) is dict,"PARALLEL_SESSION_BINDING")
+        parallel,expected_mode=parallel_contract.select(ctx["revision"],workers,parallel_mode)
+        shown=report.get("experimental_profileset_parallel",{})
+        need(all(shown.get(k)==v for k,v in expected_mode.items()),"PARALLEL_SESSION_BINDING")
         execution_schema=parallel.SCHEMA
     else:
         need(parallel_mode is None,"PARALLEL_SESSION_BINDING")
