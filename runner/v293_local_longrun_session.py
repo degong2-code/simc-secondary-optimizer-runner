@@ -451,6 +451,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
     if case_timing_trace and not cache_only and not portable_archive:
         import time
         started=time.perf_counter()
+        started_epoch=time.time()
         marks=[]
         def timing(name):
             if len(marks)<64:
@@ -463,7 +464,16 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     "status":status,"marks":marks},allow_nan=False),flush=True)
             except (OSError,ValueError):
                 pass  # A diagnostic log failure must not affect the worker.
+        def emit_group_run_timing(status):
+            try:
+                print("V293_WORKER_GROUP_RUN_TIMING "+json.dumps({
+                    "schema":"v293_worker_group_run_timing_v1",
+                    "status":status,"started_utc_epoch":started_epoch,
+                    "observed_utc_epoch":time.time(),"marks":marks},allow_nan=False),flush=True)
+            except (OSError,ValueError):
+                pass  # Same diagnostic-only boundary as the preparation log.
     preparation_logged=False
+    grouped_trace=False
     try:
         with sessions.worker_lock(folder):
             acquired = True
@@ -472,6 +482,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
             need(saved is not None and saved["native_budget"] == budget,
                  "V293_SESSION_CONFIG_NOT_SEALED")
             group_size=saved.get("research_profileset_group_size")
+            grouped_trace=timing is not None and group_size is not None
             cubic=saved.get("research_cubic24",False)
             workers=saved.get("research_parallel_workers")
             need((group_size,cubic,workers)==requested_execution_mode(folder),"LAB153_GROUP_MODE_IMMUTABLE")
@@ -500,6 +511,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     max_native_calls=budget)
             else:
                 failure_stage = "NATIVE_OR_REPLAY"
+                if grouped_trace:timing("V293_GROUP_RUN_BEGIN")
                 result = durable.run(
                     prepared["context"], prepared["flask"],
                     path["native_binary"], output,
@@ -516,8 +528,12 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                         **({"research_cubic24":True} if cubic else {}),
                         **({"research_parallel_workers":workers} if workers is not None else {})} if group_size is not None else
                        {"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
+            if grouped_trace:timing("V293_GROUP_RUN_END")
             state(folder, result["status"],
                   native_calls=result["new_native_this_invocation"])
+            if grouped_trace:
+                timing("V293_TERMINAL_STATE_WRITTEN")
+                emit_group_run_timing(result["status"])
             return 0
     except Exception as exc:
         if timing is not None and not preparation_logged:
@@ -539,6 +555,9 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                 print("V293_FAILURE_STATE_WRITE_BLOCKED:",
                       type(persist_error).__name__,str(persist_error),
                       file=sys.stderr,flush=True)
+        if grouped_trace and preparation_logged:
+            timing("V293_GROUP_RUN_BLOCKED")
+            emit_group_run_timing("BLOCKED")
         return 3
 
 

@@ -51,7 +51,7 @@ jobs:
       - name: Shared exact socket and enchant metadata (no Native)
         env:
           PYTHONPATH: runner:addons:integration_probes:tests:.
-        run: python -m unittest tests.test_perf26_joint_metadata tests.test_perf27_preparation_metadata tests.test_perf29_shared_code_fingerprint tests.test_perf31_campaign_item_metadata tests.test_perf33_campaign_metadata_failure tests.test_perf35_parallel_admission tests.test_perf38_plan_replay_metadata tests.test_perf39_fresh_launch_metadata tests.test_v436_selected_v096_admission -v
+        run: python -m unittest tests.test_perf26_joint_metadata tests.test_perf27_preparation_metadata tests.test_perf29_shared_code_fingerprint tests.test_perf31_campaign_item_metadata tests.test_perf33_campaign_metadata_failure tests.test_perf35_parallel_admission tests.test_perf38_plan_replay_metadata tests.test_perf39_fresh_launch_metadata tests.test_perf40_group_worker_timing tests.test_v436_selected_v096_admission -v
       - name: Check optional and core JavaScript syntax
         run: |
           node --check addons/ssfindout_addon_a.js
