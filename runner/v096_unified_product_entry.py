@@ -885,7 +885,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
                                    profile, fillers, cache_path, binary,
                                    seed_targets,weapon_layout,
                                    _reuse_verified_cache=False,
-                                   _prepare_timing=None):
+                                   _prepare_timing=None,
+                                   _plan_replay_item_metadata=None):
     """Selected v212 runtime source: re-run actual v098/v432/v434/v435.
 
     A copied SHA-filled numeric preview is never sufficient. Re-read the
@@ -956,6 +957,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
         allow_existing_effect_refresh=False,
         **({"_selected_cache_consumer":capture_cache}
            if _reuse_verified_cache else {}),
+        **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
+           if _plan_replay_item_metadata is not None else {}),
         **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
     if _prepare_timing is not None:_prepare_timing("V098_SELECTED_PREVIEW_END")
     need(computed.get("status")==
@@ -1080,7 +1083,7 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
                if signed is not None else {})}
 
 
-def source(manifest_path, *, _prepare_timing=None):
+def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=None):
     """Build the existing typed and SHA-locked Native context; zero SimC calls."""
     if _prepare_timing is not None:_prepare_timing("V096_SOURCE_BEGIN")
     manifest_path=pathlib.Path(manifest_path).resolve()
@@ -1124,6 +1127,8 @@ def source(manifest_path, *, _prepare_timing=None):
     fillers=read_object(paths["fillers_json"])
     need(type(fillers) is list,"EXACT_FILLER_ROWS_LIST")
     selected_fresh=(SELECTED_FRESH_SEASON_FIELD in user)
+    need(_plan_replay_item_metadata is None or selected_fresh,
+         "B8_PLAN_REPLAY_ITEM_METADATA_SCOPE")
     if not selected_fresh:
         cache=(item_cache.empty_cache() if paths["static_cache_json"] is None
                else item_cache.load(paths["static_cache_json"]))
@@ -1170,6 +1175,8 @@ def source(manifest_path, *, _prepare_timing=None):
             seed_targets=user["seed_targets_B"],
             weapon_layout=user["weapon_layout"],
             _reuse_verified_cache=True,
+            **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
+               if _plan_replay_item_metadata is not None else {}),
             **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
         if selected_fresh else
         _admitted_season_source(
@@ -1444,9 +1451,14 @@ def user_facing_result(report):
             "global_optimum_proven":False}
 
 def run_manifest(manifest_path,*,plan_only=False,cache_only=False,
-                 physical_acceptance_root=None,open_folder=True,_prepare_timing=None):
+                 physical_acceptance_root=None,open_folder=True,_prepare_timing=None,
+                 _plan_replay_item_metadata=None):
+    need(_plan_replay_item_metadata is None or (plan_only and not cache_only),
+         "B8_PLAN_REPLAY_ITEM_METADATA_SCOPE")
     ready=source(manifest_path,**({"_prepare_timing":_prepare_timing}
-        if _prepare_timing is not None else {}))
+        if _prepare_timing is not None else {}),
+        **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
+           if _plan_replay_item_metadata is not None else {}))
     if plan_only:return ready["plan"]
     staged=ready["manifest"].get(STAGE_FIELD) is True
     witness=None

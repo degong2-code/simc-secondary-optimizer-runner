@@ -598,6 +598,18 @@ class SelectedV436Receipt(unittest.TestCase):
                           if pathlib.Path(call.args[0].name)==self.binary]
             self.assertEqual(len(binary_reads),1)
             self.assertIs(prep.call_args.args[3],captured[0])
+            # Exercise the real source dispatcher with a plan-local parse
+            # memo, preserving exact replay verification and cache binding.
+            memo=bootstrap._SelectedPreparationItemMetadata()
+            with mock.patch.object(bootstrap,"preview_from_environment_build",
+                    side_effect=replay) as selected:
+                with self.assertRaisesRegex(RuntimeError,"STOP_BEFORE_NUMERIC_PREP"):
+                    entry.source(self.folder/"manifest.json",_plan_replay_item_metadata=memo)
+                self.assertIs(selected.call_args.kwargs["_plan_replay_item_metadata"],memo)
+                with self.assertRaisesRegex(RuntimeError,"STOP_BEFORE_NUMERIC_PREP"):
+                    entry.source(self.folder/"manifest.json")
+                self.assertNotIn("_plan_replay_item_metadata",selected.call_args.kwargs)
+                self.assertIs(prep.call_args.args[3],captured[-1])
             # A changed cache identity or missing callback cannot reach runtime.
             prep.reset_mock()
             for owner,field in (

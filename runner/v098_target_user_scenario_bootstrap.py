@@ -3182,7 +3182,8 @@ class _SelectedPreparationItemMetadata:
 
     A new preview re-authenticates the pinned receipt and item bytes. Only
     parsing is reused; no profile, mask, budget or admission is reused.
-    This object never reaches persisted sessions or independent replay.
+    The optional materialization-plan replay may reuse only this exact parse.
+    Never persisted, passed to launch, or reused by a worker process.
     """
     def __init__(self):
         self._previous=None
@@ -3336,7 +3337,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                                    _defer_selected_session_key=False,
                                    _selected_cache_consumer=None,
                                    _prepare_timing=None,
-                                   _preparation_item_metadata=None):
+                                   _preparation_item_metadata=None,
+                                   _plan_replay_item_metadata=None):
     """Normal v216 source → v098 preview without manual gear/tier/J/F bundling.
 
     The v216 zero-history Build already compiles v191/v213 gear/tier and
@@ -3371,6 +3373,19 @@ def preview_from_environment_build(user,folder,binary,revision,*,
          allow_existing_effect_refresh and
          (static_special_probe_only or _defer_selected_session_key)),
          "B8_PREPARATION_ITEM_METADATA_SELECTED_START_ONLY")
+    # Only the immediate plan-only v436 materialization replay may borrow
+    # the pure parsed item metadata. Reauthenticate original receipt and raw
+    # bytes on each hit; all profile, budget and source checks run again.
+    need(_plan_replay_item_metadata is None or (
+         type(_plan_replay_item_metadata) is _SelectedPreparationItemMetadata and
+         _preparation_item_metadata is None and selected_items and
+         installed_path is not None and selected_static_cache_path is not None and
+         not allow_existing_effect_refresh and not _defer_selected_session_key and
+         not static_special_probe_only and not plain_trinket_probe_only and
+         callable(_selected_cache_consumer)),
+         "B8_PLAN_REPLAY_ITEM_METADATA_SCOPE")
+    if _plan_replay_item_metadata is not None:
+        _preparation_item_metadata=_plan_replay_item_metadata
     # Internal web plan may leave v435 generation to the actual v106 store.
     # Standalone previews and independent v096 replay keep the default.
     need(type(_defer_selected_session_key) is bool and
@@ -3713,7 +3728,8 @@ def materialize_selected_verified_environment(*,user,folder,binary,revision,
                                              season_controls=None,
                                              exploration_policy=None,
                                              preview_result=None,
-                                             _prepare_timing=None):
+                                             _prepare_timing=None,
+                                             _plan_replay_item_metadata=None):
     """v436: write an EXACT independently replayable selected v096 manifest.
 
     This is the internal selected-only counterpart to the original plain
@@ -3828,6 +3844,8 @@ def materialize_selected_verified_environment(*,user,folder,binary,revision,
         put_once(folder/name,text_data)
     if _prepare_timing is not None:_prepare_timing("V436_INDEPENDENT_SOURCE_REPLAY_BEGIN")
     plan=entry.run_manifest(folder/"manifest.json",plan_only=True,
+        **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
+           if _plan_replay_item_metadata is not None else {}),
         **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
     if _prepare_timing is not None:_prepare_timing("V436_INDEPENDENT_SOURCE_REPLAY_END")
     need(plan["budget_source"]=="ADMITTED_SELECTED_FRESH_SEASON_B8_V436"

@@ -4395,6 +4395,9 @@ class LocalJobs:
                             selected_static_cache_path=resolved_static,
                             season_controls=controls,
                             preview_result=preview,
+                            **({"_plan_replay_item_metadata":_selected_preparation["item_metadata"]}
+                               if _selected_preparation is not None and
+                               "item_metadata" in _selected_preparation else {}),
                             **({"_prepare_timing":lambda name:detail_timing("REPLAY_"+name)}
                                if detail_timing is not None else {})))
                 profile_stage_receipt={
