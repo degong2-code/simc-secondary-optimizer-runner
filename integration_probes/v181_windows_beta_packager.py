@@ -77,6 +77,7 @@ MANDATORY=(
     "runner/v290_multiscale_adaptive_policy.py",
     "runner/v291_durable_multiscale_native_runner.py",
     "runner/lab131_profileset_group.py",
+    "runner/lab178_parallel_group.py",
     "runner/lab135_method_policy.py",
     "runner/lab152_saved_group_result.py",
     "runner/v293_local_longrun_session.py",

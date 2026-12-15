@@ -65,7 +65,11 @@ def config(folder):
          "V293_CONFIG_INVALID_FILE")
     doc = json.loads(path.read_text(encoding="utf8"))
     fields={"schema","native_budget","manifest_sha256"}
-    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size","research_cubic24"} and
+    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size","research_cubic24","research_parallel_workers"} and
+         ("research_parallel_workers" not in doc or
+          (doc.get("research_cubic24") is True and
+           type(doc["research_parallel_workers"]) is int and
+           2<=doc["research_parallel_workers"]<=4)) and
          ("research_cubic24" not in doc or (doc["research_cubic24"] is True and
           doc.get("native_budget")==64 and doc.get("scout_iterations")==56 and
           type(doc.get("research_profileset_group_size")) is int and
@@ -83,16 +87,17 @@ def config(folder):
     return doc
 
 
-def requested_group_mode(folder):
+def requested_execution_mode(folder):
     """Read the actual saved v106 user intent, not the caller's current form."""
     path=pathlib.Path(folder)/"user.json"
     if not path.is_file():
-        return None,False
+        return None,False,None
     user=durable.read_json(path)
     combat=user["combat"]
     if "research_profileset_group_size" not in combat:
-        need("research_cubic24" not in combat,"LAB154_CUBIC_REQUIRES_GROUP")
-        return None,False
+        need("research_cubic24" not in combat and "research_parallel_workers" not in combat,
+             "LAB154_CUBIC_REQUIRES_GROUP")
+        return None,False,None
     identity=durable.read_json(path.parent/"V106_SESSION_IDENTITY.json")
     need(identity.get("schema")==sessions.SCHEMA and identity.get("user")==user and
          sessions.sha(sessions.canonical(identity).encode("utf8"))[:20]==path.parent.name,
@@ -101,7 +106,14 @@ def requested_group_mode(folder):
         combat["research_profileset_group_size"],combat.get("report_options"))
     cubic=(durable.scenario.checked_cubic24(combat["research_cubic24"],size)
            if "research_cubic24" in combat else False)
-    return size,cubic
+    workers=(sessions.bootstrap.checked_parallel_workers(
+        combat["research_parallel_workers"],cubic,size)
+        if "research_parallel_workers" in combat else None)
+    return size,cubic,workers
+
+
+def requested_group_mode(folder):
+    return requested_execution_mode(folder)[:2]
 
 
 def requested_group_size(folder):
@@ -300,12 +312,13 @@ def prepare(folder, budget, *, _prepare_timing=None):
 def establish(folder, budget, *, _prepare_timing=None):
     """Seal one opt-in long-run budget per existing v106 session."""
     existing = config(folder)
-    group_size,cubic=requested_group_mode(folder)
+    group_size,cubic,workers=requested_execution_mode(folder)
     if cubic:
         need(budget==64,"LAB154_EXPLICIT_64_CALL_RESEARCH_BUDGET_REQUIRED")
     if existing is not None:
         need(existing.get("research_profileset_group_size")==group_size and
-             existing.get("research_cubic24",False)==cubic,
+             existing.get("research_cubic24",False)==cubic and
+             existing.get("research_parallel_workers")==workers,
              "LAB153_GROUP_MODE_IMMUTABLE")
         need(existing["native_budget"] == budget,
              "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
@@ -314,6 +327,10 @@ def establish(folder, budget, *, _prepare_timing=None):
     if cubic:
         durable.cubic_preflight(prepared["context"],prepared["flask"],
             prepared["paths"]["output_dir"],max_native_calls=budget,group_size=group_size)
+    if workers is not None:
+        import lab178_parallel_group as parallel
+        need(prepared["context"]["identity"]["revision"]==parallel.SUPPORTED_REVISION,
+             "LAB178_UNVERIFIED_SIMC_REVISION")
     document = {"schema": SCHEMA, "native_budget": budget,
                 "manifest_sha256": source_identity(folder)}
     if existing is None:
@@ -326,6 +343,8 @@ def establish(folder, budget, *, _prepare_timing=None):
             document["research_profileset_group_size"]=group_size
         if cubic:
             document["research_cubic24"]=True
+        if workers is not None:
+            document["research_parallel_workers"]=workers
         durable.atomic(config_path(folder), document)
     return prepared
 
@@ -448,7 +467,8 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                  "V293_SESSION_CONFIG_NOT_SEALED")
             group_size=saved.get("research_profileset_group_size")
             cubic=saved.get("research_cubic24",False)
-            need((group_size,cubic)==requested_group_mode(folder),"LAB153_GROUP_MODE_IMMUTABLE")
+            workers=saved.get("research_parallel_workers")
+            need((group_size,cubic,workers)==requested_execution_mode(folder),"LAB153_GROUP_MODE_IMMUTABLE")
             need(group_size is None or not portable_archive,"LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")
             if timing is not None:timing("V293_PREPARE_BEGIN")
             prepared = prepare(folder, budget,
@@ -487,7 +507,8 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     local_reuse_root=folder.parent if not cache_only else None,
                     open_folder=False,
                     **({"research_profileset_group_size":group_size,
-                        **({"research_cubic24":True} if cubic else {})} if group_size is not None else
+                        **({"research_cubic24":True} if cubic else {}),
+                        **({"research_parallel_workers":workers} if workers is not None else {})} if group_size is not None else
                        {"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
             state(folder, result["status"],
                   native_calls=result["new_native_this_invocation"])
@@ -553,6 +574,8 @@ def read_status(folder, active=False):
         **({"research_cubic24":True,"next_wave_candidates":
             {0:24,24:16,40:16,56:8,64:0}.get(completed)}
            if saved.get("research_cubic24") else {}),
+        **({"research_parallel_workers":saved["research_parallel_workers"]}
+           if "research_parallel_workers" in saved else {}),
         "progress": {
             "status": progress.get("status","NOT_STARTED"),
             "completed_jobs": completed, "planned_jobs": budget,
@@ -636,6 +659,8 @@ def _result_projection(folder,saved,report,result):
                if "experimental_cubic24" in report else {}),
             **({"profileset_execution":report["experimental_profileset_group"]}
                if "experimental_profileset_group" in report else {}),
+            **({"profileset_parallel_execution":report["experimental_profileset_parallel"]}
+               if "experimental_profileset_parallel" in report else {}),
             "confirmed_selected_pair_95":report.get("confirmed_selected_pair_95"),
             "selected_from_multiple_candidates":True,
             "global_optimum_proven":False}
@@ -926,6 +951,9 @@ def export_best(folder,expected_case_key,expected_native_calls):
                     "result.json":row["native_sha256"]},
           "original_bytes":True,"native_calls_now":0,
           "privacy_notice":"Original SimC files may contain character information and local paths. Review before sharing."}
+    if "reported_iterations" in native:
+        meta.update(reported_iterations=native["reported_iterations"],
+                    actual_threads=native["actual_threads"])
     if "external_trinkets" in native:
         meta["external_trinkets"]=native["external_trinkets"]
         meta["native_static_rating_including_known_trinkets"]=native["native_static_rating_including_known_trinkets"]

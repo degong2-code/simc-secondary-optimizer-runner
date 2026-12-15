@@ -1603,7 +1603,7 @@ function executionFacts160(controls,scope="요청"){
   if(!controls||typeof controls!=="object")return [[scope+" 실행 설정","확인 필요"]];
   const p=controls.report_options,group=controls.research_profileset_group_size;
   const mode=!p?"SimC 기본값":p.report_details===false&&p.collect_action_sequence===false?"경량":p.report_details===true&&p.collect_action_sequence===false?"상세":p.report_details===true&&p.collect_action_sequence===true?"상세 + 행동 순서":"확인 필요";
-  return [[scope+" 탐색 방식",controls.research_cubic24===true?"Cubic64":"기존 적응형"],[scope+" 보고서",mode],[scope+" 묶음 실행",Number.isInteger(group)&&group>=2?"최대 "+group+"개":"미사용"]];
+  return [[scope+" 탐색 방식",controls.research_cubic24===true?"Cubic64":"기존 적응형"],[scope+" 보고서",mode],[scope+" 묶음 실행",Number.isInteger(group)&&group>=2?"최대 "+group+"개":"미사용"],...(Number.isInteger(controls.research_parallel_workers)?[[scope+" CPU 작업자",controls.research_parallel_workers+"개"]]:[])];
 }
 function progressAvailable160(){return Boolean(progressWorkspace160?.visible);}
 function replaceProgressOwner160(owner,id){if(progressWorkspace160?.owner===owner&&progressWorkspace160.id!==id){progressWorkspace160=null;renderProgressWorkspace160();refreshResultNavigation();}}
@@ -1627,6 +1627,7 @@ function campaignProgress160(owner,id,snapshot,{planned=null,driving=false,stopp
   const exact=native&&Number.isSafeInteger(native.completed_cases)&&Number.isSafeInteger(native.native_attempts)&&Number.isSafeInteger(native.native_budget)&&native.native_budget>0&&native.completed_cases>=0&&native.completed_cases<=native.native_attempts&&native.native_attempts<=native.native_budget;
   const controls=progressWorkspace160.controls;
   const facts=exact&&Number.isInteger(native.research_profileset_group_size)?[["확정 탐색 방식",native.research_cubic24===true?"Cubic64":"기존 적응형"],["확정 묶음 실행","최대 "+native.research_profileset_group_size+"개"],["확정 보고서","경량"]]:executionFacts160(controls);
+  if(exact&&Number.isInteger(native.research_parallel_workers))facts.push(["확정 CPU 작업자",native.research_parallel_workers+"개"]);
   const rows=known?Object.entries(counts).map(([k,n])=>({label:progressStates160[k],value:n+"개",state:k})):[];
   // B's plan arrives on an existing status-transition read. Its row states
   // must agree with the current aggregate; otherwise show aggregates only.
@@ -1711,6 +1712,15 @@ function syncExecutionReviewControls(){
     method.disabled=group.disabled||Number(group.value)<24;
     if(method.disabled)method.value="legacy";
   }
+  const workers=$("execution-parallel-workers");
+  if(workers){
+    workers.disabled=method?.disabled!==false||method.value!=="cubic24";
+    if(workers.disabled)workers.value="1";
+    const cap=Number.isInteger(state.parallelCpuCapacity)?state.parallelCpuCapacity:1;
+    for(const option of workers.options)option.disabled=Number(option.value)>Math.min(4,cap);
+    const hint=$("execution-parallel-capacity");
+    if(hint)hint.textContent="로컬 가용 논리 프로세서 "+cap+"개 · 연구 지원 최대 4개 · 검증된 SimC revision 전용";
+  }
   syncReportCheckboxes160();
 }
 function readExecutionReviewControls(){
@@ -1731,6 +1741,12 @@ function readExecutionReviewControls(){
   if(method?.value==="cubic24"){
     if(!out.research_profileset_group_size||out.research_profileset_group_size<24)throw Error("EXECUTION_CUBIC24_REQUIRES_LEAN_GROUP24");
     out.research_cubic24=true;
+    const workers=$("execution-parallel-workers");
+    if(workers&&workers.value!=="1"){
+      const n=Number(workers.value);
+      if(!Number.isInteger(n)||n<2||n>4||n>(state.parallelCpuCapacity||1))throw Error("LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE");
+      out.research_parallel_workers=n;
+    }
   }
   return out;
 }
@@ -1751,6 +1767,8 @@ function setExecutionReviewControls(source){
   }else group.value="0";
   const method=$("execution-search-method");
   if(method)method.value=source?.research_cubic24===true?"cubic24":"legacy";
+  const workers=$("execution-parallel-workers");
+  if(workers)workers.value=[2,3,4].includes(source?.research_parallel_workers)?String(source.research_parallel_workers):"1";
   syncExecutionReviewControls();
 }
 function readCombatExecutionControls(){
@@ -9387,6 +9405,7 @@ function renderProgress(data) {
   if(progressWorkspace160?.owner==="ordinary"&&progressWorkspace160.id===state.session){
     const verified=Number.isSafeInteger(p.completed_jobs)&&Number.isSafeInteger(p.planned_jobs)&&p.completed_jobs>=0&&p.planned_jobs>0&&p.completed_jobs<=p.planned_jobs;
     const facts=data.enabled===true?[["확정 탐색 방식",data.research_cubic24===true?"Cubic64":"기존 적응형"],["확정 묶음 실행",data.research_profileset_group_size?"최대 "+data.research_profileset_group_size+"개":"미사용"],...(data.research_profileset_group_size?[["확정 보고서","경량"]]:executionFacts160(progressWorkspace160.controls).filter(([k])=>k.endsWith("보고서")))]:executionFacts160(progressWorkspace160.controls);
+    if(data.enabled===true&&Number.isInteger(data.research_parallel_workers))facts.push(["확정 CPU 작업자",data.research_parallel_workers+"개"]);
     updateProgress160("ordinary",state.session,{visible:!finished&&!(!data.active&&worker.startsWith("PASS")&&data.result_ready),active:Boolean(data.active),paused:cancelled||paused||interrupted,headline:$("run-label").textContent,count:verified?p.completed_jobs:null,limit:verified?p.planned_jobs:null,actualCubic:data.research_cubic24===true,stage:$("stage-text").textContent,facts,evidence:"서버에서 확인된 실행 방식과 요청 보고서를 구분해 표시합니다.",canStop:!$("cancel-btn").disabled,canResume:!$("resume-btn").disabled});
   }
 }
@@ -12574,6 +12593,7 @@ function registerHandlers() {
   bindProgressWorkspace160();
   $("execution-report-mode")?.addEventListener("change",syncExecutionReviewControls);
   $("execution-profileset-size")?.addEventListener("change",syncExecutionReviewControls);
+  $("execution-search-method")?.addEventListener("change",syncExecutionReviewControls);
   syncExecutionReviewControls();
   $("season-module-refresh").addEventListener("click",prepareSeasonModuleModels);
   $("season-module-discover").addEventListener("click",discoverSeasonInputs);
@@ -12592,7 +12612,7 @@ function registerHandlers() {
   const resultBoundInputIds=new Set([
     "class-choice","spec","race","talents","ilevel","manual-t-mode","final_T",
     "max-single-stat-percent","trinket1","trinket2","targets","duration",
-    "combat-variation","combat-fixed-time","execution-report-mode","execution-profileset-size","execution-search-method","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
+    "combat-variation","combat-fixed-time","execution-report-mode","execution-profileset-size","execution-search-method","execution-parallel-workers","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
     "season-target-socket-count","season-existing-special-gem-id",
     "season-selected-flask-id","season-verified-flask",
     "optimizer-oil-enabled","optimizer-oil-use-mode","optimizer-oil-loadout",
@@ -13026,6 +13046,8 @@ async function initialize() {
   try {
     const boot=await api("/api/v1/bootstrap",{publicRoute:true});
     state.token=boot.session_token;
+    state.parallelCpuCapacity=Number.isInteger(boot.parallel_cpu_capacity)&&boot.parallel_cpu_capacity>=1?boot.parallel_cpu_capacity:1;
+    syncExecutionReviewControls();
     const workspace=boot.environment_workspace;
     renderEnvironmentWorkspace(workspace);
     if(workspace){

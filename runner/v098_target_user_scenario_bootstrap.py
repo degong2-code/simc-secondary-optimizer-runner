@@ -50,6 +50,12 @@ STAT_CAP_FIELD="max_single_stat_percent"
 TIER_FIVE=common.TIER_FIVE
 FIFTH_TIER=common.FIFTH_TIER
 
+def checked_parallel_workers(value,cubic,group_size):
+    """Explicit opt-in CPU cap only; absence keeps the legacy identity."""
+    scenario.checked_cubic24(cubic,group_size)
+    scenario.need(type(value) is int and 2<=value<=4,"LAB179_PARALLEL_WORKERS_2_TO_4_REQUIRED")
+    return value
+
 @functools.lru_cache(maxsize=1)
 def _profile_supplier_registry():
     """Historical packaged source path: preserve old receipts/identity."""
@@ -1854,7 +1860,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
     combat=user["combat"]
     required_combat={"targets","duration_seconds","raid_buffs"}
     need(type(combat) is dict and required_combat<=set(combat)<=
-         required_combat|{"power_infusion","vary_combat_length_pct","fixed_time","report_options","research_profileset_group_size","research_cubic24"},
+         required_combat|{"power_infusion","vary_combat_length_pct","fixed_time","report_options","research_profileset_group_size","research_cubic24","research_parallel_workers"},
          "USER_COMBAT_FIELDS")
     need(type(combat["targets"]) is int and 1<=combat["targets"]<=40
          and type(combat["duration_seconds"]) is int
@@ -1876,6 +1882,12 @@ def build(user,folder,binary,revision,static_cache_path=None,
     if "research_cubic24" in combat:
         try:
             scenario.checked_cubic24(combat["research_cubic24"],combat.get("research_profileset_group_size"))
+        except scenario.ScenarioInvalid as exc:
+            raise UserScenarioBlocked(str(exc)) from exc
+    if "research_parallel_workers" in combat:
+        try:
+            checked_parallel_workers(combat["research_parallel_workers"],
+                combat.get("research_cubic24"),combat.get("research_profileset_group_size"))
         except scenario.ScenarioInvalid as exc:
             raise UserScenarioBlocked(str(exc)) from exc
     execution_combat={}

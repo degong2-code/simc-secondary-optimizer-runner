@@ -37,6 +37,21 @@ def resolve(output, rows, winner, identity, saved, report):
     seal=json.loads(read(output/"V291_SESSION.json",2_000_000))
     mode=seal["experimental_profileset_group"]
     ctx=seal["context"]
+    workers=saved.get("research_parallel_workers")
+    parallel_mode=seal.get("experimental_profileset_parallel")
+    execution_schema=group.SCHEMA
+    if workers is not None:
+        import lab178_parallel_group as parallel
+        need(type(workers) is int and 2<=workers<=4 and
+             type(parallel_mode) is dict and parallel_mode.get("schema")==parallel.SCHEMA and
+             parallel_mode.get("workers")==workers and parallel_mode.get("child_threads")==1 and
+             parallel_mode.get("source_sha256")==group.sha(pathlib.Path(parallel.__file__).read_bytes()) and
+             ctx["revision"]==parallel.SUPPORTED_REVISION and
+             report.get("experimental_profileset_parallel",{}).get("workers")==workers,
+             "PARALLEL_SESSION_BINDING")
+        execution_schema=parallel.SCHEMA
+    else:
+        need(parallel_mode is None,"PARALLEL_SESSION_BINDING")
     need(seal["schema"]==durable.SCHEMA and mode["schema"]==group.SCHEMA and
          2<=mode["max_group_size"]<=64 and
          mode["ordinary_portable_cache_admission"] is False and
@@ -57,13 +72,17 @@ def resolve(output, rows, winner, identity, saved, report):
     n=len(plans)
     slot=index-start
     attempt_id=complete["attempt"]
-    need(manifest["schema"]==complete["schema"]==group.SCHEMA and
+    need(manifest["schema"]==complete["schema"]==execution_schema and
          complete["manifest"]==manifest and
          manifest["binary_sha256"]==ctx["binary_sha256"] and
          2<=n<=mode["max_group_size"] and start+n<=len(rows) and
          0<=slot<n and len(results)==len(keys)==len(hashes)==n and
          len(set(keys))==n and type(attempt_id) is int and attempt_id>0,
          "GROUP_MANIFEST")
+    if workers is not None:
+        need(manifest.get("workers")==workers and manifest.get("child_threads")==1 and
+             manifest.get("legacy_source_sha256")==group.sha(pathlib.Path(group.__file__).read_bytes()),
+             "PARALLEL_MANIFEST")
     attempt=root/("attempt_%06d"%attempt_id)
     exit_record=json.loads(read(attempt/"exit.json",64_000))
     need(exit_record==complete["exit"] and exit_record["returncode"]==0,
@@ -71,15 +90,23 @@ def resolve(output, rows, winner, identity, saved, report):
     launch=json.loads(read(attempt/"launch.json",2_000_000))
     batch=read(attempt/"input.simc",2_000_000)
     batch_sha=group.sha(batch)
-    need(launch["schema"]==group.SCHEMA and launch["candidate_count"]==n and
+    need(launch["schema"]==execution_schema and launch["candidate_count"]==n and
          launch["logical_plan"]==manifest and launch["input_sha256"]==batch_sha,
          "BATCH_BINDING")
     # Bind all logical rows to the committed group, without reparsing every
     # child's JSON2 or rereading the potentially large stdout/stderr.
     for i,(plan,native) in enumerate(zip(plans,results)):
         r=rows[start+i]
-        key=group.sha(group.canonical({"schema":group.SCHEMA,"batch":batch_sha,
-                                       "slot":i,"ordinary_key":keys[i]}))
+        key=group.sha(group.canonical({"schema":execution_schema,"batch":batch_sha,
+                                       "slot":i,"ordinary_key":keys[i],
+                                       **({"workers":workers} if workers is not None else {})}))
+        if workers is not None:
+            threads=workers if i==0 else 1
+            need(type(native.get("actual_threads")) is int and native["actual_threads"]==threads and
+                 type(native.get("reported_iterations")) is int and
+                 native["reported_iterations"]==plan["iterations"]+threads-1 and
+                 r.get("actual_threads")==threads and r.get("reported_iterations")==native["reported_iterations"] and
+                 r["samples"]==plan["iterations"]-1,"PARALLEL_ROW_ACCOUNTING")
         need(plan["index"]==r["index"]==start+i and
              r.get("profileset_group_start")==start and
              all(plan[k]==r[k] for k in ("phase","target","iterations")) and
@@ -105,6 +132,9 @@ def resolve(output, rows, winner, identity, saved, report):
     need(cut>0 and lines[cut:cut+2]==
          ["profileset_work_threads=1","profileset_init_threads=1"],"BATCH_SHAPE")
     base=lines[:cut]
+    if workers is not None:
+        need([l for l in base if l.startswith("threads=")]==[f"threads={workers}"],
+             "PARALLEL_BATCH_THREADS")
     parent=numeric.input_parts("\n".join(base)+"\n")
     destinations=[l[6:] for l in base if l.startswith("json2=")]
     need(len(destinations)==1,"BATCH_DESTINATION")
@@ -143,6 +173,8 @@ def resolve(output, rows, winner, identity, saved, report):
             line=key+"="+str(ratings[key[5:]])
         elif key=="json2":
             line="json2="+str(proposed_path)
+        elif key=="threads" and workers is not None:
+            line="threads=1"
         proposed.append(line)
     profile=("\n".join(proposed)+"\n").encode("utf8")
     need(group.sha(profile)==hashes[slot],"ORDINARY_PROPOSAL_HASH")
@@ -166,8 +198,16 @@ def resolve(output, rows, winner, identity, saved, report):
     actual,doc=durable.oil.ingest_native_bytes(request,observed)
     opts=doc["sim"]["options"]
     actual["simc_seed"]=opts["seed"]
-    need(actual==native and opts["iterations"]==winner["iterations"] and
-         opts["threads"]==1 and type(opts["seed"]) is int and opts["seed"]>0,
+    threads=(workers if slot==0 else 1) if workers is not None else 1
+    reported=winner["iterations"]
+    if workers is not None:
+        reported=winner["reported_iterations"]
+        actual.update(reported_iterations=opts["iterations"],actual_threads=opts["threads"])
+        need(opts.get("target_error")==0 and opts.get("deterministic")==0 and
+             actual["dps_samples"]==reported-threads==winner["iterations"]-1,
+             "PARALLEL_WINNER_ACCOUNTING")
+    need(actual==native and opts["iterations"]==reported and
+         opts["threads"]==threads and type(opts["seed"]) is int and opts["seed"]>0,
          "WINNER_RECEIPT_DRIFT")
     if slot:
         parent_raw=read(attempt/"case_000.json",cache.MAX_NATIVE_BYTES)
