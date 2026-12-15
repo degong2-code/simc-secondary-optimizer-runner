@@ -10,6 +10,7 @@ import zipfile
 from unittest import mock
 
 import lab131_profileset_group as group
+import parallel_extended_contract as extended
 import v291_durable_multiscale_native_runner as durable
 import v293_local_longrun_session as local
 import v063_numeric_injection as numeric
@@ -24,7 +25,7 @@ def write(path,obj):
 
 
 class SavedGroupResult(unittest.TestCase):
-    def fixture(self,d,winner=1,ordinary=False,identity_variant=None):
+    def fixture(self,d,winner=1,ordinary=False,identity_variant=None,workers=None):
         rev="0123456789abcdef0123456789abcdef01234567"
         user={"character":{"talents":"test_talent"}}
         identity={"schema":local.sessions.SCHEMA,"user":user,
@@ -36,25 +37,34 @@ class SavedGroupResult(unittest.TestCase):
         write(folder/"V106_SESSION_IDENTITY.json",identity)
         write(folder/"user.json",user)
         write(folder/"generated/manifest.json",{})
-        saved={"schema":local.SCHEMA,"native_budget":16,
+        budget=64 if workers is not None else 16
+        iterations=56 if workers is not None else 35
+        saved={"schema":local.SCHEMA,"native_budget":budget,
                "manifest_sha256":local.source_identity(folder)}
+        if workers is not None:
+            saved.update(research_profileset_group_size=64,research_cubic24=True,
+                         research_parallel_workers=workers,scout_iterations=56)
         write(local.config_path(folder),saved)
-        out=local.stage_path(folder,16)/"simc_results"
+        out=local.stage_path(folder,budget)/"simc_results"
         out.mkdir(parents=True)
         F=vec(0,0,0,165)
         O=vec(16,16,0,0)
         R=vec(70,0,0,0)
         ext={"known_vector":R,"slots":[],"unknown_slots":[],"outside_T":True}
         bases=[vec(600,800,1000,600),vec(1000,700,800,500)]
+        if workers is not None:bases=[vec(600+40*i,800-40*i,1000,600) for i in range(8)]
         ctx={"binary_sha256":identity["simc_binary_sha256"],"revision":rev,
              "scenario_digest":"b"*64,"source_profile_sha256":"c"*64,
              "base_B":3000,"approved_final_T":3032,"oil_vector":O,
              "oil_hands":["main_hand"],"oil_temporary_enchant":"test_oil",
              "external_trinkets":ext}
-        seal={"schema":durable.SCHEMA,"max_native_calls":16,"B":3000,
+        seal={"schema":durable.SCHEMA,"max_native_calls":budget,"B":3000,
               "statistical_confidence":0.95,"context":ctx,"flask_F":F,
               "experimental_profileset_group":{"schema":group.SCHEMA,
                "max_group_size":64,"ordinary_portable_cache_admission":False}}
+        if workers is not None:
+            _,mode=extended.select(rev,workers)
+            seal["experimental_profileset_parallel"]=mode
         write(out/"V291_SESSION.json",seal)
         requests=[];plans=[]
         for i,base in enumerate(bases[:1] if ordinary else bases):
@@ -62,30 +72,32 @@ class SavedGroupResult(unittest.TestCase):
             full={s:final[s]+R[s] for s in S}
             rating={s:full[s]-F[s] for s in S}
             path=durable.case_folder(out,i)/"result.json"
-            source="mage=test\nspec=fire\ntalents=test_talent\nthreads=1\nreport_details=0\ncollect_action_sequence=0\niterations=35\n"
+            source="mage=test\nspec=fire\ntalents=test_talent\nthreads=1\nreport_details=0\ncollect_action_sequence=0\niterations="+str(iterations)+"\n"
             source+="".join("gear_"+s+"="+str(rating[s])+"\n" for s in S)
             source+="json2="+str(path)+"\n"
             requests.append({"schema":durable.oil.port.SCHEMA,
                 "rating_semantics":"STATIC_CHMV_C_V1","case_key":str(i+1)*64,
                 "input":source,"input_sha256":group.sha(source.encode()),
                 "json2_location":str(path),"raw_gear_override":rating,
-                "iterations":35,"simc_binary_sha256":ctx["binary_sha256"],
+                "iterations":iterations,"simc_binary_sha256":ctx["binary_sha256"],
                 "scenario_digest":ctx["scenario_digest"],"native_revision":rev,
                 "target":final,"v092_base_target":base,"v092_base_B":3000,
                 "v092_final_T":3032,"static_flask_F_vector":F,
                 "v091_expected_temporary_enchant":"test_oil",
                 "v091_oil_hands":["main_hand"],"v091_declaration_O":O,
                 "external_trinkets":ext,"native_static_target_including_known_trinkets":full})
-            plans.append({"index":i,"phase":"scout","target":base,"iterations":35})
-        means=[110000 if winner==0 else 100000,110000 if winner==1 else 100000]
+            plans.append({"index":i,"phase":"scout","target":base,"iterations":iterations})
+        means=[110000 if winner==i else 100000 for i in range(len(requests))]
         def document(i):
-            sim={"options":{"seed":100+i,"iterations":35,"threads":1},
+            threads=workers if i==0 and workers is not None else 1
+            sim={"options":{"seed":100+i,"iterations":iterations+threads-1,"threads":threads,
+                            "target_error":0,"deterministic":0},
                  "players":[{"temporary_enchant":"test_oil","collected_data":{
                  "buffed_stats":{"stats":requests[i]["target"]},
-                 "dps":{"count":34,"mean":means[i],"mean_std_dev":500}}}]}
+                 "dps":{"count":iterations-1,"mean":means[i],"mean_std_dev":500}}}]}
             if i==0 and not ordinary:
-                sim["profilesets"]={"results":[{"name":"candidate_001","mean":means[1],
-                   "mean_stddev":500,"iterations":35}]}
+                sim["profilesets"]={"results":[{"name":"candidate_%03d"%j,"mean":means[j],
+                   "mean_stddev":500,"iterations":iterations} for j in range(1,len(requests))]}
             return {"report_version":"2.0.0","git_revision":rev,"sim":sim}
         if ordinary:
             case=durable.case_folder(out,0)
@@ -104,12 +116,15 @@ class SavedGroupResult(unittest.TestCase):
             root=group.group_root(out,0)
             def process(args,**kwargs):
                 attempt=pathlib.Path(args[1]).parent
-                for i in range(2):
+                for i in range(len(requests)):
                     write(attempt/("case_%03d.json"%i),document(i))
                 return mock.Mock(returncode=0)
             binary=folder/"dummy"
-            with mock.patch.object(group.subprocess,"run",side_effect=process) as proc:
-                projected,actuals,fresh=group.execute_or_replay(root,plans,requests,binary)
+            with mock.patch.object(extended,"available_cpu_count",return_value=16), \
+                    mock.patch.object(group.subprocess,"run",side_effect=process) as proc:
+                adapter=group if workers is None else extended
+                projected,actuals,fresh=adapter.execute_or_replay(root,plans,requests,binary,
+                    **({"workers":workers} if workers is not None else {}))
                 self.assertTrue(fresh)
                 self.assertEqual(proc.call_count,1)
             rows=[durable._compact(q,a,"NEW_NATIVE",p)|{"profileset_group_start":0}
@@ -125,6 +140,7 @@ class SavedGroupResult(unittest.TestCase):
                 "no_global_optimum_proof":True,"status":"PAUSED_INVOCATION_NATIVE_BUDGET",
                 "base_B":3000,"fixed_O":O,"final_T":3032,
                 "completed_cases":len(rows),"native_attempts_cumulative":len(rows)}
+        if workers is not None:report["experimental_profileset_parallel"]=mode
         write(out/"V291_RESULT.json",report)
         return folder,out,attempt,rows,requests
 
@@ -159,6 +175,21 @@ class SavedGroupResult(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"V959_RESULT_CONTEXT_CHANGED"):
                     local.export_best(folder,rows[0]["case_key"],2)
             self.assertEqual(before,self.snapshot(folder))
+
+    def test_extended_parent_and_child_export(self):
+        for workers in (8,16):
+            for winner in (0,7):
+                with self.subTest(workers=workers,winner=winner), tempfile.TemporaryDirectory() as d:
+                    folder,out,attempt,rows,requests=self.fixture(d,winner=winner,workers=workers)
+                    before=self.snapshot(folder)
+                    with mock.patch.object(group.subprocess,"run",side_effect=AssertionError("Native forbidden")):
+                        c=local.result_context(folder)
+                        self.assertEqual(c["profileset_evidence"]["slot"],winner)
+                        with zipfile.ZipFile(io.BytesIO(local.export_best(folder,rows[winner]["case_key"],8))) as z:
+                            self.assertEqual(z.read("candidate.simc"),requests[winner]["input"].encode())
+                            self.assertEqual(z.read("executed_batch.simc"),(attempt/"input.simc").read_bytes())
+                            self.assertEqual(z.read("result.json"),(attempt/("case_%03d.json"%winner)).read_bytes())
+                    self.assertEqual(before,self.snapshot(folder))
 
     def test_parent_winner(self):
         with tempfile.TemporaryDirectory() as d:

@@ -47,7 +47,7 @@ jobs:
       - name: Cubic24 and grouped worker contract tests (synthetic, no Native)
         env:
           PYTHONPATH: runner:addons:integration_probes:tests:.
-        run: python -m unittest tests.test_design_lab135_method_policy tests.test_design_lab153_integration tests.test_design_lab156_cubic_worker -v
+        run: python -m unittest tests.test_design_lab135_method_policy tests.test_design_lab153_integration tests.test_design_lab156_cubic_worker tests.test_design_lab152_saved_group_result -v
       - name: Shared exact socket and enchant metadata (no Native)
         env:
           PYTHONPATH: runner:addons:integration_probes:tests:.

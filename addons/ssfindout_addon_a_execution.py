@@ -335,7 +335,7 @@ def _inspect(jobs,row,request,*,research_slices=False):
                 if status.get("research_cubic24") is True and size>=24 and budget==64:
                     progress["research_cubic24"]=True
                     workers=status.get("research_parallel_workers")
-                    if type(workers) is int and 2<=workers<=4:
+                    if type(workers) is int and workers in (2,3,4,8,16):
                         progress["research_parallel_workers"]=workers
         return "ACTIVE",progress
     core.need(status.get("active") is False,"ADDON_A_CORE_ACTIVITY_UNKNOWN")
