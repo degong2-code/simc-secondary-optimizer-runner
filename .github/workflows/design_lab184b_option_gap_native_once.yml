@@ -36,7 +36,7 @@ jobs:
           run-id: 49530064362
           github-token: ${{ github.token }}
           path: out/lab184b-cli
-      - name: Verify remaining options and targeted precision
+      - name: Verify sealed source then remaining options and targeted precision
         run: python -u integration_probes/lab184b_option_gap_native_once.py --lab out/lab184b-fire --feral out/lab184b-feral --cli out/lab184b-cli --out out/lab184b-results
       - uses: actions/upload-artifact@v6
         if: always()
