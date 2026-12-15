@@ -4352,6 +4352,9 @@ class LocalJobs:
                     season_controls=controls,
                     selected_static_cache_path=resolved_static,
                     _defer_selected_session_key=True,
+                    **({"_preparation_item_metadata":_selected_preparation["item_metadata"]}
+                       if _selected_preparation is not None and
+                       "item_metadata" in _selected_preparation else {}),
                     **({"_prepare_timing":lambda name:detail_timing("SELECTED_"+name)}
                        if detail_timing is not None else {}))
                 if preview.get("status")!=(
@@ -4593,6 +4596,8 @@ class LocalJobs:
                     # verified proof. Keep the original plan path then.
                     if reuse_proof is not None and "fresh" not in reuse_proof:
                         reuse_proof=None
+                    if reuse_proof is not None and verified is not None:
+                        reuse_proof["item_metadata"]=bootstrap._SelectedPreparationItemMetadata()
                     hydrated=exact_L.hydrate(
                         user,self.root,binary,params.revision,
                         existing=params.static_cache,
@@ -4601,6 +4606,8 @@ class LocalJobs:
                         **({"environment_result":verified,
                             "season_controls":season_controls}
                            if verified is not None else {}),
+                        **({"_preparation_item_metadata":reuse_proof["item_metadata"]}
+                           if reuse_proof is not None and "item_metadata" in reuse_proof else {}),
                         **({"detail_timing":detail_timing} if detail_timing is not None else {}))
                 except Exception as exc:
                     raise blocked(exc) from None

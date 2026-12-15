@@ -569,7 +569,8 @@ def hydrate_plain_trinkets(user,root,binary,revision,existing=None,*,
 
 def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             source_catalog_path=None,environment_result=None,
-            season_controls=None,discover_existing=False,detail_timing=None):
+            season_controls=None,discover_existing=False,detail_timing=None,
+            _preparation_item_metadata=None):
     """Return snapshot path and Native count; NEVER mutate earlier cache bytes.
 
     Optional detail_timing only marks existing boundaries, not identities or requests.
@@ -594,6 +595,8 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
             user,root.parent/"static-item-prebudget-no-write",binary,revision,
             environment_result=environment_result,season_controls=season_controls,
             static_special_probe_only=True,
+            **({"_preparation_item_metadata":_preparation_item_metadata}
+               if _preparation_item_metadata is not None else {}),
             **({"_prepare_timing":lambda name:detail_timing("STATIC_"+name)}
                if detail_timing is not None else {}))
     if detail_timing is not None:detail_timing("PREP_STATIC_CACHE")

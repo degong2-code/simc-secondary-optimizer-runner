@@ -3165,6 +3165,59 @@ def _retarget_fresh_user_inputs(*,inputs,user,compilation,installed_path):
     return inputs
 
 
+class _SelectedPreparationItemMetadata:
+    """One bounded exact observation across static and final Start previews.
+
+    A new preview re-authenticates the pinned receipt and item bytes. Only
+    parsing is reused; no profile, mask, budget or admission is reused.
+    This object never reaches persisted sessions or independent replay.
+    """
+    def __init__(self):
+        self._previous=None
+
+    def read(self,directory,item_ids):
+        import v230_simc_item_metadata as source
+        import v229_simc_only_source_seed as seed
+        root=pathlib.Path(directory)
+        ids=tuple(item_ids)
+        key=(root.resolve(),ids)
+        if self._previous is not None and self._previous[0]==key:
+            observed=self._previous[1]
+            receipt=json.loads(seed.bounded_read(root/seed.RECEIPT,2_000_000))
+            if receipt.get("receipt_sha256")==observed["source_receipt_sha256"]:
+                # Same validated receipt content, not merely a matching
+                # label or mtime. Keep the original v230 raw-byte checks.
+                original={k:v for k,v in receipt.items() if k!="receipt_sha256"}
+                source.need(receipt["receipt_sha256"]==seed.digest(
+                    seed.canonical(original).encode("utf8")),
+                    "V230_SEED_RECEIPT_HASH_MISMATCH")
+                meta=receipt.get("source_files",{}).get("item_data.inc")
+                raw=seed.bounded_read(root/"item_data.inc",seed.MAX_ITEM_FILE)
+                source.need(seed.digest(raw)==meta.get("sha256")==observed["source_sha256"] and
+                    seed.git_blob(raw)==meta.get("git_blob_sha1"),
+                    "V230_ITEM_DATA_BYTES_NOT_IN_PINNED_SEED")
+                return copy.deepcopy(observed)
+        # New exact scope or receipt: run the unchanged authoritative parser.
+        observed=source.from_seed(directory=directory,item_ids=list(ids),allow_missing=True)
+        self._previous=(key,copy.deepcopy(observed))
+        return observed
+
+    def view(self,item_ids):
+        from v216_environment_build_coordinator import _SelectedEnchantMetadataView
+        preparation=self
+
+        class PreviewView(_SelectedEnchantMetadataView):
+            def read(self,directory,selected_ids):
+                need(bool(self.item_ids) and set(selected_ids)<=set(self.item_ids),
+                     "V216_SELECTED_ENCHANT_BATCH_SCOPE_DRIFT")
+                key=pathlib.Path(directory).resolve()
+                if key not in self._by_directory:
+                    self._by_directory[key]=preparation.read(directory,self.item_ids)
+                return self._by_directory[key]
+
+        return PreviewView(item_ids)
+
+
 class _RequestSelectedEnchantSourceConsumer:
     """Internal callable; batch scope is populated only from final v098 rows."""
     def __init__(self,consume,metadata_factory):
@@ -3207,7 +3260,8 @@ class _RequestSelectedEnchantSourceConsumer:
 
 
 def _request_selected_enchant_source_consumer(*, user, installed_path,
-                                               environment_result, compilation):
+                                               environment_result, compilation,
+                                               preparation_item_metadata=None):
     """Reuse the existing aggregate registration lookup within one preview.
 
     Final physical slot/ItemID and sealed source masks are still checked
@@ -3251,7 +3305,8 @@ def _request_selected_enchant_source_consumer(*, user, installed_path,
             selected_enchant_id=enchant_id,
             **({"metadata_view":metadata_view} if metadata_view is not None else {}))
     return _RequestSelectedEnchantSourceConsumer(
-        consume,source_owner._SelectedEnchantMetadataView)
+        consume,preparation_item_metadata.view if preparation_item_metadata is not None
+        else source_owner._SelectedEnchantMetadataView)
 
 
 def preview_from_environment_build(user,folder,binary,revision,*,
@@ -3265,7 +3320,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                                    allow_existing_effect_refresh=True,
                                    _defer_selected_session_key=False,
                                    _selected_cache_consumer=None,
-                                   _prepare_timing=None):
+                                   _prepare_timing=None,
+                                   _preparation_item_metadata=None):
     """Normal v216 source → v098 preview without manual gear/tier/J/F bundling.
 
     The v216 zero-history Build already compiles v191/v213 gear/tier and
@@ -3294,6 +3350,12 @@ def preview_from_environment_build(user,folder,binary,revision,*,
              "SEASON_V216_READY_WITHOUT_ORIGINAL_FRESH_INSTALL")
         installed_path=installed["stage_output_path"]
     selected_items=bool(user.get("special_items") or user.get("embellishments"))
+    need(_preparation_item_metadata is None or (
+         type(_preparation_item_metadata) is _SelectedPreparationItemMetadata and
+         selected_items and installed_path is not None and
+         allow_existing_effect_refresh and
+         (static_special_probe_only or _defer_selected_session_key)),
+         "B8_PREPARATION_ITEM_METADATA_SELECTED_START_ONLY")
     # Internal web plan may leave v435 generation to the actual v106 store.
     # Standalone previews and independent v096 replay keep the default.
     need(type(_defer_selected_session_key) is bool and
@@ -3454,7 +3516,9 @@ def preview_from_environment_build(user,folder,binary,revision,*,
     if _prepare_timing is not None:_prepare_timing("V098_OPTION_SOURCE_BEGIN")
     selected_enchant_consumer=_request_selected_enchant_source_consumer(
         user=user,installed_path=installed_path,
-        environment_result=environment_result,compilation=compilation)
+        environment_result=environment_result,compilation=compilation,
+        **({"preparation_item_metadata":_preparation_item_metadata}
+           if _preparation_item_metadata is not None else {}))
     refresh_rows,refresh_binding=([],None)
     if installed_path is not None and (user.get("special_items") or user.get("embellishments")):
         refresh_rows,refresh_binding=_selected_refresh_special_source(
@@ -3507,6 +3571,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
             if isinstance(selected_enchant_consumer,_RequestSelectedEnchantSourceConsumer):
                 observed=selected_enchant_consumer.read_socket_metadata(
                     seed["source_dir"],ids)
+            elif _preparation_item_metadata is not None:
+                observed=_preparation_item_metadata.read(seed["source_dir"],ids)
             else:
                 observed=item_source.from_seed(directory=seed["source_dir"],
                                                item_ids=ids,allow_missing=True)
