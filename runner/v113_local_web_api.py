@@ -6925,7 +6925,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
 
     @app.get("/api/v1/bootstrap")
     def browser_bootstrap():
+        import lab178_parallel_group as parallel
         return {"schema":SCHEMA,"session_token":key,
+                "parallel_cpu_capacity":parallel.available_cpu_count(),
                 "supported":[{"class":cl,"spec":spec}
                              for cl,spec in sessions.SUPPORTED],
                 "local_only":True,
