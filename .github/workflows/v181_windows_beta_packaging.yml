@@ -19,6 +19,8 @@ on:
       - tests/test_p3_v660_py7zr_fallback_offline.py
       - tests/test_p3_v659_simc_self_built_artifact_offline.py
       - runner/v113_local_web_api.py
+      - runner/parallel_cpu_topology.py
+      - tests/test_parallel_cpu_topology.py
       - runner/v970_local_workspace.py
       - tests/test_v152_windows_local_web_launcher_offline.py
       - runner/v665_official_item_icons.py
@@ -163,6 +165,9 @@ jobs:
       - name: Reproducible source ZIP all SHA checks with zero Native
         shell: pwsh
         run: |
+          $env:PYTHONPATH = "runner;."
+          python -m unittest -v tests.test_parallel_cpu_topology
+          if ($LASTEXITCODE -ne 0) { throw "CPU topology observation regression failed" }
           python -m unittest -v tests.test_v181_windows_beta_package_offline
           if ($LASTEXITCODE -ne 0) { throw "Source archive unit tests failed" }
           New-Item -Path dist -ItemType Directory -Force | Out-Null

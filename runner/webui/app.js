@@ -1716,7 +1716,10 @@ function syncParallelRevisionAvailability(){
     option.disabled=n!==1&&(!supported||n>Math.min(4,cap));
   }
   const hint=$("execution-parallel-capacity");
-  if(hint)hint.textContent="로컬 가용 논리 프로세서 "+cap+"개 · "+(supported?
+  const physical=state.parallelCpuTopology?.available_physical;
+  const coreText=Number.isInteger(physical)&&physical>=1&&physical<=cap
+    ? " · 가용 물리 코어 "+physical+"개" : " · 물리 코어 미확인";
+  if(hint)hint.textContent="로컬 가용 논리 프로세서 "+cap+"개"+coreText+" · "+(supported?
     "연구 지원 최대 4개 · 실제 묶음 결과 검증":
     "병렬 실행에는 전체 SimC revision 정보가 필요합니다. 기존 단일 작업자를 선택할 수 있습니다.");
 }
@@ -13067,6 +13070,7 @@ async function initialize() {
     const boot=await api("/api/v1/bootstrap",{publicRoute:true});
     state.token=boot.session_token;
     state.parallelCpuCapacity=Number.isInteger(boot.parallel_cpu_capacity)&&boot.parallel_cpu_capacity>=1?boot.parallel_cpu_capacity:1;
+    state.parallelCpuTopology=boot.parallel_cpu_topology;
     state.parallelContract=boot.parallel_contract;
     syncExecutionReviewControls();
     const workspace=boot.environment_workspace;

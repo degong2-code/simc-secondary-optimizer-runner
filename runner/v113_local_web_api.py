@@ -6933,8 +6933,11 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
     @app.get("/api/v1/bootstrap")
     def browser_bootstrap():
         import parallel_native_contract as parallel
+        import parallel_cpu_topology as topology
+        capacity=parallel.available_cpu_count()
         return {"schema":SCHEMA,"session_token":key,
-                "parallel_cpu_capacity":parallel.available_cpu_count(),
+                "parallel_cpu_capacity":capacity,
+                "parallel_cpu_topology":topology.describe(capacity),
                 "parallel_contract":parallel.CONTRACT,
                 "supported":[{"class":cl,"spec":spec}
                              for cl,spec in sessions.SUPPORTED],
