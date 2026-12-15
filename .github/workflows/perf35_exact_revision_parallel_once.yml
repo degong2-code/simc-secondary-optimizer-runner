@@ -1,0 +1,50 @@
+name: PERF35 exact-revision parallel contract (one-shot)
+on:
+  push:
+    branches: [probe/chat-cache-v035-20261024]
+    paths: [.github/workflows/perf35_exact_revision_parallel_once.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-revision:
+    if: contains(github.event.head_commit.message, '[perf35-exact-revision-once]')
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-a-71423-warm-archive-pilot
+          run-id: 49133244991
+          github-token: ${{ github.token }}
+          path: out/perf35-prior
+      - uses: actions/download-artifact@v5
+        with:
+          name: lab177-full-parallel-results
+          run-id: 49456612481
+          github-token: ${{ github.token }}
+          path: out/perf35-lab177
+      - name: Reuse public inputs, build pinned CLI once, check only two fixed waves
+        env:
+          PYTHONPATH: runner;integration_probes;.
+        run: python -u integration_probes/perf35_exact_revision_parallel_once.py --prior out/perf35-prior --lab177 out/perf35-lab177 --out out/perf35-revision --binary-out out/perf35-reusable-cli
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: perf35-5f689a4-two-wave-contract
+          path: out/perf35-revision/
+          retention-days: 30
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: perf35-5f689a4-reusable-qa-cli
+          path: out/perf35-reusable-cli/
+          retention-days: 30
+          if-no-files-found: warn
