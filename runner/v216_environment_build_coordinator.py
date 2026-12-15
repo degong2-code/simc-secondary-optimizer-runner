@@ -5988,8 +5988,9 @@ def _review_selectable_bonus_effects(*,stage_root,build,gear,transport=None):
         return pending(str(exc).split(":",1)[0])
 
 
-def _effect_review_code_sha():
-    return stage_engine.module_dependency_fingerprint([
+def _effect_review_code_sha(*, _fingerprint=None):
+    fingerprint=stage_engine.module_dependency_fingerprint if _fingerprint is None else _fingerprint
+    return fingerprint([
         pathlib.Path(bonus_effect_review.__file__),
         pathlib.Path(product_gear_db.__file__),
         pathlib.Path(source_gear_pool.__file__),
@@ -6781,7 +6782,14 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
         parent_doc=json.loads((root/parent_rel).read_text("utf8"))
         need(parent_doc.get("schema")==season_join.SCHEMA and
              parent_doc.get("build")==build,"SELECTABLE_REUSE_PARENT_BUILD_DRIFT")
-        a7_code=stage_engine.module_dependency_fingerprint([
+        # A7 and the effect overlay share most Python dependencies. Reuse
+        # only parsed imports of identical bytes during this one reader call.
+        # Keep all stage receipts, source reads and generation checks separate.
+        from ssfindout_code_fingerprint import module_dependency_fingerprint
+        parsed_imports={}
+        def fingerprint(entries):
+            return module_dependency_fingerprint(entries,parsed_imports=parsed_imports)
+        a7_code=fingerprint([
             pathlib.Path(a7_source_contract.__file__),
             pathlib.Path(source_gear_pool.__file__),
             pathlib.Path(product_gear_db.__file__),
@@ -6794,7 +6802,7 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
         def effect_code_for_this_read():
             nonlocal effect_code
             if effect_code is None:
-                effect_code=_effect_review_code_sha()
+                effect_code=_effect_review_code_sha(_fingerprint=fingerprint)
             return effect_code
         found={}
         candidates=sorted(receipts.glob("season-gear-catalog-*.json"))

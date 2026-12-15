@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adapter to existing v098 builder; no new profile generator."""
 from __future__ import annotations
-import ast,functools,hashlib,json,pathlib
+import functools,hashlib,json,pathlib
 import v098_target_user_scenario_bootstrap as bootstrap
 import v217_stage_execution_engine as engine
 import v212_environment_manifest as installed_manifest
@@ -27,66 +27,9 @@ def _fingerprint(raw):
 def _sha_file(path):
     return _fingerprint(_data_path(path).read_bytes())
 
-def _profile_import_statements(tree):
-    # Imports are statements, never descendants of expressions/patterns.
-    # Full ast.parse still validates every source byte. This is deliberately
-    # local to v218; v217 is itself a dependency of installed source seals.
-    containers=(ast.mod,ast.stmt,ast.excepthandler,ast.match_case)
-    pending=[tree]
-    while pending:
-        node=pending.pop()
-        if isinstance(node,(ast.Import,ast.ImportFrom)):
-            yield node
-            continue
-        pending.extend(child for child in ast.iter_child_nodes(node)
-                       if isinstance(child,containers))
+# Reuse the same optimized import traversal for profile and A7 readers.
+from ssfindout_code_fingerprint import module_dependency_fingerprint as _profile_module_dependency_fingerprint
 
-
-def _profile_module_dependency_fingerprint(entry_paths):
-    """Same v217 fingerprint contract, scoped to v218 to avoid changing stage-owner bytes."""
-    entries=[pathlib.Path(p).expanduser().resolve() for p in entry_paths]
-    engine.need(bool(entries),"STAGE_CODE_ENTRY_REQUIRED")
-    root=entries[0].parent
-    engine.need(all(p.is_file() and not p.is_symlink() and p.parent==root for p in entries),
-         "STAGE_CODE_ENTRY_INVALID")
-    def local_module(name):
-        if not name:return None
-        if name.startswith("runner."):name=name[7:]
-        parts=name.split(".")
-        if any(not p.isidentifier() for p in parts):return None
-        source=root.joinpath(*parts).with_suffix(".py")
-        package=root.joinpath(*parts,"__init__.py")
-        if source.is_file() and not source.is_symlink():return source.resolve()
-        if package.is_file() and not package.is_symlink():return package.resolve()
-        return None
-    pending=list(entries);visited={}
-    while pending:
-        path=pending.pop()
-        if path in visited:continue
-        engine.need(path.is_file() and not path.is_symlink() and path.is_relative_to(root),
-             "STAGE_CODE_DEPENDENCY_PATH_INVALID")
-        raw=path.read_bytes()
-        try:tree=ast.parse(raw.decode("utf8"),filename=str(path))
-        except (UnicodeDecodeError,SyntaxError) as exc:
-            raise engine.StageExecutionBlocked("STAGE_CODE_DEPENDENCY_PARSE_FAILED:"+type(exc).__name__) from exc
-        visited[path]=engine.digest(raw)
-        engine.need(len(visited)<=engine.MAX_CODE_MODULES,"STAGE_CODE_DEPENDENCY_CLOSURE_TOO_LARGE")
-        imports=set()
-        for node in _profile_import_statements(tree):
-            if isinstance(node,ast.Import):
-                imports.update(alias.name for alias in node.names)
-            elif isinstance(node,ast.ImportFrom) and node.level==0 and node.module:
-                imports.add(node.module)
-                imports.update(node.module+"."+alias.name for alias in node.names
-                               if alias.name!="*")
-        for name in sorted(imports):
-            candidate=local_module(name)
-            if candidate is not None and candidate not in visited:pending.append(candidate)
-    files={p.relative_to(root).as_posix():v
-           for p,v in sorted(visited.items(),key=lambda row:row[0].as_posix())}
-    payload={"schema":engine.FINGERPRINT_SCHEMA,"files":files}
-    return {**payload,"sha256":engine.digest(engine.canonical(payload).encode("utf8")),
-            "module_count":len(files)}
 
 @functools.lru_cache(maxsize=1)
 def _code_contract():
