@@ -6192,8 +6192,14 @@ assert.equal(f.calls.length,requests);
 switchView("optimizer");assert.match(node("user-guide-title").textContent,/시즌 환경/);
 switchView("home");assert.equal(node("user-guide-title").textContent,"작업 선택");
 displaySeasonBuildRecovery(null);guideSettingsIntent="simc";switchView("settings");
-// This Build fixture does not select a class; character input precedes
-// environment setup until all ordinary required fields are present.
+// Lab119: settings owns environment guidance; draft admission is
+// still enforced in the optimizer. No setup request is issued by navigation.
+assert.equal(node("user-guide-action").dataset.next,"season");
+followUserGuide();
+assert.equal(currentView,"settings");
+assert.equal(node("season-build-btn").focused,true);
+assert.equal(f.calls.length,requests);
+switchView("optimizer");
 assert.equal(node("user-guide-action").dataset.next,"character");
 setFields({"class-choice":"hunter",race:"human"});
 updateUserGuide();
@@ -6228,6 +6234,10 @@ assert.equal(node("user-guide-action").dataset.next,"simc");
 followUserGuide();assert.equal(node("simc-auto-prepare-btn").focused,true);
 await confirmSimcConnection();
 assert(guideSimcConnectionConfirmed());
+// Lab119: a stored season catalogue does not imply current input READY.
+assert.equal(node("user-guide-action").dataset.next,"optimizer-entry");
+followUserGuide();
+assert.equal(currentView,"optimizer");
 assert.equal(node("user-guide-action").dataset.next,"prepare");
 assert.match(node("user-guide-detail").textContent,/SimC 연결 확인이 완료/);
 state.seasonGearTargetIlevel=334;
@@ -6253,6 +6263,9 @@ assert.equal(node("user-guide-action").dataset.next,"simc");
 applyManagedSimc({...managed,status:"ALREADY_COMPATIBLE_MANAGED",connection_preference_saved:true});
 buttonState();
 assert(guideSimcConnectionConfirmed());
+assert.equal(node("user-guide-action").dataset.next,"optimizer-entry");
+followUserGuide();
+assert.equal(currentView,"optimizer");
 assert.equal(node("user-guide-action").dataset.next,"start");
 assert.equal(calls.length,1);
 """)

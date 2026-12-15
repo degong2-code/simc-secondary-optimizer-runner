@@ -59,6 +59,8 @@ const code=
 class Elem {
   constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.hidden=true;
     this.className='';this._text='';}
+  get childElementCount(){return this.children.length;}
+  querySelector(selector){return this.children.find(c=>c.className.split(" ").includes(selector.slice(1)))||null;}
   append(...children){this.children.push(...children);}
   replaceChildren(...children){this.children=children;this._text='';}
   set textContent(value){this._text=String(value);this.children=[];}
