@@ -57,6 +57,37 @@ class JointOptions(unittest.TestCase):
         self.assertIn("NON_SECONDARY_STATIC_CHANGED",[p["reason"] for p in project()["pending"]])
         row["source_kind"]="USER_REQUESTED_MANUAL_CORRECTION"
         self.assertIn("EXACT_STATIC_VARIANT_PENDING",[p["reason"] for p in project()["pending"]])
+    def test_bare_owner_and_source_derived_geometry(self):
+        root,other,pending,source,c=fixture()
+        line=root+",gem_id=99,enchant_id=88"
+        # Remove the unrelated bonus only in this separate synthetic fixture;
+        # exact root and alternative static cache identity follows v432.
+        root2=root.replace("/777","");other2=other.replace("/777","")
+        line2=root2+",gem_id=99,enchant_id=88"
+        for token in (root2,other2):
+            orig=token.replace("bonus_id=12,","bonus_id=12/777,").replace("bonus_id=13,","bonus_id=13/777,")
+            _,old=cache.parse_encoded(orig);_,new=cache.parse_encoded(token)
+            r=dict(c["variants"][cache.digest(options._variant_key(c["season"],"wrists",old))])
+            r["identity"]=options._variant_key(c["season"],"wrists",new)
+            c["variants"][cache.digest(r["identity"])]=r
+        geo={"geometry_sha256":"f"*64,"item":{"item_id":90001,
+            "stat_allocations_from_simc_source":[{"modifier":24,"allocation":3500,"socket_factor":"0.0"},
+            {"modifier":25,"allocation":3500,"socket_factor":"0"}]}}
+        def project(line,g):
+            return options.project_craft(slot="wrists",selected_line=line,source_item=source,
+                checked_cache=c,owner_total=74,source_sha="a"*64,mode="auto",
+                bare_static=True,geometry_source=g)
+        before=cache.digest(c)
+        r=project(line2,geo)
+        self.assertEqual(len(r["options"]),3)
+        derived=next(o for o in r["options"] if o.rating==(37,0,0,37))
+        self.assertIn("gem_id=99,enchant_id=88",derived.token)
+        self.assertEqual(r["origins"][derived.token],"SOURCE_DERIVED_EQUAL_ALLOCATION")
+        self.assertEqual(cache.digest(c),before)
+        self.assertEqual(len(project(line,geo)["options"]),2) # unknown bonus: no derivation
+        geo["item"]["stat_allocations_from_simc_source"][1]["allocation"]=3499
+        self.assertEqual(len(project(line2,geo)["options"]),2)
+
     def flasks(self,mode="auto"):
         return options.project_flasks(rows=[
             {"token":"flask_a","rating":vec(0,0,0,90),"evidence_sha256":"c"*64},

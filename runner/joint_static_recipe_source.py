@@ -271,3 +271,36 @@ def read_existing(stage_root, game_build, item_ids):
             "network_calls":0,"native_calls":0}
     result["source_projection_sha256"]=stages.digest(stages.canonical(result).encode("utf8"))
     return result
+
+
+def read_selected_geometry(stage_root,game_build,item_ids):
+    """Reuse v230 exact selected parser on the original sealed v256 source."""
+    import v229_simc_only_source_seed as seed
+    import v230_simc_item_metadata as metadata
+    ids=selected_ids(item_ids);root=Path(stage_root)
+    need(root.name=="wago_"+game_build,"JOINT_CRAFT_GEOMETRY_BUILD")
+    sid="fresh-v229-full-item-data-for-one-spec"
+    version="v229-reuse-three-download-one-v1"
+    rel="source/v256_full_pinned_simc/"
+    expected={name:rel+name for name in (*seed.SOURCE_FILES,seed.OPTIONAL_ITEM_FILE,seed.RECEIPT)}
+    paths,receipt_path=stages._safe_paths(root,sid,expected)
+    receipt=stages._read_receipt(receipt_path)
+    need(receipt.get("status")=="COMPLETE","JOINT_CRAFT_GEOMETRY_SOURCE_PENDING")
+    stages._check_identity(receipt,sid,version,receipt["input_fingerprint"],paths)
+    _,seed_path=paths[seed.RECEIPT]
+    raw=seed.bounded_read(seed_path,2_000_000);doc=json.loads(raw)
+    need(receipt["outputs"][seed.RECEIPT]=={
+            "path":expected[seed.RECEIPT],"size":len(raw),"sha256":seed.digest(raw)}
+         and doc.get("simc_generated_build")==game_build,"JOINT_CRAFT_GEOMETRY_SEED_SCOPE")
+    value=metadata.from_seed(directory=seed_path.parent,item_ids=list(ids),
+                             include_stat_allocations=True)
+    need(value["game_build"]==game_build and value["source_receipt_sha256"]==doc["receipt_sha256"]
+         and value["simc_revision"]==doc["simc_revision"]
+         and receipt["outputs"][seed.OPTIONAL_ITEM_FILE]=={
+            "path":expected[seed.OPTIONAL_ITEM_FILE],"size":value["source_bytes"],
+            "sha256":value["source_sha256"]},"JOINT_CRAFT_GEOMETRY_ORIGINAL_SOURCE_DRIFT")
+    out={"game_build":game_build,"simc_revision":value["simc_revision"],
+         "source_sha256":value["source_sha256"],"source_receipt_sha256":value["source_receipt_sha256"],
+         "stage_receipt_sha256":receipt["receipt_sha256"],"items":value["items"]}
+    out["geometry_sha256"]=stages.digest(stages.canonical(out).encode("utf8"))
+    return out

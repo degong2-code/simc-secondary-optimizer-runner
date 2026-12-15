@@ -4479,6 +4479,44 @@ def read_selected_crafted_stat_sources(*,stage_root,game_build,item_ids):
     return read_existing(stage_root,game_build,item_ids)
 
 
+def read_joint_flask_owner_rows(*,sessions_root,game_build,target_ilevel,manifest_shas):
+    """Exact requested v212 F owners, verified by existing v217/v212.
+    No inference of compatible effects from names or equal F totals.
+    """
+    need(type(manifest_shas) in (list,tuple) and 1<=len(manifest_shas)<=128
+         and len(set(manifest_shas))==len(manifest_shas)
+         and all(type(x) is str and season_budget_contract.SHA.fullmatch(x)
+                 for x in manifest_shas),"JOINT_F_EXACT_INSTALL_SET")
+    by_token={};pending=[]
+    for key in manifest_shas:
+        verified=find_verified_installed_season_environment(
+            sessions_root,target_ilevel,expected_game_build=game_build,
+            expected_installed_manifest_sha256=key,exact_catalog_documents=True)
+        if verified is None:
+            pending.append({"manifest_sha256":key,"reason":"JOINT_F_INSTALL_SOURCE_PENDING"})
+            continue
+        doc,_=verified
+        need(doc["manifest_sha256"]==key and doc["game_build"]==game_build
+             and doc["target_ilevel"]==target_ilevel,"JOINT_F_VERIFIED_INSTALL_SCOPE")
+        f=doc.get("official_F_physical_source")
+        if type(f) is not dict:
+            pending.append({"manifest_sha256":key,"reason":"JOINT_F_PHYSICAL_SOURCE_PENDING"})
+            continue
+        original=(doc.get("trusted_budget_component_source_identities") or {}).get("F")
+        need(environment_manifest._installed_F_source_consistent(doc)
+             and original=={"source_sha256":f["original_F_source_sha256"],
+                            "source_verification":"EXACT_NATIVE"},
+             "JOINT_F_ORIGINAL_OWNER_DRIFT")
+        row={"token":f["simc_input_token"],"rating":dict(f["static_CHMV_vector"]),
+             "evidence_sha256":f["original_F_source_sha256"]}
+        prior=by_token.get(row["token"])
+        need(prior is None or prior==row,"JOINT_F_CONFLICTING_EXACT_OWNER")
+        by_token[row["token"]]=row
+    return {"rows":[by_token[k] for k in sorted(by_token)],"pending":pending,
+            "game_build":game_build,"manifest_shas":sorted(manifest_shas),
+            "compatible_group_inferred":False}
+
+
 def _discover_equipment_limit_sources(item_ids,paths):
     """Observe DB2 item-limit links, not variant legality or quantity.
 

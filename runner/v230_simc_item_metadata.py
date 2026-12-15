@@ -76,7 +76,8 @@ def split_cpp_record(line, field_count=28):
 
 def parse_exact(raw, *, build, item_ids=None, candidate_filter=None,
                 candidate_limit=4000, max_bytes=seed.MAX_ITEM_FILE,
-                allow_missing=False,include_consumable_parser_names=False):
+                allow_missing=False,include_consumable_parser_names=False,
+                include_stat_allocations=False):
     """One streaming pass for either exact IDs or bounded candidate selection.
 
     Candidate mode reuses all existing C++ layout, generated-stat pointer and
@@ -88,6 +89,8 @@ def parse_exact(raw, *, build, item_ids=None, candidate_filter=None,
     candidate_mode=item_ids is None
     need(type(allow_missing) is bool and
          type(include_consumable_parser_names) is bool and
+         type(include_stat_allocations) is bool and
+         not (candidate_mode and include_stat_allocations) and
          not (candidate_mode and (allow_missing or include_consumable_parser_names)),
          "V230_MISSING_ITEM_SCOPE_INVALID")
     need((candidate_mode and callable(candidate_filter) and
@@ -103,7 +106,8 @@ def parse_exact(raw, *, build, item_ids=None, candidate_filter=None,
         lines=io.StringIO(raw.decode("utf8"))  # no massive list of C++ lines
     except UnicodeError as exc:
         raise ItemMetadataBlocked("V230_ITEM_DATA_NON_UTF8") from exc
-    stats=[];stat_name=None;stat_total=None;inside_stats=False
+    stats=[];allocations=[] if include_stat_allocations else None
+    stat_name=None;stat_total=None;inside_stats=False
     chunks=0;item_count=0;declared_items=0;current_items=0
     inside_chunk=False;built=False;min_ilevel=None;max_ilevel=None
     found={}
@@ -143,6 +147,8 @@ def parse_exact(raw, *, build, item_ids=None, candidate_filter=None,
             except ValueError as exc:
                 raise ItemMetadataBlocked("V230_BAD_ITEM_STAT_SOCKET_MULTIPLIER") from exc
             stats.append(int(m.group(1)))
+            if allocations is not None:
+                allocations.append((int(m.group(1)),int(m.group(2)),m.group(3).rstrip('fF')))
             continue
         if (m:=CHUNK_HEAD.fullmatch(line)):
             need(built and not inside_chunk and int(m.group(2))==chunks,
@@ -239,6 +245,10 @@ def parse_exact(raw, *, build, item_ids=None, candidate_filter=None,
                 "item_set_id":number(fields[24],"V230_ITEM_SET_ID_INVALID"),
                 "source":"SIMC_GENERATED_ITEM_DATA_EXACT_ROW",
             }
+            if include_stat_allocations:
+                found[iid]["stat_allocations_from_simc_source"]=[
+                    {"modifier":m,"allocation":a,"socket_factor":f}
+                    for m,a,f in (allocations[start:start+count] if count else ())]
             if include_consumable_parser_names and found[iid]["class_id"]==0:
                 # Compare the entire physical use/requirement/flag shape,
                 # not only item name, class and rank. Only ID, ilevel and
@@ -276,7 +286,7 @@ def parse_exact(raw, *, build, item_ids=None, candidate_filter=None,
 
 
 def from_seed(*, directory, item_ids, allow_missing=False,
-              include_consumable_parser_names=False):
+              include_consumable_parser_names=False,include_stat_allocations=False):
     root=pathlib.Path(directory)
     receipt=json.loads(seed.bounded_read(root/seed.RECEIPT,2_000_000))
     need(receipt.get("schema")==seed.SCHEMA and
@@ -297,7 +307,8 @@ def from_seed(*, directory, item_ids, allow_missing=False,
     value=parse_exact(raw,build=receipt["simc_generated_build"],
                       item_ids=item_ids,allow_missing=allow_missing,
                       include_consumable_parser_names=
-                          include_consumable_parser_names)
+                          include_consumable_parser_names,
+                      include_stat_allocations=include_stat_allocations)
     value.update({"source_receipt_sha256":receipt["receipt_sha256"],
                   "simc_revision":receipt["simc_revision"]})
     return value

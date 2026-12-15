@@ -584,6 +584,26 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
         "native_execution_authorized":False}
 
 
+def prepare_joint_selected_profile_source_only(*, intent, sessions_root, stage_root,
+                                               flask_manifest_shas, allowed_tokens,
+                                               **selected_kwargs):
+    """Reuse the actual selected preparation's already checked parsed cache.
+    Internal opt-in only; no manifest, public UI or Native authorization.
+    """
+    import joint_static_options as joint
+    cache_view=[]
+    original=selected_kwargs.pop("_selected_cache_consumer",None)
+    def consume(path,sha,parsed):
+        cache_view.append(parsed)
+        if original is not None:original(path,sha,parsed)
+    selected=_selected_season_profile_budget_preflight(
+        **selected_kwargs,_selected_cache_consumer=consume)
+    need(len(cache_view)==1,"JOINT_SELECTED_COMPLETE_CACHE_REQUIRED")
+    return joint.prepare_from_selected(selected=selected,checked_cache=cache_view[0],
+        stage_root=stage_root,sessions_root=sessions_root,intent=intent,
+        flask_manifest_shas=flask_manifest_shas,allowed_tokens=allowed_tokens)
+
+
 def _verified_one_spec_G_profile_scope(*, source_bundle, candidate,
                                       selected_key, target_ilevel, source_revision):
     """Build the selected v139 physical profile from ORIGINAL v232 G items.

@@ -3,6 +3,7 @@ Caller owns authenticated source, physical budget, selected slot/effect
 compatibility and F family/quality. No new cache, IO, Native or admission.
 """
 import re
+from decimal import Decimal, InvalidOperation
 import v046_static_item_cache as cache
 import joint_static_domain as geometry
 
@@ -50,19 +51,54 @@ def _variant_key(season,slot,opts):
             "slot":cache.normalize_slot(slot),"options":{k:v for k,v in opts.items()
                  if k not in ("id","ilevel","source")}}
 
-def _record(checked_cache,slot,opts):
-    ident=_variant_key(checked_cache["season"],slot,opts)
+def _record(checked_cache,slot,opts,*,bare_static=False):
+    if bare_static:
+        import v432_selected_4pc_budget_bridge as selected
+        ident=selected._bare({"slot":slot,"item_id":int(opts["id"]),
+             "ilevel":int(opts["ilevel"]),"options":{k:v for k,v in opts.items()
+             if k not in ("id","ilevel","source")}},checked_cache["season"])
+    else:
+        ident=_variant_key(checked_cache["season"],slot,opts)
     row=checked_cache["variants"].get(cache.digest(ident))
     if row is None:return None
     need(row["identity"]==ident and cache.normalize_slot(row["observed_slot"])==
          cache.normalize_slot(slot),"JOINT_STATIC_RECORD_SCOPE")
+    if cache.environment_G_scope(row) is not None:return None
     if row["source_kind"]!="NATIVE_JSON2_RESOLVED_VARIANT" or row.get(
             "eligible_for_gear_sum_only_in_exact_same_variant") is not True:return None
     need(row["static_digest"]==cache.digest(row["static"]),"JOINT_STATIC_RECORD_DIGEST")
     sha(row.get("metadata",{}).get("native_json_sha256"))
     return row
 
-def project_craft(*,slot,selected_line,source_item,checked_cache,owner_total,source_sha,mode):
+def _derived_equal_allocation(geometry_source,opts,known,root_vec,effective,pair):
+    """Same physical item/level: two equal placeholder allocations, exact
+    root observation, no unknown bonus or changed non-stat field.
+    No inferred native observation or persistent cache entry.
+    """
+    if geometry_source is None:return None
+    item=geometry_source["item"]
+    need(item["item_id"]==int(opts["id"]),"JOINT_GEOMETRY_ITEM_DRIFT")
+    proof=sha(geometry_source["geometry_sha256"])
+    rows=item.get("stat_allocations_from_simc_source",[])
+    mod=[r["modifier"] for r in rows]
+    if any(x in MODS for x in mod) or mod.count(24)!=1 or mod.count(25)!=1:return None
+    ph=[r for r in rows if r["modifier"] in (24,25)]
+    try:factors=[Decimal(r["socket_factor"]) for r in ph]
+    except (InvalidOperation,ValueError,TypeError):return None
+    if (any(type(r["allocation"]) is not int or r["allocation"]<=0 for r in ph)
+         or ph[0]["allocation"]!=ph[1]["allocation"]
+         or not all(f.is_finite() and f>=0 for f in factors)
+         or factors[0]!=factors[1]):return None
+    bonus=opts.get("bonus_id","")
+    if bonus and any(int(b) not in known for b in bonus.split("/")):return None
+    observed=[root_vec[MODS[m]] for m in effective]
+    if len(observed)!=2 or observed[0]<=0 or observed[0]!=observed[1]:return None
+    if set(opts)-{"id","ilevel","source","bonus_id","crafted_stats",
+                   "embellishment","gem_id","enchant","enchant_id"}:return None
+    return tuple(observed[0] if m in pair else 0 for m in (32,36,49,40)),proof
+
+def project_craft(*,slot,selected_line,source_item,checked_cache,owner_total,source_sha,mode,
+                  bare_static=False,geometry_source=None):
     """Exact stat option projection. Cache already checked once by caller.
     owner_total must be a disjoint physical P, not decorated L/E/J aggregate.
     Pending alternatives retain their source relationship and proposed token.
@@ -80,12 +116,12 @@ def project_craft(*,slot,selected_line,source_item,checked_cache,owner_total,sou
     need(int(opts["id"])==source_item["item_id"],"JOINT_CRAFT_ITEM_SCOPE")
     effective=known[explicit] if explicit is not None else lexical
     need(set(effective) in [set(p) for p in known.values()],"JOINT_CRAFT_ROOT_PAIR_NOT_SOURCE_OWNED")
-    root=_record(checked_cache,slot,opts)
+    root=_record(checked_cache,slot,opts,bare_static=bare_static)
     need(root is not None,"JOINT_CRAFT_SELECTED_EXACT_STATIC_PENDING")
     root_vec=vector(root["static"]["secondary"])
     need(sum(root_vec)==owner_total and {m for m,i in MODS.items() if root_vec[i]>0}==set(effective),
          "JOINT_CRAFT_SELECTED_OWNER_TOTAL_OR_DIRECTION")
-    accepted=[];pending=[]
+    accepted=[];pending=[];origins={}
     for relation in sorted(relations,key=lambda r:(r["pair"],r["bonus_id"])):
         b=relation["bonus_id"];pair=known[b]
         if mode=="locked" and set(pair)!=set(effective):continue
@@ -99,9 +135,11 @@ def project_craft(*,slot,selected_line,source_item,checked_cache,owner_total,sou
         proposed=",".join(parts)
         po,lp,pb=_slot(proposed,known)
         need(set(known[pb] if pb is not None else lp)==set(pair),"JOINT_CRAFT_PROJECTION_DIRECTION")
-        row=_record(checked_cache,slot,po)
-        reason=None
-        if row is None:reason="EXACT_STATIC_VARIANT_PENDING"
+        row=_record(checked_cache,slot,po,bare_static=bare_static)
+        reason=None;derived=None
+        if row is None:
+            derived=_derived_equal_allocation(geometry_source,opts,known,root_vec,effective,pair) if mode=="auto" and bare_static else None
+            if derived is None:reason="EXACT_STATIC_VARIANT_PENDING"
         else:
             ratings=vector(row["static"]["secondary"])
             if sum(ratings)!=owner_total or {m for m,i in MODS.items() if ratings[i]>0}!=set(pair):
@@ -111,12 +149,22 @@ def project_craft(*,slot,selected_line,source_item,checked_cache,owner_total,sou
         if reason:
             pending.append({"pair":list(pair),"bonus_id":b,"token":proposed,"reason":reason})
             continue
-        evidence=cache.digest({"source_projection_sha256":source_sha,"relation":relation,
-            "static_identity":row["identity"],"static_digest":row["static_digest"],
-            "native_json_sha256":row["metadata"]["native_json_sha256"]})
+        if derived is not None:
+            ratings,geometry_sha=derived
+            evidence=cache.digest({"kind":"SOURCE_DERIVED_EQUAL_ALLOCATION",
+                "source_projection_sha256":source_sha,"geometry_sha256":geometry_sha,
+                "relation":relation,"root_static_identity":root["identity"],
+                "root_static_digest":root["static_digest"],
+                "root_native_json_sha256":root["metadata"]["native_json_sha256"],
+                "candidate_token":proposed,"rating":ratings})
+        else:
+            evidence=cache.digest({"source_projection_sha256":source_sha,"relation":relation,
+                "static_identity":row["identity"],"static_digest":row["static_digest"],
+                "native_json_sha256":row["metadata"]["native_json_sha256"]})
         accepted.append(geometry.Option(slot,proposed,ratings,evidence))
+        origins[proposed]="SOURCE_DERIVED_EQUAL_ALLOCATION" if derived is not None else "EXACT_NATIVE_VARIANT"
     return {"owner":slot,"options":tuple(accepted),"pending":pending,
-            "owner_total":owner_total,"selected_token":selected_line}
+            "owner_total":owner_total,"selected_token":selected_line,"origins":origins}
 
 def project_flasks(*,rows,selected_token,owner_total,mode):
     """Rows must be pre-authenticated compatible F family/scope by owner.
@@ -163,3 +211,119 @@ def prepare_domain(*,total_T,oil,lower,upper,fixed,flask,crafts,allowed,scope):
     return geometry.Domain(total_T=total_T,oil=oil,flask_total=flask["owner_total"],
         craft_totals={r["owner"]:r["owner_total"] for r in crafts},fixed=fixed,
         lower=lower,upper=upper,allowed=tuples,scope=scope_sha)
+
+
+def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
+                          intent,flask_manifest_shas,allowed_tokens):
+    """Internal next-mode preparation from the real v098/v432/v434 result.
+    Call only after the original selected preparation and its exact cache
+    consumer have succeeded. This returns an in-memory domain, not a
+    runnable manifest. Compatible tuples must come from the source owner.
+    """
+    import math
+    import pathlib
+    import v216_environment_build_coordinator as environment
+    import joint_static_recipe_source as recipe
+    need(selected.get("status")=="B8_SELECTED_V096_COMPLETE_PROFILE_BUDGET_NOT_ADMITTED",
+         "JOINT_SELECTED_PREFLIGHT_REQUIRED")
+    proof=selected["budget_preflight"];verified=selected["v096_selected_source_only_preflight"]
+    need(verified["status"]=="B8_V096_SOURCE_ONLY_PROFILE_AND_STATIC_BOUNDS_VALIDATED"
+         and proof["selected_budget_identity_sha256"]==verified["selected_budget_identity_sha256"]
+         and proof["installed_v212_manifest_sha256"]==verified["installed_v212_manifest_sha256"]
+         and all(proof[k]==verified[k] for k in ("base_B","final_T","fixed_O","fixed_E")),
+         "JOINT_SELECTED_BUDGET_BINDING_DRIFT")
+    need(checked_cache["season"]==proof["static_cache_season"],"JOINT_SELECTED_CACHE_SEASON")
+    cfg=selected["scenario_source_only"];profile=selected["profile_simc"]
+    need(cache.digest(profile.encode("utf8"))==selected["source_profile_sha256"]==
+         verified["source_profile_sha256"],"JOINT_SELECTED_PROFILE_DRIFT")
+    crafts=cfg["equipment"]["crafted"]
+    # Fixed-source crafted items with no variable pair are not introduced
+    # into the joint option owners; their existing selected budget remains.
+    variable={r["slot"]:r for r in crafts if "crafted_stats" in r["options"]}
+    intent=checked_intent(intent,variable)
+    need(intent is not None,"JOINT_EXPLICIT_INTENT_REQUIRED")
+    root=pathlib.Path(stage_root)
+    need(root.name=="wago_"+proof["game_build"],"JOINT_SELECTED_BUILD_DRIFT")
+    need(proof["installed_v212_manifest_sha256"] in flask_manifest_shas,
+         "JOINT_SELECTED_F_INSTALL_REQUIRED")
+    fsource=environment.read_joint_flask_owner_rows(sessions_root=sessions_root,
+        game_build=proof["game_build"],target_ilevel=proof["target_ilevel"],
+        manifest_shas=flask_manifest_shas)
+    lines={}
+    for line in profile.splitlines():
+        k,sep,v=line.partition("=")
+        if sep and k in {"flask",*variable}:
+            need(k not in lines,"JOINT_DUPLICATE_SELECTED_LINE");lines[k]=v
+    need(set(lines)=={"flask",*variable},"JOINT_SELECTED_LINES")
+    flask=project_flasks(rows=fsource["rows"],selected_token=lines["flask"],
+                         owner_total=proof["F"],mode=intent["flask"])
+    need(next(o.rating for o in flask["options"] if o.token==lines["flask"])==
+         vector(verified["flask_F"]),"JOINT_SELECTED_F_VECTOR_DRIFT")
+    owners=[]
+    if variable:
+        ids=[r["item_id"] for r in variable.values()]
+        source=environment.read_selected_crafted_stat_sources(stage_root=root,
+                   game_build=proof["game_build"],item_ids=ids)
+        # Only request geometry if at least one auto craft has missing exact
+        # alternatives. First project from cached observations.
+        by_id={r["item_id"]:r for r in source["items"]}
+        def craft(slot,geom=None):
+            row=variable[slot];_,opts=cache.parse_encoded(lines[slot])
+            need(int(opts["id"])==row["item_id"] and int(opts["ilevel"])==row["ilevel"] and
+                 {k:v for k,v in opts.items() if k not in ("id","ilevel","source")}==row["options"],
+                 "JOINT_SELECTED_CRAFT_PHYSICAL_DRIFT")
+            record=_record(checked_cache,slot,opts,bare_static=True)
+            need(record is not None,"JOINT_SELECTED_CRAFT_BARE_RECORD_PENDING")
+            # Original v432 selected changed-slot G proof must agree.
+            changed=[r for r in proof["changed_physical_slots"] if r["slot"]==slot]
+            if changed:
+                need(len(changed)==1 and changed[0]["selected_id"]==row["item_id"],
+                     "JOINT_SELECTED_CRAFT_CHANGED_SLOT_DRIFT")
+                g=changed[0]["selected_static"]
+                if g is not None:
+                    need(g["rating"]==record["static"]["secondary"] and
+                         g["static_digest"]==record["static_digest"],
+                         "JOINT_SELECTED_CRAFT_G_OWNER_DRIFT")
+            return project_craft(slot=slot,selected_line=lines[slot],source_item=by_id[row["item_id"]],
+                checked_cache=checked_cache,owner_total=sum(record["static"]["secondary"].values()),
+                source_sha=source["source_projection_sha256"],mode=intent["crafted"][slot],
+                bare_static=True,geometry_source=geom)
+        owners=[craft(slot) for slot in sorted(variable)]
+        need_geometry=[r["owner"] for r in owners if intent["crafted"][r["owner"]]=="auto" and
+                       any(p["reason"]=="EXACT_STATIC_VARIANT_PENDING" for p in r["pending"])]
+        if need_geometry:
+            geometry_pending=None
+            try:
+                g=recipe.read_selected_geometry(root,proof["game_build"],
+                      [variable[slot]["item_id"] for slot in need_geometry])
+            except (OSError,ValueError,KeyError,TypeError) as exc:
+                # Missing optional geometry is not zero or a fallback mode.
+                # Exact already observed choices remain usable.
+                geometry_pending=str(exc)
+            if geometry_pending is None:
+                gm={r["item_id"]:r for r in g["items"]}
+                owners=[craft(r["owner"],{"geometry_sha256":g["geometry_sha256"],
+                    "item":gm[variable[r["owner"]]["item_id"]]}) if r["owner"] in need_geometry else r
+                    for r in owners]
+        else:geometry_pending=None
+    else:geometry_pending=None
+    B=proof["base_B"];T=proof["final_T"];O=vector(proof["fixed_O"])
+    L=vector(proof["fixed_L_in_G_once"]);E=vector(proof["fixed_E"])
+    need(B==T-sum(O) and B>=proof["J"]+proof["F"]+sum(L)+sum(E)+
+         sum(r["owner_total"] for r in owners),"JOINT_PHYSICAL_BUDGET_INFEASIBLE")
+    # Do not reuse obsolete selected-F floor. Preserve user's actual
+    # min_fraction/minimum_rating and exact existing final-T caps.
+    constraints=cfg["constraints"]
+    lower=tuple(max(constraints["minimum_rating"][s],
+          math.ceil(constraints["min_fraction"][s]*B-1e-9)) for s in STATS)
+    upper=vector(verified["upper_B"])
+    domain=prepare_domain(total_T=T,oil=O,lower=lower,upper=upper,
+        fixed={"L":L,"E":E},flask=flask,crafts=owners,allowed=allowed_tokens,
+        scope={"selected_final_source_sha256":selected["final_source_identity_sha256"],
+               "source_profile_sha256":selected["source_profile_sha256"],
+               "F_sources":fsource,"intent":intent})
+    return {"schema":SCHEMA,"status":"JOINT_SELECTED_DOMAIN_PREPARED_NOT_ADMITTED",
+            "domain":domain,"flask":flask,"crafted":owners,"intent":intent,
+            "flask_source_pending":fsource["pending"],"geometry_pending":geometry_pending,
+            "source_profile":profile,"new_native_calls":0,"network_calls":0,
+            "runtime_native_authorized":False}
