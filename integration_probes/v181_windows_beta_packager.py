@@ -79,6 +79,7 @@ MANDATORY=(
     "runner/lab131_profileset_group.py",
     "runner/lab178_parallel_group.py",
     "runner/parallel_native_contract.py",
+    "runner/parallel_extended_contract.py",
     "runner/parallel_cpu_topology.py",
     "runner/lab135_method_policy.py",
     "runner/lab152_saved_group_result.py",

@@ -53,7 +53,7 @@ FIFTH_TIER=common.FIFTH_TIER
 def checked_parallel_workers(value,cubic,group_size):
     """Explicit opt-in CPU cap only; absence keeps the legacy identity."""
     scenario.checked_cubic24(cubic,group_size)
-    scenario.need(type(value) is int and 2<=value<=4,"LAB179_PARALLEL_WORKERS_2_TO_4_REQUIRED")
+    scenario.need(type(value) is int and value in (2,3,4,8,16),"LAB179_PARALLEL_WORKERS_2_3_4_8_16_REQUIRED")
     return value
 
 @functools.lru_cache(maxsize=1)

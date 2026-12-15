@@ -69,7 +69,7 @@ def config(folder):
          ("research_parallel_workers" not in doc or
           (doc.get("research_cubic24") is True and
            type(doc["research_parallel_workers"]) is int and
-           2<=doc["research_parallel_workers"]<=4)) and
+           doc["research_parallel_workers"] in (2,3,4,8,16))) and
          ("research_cubic24" not in doc or (doc["research_cubic24"] is True and
           doc.get("native_budget")==64 and doc.get("scout_iterations")==56 and
           type(doc.get("research_profileset_group_size")) is int and

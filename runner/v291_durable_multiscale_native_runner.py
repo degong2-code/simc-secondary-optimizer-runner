@@ -652,7 +652,7 @@ def run(context, flask_vector, binary, output, *,
             "ordinary_portable_cache_admission":False}
     if research_parallel_workers is not None:
         import functools
-        import parallel_native_contract as parallel_contract
+        import parallel_extended_contract as parallel_contract
         prior_path=output/"V291_SESSION.json"
         prior_mode=(read_json(prior_path).get("experimental_profileset_parallel")
                     if prior_path.exists() else None)

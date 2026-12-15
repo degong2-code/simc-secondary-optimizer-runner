@@ -41,7 +41,7 @@ def resolve(output, rows, winner, identity, saved, report):
     parallel_mode=seal.get("experimental_profileset_parallel")
     execution_schema=group.SCHEMA
     if workers is not None:
-        import parallel_native_contract as parallel_contract
+        import parallel_extended_contract as parallel_contract
         need(type(parallel_mode) is dict,"PARALLEL_SESSION_BINDING")
         parallel,expected_mode=parallel_contract.select(ctx["revision"],workers,parallel_mode)
         shown=report.get("experimental_profileset_parallel",{})

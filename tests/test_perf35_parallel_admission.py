@@ -8,6 +8,7 @@ from unittest import mock
 
 import lab178_parallel_group as v1
 import parallel_native_contract as parallel
+import parallel_extended_contract as extended
 import v106_user_session_controller as sessions
 import v113_local_web_api as web
 
@@ -23,11 +24,11 @@ class ParallelAdmission(unittest.TestCase):
         c=self.controls()
         ordinary=sessions.user_scenario(c)
         self.assertNotIn('research_parallel_workers',ordinary['combat'])
-        for count in (2,3,4):
+        for count in (2,3,4,8,16):
             selected=sessions.user_scenario(dict(c,research_parallel_workers=count))
             self.assertEqual(selected['combat']['research_parallel_workers'],count)
             self.assertNotEqual(sessions.canonical(selected),sessions.canonical(ordinary))
-        for count in (True,False,1,5,4.0,'4',None):
+        for count in (True,False,1,5,7,9,15,17,4.0,8.0,'4',None):
             with self.subTest(count=count), self.assertRaises(ValueError):
                 sessions.user_scenario(dict(c,research_parallel_workers=count))
         with self.assertRaises(ValueError):
@@ -68,6 +69,7 @@ class ParallelAdmission(unittest.TestCase):
                 doc=route.endpoint()
             self.assertEqual(doc['parallel_cpu_capacity'],16)
             self.assertEqual(doc['parallel_contract'],parallel.CONTRACT)
+            self.assertEqual(doc['parallel_supported_workers'],[2,3,4,8,16])
 
     def test_sealed_executor_selection_preserves_historical_v1(self):
         revision='c'*40
@@ -85,6 +87,26 @@ class ParallelAdmission(unittest.TestCase):
             with self.subTest(stale=stale),self.assertRaises(ValueError):
                 parallel.select(revision,4,stale)
 
+    def test_extended_seals_and_old_identity(self):
+        revision='c'*40
+        for count in (2,3,4):
+            self.assertEqual(extended.select(revision,count),parallel.select(revision,count))
+        old={"schema":v1.SCHEMA,"workers":4,"child_threads":1,
+             "source_sha256":v1.sha(pathlib.Path(v1.__file__).read_bytes()),
+             "requested_iterations_preserved":True,"counted_samples_preserved":True}
+        self.assertIs(extended.select(v1.SUPPORTED_REVISION,4,old)[0],v1)
+        for count in (8,16):
+            adapter,mode=extended.select(revision,count)
+            self.assertIs(adapter,extended)
+            self.assertEqual(mode["contract"],extended.CONTRACT)
+            self.assertEqual(extended.select(revision,count,mode),(adapter,mode))
+            for bad in (old,parallel.select(revision,4)[1],dict(mode,workers=4),
+                        dict(mode,source_sha256='0'*64),dict(mode,validator_source_sha256='0'*64)):
+                with self.assertRaises(ValueError):extended.select(revision,count,bad)
+            with self.assertRaises(ValueError):extended.select(revision[:7],count)
+        for count in (True,False,1,5,7,9,15,17,8.0,'8',None):
+            with self.assertRaises(ValueError):extended.select(revision,count)
+
     @unittest.skipUnless(shutil.which('node'),'Node unavailable for UI regression')
     def test_revision_ui_admission_and_preserved_stale_intent(self):
         script=r"""
@@ -94,20 +116,28 @@ const a=source.indexOf('function parallelRevisionAvailable(){'),
       b=source.indexOf('function setExecutionReviewControls(source){',a);
 assert(a>=0&&b>a);
 const supported='b'.repeat(40),state={parallelContract:'native_result_validated_v2',parallelCpuCapacity:16};
-const workers={value:'1',options:[1,2,3,4].map(n=>({value:String(n)}))};
+const workers={value:'1',options:[1,2,3,4,8,16].map(n=>({value:String(n)}))};
 const nodes={revision:{value:'a'.repeat(7)},'execution-parallel-workers':workers,
   'execution-parallel-capacity':{},'execution-report-mode':{value:'lean'},
   'execution-profileset-size':{value:'64'},'execution-search-method':{value:'cubic24'}};
 vm.runInNewContext(source.slice(a,b)+`
   syncExecutionReviewControls();
-  assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,1,1,1');
+  assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,1,1,1,1,1');
   assert.equal(Object.hasOwn(readExecutionReviewControls(),'research_parallel_workers'),false);
   workers.value='4';syncParallelRevisionAvailability();
   assert.equal(workers.value,'4');
   assert.throws(()=>readExecutionReviewControls(),e=>e.localInputCode==='PARALLEL_FULL_SIMC_REVISION_REQUIRED');
   nodes.revision.value=supported;syncExecutionReviewControls();
-  assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,0,0,0');
+  assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,0,0,0,1,1');
   assert.equal(readExecutionReviewControls().research_parallel_workers,4);
+  state.parallelSupportedWorkers=[2,3,4,8,16];syncParallelRevisionAvailability();
+  assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,0,0,0,0,0');
+  workers.value='16';assert.equal(readExecutionReviewControls().research_parallel_workers,16);
+  state.parallelCpuCapacity=8;syncParallelRevisionAvailability();
+  assert.equal(workers.value,'16');
+  assert.throws(()=>readExecutionReviewControls(),/LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE/);
+  workers.value='8';assert.equal(readExecutionReviewControls().research_parallel_workers,8);
+  workers.value='4';
   state.parallelCpuCapacity=3;syncParallelRevisionAvailability();
   assert.equal(workers.options[3].disabled,true);
   assert.throws(()=>readExecutionReviewControls(),/LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE/);

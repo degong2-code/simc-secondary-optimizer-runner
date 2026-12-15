@@ -1706,6 +1706,10 @@ function parallelRevisionAvailable(){
   const revision=$("revision")?.value?.trim();
   return state.parallelContract==="native_result_validated_v2"&&/^[a-fA-F0-9]{40}$/.test(revision||"");
 }
+function parallelSupportedWorkers(){
+  const declared=state.parallelSupportedWorkers;
+  return Array.isArray(declared)?[2,3,4,8,16].filter(n=>declared.includes(n)):[2,3,4];
+}
 function syncParallelRevisionAvailability(){
   const workers=$("execution-parallel-workers");
   if(!workers)return;
@@ -1713,14 +1717,14 @@ function syncParallelRevisionAvailability(){
   const supported=parallelRevisionAvailable();
   for(const option of workers.options){
     const n=Number(option.value);
-    option.disabled=n!==1&&(!supported||n>Math.min(4,cap));
+    option.disabled=n!==1&&(!supported||!parallelSupportedWorkers().includes(n)||n>cap);
   }
   const hint=$("execution-parallel-capacity");
   const physical=state.parallelCpuTopology?.available_physical;
   const coreText=Number.isInteger(physical)&&physical>=1&&physical<=cap
     ? " · 가용 물리 코어 "+physical+"개" : " · 물리 코어 미확인";
   if(hint)hint.textContent="로컬 가용 논리 프로세서 "+cap+"개"+coreText+" · "+(supported?
-    "연구 지원 최대 4개 · 실제 묶음 결과 검증":
+    "선택 가능 "+(parallelSupportedWorkers().filter(n=>n<=cap).join(" / ")||"없음")+" · 실제 묶음 결과 검증":
     "병렬 실행에는 전체 SimC revision 정보가 필요합니다. 기존 단일 작업자를 선택할 수 있습니다.");
 }
 function syncExecutionReviewControls(){
@@ -1765,7 +1769,7 @@ function readExecutionReviewControls(){
         Error("병렬 실행에는 전체 SimC revision 정보가 필요합니다. CPU 작업자를 기존 단일 작업자로 변경할 수 있습니다."),
         {localInputCode:"PARALLEL_FULL_SIMC_REVISION_REQUIRED"});
       const n=Number(workers.value);
-      if(!Number.isInteger(n)||n<2||n>4||n>(state.parallelCpuCapacity||1))throw Error("LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE");
+      if(!parallelSupportedWorkers().includes(n)||n>(state.parallelCpuCapacity||1))throw Error("LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE");
       out.research_parallel_workers=n;
     }
   }
@@ -1789,7 +1793,7 @@ function setExecutionReviewControls(source){
   const method=$("execution-search-method");
   if(method)method.value=source?.research_cubic24===true?"cubic24":"legacy";
   const workers=$("execution-parallel-workers");
-  if(workers)workers.value=[2,3,4].includes(source?.research_parallel_workers)?String(source.research_parallel_workers):"1";
+  if(workers)workers.value=[2,3,4,8,16].includes(source?.research_parallel_workers)?String(source.research_parallel_workers):"1";
   syncExecutionReviewControls();
 }
 function readCombatExecutionControls(){
@@ -13072,6 +13076,7 @@ async function initialize() {
     state.parallelCpuCapacity=Number.isInteger(boot.parallel_cpu_capacity)&&boot.parallel_cpu_capacity>=1?boot.parallel_cpu_capacity:1;
     state.parallelCpuTopology=boot.parallel_cpu_topology;
     state.parallelContract=boot.parallel_contract;
+    state.parallelSupportedWorkers=boot.parallel_supported_workers;
     syncExecutionReviewControls();
     const workspace=boot.environment_workspace;
     renderEnvironmentWorkspace(workspace);

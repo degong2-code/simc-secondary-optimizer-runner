@@ -9,13 +9,17 @@ import v291_durable_multiscale_native_runner as runner
 import v106_user_session_controller as sessions
 import lab131_profileset_group as groups
 import lab135_method_policy as cubic
+import parallel_extended_contract as extended
 
 class CubicWorker(unittest.TestCase):
-    def fixture(self):
+    def fixture(self,workers=None):
         f=http.LocalWebAPIOffline();f.setUp();self.addCleanup(f.doCleanups)
         controls={**f.controls,"report_options":PAIRS[0],
             "research_profileset_group_size":24,"research_cubic24":True}
         payload={**f.payload,"controls":controls}
+        if workers is not None:
+            controls["research_parallel_workers"]=workers
+            payload["revision"]="7bc1071"+"0"*33
         response=f.post("/api/v1/sessions/plan",payload)
         self.assertEqual(response.status_code,200,response.text)
         folder=f.root/"runs"/response.json()["session_id"]
@@ -48,7 +52,14 @@ class CubicWorker(unittest.TestCase):
             prepared["paths"]["output_dir"],p)[0]) for p in plans))
 
     def test_all_waves_resume_cancel_and_receipt_replay(self):
-        _,_,folder=self.fixture()
+        self.exercise_waves()
+
+    def test_extended_workers_resume_cancel_and_receipt_replay(self):
+        for workers in (8,16):
+            with self.subTest(workers=workers):self.exercise_waves(workers)
+
+    def exercise_waves(self,workers=None):
+        _,_,folder=self.fixture(workers)
         p=local.establish(folder,64);out=p["paths"]["output_dir"];cancel=p["paths"]["cancel_file"]
         invocations=[]
         def process(argv,**kw):
@@ -61,7 +72,9 @@ class CubicWorker(unittest.TestCase):
             invocations.append((len(outputs),it))
             for i,dest in enumerate(outputs):
                 mean=180000+number*1000+i*100
-                sim={"options":{"seed":1000+number*100+i,"iterations":it,"threads":1}}
+                threads=workers if i==0 and workers is not None else 1
+                sim={"options":{"seed":1000+number*100+i,"iterations":it+threads-1,"threads":threads,
+                                "target_error":0,"deterministic":0}}
                 if i==0:sim["profilesets"]={"results":[{"name":"candidate_%03d"%j,
                     "mean":180000+number*1000+j*100,"mean_stddev":500,"iterations":it}
                     for j in range(1,len(outputs))]}
@@ -76,7 +89,7 @@ class CubicWorker(unittest.TestCase):
         def worker(batch,**kw):
             self.assertEqual(local.run_worker(folder,64,batch,**kw),0)
             return report()
-        with mock.patch.object(groups.subprocess,"run",side_effect=process),mock.patch.object(groups.oil,"ingest_native_bytes",side_effect=ingest),mock.patch.object(runner.engine,"execute_one",side_effect=AssertionError("NO_ORDINARY_FALLTHROUGH")):
+        with mock.patch.object(extended,"available_cpu_count",return_value=16),mock.patch.object(groups.subprocess,"run",side_effect=process),mock.patch.object(groups.oil,"ingest_native_bytes",side_effect=ingest),mock.patch.object(runner.engine,"execute_one",side_effect=AssertionError("NO_ORDINARY_FALLTHROUGH")):
             r=worker(23);self.assertEqual(r["completed_cases"],0);self.assertEqual(invocations,[])
             r=worker(24);self.assertEqual(r["completed_cases"],24);self.assertEqual(r["status"],"PAUSED_USER_CANCEL")
             cancel.unlink()
@@ -94,6 +107,11 @@ class CubicWorker(unittest.TestCase):
             self.assertTrue(r["no_global_optimum_proof"])
             rows=runner._load_journal(out/"V291_JOURNAL.jsonl")
             self.assertEqual(sum(x["iterations"] for x in rows),5696)
+            if workers is not None:
+                self.assertEqual(r["experimental_profileset_parallel"]["contract"],extended.CONTRACT)
+                self.assertEqual(sum(x["samples"] for x in rows),5632)
+                self.assertEqual(sum(x["reported_iterations"] for x in rows),5696+4*(workers-1))
+                self.assertEqual([x["actual_threads"] for x in rows if x["actual_threads"]!=1],[workers]*4)
             self.assertEqual(len({x["simc_seed"] for x in rows}),64)
             saved=(out/"V291_JOURNAL.jsonl").read_bytes()
             again=worker(0,cache_only=True)
