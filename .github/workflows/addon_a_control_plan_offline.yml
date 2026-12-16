@@ -12,6 +12,7 @@ on:
       - 'runner/v229_simc_only_source_seed.py'
       - 'runner/joint_static*.py'
       - 'tests/test_joint_static*.py'
+      - 'tests/test_joint_flask_cohort.py'
       - 'integration_probes/addon_b_campaign_plan_once.py'
       - 'integration_probes/addon_b_export_evidence.py'
       - 'runner/webui/app.js'
@@ -53,7 +54,7 @@ jobs:
       - name: Shared exact socket and enchant metadata (no Native)
         env:
           PYTHONPATH: runner:addons:integration_probes:tests:.
-        run: python -m unittest tests.test_perf26_joint_metadata tests.test_perf27_preparation_metadata tests.test_perf29_shared_code_fingerprint tests.test_perf31_campaign_item_metadata tests.test_perf33_campaign_metadata_failure tests.test_perf35_parallel_admission tests.test_perf38_plan_replay_metadata tests.test_perf39_fresh_launch_metadata tests.test_perf40_group_worker_timing tests.test_joint_static_recipe_source tests.test_joint_static_options tests.test_v230_simc_item_metadata tests.test_v436_selected_v096_admission -v
+        run: python -m unittest tests.test_perf26_joint_metadata tests.test_perf27_preparation_metadata tests.test_perf29_shared_code_fingerprint tests.test_perf31_campaign_item_metadata tests.test_perf33_campaign_metadata_failure tests.test_perf35_parallel_admission tests.test_perf38_plan_replay_metadata tests.test_perf39_fresh_launch_metadata tests.test_perf40_group_worker_timing tests.test_joint_static_recipe_source tests.test_joint_static_options tests.test_joint_flask_cohort tests.test_v230_simc_item_metadata tests.test_v436_selected_v096_admission -v
       - name: Check optional and core JavaScript syntax
         run: |
           node --check addons/ssfindout_addon_a.js

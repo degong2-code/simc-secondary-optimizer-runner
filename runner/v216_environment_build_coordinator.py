@@ -4517,6 +4517,212 @@ def read_joint_flask_owner_rows(*,sessions_root,game_build,target_ilevel,manifes
             "compatible_group_inferred":False}
 
 
+def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
+                               manifest_sha,environment_result,binary,
+                               max_new_native_calls=0):
+    """One installed F anchor; other F numbers from the original v281/v278.
+
+    Explicit joint preparation, not a separate environment install, F
+    equivalence assertion or public admission. Reuse the anchor's exact
+    precombat source and original Native receipt machinery. Additional
+    measurement is opt-in and bounded; cache miss is the only reason to
+    launch, never a failed/tampered immutable attempt. No DB2 acquisition.
+    """
+    need(type(max_new_native_calls) is int and 0<=max_new_native_calls<=8,
+         "JOINT_F_NATIVE_BUDGET")
+    need(type(environment_result) is dict and
+         environment_result.get("expected_game_build")==game_build,
+         "JOINT_F_ENVIRONMENT_BUILD_SCOPE")
+    compilation=environment_result["source_compilation"]
+    revision=compilation["simc_revision"]
+    root=pathlib.Path(compilation["stage_root"]).resolve(strict=True)
+    expected=pathlib.Path(sessions_root).resolve()/"_fresh_season_sources"/("wago_"+game_build)
+    need(root==expected and not pathlib.Path(compilation["stage_root"]).is_symlink()
+         and not root.parent.is_symlink(),"JOINT_F_STAGE_ROOT_SCOPE")
+    verified=find_verified_installed_season_environment(
+        sessions_root,target_ilevel,expected_game_build=game_build,
+        expected_installed_manifest_sha256=manifest_sha,exact_catalog_documents=True)
+    need(verified is not None,"JOINT_F_ANCHOR_INSTALL_PENDING")
+    doc,_=verified
+    anchor=doc.get("official_F_physical_source")
+    need(doc["manifest_sha256"]==manifest_sha and doc["game_build"]==game_build
+         and doc["target_ilevel"]==target_ilevel and doc["simc_revision"]==revision
+         and type(anchor) is dict and environment_manifest._installed_F_source_consistent(doc)
+         and (doc.get("trusted_budget_component_source_identities") or {}).get("F")=={
+             "source_sha256":anchor["original_F_source_sha256"],"source_verification":"EXACT_NATIVE"},
+         "JOINT_F_ANCHOR_SOURCE_DRIFT")
+    relation=environment_result.get("fresh_consumable_simc_effect_relation")
+    loaded=consumable_simc_relation._load_native_item_source(
+        stage_root=root,relation=relation,build=game_build,simc_revision=revision)
+    need(loaded is not None,"JOINT_F_ORIGINAL_V281_PENDING")
+    plan=compilation["automatic_F_O_measurement_candidates_unadmitted"]
+    need(plan.get("status")=="MEASURABLE_PHYSICAL_F_O_CANDIDATES_UNADMITTED"
+         and type(plan.get("flask")) is list and 1<=len(plan["flask"])<=128,
+         "JOINT_F_ORIGINAL_WORKLIST_PENDING")
+    by_id={}
+    for item in plan["flask"]:
+        iid=item["physical_item_id"]
+        need(iid not in by_id,"JOINT_F_DUPLICATE_WORKLIST_ITEM")
+        src=consumable_simc_relation._resolve_loaded_native_item(
+            loaded=loaded,build=game_build,simc_revision=revision,
+            kind="flask",item_id=iid,hand=None)
+        need(src is not None and all(src.get(k)==item.get(k) for k in
+             ("physical_item_id","simc_input_token","crafting_quality",
+              "source_candidate_sha256","source_stage_receipt_sha256",
+              "flask_use_source_scope")),"JOINT_F_WORKLIST_SOURCE_DRIFT")
+        by_id[iid]=src
+    aid=anchor["physical_item_id"]
+    need(aid in by_id,"JOINT_F_ANCHOR_NOT_IN_SOURCE")
+    asrc=by_id[aid]
+    origin=_selected_F_source_identity(build=game_build,revision=revision,
+        item_id=aid,quality=asrc["crafting_quality"],token=asrc["simc_input_token"],
+        candidate_sha=asrc["source_candidate_sha256"],
+        receipts=anchor["v278_native_pair_receipt_sha256"],
+        vector=anchor["static_CHMV_vector"])
+    need(asrc["simc_input_token"]==anchor["simc_input_token"] and
+         asrc["crafting_quality"]==anchor["crafting_quality"] and
+         digest(canonical(origin).encode("utf8"))==anchor["original_F_source_sha256"],
+         "JOINT_F_ANCHOR_V281_V278_IDENTITY_DRIFT")
+    # Locate the anchor's already sealed source profile, once. Prefer the
+    # returned observation's receipt locator, then exact original digest.
+    source_root=root/"source"
+    need(source_root.is_dir() and not source_root.is_symlink(),
+         "JOINT_F_ORIGINAL_SOURCE_DIRECTORY")
+    baseline_sha=anchor["v278_native_pair_receipt_sha256"][0]
+    locators=[]
+    for row in environment_result.get("native_effect_numeric_sources_unadmitted",[]):
+        for rec in row.get("native_case_receipts",[]):
+            if rec.get("variant")=="baseline" and rec.get("receipt_sha256")==baseline_sha:
+                locators.append(pathlib.Path(rec["receipt_path"]))
+    def match_receipt(path):
+        if (path.name!="receipt.json" or not path.is_file() or path.is_symlink()
+                or path.parent.is_symlink() or path.parent.parent.resolve()!=source_root
+                or not path.parent.name.startswith("v278_baseline_")
+                or not 0<path.stat().st_size<=native_effect_pair.MAX_RECEIPT):
+            return None
+        raw=path.read_bytes()
+        return json.loads(raw) if digest(raw)==baseline_sha else None
+    original=None
+    for path in locators:
+        original=match_receipt(path)
+        if original is not None:break
+    if original is None:
+        for path in sorted(source_root.glob("v278_baseline_*/receipt.json")):
+            original=match_receipt(path)
+            if original is not None:break
+    need(type(original) is dict and original.get("schema")==native_effect_pair.SCHEMA
+         and original.get("status")=="NATIVE_JSON2_CAPTURED"
+         and original["identity"].get("simc_revision")==revision
+         and original["identity"].get("variant")=="baseline",
+         "JOINT_F_ORIGINAL_BASELINE_PENDING")
+    psha=original["identity"]["source_profile_sha256"]
+    profile=None
+    for path in sorted(source_root.glob("v278_v233_precombat_*.simc")):
+        if (not path.is_symlink() and path.is_file() and
+                0<path.stat().st_size<=native_effect_pair.MAX_PROFILE and
+                native_effect_pair.file_sha(path)==psha):
+            profile=path
+            break
+    need(profile is not None,"JOINT_F_ORIGINAL_PRECOMBAT_PROFILE_PENDING")
+    def observe(src,cache_only):
+        return native_effect_pair.measure(stage_root=root,source_profile_path=profile,
+            binary=binary,simc_revision=revision,kind="flask",
+            token=src["simc_input_token"],cache_only=cache_only)
+    # The original v278 cache path verifies input, binary, receipt, raw
+    # output and recomputes the v269 delta. Do not treat a JSON summary
+    # (including the installed document) alone as a new numeric witness.
+    first=observe(asrc,True)
+    need(first.get("new_native_calls")==0 and
+         first.get("status")=="SIMC_STATIC_CHMV_EFFECT_OBSERVED_NOT_ADMITTED" and
+         first["static_CHMV_candidate"]==anchor["static_CHMV_vector"] and
+         [r["receipt_sha256"] for r in first["native_case_receipts"]]==
+            anchor["v278_native_pair_receipt_sha256"],
+         "JOINT_F_ORIGINAL_ANCHOR_REPLAY_DRIFT")
+    observations=[{**first,"physical_item_native_source_unadmitted":asrc}]
+    # Existing source-priority is measurement ordering, not proof that
+    # lower ranks are interchangeable. Keep unmeasured options explicit.
+    priority=_prioritize_highest_source_quality_F(plan["flask"])
+    top={r["physical_item_id"] for r in priority["selected"]}
+    pending=[];new_calls=0;attempted=0;cache_hits=1;stopped=False
+    scope_keys=("item_class","item_subclass","inventory_type","expansion_id")
+    base_scope=asrc["flask_use_source_scope"]
+    need(all(type(base_scope.get(k)) is int for k in scope_keys)
+         and bool(base_scope.get("on_use_spell_ids")),"JOINT_F_ANCHOR_USE_SOURCE_PENDING")
+    # Restrict to same source-use class/expansion. Different stat directions
+    # have different on-use spells; never merge their effect identities.
+    for iid,src in sorted(by_id.items(),key=lambda x:(x[0] not in top,x[0])):
+        if iid==aid:continue
+        scope=src["flask_use_source_scope"]
+        if any(scope.get(k)!=base_scope[k] for k in scope_keys) or not scope.get("on_use_spell_ids"):
+            pending.append({"physical_item_id":iid,"reason":"DIFFERENT_SOURCE_USE_SCOPE"})
+            continue
+        if stopped:
+            pending.append({"physical_item_id":iid,"reason":"EARLIER_NATIVE_FAILURE_NO_RETRY"})
+            continue
+        # Already cached lower ranks may supply the original quality
+        # comparison without new calls. Never probe a deferred lower rank.
+        try:
+            row=observe(src,True)
+            need(row.get("new_native_calls")==0,"JOINT_F_CACHE_ONLY_EXECUTED")
+            cache_hits+=1
+        except native_effect_pair.NativePairBlocked as exc:
+            if str(exc)!="V278_CACHED_NATIVE_REQUIRED_NO_EXECUTION":raise
+            if iid not in top or new_calls+2>max_new_native_calls:
+                pending.append({"physical_item_id":iid,"reason":
+                    "LOWER_SOURCE_PRIORITY_PENDING" if iid not in top else "NATIVE_BUDGET_PENDING"})
+                continue
+            row=observe(src,False)
+            count=row.get("new_native_calls")
+            need(type(count) is int and 0<=count<=2 and new_calls+count<=max_new_native_calls,
+                 "JOINT_F_NATIVE_CALL_BUDGET_DRIFT")
+            new_calls+=count;attempted+=1
+        observations.append({**row,"physical_item_native_source_unadmitted":src})
+        if row.get("status")=="SIMC_CONSUMABLE_NATIVE_FAILED_NO_AUTO_RETRY":
+            pending.append({"physical_item_id":iid,"reason":row["status"],
+                "native_error":row.get("native_error"),"native_log_excerpt":row.get("native_log_excerpt")})
+            stopped=True
+    numeric=_zero_history_F_O_native_component_candidates(
+        observations=observations,game_build=game_build,simc_revision=revision)
+    groups=_zero_history_quality_weapon_candidate_join(
+        numeric=numeric,weapon_source=None,game_build=game_build,simc_revision=revision)
+    best={g["highest_observed_quality_item_id_unadmitted"]
+          for g in groups["flask_quality_groups_observed_unadmitted"]
+          if g["observed_strongest_effect_sufficient_quality_policy"] is True}
+    rows=[];evidence=[]
+    for r in numeric["flask"]:
+        iid=r["physical_item_id"]
+        v=r["static_CHMV_vector_unadmitted"]
+        if r["status"]!="SIMC_NATIVE_STATIC_NUMBER_SOURCE_ONLY" or iid not in best:
+            if not any(p["physical_item_id"]==iid for p in pending):
+                pending.append({"physical_item_id":iid,"reason":"ORIGINAL_F_QUALITY_OR_NUMERIC_PENDING"})
+            continue
+        if sum(v.values())!=doc["official_F"]:
+            pending.append({"physical_item_id":iid,"reason":"UNEQUAL_F_TOTAL"})
+            continue
+        s=_selected_F_source_identity(build=game_build,revision=revision,item_id=iid,
+            quality=r["crafting_quality"],token=r["simc_input_token"],
+            candidate_sha=r["physical_item_source_candidate_sha256"],
+            receipts=r["simc_native_receipt_sha256"],vector=v)
+        rows.append({"token":r["simc_input_token"],"rating":dict(v),
+                     "evidence_sha256":digest(canonical(s).encode("utf8"))})
+        evidence.append({"physical_item_id":iid,"source":s,
+                         "use_scope":r["flask_use_source_scope"]})
+    need(any(r["token"]==anchor["simc_input_token"] and
+             r["evidence_sha256"]==anchor["original_F_source_sha256"] for r in rows),
+         "JOINT_F_ANCHOR_NOT_COMPARABLE_IN_OBSERVED_QUALITY")
+    identity={"game_build":game_build,"simc_revision":revision,
+              "manifest_sha256":manifest_sha,"source_profile_sha256":psha,
+              "rows":sorted(rows,key=lambda r:r["token"]),
+              "physical_sources":sorted(evidence,key=lambda r:r["physical_item_id"]),
+              "pending":sorted(pending,key=lambda r:r["physical_item_id"])}
+    return {"schema":"joint_single_environment_F_sources_v1",**identity,
+            "source_identity_sha256":digest(canonical(identity).encode("utf8")),
+            "new_native_calls":new_calls,"cache_replays":cache_hits,
+            "measurement_attempts":attempted,"network_calls":0,
+            "compatible_group_inferred":False,"runtime_native_authorized":False,
+            "other_installations_required":False}
+
+
 def _discover_equipment_limit_sources(item_ids,paths):
     """Observe DB2 item-limit links, not variant legality or quantity.
 

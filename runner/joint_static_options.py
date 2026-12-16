@@ -214,7 +214,9 @@ def prepare_domain(*,total_T,oil,lower,upper,fixed,flask,crafts,allowed,scope):
 
 
 def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
-                          intent,flask_manifest_shas,allowed_tokens):
+                          intent,flask_manifest_shas,allowed_tokens,
+                          joint_environment_result=None,joint_flask_binary=None,
+                          joint_flask_native_budget=0):
     """Internal next-mode preparation from the real v098/v432/v434 result.
     Call only after the original selected preparation and its exact cache
     consumer have succeeded. This returns an in-memory domain, not a
@@ -246,11 +248,20 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     need(intent is not None,"JOINT_EXPLICIT_INTENT_REQUIRED")
     root=pathlib.Path(stage_root)
     need(root.name=="wago_"+proof["game_build"],"JOINT_SELECTED_BUILD_DRIFT")
-    need(proof["installed_v212_manifest_sha256"] in flask_manifest_shas,
-         "JOINT_SELECTED_F_INSTALL_REQUIRED")
-    fsource=environment.read_joint_flask_owner_rows(sessions_root=sessions_root,
-        game_build=proof["game_build"],target_ilevel=proof["target_ilevel"],
-        manifest_shas=flask_manifest_shas)
+    anchor=proof["installed_v212_manifest_sha256"]
+    if joint_environment_result is not None and intent["flask"]=="auto":
+        need(flask_manifest_shas in (None,[anchor],(anchor,)),
+             "JOINT_SINGLE_ENVIRONMENT_F_SCOPE")
+        fsource=environment.prepare_joint_flask_cohort(sessions_root=sessions_root,
+            game_build=proof["game_build"],target_ilevel=proof["target_ilevel"],
+            manifest_sha=anchor,environment_result=joint_environment_result,
+            binary=joint_flask_binary,max_new_native_calls=joint_flask_native_budget)
+    else:
+        manifests=[anchor] if flask_manifest_shas is None else flask_manifest_shas
+        need(anchor in manifests,"JOINT_SELECTED_F_INSTALL_REQUIRED")
+        fsource=environment.read_joint_flask_owner_rows(sessions_root=sessions_root,
+            game_build=proof["game_build"],target_ilevel=proof["target_ilevel"],
+            manifest_shas=manifests)
     lines={}
     for line in profile.splitlines():
         k,sep,v=line.partition("=")
@@ -334,9 +345,12 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
         fixed={"L":L,"E":E,**fixed_crafts},flask=flask,crafts=owners,allowed=allowed_tokens,
         scope={"selected_final_source_sha256":selected["final_source_identity_sha256"],
                "source_profile_sha256":selected["source_profile_sha256"],
-               "F_sources":fsource,"intent":intent})
+               "F_sources":{k:v for k,v in fsource.items() if k not in
+                  ("new_native_calls","cache_replays","measurement_attempts","network_calls")},
+               "intent":intent})
     return {"schema":SCHEMA,"status":"JOINT_SELECTED_DOMAIN_PREPARED_NOT_ADMITTED",
             "domain":domain,"flask":flask,"crafted":owners,"fixed_crafts":fixed_crafts,"intent":intent,
             "flask_source_pending":fsource["pending"],"geometry_pending":geometry_pending,
-            "source_profile":profile,"new_native_calls":0,"network_calls":0,
+            "source_profile":profile,"new_native_calls":fsource.get("new_native_calls",0),
+            "network_calls":0,
             "runtime_native_authorized":False}

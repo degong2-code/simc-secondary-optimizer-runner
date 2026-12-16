@@ -585,7 +585,9 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
 
 
 def prepare_joint_selected_profile_source_only(*, intent, sessions_root, stage_root,
-                                               flask_manifest_shas, allowed_tokens,
+                                               allowed_tokens,flask_manifest_shas=None,
+                                               joint_environment_result=None,
+                                               joint_flask_binary=None,joint_flask_native_budget=0,
                                                **selected_kwargs):
     """Reuse the actual selected preparation's already checked parsed cache.
     Internal opt-in only; no manifest, public UI or Native authorization.
@@ -601,7 +603,9 @@ def prepare_joint_selected_profile_source_only(*, intent, sessions_root, stage_r
     need(len(cache_view)==1,"JOINT_SELECTED_COMPLETE_CACHE_REQUIRED")
     return joint.prepare_from_selected(selected=selected,checked_cache=cache_view[0],
         stage_root=stage_root,sessions_root=sessions_root,intent=intent,
-        flask_manifest_shas=flask_manifest_shas,allowed_tokens=allowed_tokens)
+        flask_manifest_shas=flask_manifest_shas,allowed_tokens=allowed_tokens,
+        joint_environment_result=joint_environment_result,joint_flask_binary=joint_flask_binary,
+        joint_flask_native_budget=joint_flask_native_budget)
 
 
 def _verified_one_spec_G_profile_scope(*, source_bundle, candidate,
