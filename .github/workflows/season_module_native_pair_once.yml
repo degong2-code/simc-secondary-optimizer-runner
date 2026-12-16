@@ -1318,7 +1318,7 @@ jobs:
       BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
       WCL_CLIENT_ID: ${{ secrets.WCL_CLIENT_ID }}
       WCL_CLIENT_SECRET: ${{ secrets.WCL_CLIENT_SECRET }}
-      PYTHONPATH: runner;integration_probes;addons;.
+      PYTHONPATH: runner;integration_probes;addons;tests;.
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
@@ -1357,7 +1357,10 @@ jobs:
       - name: Existing installed product HTTP and actual joint worker (bounded)
         run: |
           $extra=@()
-          if (Test-Path out/h1-prior/receipt.json) { $extra=@('--prior-h1-dir','out/h1-prior') }
+          if ('${{ contains(github.event.head_commit.message, '[lab189-main-h1-mixed-once]') }}' -eq 'true') {
+            if (!(Test-Path out/h1-prior/receipt.json -PathType Leaf)) { throw 'H1_MIXED_PRIOR_RECEIPT_MISSING' }
+            $extra=@('--prior-h1-dir','out/h1-prior')
+          }
           python -u integration_probes/lab189_main_actual_native_once.py --cli-zip out/a-warm-cli/simc-win64-cli-801e4fd-12.1.7.71423.zip --prior-receipt out/a-warm-prior/receipt.json --workspace out/lab189-h1-workspace --out out/lab189-h1 @extra
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v6
