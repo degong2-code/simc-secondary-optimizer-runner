@@ -175,4 +175,65 @@ class JointRecipeSource(unittest.TestCase):
         self.assertEqual(calls,["a","b","c","b"])
         self.assertEqual(len(memo._entries),2)
 
+    def test_spell_effect_prefilter_preserves_dictreader_results_and_failures(self):
+        fields=("Effect","EffectMiscValue_0","DifficultyID","SpellID")
+        effect=src.recipes.CRAFT_EFFECT
+        def predicate(row):
+            return (int(row["Effect"])==effect and
+                    int(row["EffectMiscValue_0"]) in {321,322} and
+                    int(row["DifficultyID"])==0)
+        prefilter={"_first_filter":("Effect",effect)}
+        head="ID,Effect,EffectMiscValue_0,DifficultyID,SpellID"
+        fixtures=[
+            [head,"1,6","2,999",f"3,{effect},321,0,4"],
+            [head,"1,6",""],
+            [head,"1"],
+            [head,"1,wrong"],
+            ["ID,Effect,Effect,EffectMiscValue_0,DifficultyID,SpellID",
+             f"1,6,{effect},321,0,3"],
+            [head,f"1,{effect},321,0,3,extra"],
+            [head,f"1,{effect},321,0"],
+            [head,f"1,{effect},321,0,3",f"1,{effect},321,0,3"],
+            [head+",Extra",f'1,{effect},321,0,3,"a\nb,c"'],
+            [head,f"1,{effect},321"],
+            ["ID,Effect","1,6"]]
+        with tempfile.TemporaryDirectory() as d:
+            path=pathlib.Path(d)/"SpellEffect.csv"
+            def outcome(extra):
+                try:
+                    return ("OK",src.rows(path,fields,predicate,large=True,**extra))
+                except (ValueError,TypeError) as exc:
+                    return (type(exc).__name__,str(exc))
+            for lines in fixtures:
+                with self.subTest(lines=lines):
+                    path.write_bytes(("\n".join(lines)+"\n").encode("utf-8-sig"))
+                    self.assertEqual(outcome({}),outcome(prefilter))
+            # Hash check must run even if every row is filtered out.
+            path.write_text(head+"\n1,6\n",encoding="utf8")
+            expected=stages.digest(path.read_bytes())
+            self.assertEqual(src.rows(path,fields,predicate,large=True,
+                _expected_raw_sha=expected,**prefilter),[])
+            path.write_text(head+"\n1,7\n",encoding="utf8")
+            with self.assertRaisesRegex(ValueError,"JOINT_CRAFT_PARSED_SOURCE_BYTES_DRIFT"):
+                src.rows(path,fields,predicate,large=True,
+                    _expected_raw_sha=expected,**prefilter)
+
+    def test_spell_effect_prefilter_preserves_complete_projection(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths,data,write=fixture(pathlib.Path(d))
+            data["SpellEffect"].extend(
+                dict(ID=100+i,Effect=6,EffectMiscValue_0=1,DifficultyID=0,SpellID=501)
+                for i in range(100))
+            write("SpellEffect")
+            shas={t:stages.digest(p.read_bytes()) for t,p in paths.items()}
+            optimized=src.project(paths,[777001,777002],_expected_raw_shas=shas)
+            original=src.rows
+            def no_prefilter(*args,**kwargs):
+                kwargs.pop("_first_filter",None)
+                return original(*args,**kwargs)
+            with patch.object(src,"rows",side_effect=no_prefilter):
+                baseline=src.project(paths,[777001,777002],_expected_raw_shas=shas)
+            self.assertEqual(optimized,baseline)
+            self.assertEqual(optimized[0]["options"][0]["bonus_id"],1000)
+
 if __name__=="__main__":unittest.main()

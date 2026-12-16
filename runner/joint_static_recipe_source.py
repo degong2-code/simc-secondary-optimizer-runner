@@ -102,7 +102,8 @@ def _csv_source(path, expected_sha):
                  "JOINT_CRAFT_PARSED_SOURCE_BYTES_DRIFT:" + path.name)
 
 
-def rows(path, fields, predicate, *, large=False, _expected_raw_sha=None):
+def rows(path, fields, predicate, *, large=False, _expected_raw_sha=None,
+         _first_filter=None):
     """Read one table once; retain only the selected foreign-key closure."""
     path = Path(path)
     need(path.is_file() and not path.is_symlink() and
@@ -114,7 +115,28 @@ def rows(path, fields, predicate, *, large=False, _expected_raw_sha=None):
         reader = csv.DictReader(stream)
         need(set(fields) | {"ID"} <= set(reader.fieldnames or ()),
              "JOINT_CRAFT_SOURCE_COLUMNS:" + path.name)
-        for n, row in enumerate(reader):
+        # The large SpellEffect scan rejects most rows on Effect alone.
+        # Retain DictReader semantics for duplicate headers, short/long rows,
+        # blank rows and every selected row. Count even rejected rows toward
+        # the existing limit; consume/authenticate the entire original file.
+        names=reader.fieldnames
+        if _first_filter is not None and len(set(names))==len(names):
+            column, expected=_first_filter
+            pos=names.index(column)
+            def selected_rows():
+                for n, values in enumerate(v for v in reader.reader if v):
+                    need(n < limit, "JOINT_CRAFT_SOURCE_ROW_LIMIT:" + path.name)
+                    if int(values[pos] if pos<len(values) else None)!=expected:
+                        continue
+                    row=dict(zip(names,values))
+                    if len(values)>len(names):row[None]=values[len(names):]
+                    elif len(values)<len(names):
+                        row.update((k,None) for k in names[len(values):])
+                    yield row
+            source=selected_rows()
+        else:
+            source=reader
+        for n, row in enumerate(source):
             need(n < limit, "JOINT_CRAFT_SOURCE_ROW_LIMIT:" + path.name)
             if not predicate(row):
                 continue
@@ -156,7 +178,8 @@ def project(paths, item_ids, *, _expected_raw_shas=None):
     craft_ids = {i(r,"ID") for group in craft.values() for r in group}
     effects = index(read("SpellEffect", ("Effect","EffectMiscValue_0","DifficultyID","SpellID"),
         lambda r: i(r,"Effect")==recipes.CRAFT_EFFECT and
-        i(r,"EffectMiscValue_0") in craft_ids and i(r,"DifficultyID")==0, large=True),
+        i(r,"EffectMiscValue_0") in craft_ids and i(r,"DifficultyID")==0, large=True,
+        _first_filter=("Effect",recipes.CRAFT_EFFECT)),
         "EffectMiscValue_0")
     spell_ids = {i(r,"SpellID") for group in effects.values() for r in group}
     mappings = index(read("ModifiedCraftingSpellSlot", ("SpellID","ModifiedCraftingReagentSlotID","Slot","ReagentCount"),
