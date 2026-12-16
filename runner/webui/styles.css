@@ -924,3 +924,16 @@ body:not([data-lab160-history="true"])[data-lab160-result-owner="a"] #result-pan
 .season-module-recovery{padding:10px 0;margin-bottom:12px;border-bottom:1px solid var(--softedge)}
 .season-module-recovery-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:6px;font-size:12px;overflow-wrap:anywhere}
 .season-module-recovery-row .btn{flex-shrink:0}
+
+/* Explicit joint allocation policy, within the existing compact form. */
+.joint-inline-mode{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;line-height:1.35}
+.joint-inline-mode input[type=checkbox]{width:15px;height:15px;flex:none;margin:0}
+.joint-craft-mode{margin-top:6px}
+.gear-row[data-craft-display="empty"] .joint-craft-mode{display:none}
+.gear-row[data-joint-craft-auto="true"] label:has(>select[data-field="stat_a"]),.gear-row[data-joint-craft-auto="true"] label:has(>select[data-field="stat_b"]){display:none}
+.joint-result-options{margin-top:12px;display:grid;gap:6px}
+.joint-result-options[hidden]{display:none}
+.joint-result-options h4{margin:0 0 3px;font-size:13px}
+.joint-result-row{display:flex;justify-content:space-between;gap:10px;font-size:12px;line-height:1.4}
+.joint-result-row strong{text-align:right;overflow-wrap:anywhere}
+.joint-alt-options{white-space:normal;overflow-wrap:anywhere;font-size:11px}

@@ -4348,6 +4348,37 @@ function syncGearOptionOwnership(row,reset=false) {
   if(craft)refreshCraftIdentityFeedback(row);
   designSyncCraftPresentation(row);
 }
+function jointCraftMode(row,auto,{seed=true}={}){
+  const mode=row.querySelector(".joint-craft-auto");
+  if(!mode)return;
+  mode.checked=Boolean(auto);
+  const a=row.querySelector('[data-field="stat_a"]'),b=row.querySelector('[data-field="stat_b"]');
+  if(mode.checked&&seed&&a&&b&&(!a.value||!b.value||a.value===b.value)){
+    a.value=a.value||"crit";
+    if(!b.value||b.value===a.value)b.value=a.value==="haste"?"crit":"haste";
+    syncGearOptionOwnership(row);
+  }
+  row.dataset.jointCraftAuto=String(mode.checked);
+}
+function jointIntentForControls(controls,{searchCrafts=false}={}){
+  const flaskAuto=$("joint-flask-auto")?.checked===true;
+  const crafted={};
+  if(!searchCrafts){
+    for(const r of controls.embellishments){
+      if(!r.options?.crafted_stats)continue;
+      const row=Array.from($("crafted-rows").querySelectorAll(".gear-row")).find(
+        q=>q.querySelector('[data-field="slot"]')?.value===r.slot);
+      crafted[r.slot]=row?.querySelector(".joint-craft-auto")?.checked?"auto":"locked";
+    }
+  }
+  if(!flaskAuto&&!Object.values(crafted).includes("auto"))return null;
+  return {flask:flaskAuto?"auto":"locked",crafted};
+}
+function requireJointExecutionControls(controls){
+  if(controls.joint_static_intent&&controls.research_cubic24!==true)
+    throw Object.assign(Error("영약·제작 스탯 자동 배정은 경량 보고서 · Cubic64 방식에서 이용할 수 있습니다."),
+      {localInputCode:"JOINT_REQUIRES_V293_CUBIC64"});
+}
 function gearInputs(nodeId, config) {
   const parent=$(nodeId),isSpecial=nodeId==="special-rows";
   const limit=isSpecial?8:2;
@@ -4430,6 +4461,14 @@ function gearInputs(nodeId, config) {
       input.autocomplete="off";label.appendChild(input);grid.appendChild(label);
     }
     row.appendChild(grid);
+    if(!isSpecial){
+      const label=document.createElement("label");label.className="joint-inline-mode joint-craft-mode";
+      const input=document.createElement("input");input.type="checkbox";input.className="joint-craft-auto";
+      input.setAttribute("aria-label","장식 "+(i+1)+" 제작 스탯 자동 배정");
+      label.append(input,document.createTextNode("제작 스탯 자동 배정"));
+      row.append(label);
+      input.addEventListener("change",()=>{jointCraftMode(row,input.checked);refreshEquipmentSelectionUI();updateBudgetPreview();buttonState(state.running,state.longrunResultReady);});
+    }
     const note=document.createElement("p");
     note.className="hint "+(isSpecial?"auto-slot-note":"craft-slot-note");
     note.textContent=isSpecial?"장비를 선택하면 부위가 자동 지정됩니다.":
@@ -4440,6 +4479,7 @@ function gearInputs(nodeId, config) {
     clear.textContent="×";clear.setAttribute("aria-label",config.title+" "+(i+1)+" 선택 해제");clear.title="선택 해제";
     clear.addEventListener("click",()=>{
       for(const input of row.querySelectorAll("[data-field]"))input.value="";
+      if(!isSpecial)jointCraftMode(row,false,{seed:false});
       syncGearOptionOwnership(row,true);
       if(isSpecial)refreshSpecialSlots();else syncCraftRow(row);
       refreshEquipmentSelectionUI();syncSearchChoices();updateBudgetPreview();
@@ -4495,6 +4535,7 @@ function fillGearRows(nodeId, entries,{refresh=true}={}) {
   const byCode={32:"crit",36:"haste",49:"mastery",40:"vers"};
   for(const [index,row] of rows.entries()) {
     const entry=entries[index]||null;
+    if(nodeId==="crafted-rows")jointCraftMode(row,false,{seed:false});
     row.hidden=nodeId==="special-rows"&&index>=Math.max(2,entries.length);
     const stats=(entry?.options?.crafted_stats||"").split("/");
     for(const input of row.querySelectorAll("[data-field]")) {
@@ -4656,6 +4697,9 @@ function fillSessionInputs(payload) {
   diamond.value=diamondValue;
   fillGearRows("special-rows",u.special_items||[]);
   fillGearRows("crafted-rows",u.embellishments||[]);
+  if($("joint-flask-auto"))$("joint-flask-auto").checked=u.joint_static_intent?.flask==="auto";
+  for(const row of $("crafted-rows").querySelectorAll(".gear-row"))
+    jointCraftMode(row,u.joint_static_intent?.crafted?.[row.querySelector('[data-field="slot"]')?.value]==="auto",{seed:false});
   const restoredId=u.selected_season_enchants?.finger1;
   const restoredSignedE0=state.installedE0Ids?.has(restoredId)===true;
   const savedEnchant=$("season_enchant_finger1");
@@ -4728,6 +4772,13 @@ function selectedGear(nodeId, group) {
     for(const input of row.querySelectorAll("[data-field]"))
       fields[input.dataset.field]=input.value.trim();
     if(!Object.values(fields).some(Boolean))continue;
+    // Automatic allocation still needs a valid physical source anchor.
+    // Use an ordinary pair only for a blank anchor; do not invent IDs.
+    if(isCraft&&row.querySelector(".joint-craft-auto")?.checked&&fields.slot&&fields.embellishment){
+      jointCraftMode(row,true);
+      for(const k of ["stat_a","stat_b","item_id","bonus_id"])
+        fields[k]=row.querySelector('[data-field="'+k+'"]')?.value||"";
+    }
     const defaultCraftLevel=isCraft?currentCraftedDefaultIlevel():null;
     const selectedLevel=fields.ilevel?Number(fields.ilevel):defaultCraftLevel;
     if(selectedLevel!==null&&((fields.ilevel&&!/^[1-9][0-9]{0,3}$/.test(fields.ilevel))||
@@ -6318,6 +6369,9 @@ function buildRequest() {
       diamond_id:Number(field("diamond")),omnium_talents:field("omnium")
     }
   };
+  const joint=jointIntentForControls(controls,{searchCrafts});
+  if(joint)controls.joint_static_intent=joint;
+  requireJointExecutionControls(controls);
   const moduleRefs=requireSeasonModuleChoices(seasonModuleDraft());
   if(moduleRefs.length)controls.season_modules=moduleRefs;
   requireDistinctSelectedGearSlots(searchCrafts);
@@ -6619,6 +6673,11 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     USER_CRAFT_DEFAULT_LEVEL_PENDING:["제작장비 레벨","현재 시즌 제작장비 기본 레벨을 확인하지 못했습니다. 직접 입력할 수 있습니다."],
     USER_CRAFT_FIELDS_REQUIRED:["장식 제작장비","부위·장식·제작 스탯 두 종류를 확인하세요."],
     USER_CRAFT_EMBELLISHMENT_SLOT_INVALID:["장식 제작장비","현재 선택 부위의 장식 원본을 확인하지 못했습니다."],
+    JOINT_REQUIRES_V293_CUBIC64:["실행 설정","자동 배정은 경량 보고서 · Cubic64 방식에서 이용할 수 있습니다."],
+    V106_JOINT_GROUP_AUTO_SCOPE_PENDING:["영약","자동 배정에 필요한 영약 수치 증거가 부족합니다. 원본 준비를 확인하거나 영약을 고정하세요."],
+    JOINT_GROUP_AUTO_SCOPE_PENDING:["영약","자동 배정에 필요한 영약 수치 증거가 부족합니다. 원본 준비를 확인하거나 영약을 고정하세요."],
+    JOINT_GROUP_OWNER_SCOPE_PENDING:["제작장비","자동 배정에 필요한 제작 스탯 원본 증거가 부족합니다. 해당 장비를 확인하거나 고정하세요."],
+    JOINT_SESSION_FLASK_SOURCE_SCOPE_CHANGED:["영약","검증된 영약 후보가 변경되었습니다. 기존 기록은 보존되며 새 계산 조건으로 시작해야 합니다."],
     USER_CRAFT_STATS_DUPLICATE:["장식 제작장비","제작 스탯 두 종류는 서로 달라야 합니다."],
     USER_DUPLICATE_SELECTED_GEAR_SLOT:["선택 장비 부위","같은 물리적 장비 부위에 두 장비를 지정했습니다."],
     V106_DUPLICATE_SELECTED_GEAR_SLOT:["선택 장비 부위","같은 물리적 장비 부위에 두 장비를 지정했습니다."],
@@ -9823,6 +9882,32 @@ function materialAlternativeGroups(r){
 }
 let alternativePresentationSession=null,alternativePresentationAll=false;
 
+function jointAllocationLabels(candidate){
+  const w=candidate?.joint?.allocation;
+  if(!w||!Array.isArray(w.options))return [];
+  const rows=[...(state.oilCatalog?.verified_flasks||[]),...(state.oilCatalog?.flask_preparation_source?.items||[])];
+  return w.options.map(opt=>{
+    const ratings=Array.isArray(opt.rating)?opt.rating:[];
+    const stats=statOrder.map(([,label],i)=>ratings[i]>0?label+" +"+number(ratings[i]):null).filter(Boolean).join(" · ");
+    if(opt.owner==="flask"){
+      const source=rows.find(r=>r.simc_input_token===opt.token);
+      const name=source?.official_name_ko||source?.source_name||"";
+      return {label:"영약",value:[name,stats].filter(Boolean).join(" · ")||opt.token,token:opt.token};
+    }
+    return {label:slotNames[opt.owner]||opt.owner,value:stats,token:opt.token};
+  });
+}
+function renderJointAllocation(candidate){
+  const root=$("joint-result-options");if(!root)return;
+  root.replaceChildren();const rows=jointAllocationLabels(candidate);root.hidden=!rows.length;
+  if(!rows.length)return;
+  root.append(designNode("h4","","실제 배정 영약 · 제작 스탯"));
+  for(const item of rows){
+    const row=designNode("div","joint-result-row");
+    const value=designNode("strong","",item.value);value.title=item.token;
+    row.append(designNode("span","",item.label),value);root.append(row);
+  }
+}
 function renderResult(payload,scope="") {
   const r=payload.user_result;
   if(r.confidence_level!==0.95||r.global_optimum_proven!==false)
@@ -9839,6 +9924,7 @@ function renderResult(payload,scope="") {
     scope==="saved"?"이전 저장 관측 · 이번 실행 완료 결과 아님":"",
     state.viewedSession?"저장된 과거 계산 기준":state.budgetPreviewDirty?"현재 입력과 다른 계산 조건":""].filter(Boolean).join(" · ");
   const best=r.observed_first_choice;
+  renderJointAllocation(best);
   const total=r.final_T;
   $("dps").textContent=number(best.observed_dps_mean,1);
   $("sem").textContent=number(best.simc_sem,2);
@@ -9928,6 +10014,8 @@ function renderResult(payload,scope="") {
         el.append(designNode("span","comparison-mobile-label",label));row.append(el);return el;};
       const name=cell("comparison-name","후보");name.setAttribute("role","rowheader");
       name.append(designNode("strong","",reference?"관측 1순위":"대안 "+(index+1)));
+      const applied=jointAllocationLabels(alt);
+      if(applied.length)name.append(designNode("small","hint joint-alt-options",applied.map(x=>x.label+" "+x.value).join(" / ")));
       if(!reference&&grouped&&representativeIndices.has(index)){
         const count=groups.find(g=>g.representative===index).members.length;
         if(count)name.append(designNode("small","hint","유사 분포 "+count+"개"));
