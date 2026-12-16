@@ -495,7 +495,6 @@ def run_worker(folder, budget, batch, *, cache_only=False,
          "V293_ARCHIVE_REQUIRES_APPROVED_SHA")
     need(not portable_archive or (cache_only and batch == 0),
          "V293_IMPORT_MUST_BE_ZERO_NATIVE")
-    acquired = False
     failure_stage = "SESSION_PREPARE"
     # Use the existing developer trace flag and worker log, not a new
     # journal or receipt. A failed/partial diagnostic cannot admit anything.
@@ -528,76 +527,86 @@ def run_worker(folder, budget, batch, *, cache_only=False,
     grouped_trace=False
     try:
         with sessions.worker_lock(folder):
-            acquired = True
-            if timing is not None:timing("V293_LOCK_ACQUIRED")
-            saved = config(folder)
-            need(saved is not None and saved["native_budget"] == budget,
-                 "V293_SESSION_CONFIG_NOT_SEALED")
-            group_size=saved.get("research_profileset_group_size")
-            grouped_trace=timing is not None and group_size is not None
-            cubic=saved.get("research_cubic24",False)
-            workers=saved.get("research_parallel_workers")
-            joint_mode=saved.get("joint_execution",False)
-            need((group_size,cubic,workers)==requested_execution_mode(folder),"LAB153_GROUP_MODE_IMMUTABLE")
-            need(group_size is None or not portable_archive,"LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")
-            if timing is not None:timing("V293_PREPARE_BEGIN")
-            prepared = prepare(folder, budget,
-                **({"_prepare_timing":timing} if timing is not None else {}))
-            need(("joint_proposal" in prepared["context"])==joint_mode,"JOINT_SESSION_MODE_DRIFT")
-            if group_size is not None:
-                combat=prepared["context"]["bundle"]["prepared"]["scenario"]["scenario"]["combat"]
-                durable.scenario.checked_research_group_size(group_size,combat.get("report_options"))
-            if saved.get("establish_in_worker") is True:
-                # The first locked worker replaces ONLY the redundant parent
-                # replay. Full v096 source auth above and the same establish
-                # preflight must succeed; failed preparation leaves the seal
-                # intact and no RUNNING state or Native is authorized.
-                _establish_preflight(prepared,budget,group_size,cubic,workers,joint_mode)
-                need(config(folder)==saved,"V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
-                if timing is not None:timing("V293_WORKER_ADMISSION_FINISHED")
-            if timing is not None:timing("V293_PREPARE_END")
-            state(folder, "RUNNING")
-            if timing is not None:
-                timing("V293_RUNNING_STATE_WRITTEN")
-                emit_timing("PREPARED")
-                preparation_logged=True
-            path = prepared["paths"]
-            output = path["output_dir"]
-            if portable_archive:
-                failure_stage = "PORTABLE_IMPORT"
-                import v292_portable_native_case_cache as portable
-                result = portable.import_verified_archive(
-                    prepared["context"], prepared["flask"],
-                    path["native_binary"], output,
-                    portable_archive, portable_sha256,
-                    max_native_calls=budget)
-            else:
-                failure_stage = "NATIVE_OR_REPLAY"
-                if grouped_trace:timing("V293_GROUP_RUN_BEGIN")
-                result = durable.run(
-                    prepared["context"], prepared["flask"],
-                    path["native_binary"], output,
-                    max_native_calls=budget,
-                    max_new_native_this_invocation=(0 if cache_only else None if continuous else batch),
-                    cache_only=cache_only,
-                    cancel_file=path["cancel_file"],
-                    max_elapsed_seconds=max_elapsed_seconds,
-                    recover_verified_partial=False,
-                    recover_verified_journal_tail=True,
-                    local_reuse_root=folder.parent if not cache_only else None,
-                    open_folder=False,
-                    **({"joint_execution":True} if joint_mode else {}),
-                    **({"research_profileset_group_size":group_size,
-                        **({"research_cubic24":True} if cubic else {}),
-                        **({"research_parallel_workers":workers} if workers is not None else {})} if group_size is not None else
-                       {"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
-            if grouped_trace:timing("V293_GROUP_RUN_END")
-            state(folder, result["status"],
-                  native_calls=result["new_native_this_invocation"])
-            if grouped_trace:
-                timing("V293_TERMINAL_STATE_WRITTEN")
-                emit_group_run_timing(result["status"])
-            return 0
+            try:
+                if timing is not None:timing("V293_LOCK_ACQUIRED")
+                saved = config(folder)
+                need(saved is not None and saved["native_budget"] == budget,
+                     "V293_SESSION_CONFIG_NOT_SEALED")
+                group_size=saved.get("research_profileset_group_size")
+                grouped_trace=timing is not None and group_size is not None
+                cubic=saved.get("research_cubic24",False)
+                workers=saved.get("research_parallel_workers")
+                joint_mode=saved.get("joint_execution",False)
+                need((group_size,cubic,workers)==requested_execution_mode(folder),"LAB153_GROUP_MODE_IMMUTABLE")
+                need(group_size is None or not portable_archive,"LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")
+                if timing is not None:timing("V293_PREPARE_BEGIN")
+                prepared = prepare(folder, budget,
+                    **({"_prepare_timing":timing} if timing is not None else {}))
+                need(("joint_proposal" in prepared["context"])==joint_mode,"JOINT_SESSION_MODE_DRIFT")
+                if group_size is not None:
+                    combat=prepared["context"]["bundle"]["prepared"]["scenario"]["scenario"]["combat"]
+                    durable.scenario.checked_research_group_size(group_size,combat.get("report_options"))
+                if saved.get("establish_in_worker") is True:
+                    # The first locked worker replaces ONLY the redundant parent
+                    # replay. Full v096 source auth above and the same establish
+                    # preflight must succeed; failed preparation leaves the seal
+                    # intact and no RUNNING state or Native is authorized.
+                    _establish_preflight(prepared,budget,group_size,cubic,workers,joint_mode)
+                    need(config(folder)==saved,"V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
+                    if timing is not None:timing("V293_WORKER_ADMISSION_FINISHED")
+                if timing is not None:timing("V293_PREPARE_END")
+                state(folder, "RUNNING")
+                if timing is not None:
+                    timing("V293_RUNNING_STATE_WRITTEN")
+                    emit_timing("PREPARED")
+                    preparation_logged=True
+                path = prepared["paths"]
+                output = path["output_dir"]
+                if portable_archive:
+                    failure_stage = "PORTABLE_IMPORT"
+                    import v292_portable_native_case_cache as portable
+                    result = portable.import_verified_archive(
+                        prepared["context"], prepared["flask"],
+                        path["native_binary"], output,
+                        portable_archive, portable_sha256,
+                        max_native_calls=budget)
+                else:
+                    failure_stage = "NATIVE_OR_REPLAY"
+                    if grouped_trace:timing("V293_GROUP_RUN_BEGIN")
+                    result = durable.run(
+                        prepared["context"], prepared["flask"],
+                        path["native_binary"], output,
+                        max_native_calls=budget,
+                        max_new_native_this_invocation=(0 if cache_only else None if continuous else batch),
+                        cache_only=cache_only,
+                        cancel_file=path["cancel_file"],
+                        max_elapsed_seconds=max_elapsed_seconds,
+                        recover_verified_partial=False,
+                        recover_verified_journal_tail=True,
+                        local_reuse_root=folder.parent if not cache_only else None,
+                        open_folder=False,
+                        **({"joint_execution":True} if joint_mode else {}),
+                        **({"research_profileset_group_size":group_size,
+                            **({"research_cubic24":True} if cubic else {}),
+                            **({"research_parallel_workers":workers} if workers is not None else {})} if group_size is not None else
+                           {"case_timing_trace":True} if case_timing_trace and not cache_only else {}))
+                if grouped_trace:timing("V293_GROUP_RUN_END")
+                state(folder, result["status"],
+                      native_calls=result["new_native_this_invocation"])
+                if grouped_trace:
+                    timing("V293_TERMINAL_STATE_WRITTEN")
+                    emit_group_run_timing(result["status"])
+                return 0
+            except Exception as exc:
+                try:
+                    state(folder, "BLOCKED_OR_PARTIAL",
+                          reason=type(exc).__name__+":"+str(exc),
+                          failure_stage=failure_stage)
+                except Exception as persist_error:
+                    print("V293_FAILURE_STATE_WRITE_BLOCKED:",
+                          type(persist_error).__name__,str(persist_error),
+                          file=sys.stderr,flush=True)
+                raise
     except Exception as exc:
         if timing is not None and not preparation_logged:
             timing("V293_PREPARE_BLOCKED")
@@ -609,15 +618,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
         # turn an unsuccessful worker into a successful invocation.
         print("V293_LONGRUN_BLOCKED:",type(exc).__name__,str(exc),
               file=sys.stderr,flush=True)
-        if acquired:
-            try:
-                state(folder, "BLOCKED_OR_PARTIAL",
-                      reason=type(exc).__name__+":"+str(exc),
-                      failure_stage=failure_stage)
-            except Exception as persist_error:
-                print("V293_FAILURE_STATE_WRITE_BLOCKED:",
-                      type(persist_error).__name__,str(persist_error),
-                      file=sys.stderr,flush=True)
+
         if grouped_trace and preparation_logged:
             timing("V293_GROUP_RUN_BLOCKED")
             emit_group_run_timing("BLOCKED")

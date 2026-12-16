@@ -92,6 +92,41 @@ class LocalLongRunWorkerOffline(unittest.TestCase):
             with service.sessions.worker_lock(folder):
                 pass
 
+    def test_failure_state_written_while_worker_lock_is_owned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=pathlib.Path(tmp)/("a"*20)
+            folder.mkdir()
+            manifest=folder/"generated"/"manifest.json"
+            manifest.parent.mkdir()
+            manifest.write_text("{}")
+            service.durable.atomic(service.config_path(folder),{
+                "schema":service.SCHEMA,"native_budget":12,
+                "manifest_sha256":hashlib.sha256(manifest.read_bytes()).hexdigest()})
+            prepared={"context":{},"flask":{},"paths":{
+                "output_dir":folder/"results","cancel_file":folder/"CANCEL",
+                "native_binary":folder/"dummy"}}
+            original=service.state
+            observed=[]
+            def record(folder,status,**kwargs):
+                if status=="BLOCKED_OR_PARTIAL":
+                    try:
+                        with service.sessions.worker_lock(folder):
+                            observed.append("unlocked")
+                    except Exception:
+                        observed.append("locked")
+                return original(folder,status,**kwargs)
+            for stage in ("SESSION_PREPARE","NATIVE_OR_REPLAY"):
+                with self.subTest(stage=stage), \
+                     mock.patch.object(service,"state",side_effect=record), \
+                     mock.patch.object(service,"prepare",return_value=prepared,
+                         side_effect=RuntimeError("prepare failed") if stage=="SESSION_PREPARE" else None), \
+                     mock.patch.object(service.durable,"run",side_effect=RuntimeError("run failed")):
+                    self.assertEqual(service.run_worker(folder,12,2),3)
+                    self.assertEqual(service.durable.read_json(service.worker_state_path(folder))["failure_stage"],stage)
+                with service.sessions.worker_lock(folder):
+                    pass
+            self.assertEqual(observed,["locked","locked"])
+
     def test_result_adapter_never_claims_global_optimum(self):
         base={"crit_rating":1,"haste_rating":1552,
               "mastery_rating":1553,"versatility_rating":1}
