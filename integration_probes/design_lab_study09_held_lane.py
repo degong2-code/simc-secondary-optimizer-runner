@@ -85,7 +85,12 @@ def crash_or_failure(root,crash):
     f,other=map(P.Path,paths);handles=[];attempt=None
     try:
         h=s.launch(j,f);stage=local.stage_path(f,64)
-        attempt=s.until(lambda:next(iter(stage.rglob("child.json")),None)).parent
+        def ready_attempt():
+            p=next(iter(stage.rglob("child.json")),None)
+            if p is not None:return p
+            if h.poll() is not None:
+                raise AssertionError(("task exited before surrogate",h.code,h.error,h.result))
+        attempt=s.until(ready_attempt).parent
         for name in ("child.json","grand.json"):
             pid=json.loads((attempt/name).read_text())["pid"]
             handles.append(win.checked(win.openproc(0x00100001,False,pid),"OpenProcess"))
@@ -154,7 +159,13 @@ def main(out):
     report={"scope":"Study08 actual pinned launch/worker/group/campaign seam, source and Native surrogate mocks; new scoped conservative admission only","native_calls":0,"python":sys.version,"checks":{}}
     with tempfile.TemporaryDirectory(prefix="ss09-") as t:
         for name,fn in (("clean",clean),("crash",lambda p:crash_or_failure(p,True)),("failed",lambda p:crash_or_failure(p,False))):
-            report["checks"][name]=fn(P.Path(t)/name)
+            try:report["checks"][name]=fn(P.Path(t)/name)
+            except BaseException:
+                for log in (P.Path(t)/name).rglob("V293_WORKER.log"):
+                    print(log.read_text(encoding="utf8"),file=sys.stderr,flush=True)
+                for log in (P.Path(t)/name).rglob("stderr.txt"):
+                    print(log.read_text(encoding="utf8",errors="replace"),file=sys.stderr,flush=True)
+                raise
             s.write(out,report);print(name,report["checks"][name],flush=True)
     report["status"]="OBSERVED";s.write(out,report)
 if __name__=="__main__":main(P.Path(sys.argv[1]))
