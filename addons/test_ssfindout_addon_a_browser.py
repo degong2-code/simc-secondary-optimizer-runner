@@ -156,71 +156,74 @@ def main():
             # Keep legacy field absence and detailed/action fallback.
             assert driver.execute_script("return readExecutionReviewControls()")=={}
             review=driver.find_element(By.ID,"execution-review-settings")
-            click(review.find_element(By.TAG_NAME,"summary"))
+            assert review.is_displayed()
             def report_mode(target):
-                if target=="legacy":
-                    driver.execute_script("setExecutionReviewControls({})")
-                    return
-                driver.execute_script("designSetTask('enhance')")
-                current=lambda:driver.execute_script("return $('execution-report-mode').value")
-                detail=driver.find_element(By.ID,"report-detail-check")
-                action=driver.find_element(By.ID,"report-action-check")
-                if current()=="legacy":click(detail)
-                if target=="lean" and current() in ("details","full"):click(detail)
-                if target in ("details","full") and current()=="lean":click(detail)
-                if target=="details" and current()=="full":click(action)
-                if target=="full" and current()=="details":click(action)
-                assert current()==target
                 driver.execute_script("designSetTask('character')")
+                Select(driver.find_element(By.ID,"execution-report-mode")).select_by_value(target)
+                assert driver.execute_script("return $('execution-report-mode').value")==target
+            def search_mode(target):
+                Select(driver.find_element(By.ID,"execution-method-choice")).select_by_value(target)
+                assert driver.execute_script("return $('execution-method-choice').value")==target
+            def read_controls():
+                return driver.execute_script("return readExecutionReviewControls()")
+            def conflict():
+                return driver.execute_script("""
+                    try{readExecutionReviewControls();return null;}
+                    catch(e){return e.localInputCode;}
+                """)
             def consent(approve,title):
                 dialog=wait.until(lambda d:d.find_element(By.CSS_SELECTOR,"dialog.lab118-consent[open]"))
                 assert title in dialog.text,dialog.text
                 facts=dialog.text
                 click(dialog.find_element(By.CSS_SELECTOR,".lab118-actions .primary" if approve else ".lab118-actions button:not(.primary)"))
                 return facts
-            group=Select(driver.find_element(By.ID,"execution-profileset-size"))
-            assert not group._el.is_enabled()
+            # The approved Lab213 projection keeps hidden serialized owners,
+            # with visible report/method selections and an explicit conflict
+            # instead of silently changing the saved batch/worker intent.
+            assert not driver.find_element(By.ID,"execution-profileset-size").is_displayed()
+            assert not driver.find_element(By.ID,"execution-search-method").is_displayed()
             report_mode("lean")
-            assert group._el.is_enabled()
-            group.select_by_value("14")
+            search_mode("legacy:14")
             lean={"report_options":{"report_details":False,"collect_action_sequence":False},
                   "research_profileset_group_size":14}
-            assert driver.execute_script("return readExecutionReviewControls()")==lean
+            assert read_controls()==lean
             report_mode("details")
-            assert not group._el.is_enabled()
-            assert driver.execute_script("return readExecutionReviewControls()")=={
-                "report_options":{"report_details":True,"collect_action_sequence":False}}
+            assert conflict()=="EXECUTION_SETTINGS_CONFLICT"
+            assert driver.find_element(By.ID,"execution-setting-conflict").is_displayed()
+            assert driver.execute_script("return $('execution-profileset-size').value")=="14"
+            search_mode("legacy:0")
+            assert read_controls()=={"report_options":{"report_details":True,"collect_action_sequence":False}}
             report_mode("full")
-            assert driver.execute_script("return readExecutionReviewControls()")=={
-                "report_options":{"report_details":True,"collect_action_sequence":True}}
+            assert read_controls()=={"report_options":{"report_details":True,"collect_action_sequence":True}}
             report_mode("legacy")
-            assert driver.execute_script("return readExecutionReviewControls()")=={}
+            assert read_controls()=={}
             restored={**lean,"research_profileset_group_size":4}
             driver.execute_script("setExecutionReviewControls(arguments[0])",restored)
-            assert driver.execute_script("return readExecutionReviewControls()")==restored
+            assert read_controls()==restored
+            assert driver.execute_script("return $('execution-method-choice').value")=="legacy:4"
             driver.execute_script("setExecutionReviewControls({})")
-            assert driver.execute_script("return readExecutionReviewControls()")=={}
-            method=Select(driver.find_element(By.ID,"execution-search-method"))
-            assert not method._el.is_enabled()
-            report_mode("lean");group.select_by_value("14")
-            assert not method._el.is_enabled()
-            group.select_by_value("64")
-            assert method._el.is_enabled()
-            method.select_by_value("cubic24")
+            assert read_controls()=={}
+            report_mode("lean")
+            search_mode("legacy:14")
+            assert read_controls()==lean
+            search_mode("legacy:64")
+            assert read_controls()=={**lean,"research_profileset_group_size":64}
+            search_mode("cubic24:64")
             cubic={**lean,"research_profileset_group_size":64,"research_cubic24":True}
-            assert driver.execute_script("return readExecutionReviewControls()")==cubic
-            group.select_by_value("14")
-            assert not method._el.is_enabled()
-            assert driver.execute_script("return readExecutionReviewControls()")==lean
+            assert read_controls()==cubic
+            search_mode("legacy:14")
+            assert read_controls()==lean
             driver.execute_script("setExecutionReviewControls(arguments[0])",cubic)
-            assert driver.execute_script("return readExecutionReviewControls()")==cubic
+            assert read_controls()==cubic
             report_mode("details")
-            assert not method._el.is_enabled()
-            report_mode("lean");group.select_by_value("14")
-            assert driver.execute_script("return readExecutionReviewControls()")==lean
+            assert conflict()=="EXECUTION_SETTINGS_CONFLICT"
+            assert driver.execute_script("return $('execution-method-choice').value")=="cubic24:64"
+            click(driver.find_element(By.ID,"execution-use-lean"))
+            assert read_controls()==cubic
+            search_mode("legacy:14")
+            assert read_controls()==lean
             print("PERF23_CUBIC24_UI_ROUNDTRIP_PASS",flush=True)
-            controls.update(driver.execute_script("return readExecutionReviewControls()"))
-            click(review.find_element(By.TAG_NAME,"summary"))
+            controls.update(read_controls())
             print("LAB155_EXECUTION_CONTROLS_BROWSER_PASS",flush=True)
             # Actual ordinary flask checkbox, no default auto or new POST.
             driver.execute_script("designSetTask('enhance')")
