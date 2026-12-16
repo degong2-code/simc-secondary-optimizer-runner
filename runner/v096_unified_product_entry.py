@@ -568,7 +568,7 @@ def preflight_selected_fresh_source_only(*, selected, composed, fillers,
                                          native_cache, native_cache_raw,
                                          installed_document,
                                          season_profile_inputs, weapon_layout,
-                                         oil_hands):
+                                         oil_hands, _joint_preparation=False):
     """v434: reuse v091/v090/v065 on an exact selected v098 profile, Native0.
 
     This is NOT _admitted_fresh_season_source: the v217 installed owner seals
@@ -740,15 +740,19 @@ def preflight_selected_fresh_source_only(*, selected, composed, fillers,
          prepared["approved_total"]["final_T"]==proof["final_T"] and
          prepared["prepared"]["T"]==B,
          "B8_V096_SELECTED_EXACT_L_OR_PREPARED_TOTAL_DRIFT")
-    feasible=scheduler.budget_with_fixed_components(
+    need(type(_joint_preparation) is bool,"JOINT_PREPARATION_MODE_BOOL")
+    # The installed F remains authenticated above, but is not a floor
+    # of the auto-allocation union. E/P are reserved by the joint domain.
+    feasible=(native_budget if _joint_preparation else scheduler.budget_with_fixed_components(
         prepared["prepared"]["scenario"],native_budget,F,O,
-        **({"fixed_enchant_E":E} if sum(E.values()) else {}))
+        **({"fixed_enchant_E":E} if sum(E.values()) else {})))
     total,lower,upper=scheduler.bounds(
         prepared["prepared"]["scenario"],feasible)
     need(total==B,"B8_V096_SELECTED_ADAPTIVE_B_DRIFT")
     return {
         "schema":"v434_v096_selected_fresh_nonadmitted_preflight_v1",
         "status":"B8_V096_SOURCE_ONLY_PROFILE_AND_STATIC_BOUNDS_VALIDATED",
+        **({"joint_preparation_unadmitted":True} if _joint_preparation else {}),
         "base_B":B,"final_T":proof["final_T"],
         "fixed_L_once":dict(L),"fixed_E":dict(E),
         "fixed_O":dict(O),"flask_F":dict(F),

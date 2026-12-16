@@ -234,6 +234,82 @@ class JointOptions(unittest.TestCase):
             {"token":"flask_b","rating":vec(0,90,0,0),"evidence_sha256":"d"*64},
             {"token":"different_total","rating":vec(0,0,0,99),"evidence_sha256":"e"*64}],
             selected_token="flask_a",owner_total=90,mode=mode)
+    def test_joint_candidate_actual_profile_and_union_request(self):
+        # Real v091/v090/v092 input path; synthetic F/P source owners.
+        import tempfile
+        import v091_weapon_oil_external_adapter as oil
+        import v093_inclusive_adaptive_scheduler_bridge as adaptive
+        import v291_durable_multiscale_native_runner as runner
+        import joint_static_runtime as runtime
+        import joint_static_domain as domain
+        from test_v091_weapon_oil_external_adapter import fury,BIN,REV
+        from v082_fury_plate_dual_twohand_native import DECLARED_F
+        with tempfile.TemporaryDirectory() as folder:
+            profile,cfg,fill=fury(folder)
+            b=oil.prepare(profile,cfg,fill,cache.empty_cache(),"dual_two_hand",
+                ["main_hand","off_hand"])
+            ctx=adaptive.prepare(b,BIN,REV,56,320)
+            p=b["oil"]["profile"];bound=ctx["identity"]
+            fl=cfg["consumables"]["flask"]
+            fs=options.project_flasks(rows=[
+                {"token":fl,"rating":DECLARED_F,"evidence_sha256":"a"*64},
+                {"token":"flask_synthetic_crit","rating":vec(165,0,0,0),"evidence_sha256":"b"*64}],
+                selected_token=fl,owner_total=165,mode="auto")
+            crafts=[]
+            for slot in ("wrists","off_hand"):
+                token=next(l.partition("=")[2] for l in p.splitlines() if l.startswith(slot+"="))
+                other=token.replace("crafted_stats=49/36","crafted_stats=49/32")
+                self.assertNotEqual(token,other)
+                variants=(domain.Option(slot,token,(0,37,37,0),"c"*64),
+                          domain.Option(slot,other,(37,0,37,0),"d"*64))
+                crafts.append({"owner":slot,"options":variants,"owner_total":74,
+                    "selected_token":token,"pending":[],"origins":{x.token:"EXACT_NATIVE_VARIANT" for x in variants}})
+            intent={"flask":"auto","crafted":{q["owner"]:"auto" for q in crafts}}
+            comp=options._compose_selected_options(flask=fs,crafts=crafts,intent=intent,
+                fsource={"schema":"joint_single_environment_F_sources_v1",
+                   "compatible_tokens":[fl,"flask_synthetic_crit"],
+                   "compatibility_source":{"status":"JOINT_F_DIRECT_SOURCE_SCOPE_PROJECTED"},"pending":[]})
+            total,lo,hi=runtime.bounds.bounds(b["prepared"]["scenario"],b["prepared"]["static_budget"])
+            zero=vec(0,0,0,0);O=bound["oil_vector"]
+            d=options.prepare_domain(total_T=bound["approved_final_T"],oil=options.vector(O),
+                lower=lo,upper=hi,fixed={"L":(0,0,0,0),"E":(0,0,0,0)},
+                flask=fs,crafts=crafts,allowed=comp["allowed_tokens"],scope={"fixture":True})
+            j={"status":"JOINT_SELECTED_DOMAIN_PREPARED_NOT_ADMITTED","runtime_native_authorized":False,
+                "source_profile":p,"domain":d,"flask":fs,"crafted":crafts,"fixed_crafts":{},
+                "source_owned_compatibility":comp,
+                "selected_source_binding":{"source_profile_sha256":bound["source_profile_sha256"],
+                   "final_source_identity_sha256":"e"*64,"installed_v212_manifest_sha256":"f"*64,
+                   "scenario_digest":bound["scenario_digest"],"base_B":total,"final_T":d.total_T,
+                   "J":138,"F":165,"fixed_L":zero,"fixed_E":zero,"fixed_O":O,"selected_F":DECLARED_F}}
+            joint=runtime.bind_for_proposals(ctx,j)
+            target=vec(1500,0,900,950)
+            out=pathlib.Path(folder)
+            def proposal(phase,it):
+                return runner._request(joint,DECLARED_F,out,
+                    {"index":0,"phase":phase,"target":target,"iterations":it})[0]
+            scout=proposal("scout",56);confirm=proposal("precision",320)
+            self.assertEqual(scout["joint_allocation"],confirm["joint_allocation"])
+            self.assertNotEqual(scout["case_key"],confirm["case_key"])
+            self.assertIn("flask=flask_synthetic_crit\n",scout["input"])
+            self.assertEqual(sum("crafted_stats=49/32" in l for l in scout["input"].splitlines()),2)
+            self.assertEqual(scout["raw_gear_override"],{k:scout["target"][k]-
+                scout["static_flask_F_vector"][k] for k in S})
+            self.assertEqual(scout["raw_gear_override"]["haste_rating"],32)
+            self.assertEqual(scout["input_sha256"],cache.digest(scout["input"].encode()))
+            with self.assertRaisesRegex(ValueError,"BASE_TARGET_BELOW_FIXED_COMPONENT_FLOOR"):
+                adaptive.request(ctx,target,DECLARED_F,out/"legacy.json")
+            actual={"sim":{"players":[{"flask":"flask_synthetic_crit","gear":{
+                r["owner"]:{"encoded_item":r["token"],"ilevel":334}
+                for r in scout["joint_allocation"]["options"] if r["owner"]!="flask"}}]}}
+            self.assertEqual(runtime.accept_options(scout,actual)["allocation_sha256"],
+                             scout["joint_allocation"]["allocation_sha256"])
+            actual["sim"]["players"][0]["flask"]=fl
+            with self.assertRaisesRegex(ValueError,"JOINT_NATIVE_FLASK_DRIFT"):
+                runtime.accept_options(scout,actual)
+            with self.assertRaisesRegex(ValueError,"JOINT_GROUP_EXECUTION_NOT_ADMITTED"):
+                runner.run(joint,DECLARED_F,out/"nonexistent.exe",out/"no-write",max_native_calls=64)
+            self.assertFalse((out/"no-write").exists())
+
     def test_joint_domain_cubic_schedule(self):
         craft,root,other,_=self.craft();flask=self.flasks()
         self.assertEqual(len(flask["options"]),2)

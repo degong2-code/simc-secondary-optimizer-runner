@@ -101,8 +101,12 @@ def _request(context, flask, output, plan):
          "PENDING_PLAN_FIELDS")
     folder = case_folder(output, plan["index"])
     phase = _mode(plan["phase"], plan["iterations"], context["identity"])
-    request = adaptive.request(
-        context, plan["target"], flask, folder / "result.json", phase=phase)
+    if "joint_proposal" in context:
+        import joint_static_runtime as joint
+        request=joint.request(context,plan["target"],folder/"result.json",phase=phase)
+    else:
+        request = adaptive.request(
+            context, plan["target"], flask, folder / "result.json", phase=phase)
     need(request["iterations"] == plan["iterations"] and
          request["v092_base_target"] == plan["target"] and
          request["v092_fixed_O"] == context["identity"]["oil_vector"],
@@ -131,6 +135,9 @@ def _accept_execution_result(req, folder, receipt, drift_reason):
     native_bytes = (folder / "result.json").read_bytes()
     actual, native_doc = oil.ingest_native_bytes(req, native_bytes)
     actual["simc_seed"] = _source_seed(native_doc, receipt)
+    if "joint_allocation" in req:
+        import joint_static_runtime as joint
+        actual["joint_native_options"]=joint.accept_options(req,native_doc)
     need(actual["native_json_sha256"] == receipt["native_json_sha256"]
          and actual["case_key"] == receipt["case_key"], drift_reason)
     return actual
@@ -163,6 +170,12 @@ def _compact(req, native, source, plan):
         "samples": native["dps_samples"], "source": source,
         "simc_seed": native.get("simc_seed"),
     }
+    if "joint_allocation" in req:
+        need(native.get("joint_native_options",{}).get("allocation_sha256")==
+             req["joint_allocation"]["allocation_sha256"],
+             "JOINT_NATIVE_OPTION_ACCEPTANCE_REQUIRED")
+        row["joint_allocation"]=req["joint_allocation"]
+        row["joint_native_options"]=native["joint_native_options"]
     if "reported_iterations" in native:
         row.update(reported_iterations=native["reported_iterations"],
                    actual_threads=native["actual_threads"])
@@ -354,7 +367,14 @@ def cubic_preflight(context, flask_vector, output, *, max_native_calls, group_si
     import lab131_profileset_group as groups
     identity=context["identity"]
     normalized=context["bundle"]["prepared"]["scenario"]
-    B,lower,upper=constraints.bounds(normalized,adaptive.feasible_budget(context,flask_vector))
+    domain=None
+    if "joint_proposal" in context:
+        import joint_static_runtime as joint
+        import joint_static_method_policy as cubic
+        domain=joint.checked_domain(context)
+        B,lower,upper=domain.total,domain.lower,domain.upper
+    else:
+        B,lower,upper=constraints.bounds(normalized,adaptive.feasible_budget(context,flask_vector))
     need(max_native_calls==64 and type(group_size) is int and 24<=group_size<=64 and
          identity["scout_iterations"]==56 and identity["confirm_iterations"]==320,
          "LAB154_EXPLICIT_64_N56_N320_GROUP_AT_LEAST_24_REQUIRED")
@@ -362,10 +382,12 @@ def cubic_preflight(context, flask_vector, output, *, max_native_calls, group_si
         normalized["scenario"]["combat"].get("report_options"))
     # Lab135's regional fallback uses the same 96-sample global pool.
     # >=56 distinct points guarantees enough remaining through wave 3.
-    need(len(set(search._global_pool(B,tuple(lower),tuple(upper),96)))>=56,
-         "LAB154_NARROW_GEOMETRY_USE_ORDINARY_POLICY")
+    pool=(domain.global_pool(search,96) if domain is not None else
+          search._global_pool(B,tuple(lower),tuple(upper),96))
+    need(len(set(pool))>=56,"LAB154_NARROW_GEOMETRY_USE_ORDINARY_POLICY")
     kwargs={"method":"cubic24","total":B,"lower":lower,"upper":upper,
-            "scout_iterations":56,"confirmation_iterations":320}
+            "scout_iterations":56,"confirmation_iterations":320,
+            **({"domain":domain} if domain is not None else {})}
     initial=cubic.plans([],**kwargs)
     req,_=_request(context,flask_vector,output,initial[0])
     need(groups.eligible_profile(req),"LAB154_PROFILE_INELIGIBLE_USE_ORDINARY_POLICY")
@@ -402,6 +424,8 @@ def run(context, flask_vector, binary, output, *,
     exact-case Native bytes. A pending case has been sealed on disk before
     Native begins; a partial outcome cannot be silently retried.
     """
+    # E2 prepares exact proposals only. F must connect group/replay.
+    need("joint_proposal" not in context,"JOINT_GROUP_EXECUTION_NOT_ADMITTED")
     binary = pathlib.Path(binary).resolve(strict=True)
     output = pathlib.Path(output).resolve()
     need(type(recover_verified_journal_tail) is bool,

@@ -394,7 +394,8 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
                                               final_direct_oil_binding=None,
                                               final_measured_oil_binding=None,
                                               selected_enchant_budget=None,
-                                              _selected_cache_consumer=None):
+                                              _selected_cache_consumer=None,
+                                              _joint_preparation=False):
     """Bind actual v101 overlaid user profile to v432 G/L: NO session/Native.
 
     This is deliberately separate from v096. Existing v212 installed G is a
@@ -540,16 +541,21 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
         native_cache=cached,native_cache_raw=raw,
         installed_document=doc,
         season_profile_inputs=adjusted,weapon_layout=weapon_layout,
-        oil_hands=user["oil_hands"])
+        oil_hands=user["oil_hands"],
+        **({"_joint_preparation":True} if _joint_preparation else {}))
     B=verified["base_B"]
     lo=tuple(verified["lower_B"][stat] for stat in scenario.STATS)
     hi=tuple(verified["upper_B"][stat] for stat in scenario.STATS)
-    seeds=initial_seeds(B,lo,hi)
-    need(len(seeds)==2 and seeds[0]!=seeds[1] and
-         all(scheduler.eligible(
-             tuple(row[stat] for stat in scenario.STATS),B,lo,hi)
-             for row in seeds),
-         "B8_SELECTED_V096_EXISTING_ADAPTIVE_SEED_FEASIBILITY_DRIFT")
+    # Joint Cubic64 generates its first wave from the actual union,
+    # not two historical fixed-F seeds. This empty seed list cannot
+    # serve as an admitted legacy fixed-F session.
+    seeds=[] if _joint_preparation else initial_seeds(B,lo,hi)
+    if not _joint_preparation:
+        need(len(seeds)==2 and seeds[0]!=seeds[1] and
+             all(scheduler.eligible(
+                 tuple(row[stat] for stat in scenario.STATS),B,lo,hi)
+                 for row in seeds),
+             "B8_SELECTED_V096_EXISTING_ADAPTIVE_SEED_FEASIBILITY_DRIFT")
     final_identity={
         "schema":"v434_b8_selected_full_native_profile_source_binding_v1",
         "v433_preconsumable_source_sha256":bind_sha,
@@ -599,7 +605,8 @@ def prepare_joint_selected_profile_source_only(*, intent, sessions_root, stage_r
         cache_view.append(parsed)
         if original is not None:original(path,sha,parsed)
     selected=_selected_season_profile_budget_preflight(
-        **selected_kwargs,_selected_cache_consumer=consume)
+        **selected_kwargs,_selected_cache_consumer=consume,
+        **({"_joint_preparation":True} if allowed_tokens is None else {}))
     need(len(cache_view)==1,"JOINT_SELECTED_COMPLETE_CACHE_REQUIRED")
     return joint.prepare_from_selected(selected=selected,checked_cache=cache_view[0],
         stage_root=stage_root,sessions_root=sessions_root,intent=intent,
