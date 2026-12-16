@@ -19,6 +19,7 @@ on:
       - integration_probes/addon_a_actual_warm_pilot_71423_once.py
       - integration_probes/p1_static_oil_installed_71423_once.py
       - integration_probes/p1_static_g_installed_71423_once.py
+      - integration_probes/lab189_main_actual_native_once.py
       - integration_probes/p1_exact_source_reuse_cost_once.py
       - integration_probes/p1_worker_startup_cost_once.py
       - integration_probes/p1_code_closure_cost_once.py
@@ -1302,3 +1303,50 @@ jobs:
       - name: Scoped fingerprint, session, selected replay and historical A7 regressions
         if: contains(github.event.head_commit.message, '[code-closure-production-once]')
         run: python -m unittest -v tests.test_v217_stage_execution_engine tests.test_v106_user_session_controller tests.test_v436_selected_v096_admission tests.test_v187_current_season_tier_overlay
+
+  lab189-main-actual-native-once:
+    # Explicit bounded developer test, not a permanent product admission gate.
+    if: contains(github.event.head_commit.message, '[lab189-main-h1-once]')
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SIMC_SOURCE_GITHUB_API_TOKEN: ${{ github.token }}
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      WCL_CLIENT_ID: ${{ secrets.WCL_CLIENT_ID }}
+      WCL_CLIENT_SECRET: ${{ secrets.WCL_CLIENT_SECRET }}
+      PYTHONPATH: runner;integration_probes;addons;.
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-web-test.txt
+      - name: Check focused H1 probe before any actual Native
+        run: python -m py_compile integration_probes/lab189_main_actual_native_once.py
+      - uses: actions/download-artifact@v5
+        with:
+          name: live-update-71423-cli-review
+          run-id: 49071847828
+          github-token: ${{ github.token }}
+          path: out/a-warm-cli
+      - uses: actions/download-artifact@v5
+        with:
+          name: addon-b-71423-actual-native
+          run-id: 49073847703
+          github-token: ${{ github.token }}
+          path: out/a-warm-prior
+      - name: Existing installed product HTTP and actual joint worker (two representative requests only)
+        run: python -u integration_probes/lab189_main_actual_native_once.py --cli-zip out/a-warm-cli/simc-win64-cli-801e4fd-12.1.7.71423.zip --prior-receipt out/a-warm-prior/receipt.json --workspace out/lab189-h1-workspace --out out/lab189-h1
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: lab189-main-h1-actual-native
+          path: out/lab189-h1/
+          retention-days: 30
+          if-no-files-found: warn
