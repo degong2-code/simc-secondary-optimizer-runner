@@ -75,7 +75,8 @@ def _open(folder, *, schema=A_SCHEMA):
 def create_campaign(folder, base_request, trinket_ids=None,
                     embellishment_candidates=None, *, mode="joint", sessions_root=None,
                     locked_trinket_ids=None, locked_embellishments=None,
-                    locked_effect_tokens=None, research_cross_axis=False, research_slices=False):
+                    locked_effect_tokens=None, research_cross_axis=False, research_slices=False,
+                    auto_craft_stats=False):
     """Explicit local creation, lazy plan consumption, no preparation/Native.
 
     Cross-axis research is a fresh joint-only campaign, never a migration
@@ -89,7 +90,7 @@ def create_campaign(folder, base_request, trinket_ids=None,
         embellishment_candidates,mode=mode,sessions_root=sessions_root,
         locked_trinket_ids=locked_trinket_ids,
         locked_embellishments=locked_embellishments,
-        locked_effect_tokens=locked_effect_tokens)
+        locked_effect_tokens=locked_effect_tokens,auto_craft_stats=auto_craft_stats)
     return _create_campaign(folder,plans,mode=mode,
                             schema=(A_SLICE_SCHEMA if research_slices else
                                     A_RESEARCH_SCHEMA if research_cross_axis else A_SCHEMA))
@@ -239,6 +240,13 @@ def _prepared_input(jobs, sid, request):
             core.need(type(level) is int and 1<=level<=1000,
                       "ADDON_A_CORE_DEFAULT_CRAFT_LEVEL_MISSING")
             e["ilevel"]=level
+    # Core derives this from installed F evidence, not a user control.
+    source_field=core.bootstrap.entry.JOINT_SOURCE_FIELD
+    if core.bootstrap.entry.JOINT_FIELD in expected:
+        pin=actual.get(source_field)
+        core.need(type(pin) is str and len(pin)==64 and all(c in "0123456789abcdef" for c in pin),
+                  "ADDON_A_CORE_JOINT_SOURCE_SCOPE_REQUIRED")
+        expected[source_field]=pin
     core.need(saved.get("session_id")==sid and
               saved.get("current_season_product") is True and
               saved.get("installed_season_game_build")==request.installed_season_game_build and
@@ -275,6 +283,12 @@ def _record_prepared(db,row,sid,actual,oils,*,exact_two=None,
         del fixed["trinkets"]
     if mode in ("embellishments","joint"):
         del fixed["embellishments"]
+        intent=fixed.get(core.bootstrap.entry.JOINT_FIELD)
+        if intent is not None:
+            modes=set(intent["crafted"].values())
+            core.need(len(modes)<=1,"ADDON_A_SEARCH_CRAFT_MODE_DRIFT")
+            # Child slots vary; each immutable plan owns its mode.
+            fixed[core.bootstrap.entry.JOINT_FIELD]={"flask":intent["flask"]}
     if mode=="talents":
         del fixed["character"]["talents"]
     scope=_json({"user":fixed,"verified_oils":oils})

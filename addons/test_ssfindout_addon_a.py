@@ -64,6 +64,26 @@ class AddonAControlPlan(unittest.TestCase):
         self.assertEqual(base,before)
         self.assertEqual(candidates[1]["controls"]["consumable_choices"],before["consumable_choices"])
 
+    def test_joint_craft_intent_is_projected_per_child(self):
+        base=ux.standard_controls()
+        base.update(report_options={"report_details":False,"collect_action_sequence":False},
+                    research_profileset_group_size=64,research_cubic24=True,
+                    joint_static_intent={"flask":"auto","crafted":{}})
+        rows=craft_pair()+[{"slot":"back","item_id":103,"ilevel":334,
+                           "options":{"crafted_stats":"32/40","embellishment":"test_effect"}}]
+        before=copy.deepcopy(base)
+        plans=list(self.planner()(base,[11,22],rows,auto_craft_stats=True))
+        self.assertEqual(len(plans),3)
+        for plan in plans:
+            c=plan["controls"]
+            self.assertEqual(c["joint_static_intent"],{"flask":"auto","crafted":{
+                r["slot"]:"auto" for r in c["embellishments"]}})
+            self.assertEqual(ux.user_scenario(c,allow_inherent_variable=True)["joint_static_intent"],
+                             c["joint_static_intent"])
+        self.assertEqual(base,before)
+        self.assertEqual(list(self.planner()(base,[11,22],rows))[0]["controls"]
+                         ["joint_static_intent"]["crafted"],{"wrists":"locked","feet":"locked"})
+
     def test_physical_rows_and_structural_exclusions(self):
         base=ux.standard_controls()
         base["special_items"]=[{"slot":"back","item_id":80,"options":{}}]

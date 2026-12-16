@@ -39,6 +39,7 @@ class CreateRequest(BaseModel):
     locked_trinket_ids:list[StrictInt]|None=None
     locked_embellishments:list[dict]|None=None
     locked_effect_tokens:list[str]|None=None
+    auto_craft_stats:StrictBool=False
 
 
 class AdvanceRequest(BaseModel):
@@ -126,7 +127,8 @@ def mount(app,jobs):
                     mode=request.mode,sessions_root=jobs.root,
                     locked_trinket_ids=request.locked_trinket_ids,
                     locked_embellishments=request.locked_embellishments,
-                    locked_effect_tokens=request.locked_effect_tokens)
+                    locked_effect_tokens=request.locked_effect_tokens,
+                    **({"auto_craft_stats":True} if request.auto_craft_stats else {}))
             except FileExistsError:raise
             except Exception:
                 if folder.is_dir() and not folder.is_symlink():shutil.rmtree(folder)

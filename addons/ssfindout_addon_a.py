@@ -59,7 +59,8 @@ def _choose_with_pins(pool,n,pinned):
 def iter_control_candidates(base_controls, trinket_ids=None,
                             embellishment_candidates=None, *, mode="joint",
                             locked_trinket_ids=None, locked_embellishments=None,
-                            _source_counts=None, locked_effect_tokens=None):
+                            _source_counts=None, locked_effect_tokens=None,
+                            auto_craft_stats=False):
     """Yield plans for one explicit independent comparison mode.
 
     trinkets: enumerate pairs, preserve the exact two fixed craft rows.
@@ -80,6 +81,14 @@ def iter_control_candidates(base_controls, trinket_ids=None,
     core.need(type(base_controls) is dict,"ADDON_A_CONTROL_OBJECT_REQUIRED")
     ids=_trinket_pool(base_controls,trinket_ids,mode)
     fixed=copy.deepcopy(base_controls)
+    field=core.bootstrap.entry.JOINT_FIELD
+    core.need(type(auto_craft_stats) is bool and
+              (not auto_craft_stats or mode!="trinkets"),"ADDON_A_AUTO_CRAFT_SCOPE")
+    if mode!="trinkets" and field in fixed:
+        core.need(type(fixed[field]) is dict and fixed[field].get("crafted")=={},
+                  "ADDON_A_SEARCH_CRAFT_INTENT_SCOPE")
+    if auto_craft_stats and field not in fixed:
+        fixed[field]={"flask":"locked","crafted":{}}
     if mode=="trinkets":
         core.need(embellishment_candidates is None,"ADDON_A_FIXED_CRAFTS_NO_POOL")
         rows=fixed.get("embellishments")
@@ -155,6 +164,10 @@ def iter_control_candidates(base_controls, trinket_ids=None,
             controls=copy.deepcopy(fixed)
             controls["trinket_ids"]=list(pair)
             controls["embellishments"]=copy.deepcopy(list(selected))
+            if mode!="trinkets" and field in fixed:
+                controls[field]={"flask":fixed[field]["flask"],
+                    "crafted":{r["slot"]:"auto" if auto_craft_stats else "locked"
+                               for r in selected if "crafted_stats" in r["options"]}}
             # Individual rows and fixed controls were validated above.
             # Keep exclusion records/ordinals, without repeating full
             # scenario validation on a positively known physical conflict.
@@ -475,7 +488,7 @@ def verify_smaller_exact_two(sessions_root,request):
 def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
                         *, mode="joint", sessions_root=None,
                         locked_trinket_ids=None, locked_embellishments=None,
-                        locked_effect_tokens=None):
+                        locked_effect_tokens=None,auto_craft_stats=False):
     """Build exact existing v113 request payloads; no HTTP or worker launch.
 
     Base request is an ordinary current-season LongRunStartRequest. Only
@@ -518,7 +531,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
             locked_trinket_ids=locked_trinket_ids,
             locked_embellishments=locked_embellishments,
             _source_counts=counts if source_loaded else None,
-            locked_effect_tokens=locked_effect_tokens):
+            locked_effect_tokens=locked_effect_tokens,auto_craft_stats=auto_craft_stats):
         if candidate["status"]!="PENDING_CORE_SOURCE_VALIDATION":
             yield candidate
             continue
