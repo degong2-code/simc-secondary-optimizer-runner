@@ -1866,7 +1866,6 @@ function talentPasteStatus193(text,error=false){const status=$("talent-paste-sta
 let talentImportPending193=false;
 async function importSimcCharacter(source){
   const parsed=parseSimcCharacter(source);
-  if(!parsed.talents)throw Error("SimC 프로필에 특성 코드(talents=)가 없습니다.");
   const identityChanged=field("spec")!==parsed.key;
   let defaultOilChosen=false;
   if(identityChanged) {
@@ -1881,17 +1880,27 @@ async function importSimcCharacter(source){
   updateBudgetPreview();
   drawClassSpecTiles();
   showCharacterDefaultHint();
-  talentPasteStatus193("프로필 인식 완료 · 직업·전문화·종족·특성만 적용");
+  talentPasteStatus193("프로필 인식 완료 · 직업·전문화·종족·특성만 적용"+(parsed.talents?"":" · 기본 특성 사용"));
 }
 
-async function recognizeTalentProfile193(){
-  const node=$("talents"),source=node.value;
-  if(!looksLikeSimcProfile193(source)||talentImportPending193)return;
-  if(state.busy||state.running){talentPasteStatus193("작업이 끝난 후 프로필을 적용하세요.",true);return;}
+async function applyTalentProfile193(readSource){
+  if(talentImportPending193||state.busy||state.running){talentPasteStatus193("작업이 끝난 후 프로필을 적용하세요.",true);return;}
   talentImportPending193=true;
-  try{await withBusy(()=>importSimcCharacter(source),null,{propagate:true});}
+  try{await withBusy(async()=>importSimcCharacter(await readSource()),null,{propagate:true});}
   catch(e){talentPasteStatus193(e.message,true);}
   finally{talentImportPending193=false;}
+}
+async function recognizeTalentProfile193(){
+  const source=$("talents").value;
+  if(!looksLikeSimcProfile193(source)||talentImportPending193)return;
+  await applyTalentProfile193(()=>source);
+}
+async function importTalentFile193(file){
+  if(!file)return;
+  await applyTalentProfile193(()=>{
+    if(file.size>250000)throw Error("SimC 프로필 파일은 250KB 이하여야 합니다.");
+    return file.text();
+  });
 }
 function validateTalentProfile193(){
   if(talentImportPending193||looksLikeSimcProfile193($("talents").value))throw Object.assign(Error("특성 입력란의 SimC 프로필을 먼저 확인하세요."),{localInputCode:"TALENT_PROFILE_UNRESOLVED"});
@@ -1901,6 +1910,9 @@ function bindTalentProfile193(){
   node.addEventListener("input",()=>talentPasteStatus193(""));
   node.addEventListener("paste",e=>{const value=e.clipboardData?.getData("text/plain");if(!value||!looksLikeSimcProfile193(value))return;e.preventDefault();if(talentImportPending193||state.busy||state.running){talentPasteStatus193("현재 작업이 끝난 뒤 다시 붙여넣으세요.",true);return;}node.value=value;void recognizeTalentProfile193();});
   node.addEventListener("change",()=>void recognizeTalentProfile193());
+  const file=$("simc-import-file"),button=$("simc-import-btn");
+  button.addEventListener("click",()=>{if(!talentImportPending193&&!state.busy&&!state.running)file.click();});
+  file.addEventListener("change",()=>{const selected=file.files?.[0];file.value="";return importTalentFile193(selected);});
 }
 // The only user-selectable non-crafted equipment is seasonal trinkets and
 // optional special-effect gear. General plain equipment stays internal.

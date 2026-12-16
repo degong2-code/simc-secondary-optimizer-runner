@@ -388,7 +388,8 @@ assert.equal(requests.length,1);
         parser=Home()
         parser.feed(home)
         self.assertEqual(parser.actions,["optimizer","results","history","settings"])
-        self.assertIn('id="home-results" disabled',home)
+        self.assertIn('id="home-results"',home)
+        self.assertNotIn('id="home-results" disabled',home)
         self.assertEqual(parser.status,["home-simc-info","home-game-info"])
         self.assertEqual(home.count('<svg class="home-action-icon"'),4)
         self.assertNotIn("home-action-num",home)
@@ -423,7 +424,8 @@ assert.equal(node("user-guide").dataset.quiet,"false");
 node("notice").classList.remove("error");updateUserGuide();
 switchView("history");assert.equal(node("user-guide-action").dataset.next,"history");
 guideSettingsIntent="simc";switchView("settings");
-assert.equal(node("user-guide-action").dataset.next,"simc");
+assert.equal(node("user-guide-action").dataset.next,"prepare-all");
+assert.equal(node("view-settings").dataset.lab119Next,"simc");
 guideSettingsIntent="season";switchView("optimizer");
 assert.equal(node("user-guide-action").textContent,"선택 확인 · 시즌 환경 준비");
 const spec=field("spec"),level=field("ilevel");
@@ -1551,7 +1553,8 @@ assert.equal(panels[1].hidden,false);assert.equal(panels[0].hidden,true);
 assert.equal(buttons[1].classList.contains("is-active"),true);
 switchView("optimizer");
 assert.equal(panels[0].hidden,false);assert.equal(panels[1].hidden,true);
-switchView("results");assert.equal(panels[0].hidden,false);
+switchView("results");assert.equal(panels[0].hidden,true);
+assert.equal(panels[3].hidden,false);assert(!state.session);assert.equal(clicks,1);
 state.session="a".repeat(20);
 switchView("results");assert.equal(panels[3].hidden,false);
 assert.equal(panels[0].hidden,true);
@@ -1593,7 +1596,10 @@ assert.equal(panels[0].hidden,true);
         self.assertIn('function designRenderCompare()',js)
         self.assertIn('data:image/svg+xml;base64,',css)
         self.assertIn('@media(max-width:970px)',css)
-        self.assertIn('<details class="fold profile-import">',page)
+        self.assertNotIn('<details class="fold profile-import">',page)
+        self.assertIn('class="lab193-talents"',page)
+        self.assertIn('id="talent-paste-status"',page)
+        self.assertIn('id="simc-import-file"',page)
         self.assertIn('id="class-choice-tiles" hidden',page)
         self.assertIn('id="spec-choice-tiles" hidden',page)
         self.assertIn('function drawClassSpecTiles()',js)
@@ -2414,7 +2420,7 @@ assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_RUNEFORGE_SELECTION
         self.assertIn("gear-section gear-embellishments",result.text)
         self.assertEqual(page.scripts,[{"src":"/assets/app.js","defer":None}])
         self.assertEqual(page.links,[{"rel":"stylesheet","href":"/assets/styles.css"}])
-        required=("optimizer-form","spec","simc-import-text","simc-import-file",
+        required=("optimizer-form","spec","talent-paste-status","simc-import-file",
           "simc-import-btn","class-choice","race","talents","trinket1",
           "trinket2","ilevel","final_T","targets","duration",
           "raid_buffs","oil_main","oil_off","binary","revision","static_cache",
@@ -3180,13 +3186,12 @@ assert.equal(node("raid_buffs").checked,false);
 assert.equal(oilUseIntent,false);
 assert.equal(field("optimizer-oil-main-id"),"");
 assert.equal(field("optimizer-oil-off-id"),"");
-node("simc-import-text").value="hunter=X\nspec=survival\nrace=human\ntalents=ABCDEFGHIJK";
-node("simc-import-file").files=[];
+const profile="hunter=X\nspec=survival\nrace=human\ntalents=ABCDEFGHIJK";
 const hunter={...frost,class:"hunter",spec:"survival"};
 // The shared fixture starts with a minimal hunter identity; replace it
 // with the complete defaults row that the real /options supplies.
 state.defaults=[frost,hunter];
-await importSimcCharacter();
+await importSimcCharacter(profile);
 assert.equal(field("spec"),"hunter/survival");
 assert.equal(manualFinalTOrNull(),3123);
 assert.equal(field("targets"),"5");
@@ -4404,9 +4409,9 @@ assert.equal(state.verifiedExistingBudget,budget);
 """)
 
     def test_optional_simc_import_only_extracts_identity_and_talents(self):
-        """Exercise actual local parser and import button, file priority, invalid inputs and unchanged gear/budget."""
+        """Exercise unified paste and local file import, invalid inputs and unchanged gear/budget."""
         page=self.client.get("/").text
-        for ident in ("simc-import-text","simc-import-file","simc-import-btn"):
+        for ident in ("talents","talent-paste-status","simc-import-file","simc-import-btn"):
             self.assertIn('id="'+ident+'"',page)
         self.assertIn("현재 장비·스탯은 가져오지 않음",page)
         from tests.webui_behavior import run_web_behavior
@@ -4423,11 +4428,11 @@ for(const bad of ["",raw+"\ncopy=other",raw+"\nhunter=Other",raw+"\nrace=orc",
  "hunter=X\nspec=unknown","hunter=X","hunter=X\nspec=survival\ntalents=!!!",
  "hunter=X\nspec=survival\nrace=bad race","x".repeat(250001)])
  assert.throws(()=>parseSimcCharacter(bad));
-node("simc-import-text").value=raw;
-node("simc-import-file").files=[];
 const before=buildRequest();
 withBusy=fn=>fn();registerHandlers();
-await node("simc-import-btn").listeners.click[0]();
+node("talents").value=raw;
+assert.throws(()=>buildRequest(),e=>e.localInputCode==="TALENT_PROFILE_UNRESOLVED");
+await recognizeTalentProfile193();
 const after=buildRequest();
 assert.equal(after.controls.talents,"ABCDEFGHIJK");
 assert.equal(after.controls.race,"human");
@@ -4437,16 +4442,23 @@ assert.equal(after.controls.consumable_choices.food,before.controls.consumable_c
 assert.equal(after.controls.consumable_choices.potion,before.controls.consumable_choices.potion);
 assert.equal(after.controls.final_T,before.controls.final_T);
 assert.equal(storage.size,0);
-assert.match(node("notice").textContent,/장비\/스탯.*가져오지 않/);
+assert.match(node("talent-paste-status").textContent,/직업·전문화·종족·특성만 적용/);
+let picker=0;node("simc-import-file").click=()=>picker++;
+await node("simc-import-btn").listeners.click[0]();
+assert.equal(picker,1);
 node("simc-import-file").files=[{size:200,text:async()=>raw.replace("ABCDEFGHIJK","LMNOPQRSTUV")}];
-await importSimcCharacter();
+await node("simc-import-file").listeners.change[0]();
 assert.equal(field("talents"),"LMNOPQRSTUV");
+assert.equal(node("simc-import-file").value,"");
 node("simc-import-file").files=[{size:250001,text:async()=>{throw Error("MUST_NOT_READ");}}];
-await assert.rejects(importSimcCharacter(),/250KB/);
+await node("simc-import-file").listeners.change[0]();
+assert.match(node("talent-paste-status").textContent,/250KB/);
+assert.equal(field("talents"),"LMNOPQRSTUV");
 node("simc-import-file").files=[];
-node("simc-import-text").value="hunter=X\nspec=survival";
+node("talents").value="hunter=X\nspec=survival";
 const priorRace=field("race");
-await importSimcCharacter();
+await recognizeTalentProfile193();
+assert.match(node("talent-paste-status").textContent,/기본 특성 사용/);
 assert.equal(field("race"),priorRace);
 assert.equal(field("talents"),"");
 const mage={class:"mage",spec:"fire",race:"human",trinket_ids:[270175,270173],
@@ -4455,8 +4467,8 @@ state.defaults.push(mage);
 renderInstalledOilLoadouts=()=>{};refreshEquipmentSelectionUI=()=>{};
 refreshDefaultConsumableSummaries=()=>{};fillGearRows=()=>{};
 node("class-choice-tiles").hidden=true;node("spec-choice-tiles").hidden=true;
-node("simc-import-text").value="mage=X\nspec=fire\nrace=human\ntalents=ABCDEFGHIJK\ngear_haste_rating=999";
-await importSimcCharacter();
+node("talents").value="mage=X\nspec=fire\nrace=human\ntalents=ABCDEFGHIJK\ngear_haste_rating=999";
+await recognizeTalentProfile193();
 assert.equal(field("class-choice"),"mage");
 assert.equal(field("spec"),"mage/fire");
 assert.equal(field("talents"),"ABCDEFGHIJK");
@@ -6194,10 +6206,11 @@ switchView("home");assert.equal(node("user-guide-title").textContent,"작업 선
 displaySeasonBuildRecovery(null);guideSettingsIntent="simc";switchView("settings");
 // Lab119: settings owns environment guidance; draft admission is
 // still enforced in the optimizer. No setup request is issued by navigation.
-assert.equal(node("user-guide-action").dataset.next,"season");
+assert.equal(node("user-guide-action").dataset.next,"prepare-all");
+assert.equal(node("view-settings").dataset.lab119Next,"season");
+assert.equal(node("user-guide-action").disabled,true);
 followUserGuide();
 assert.equal(currentView,"settings");
-assert.equal(node("season-build-btn").focused,true);
 assert.equal(f.calls.length,requests);
 switchView("optimizer");
 assert.equal(node("user-guide-action").dataset.next,"character");
@@ -6227,11 +6240,14 @@ api=async (path,opts)=>{
   observed_game_build:f.build,revision_identity:"SIMC_CLI_PRINTED_REVISION_VERIFIED"}};
 };
 guideSettingsIntent="simc";switchView("settings");
-assert.equal(node("user-guide-action").dataset.next,"simc");
+assert.equal(node("user-guide-action").dataset.next,"prepare-all");
+assert.equal(node("view-settings").dataset.lab119Next,"simc");
 setFields({binary:savedBinary,revision:savedRevision});
 updateUserGuide();
-assert.equal(node("user-guide-action").dataset.next,"simc");
-followUserGuide();assert.equal(node("simc-auto-prepare-btn").focused,true);
+assert.equal(node("user-guide-action").dataset.next,"prepare-all");
+assert.equal(node("view-settings").dataset.lab119Next,"simc");
+assert.equal(node("user-guide-action").disabled,true);
+followUserGuide();assert.equal(calls.length,0);
 await confirmSimcConnection();
 assert(guideSimcConnectionConfirmed());
 // Lab119: a stored season catalogue does not imply current input READY.
@@ -6252,14 +6268,16 @@ assert.equal(node("user-guide-action").dataset.next,"equipment");
 node("trinket2").value="270173";node("revision").value="1234567";
 guideSettingsIntent="simc";switchView("settings");
 assert(!guideSimcConnectionConfirmed());
-assert.equal(node("user-guide-action").dataset.next,"simc");
+assert.equal(node("user-guide-action").dataset.next,"prepare-all");
+assert.equal(node("view-settings").dataset.lab119Next,"simc");
 assert.deepEqual(calls,[["/api/v1/simc-connection/confirm","POST"]]);
 // Existing compatible managed action already verified and saved: skip
 // redundant confirmation. Passive status by contrast is not fresh proof.
 const managed={active_binary:"C:/managed/simc.exe",game_build:f.build,
  installed:{source_game_build:f.build,revision_short:"1234567",filename:"fixture"}};
 applyManagedSimc(managed);updateUserGuide();
-assert.equal(node("user-guide-action").dataset.next,"simc");
+assert.equal(node("user-guide-action").dataset.next,"prepare-all");
+assert.equal(node("view-settings").dataset.lab119Next,"simc");
 applyManagedSimc({...managed,status:"ALREADY_COMPATIBLE_MANAGED",connection_preference_saved:true});
 buttonState();
 assert(guideSimcConnectionConfirmed());

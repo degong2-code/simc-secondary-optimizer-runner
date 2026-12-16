@@ -117,34 +117,44 @@ const a=source.indexOf('function parallelRevisionAvailable(){'),
 assert(a>=0&&b>a);
 const supported='b'.repeat(40),state={parallelContract:'native_result_validated_v2',parallelCpuCapacity:16};
 const workers={value:'1',options:[1,2,3,4,8,16].map(n=>({value:String(n)}))};
+const buttons=workers.options.map(o=>({dataset:{executionWorker:o.value},setAttribute(k,v){this[k]=v;}}));
 const nodes={revision:{value:'a'.repeat(7)},'execution-parallel-workers':workers,
+  'execution-method-choice':{value:'',options:[{value:'cubic24:64'}],querySelectorAll:()=>[]},
+  'execution-method-note':{},'execution-worker-choices':{querySelectorAll:()=>buttons},
+  'execution-setting-conflict':{},'execution-setting-conflict-text':{},'execution-use-lean':{},
   'execution-parallel-capacity':{},'execution-report-mode':{value:'lean'},
   'execution-profileset-size':{value:'64'},'execution-search-method':{value:'cubic24'}};
 vm.runInNewContext(source.slice(a,b)+`
   syncExecutionReviewControls();
   assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,1,1,1,1,1');
+  assert.equal(buttons.map(o=>Number(o.disabled)).join(','),'0,1,1,1,1,1');
+  assert.equal(nodes['execution-method-choice'].value,'cubic24:64');
+  assert.equal(buttons[0]['aria-pressed'],'true');
   assert.equal(Object.hasOwn(readExecutionReviewControls(),'research_parallel_workers'),false);
   workers.value='4';syncParallelRevisionAvailability();
   assert.equal(workers.value,'4');
-  assert.throws(()=>readExecutionReviewControls(),e=>e.localInputCode==='PARALLEL_FULL_SIMC_REVISION_REQUIRED');
+  assert.equal(nodes['execution-setting-conflict'].hidden,false);
+  assert.equal(buttons[3]['aria-pressed'],'true');
+  assert.throws(()=>readExecutionReviewControls(),e=>e.localInputCode==='EXECUTION_SETTINGS_CONFLICT');
   nodes.revision.value=supported;syncExecutionReviewControls();
   assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,0,0,0,1,1');
   assert.equal(readExecutionReviewControls().research_parallel_workers,4);
   state.parallelSupportedWorkers=[2,3,4,8,16];syncParallelRevisionAvailability();
   assert.equal(workers.options.map(o=>Number(o.disabled)).join(','),'0,0,0,0,0,0');
+  assert.equal(buttons.map(o=>Number(o.disabled)).join(','),'0,0,0,0,0,0');
   workers.value='16';assert.equal(readExecutionReviewControls().research_parallel_workers,16);
   state.parallelCpuCapacity=8;syncParallelRevisionAvailability();
   assert.equal(workers.value,'16');
-  assert.throws(()=>readExecutionReviewControls(),/LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE/);
+  assert.throws(()=>readExecutionReviewControls(),e=>e.localInputCode==='EXECUTION_SETTINGS_CONFLICT');
   workers.value='8';assert.equal(readExecutionReviewControls().research_parallel_workers,8);
   workers.value='4';
   state.parallelCpuCapacity=3;syncParallelRevisionAvailability();
   assert.equal(workers.options[3].disabled,true);
-  assert.throws(()=>readExecutionReviewControls(),/LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE/);
+  assert.throws(()=>readExecutionReviewControls(),e=>e.localInputCode==='EXECUTION_SETTINGS_CONFLICT');
   workers.value='1';assert.equal(Object.hasOwn(readExecutionReviewControls(),'research_parallel_workers'),false);
   state.parallelContract=undefined;syncParallelRevisionAvailability();
   assert.equal(workers.options[1].disabled,true);
-`,{state,$:id=>nodes[id],workers,nodes,supported,assert,syncReportCheckboxes160(){}});
+`,{state,$:id=>nodes[id],workers,nodes,buttons,supported,assert,syncReportCheckboxes160(){}});
 """
         result=subprocess.run([shutil.which('node'),'-'],input=script,text=True,
             capture_output=True,cwd=pathlib.Path(__file__).resolve().parents[1],timeout=30)

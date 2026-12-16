@@ -53,6 +53,13 @@ function element(tag="div") {
       parent.children.splice(index,0,...items);
       for(const item of items)if(item&&typeof item==="object")item.parentNode=parent;
     },
+    after(...items){
+      const parent=this.parentNode;if(!parent)return;
+      for(const item of items)if(item&&typeof item==="object"&&item.parentNode)item.remove();
+      const index=parent.children.indexOf(this);if(index<0)return;
+      parent.children.splice(index+1,0,...items);
+      for(const item of items)if(item&&typeof item==="object")item.parentNode=parent;
+    },
     remove(){
       if(this.parentNode){
         this.parentNode.children=this.parentNode.children.filter(x=>x!==this);
@@ -76,6 +83,7 @@ function element(tag="div") {
     getAttribute(key){return this.attributes?.[key]??null;},
     removeAttribute(key){if(this.attributes)delete this.attributes[key];},focus(){this.focused=true;document.activeElement=this;},select(){this.selected=true;},
     scrollIntoView(){this.scrolled=true;},
+    get validity(){return {valid:this.checkValidity()};},
     checkValidity(){return true;},reportValidity(){return true;},
     classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);},
       contains(name){return classes.has(name);},add(name){classes.add(name);},

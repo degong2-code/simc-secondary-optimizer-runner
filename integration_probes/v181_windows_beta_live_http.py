@@ -283,7 +283,8 @@ def run(archive_path, *, local_input_smoke=False):
                 status,html=http(base,"/")
                 need(status==200 and
                      b'id="current_season_product"' not in html and
-                     b"simc-import-file" in html and
+                     b'id="talents"' in html and b'id="talent-paste-status"' in html and
+                b"simc-import-file" in html and
                      b"craft-compatibility-note" in html and
                      b"simc-update-panel" in html and
                      b'id="season-credentials-panel"' in html and

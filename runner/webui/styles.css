@@ -957,6 +957,7 @@ body:not([data-lab160-history="true"])[data-lab160-result-owner="a"] #result-pan
 
 /* Lab193: preserve original two-column character layout. */
 .profile-panel .lab193-talents{border-top:1px solid var(--softedge);padding-top:12px;margin-top:10px;min-width:0}
+.profile-panel .lab213-talent-input-label{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .profile-panel .lab193-talents textarea{min-height:76px;resize:vertical}
 .profile-panel .lab193-talents .hint{font-size:11px;line-height:1.55;margin:4px 0}
 #talent-paste-status[data-error=true]{color:var(--bad)}
