@@ -354,7 +354,7 @@ def prepare_from_plain_admitted(*,context,season_source,sessions_root,intent,bin
 def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
                           intent,flask_manifest_shas=None,allowed_tokens=None,
                           joint_environment_result=None,joint_flask_binary=None,
-                          joint_flask_native_budget=0):
+                          joint_flask_native_budget=0,_prepare_timing=None):
     """Internal next-mode preparation from the real v098/v432/v434 result.
     Call only after the original selected preparation and its exact cache
     consumer have succeeded. This returns an in-memory domain, not a
@@ -394,6 +394,7 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
         need(flask_manifest_shas in (None,[anchor],(anchor,)),
              "JOINT_SOURCE_OWNED_SINGLE_F_ENVIRONMENT")
 
+    if _prepare_timing is not None:_prepare_timing("JOINT_F_SOURCE_BEGIN")
     if allowed_tokens is None:
         fsource=source_owned_flasks(sessions_root=sessions_root,proof=proof,intent=intent,
             binary=joint_flask_binary,environment_result=joint_environment_result,
@@ -419,6 +420,7 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
         fsource=environment.read_joint_flask_owner_rows(sessions_root=sessions_root,
             game_build=proof["game_build"],target_ilevel=proof["target_ilevel"],
             manifest_shas=manifests)
+    if _prepare_timing is not None:_prepare_timing("JOINT_F_SOURCE_END")
     lines={}
     for line in profile.splitlines():
         k,sep,v=line.partition("=")
@@ -442,8 +444,10 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     owners=[]
     if variable:
         ids=[r["item_id"] for r in variable.values()]
+        if _prepare_timing is not None:_prepare_timing("JOINT_RECIPE_SOURCE_BEGIN")
         source=environment.read_selected_crafted_stat_sources(stage_root=root,
                    game_build=proof["game_build"],item_ids=ids)
+        if _prepare_timing is not None:_prepare_timing("JOINT_RECIPE_SOURCE_END")
         # Only request geometry if at least one auto craft has missing exact
         # alternatives. First project from cached observations.
         by_id={r["item_id"]:r for r in source["items"]}
@@ -473,6 +477,7 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
                        any(p["reason"]=="EXACT_STATIC_VARIANT_PENDING" for p in r["pending"])]
         if need_geometry:
             geometry_pending=None
+            if _prepare_timing is not None:_prepare_timing("JOINT_GEOMETRY_SOURCE_BEGIN")
             try:
                 g=recipe.read_selected_geometry(root,proof["game_build"],
                       [variable[slot]["item_id"] for slot in need_geometry])
@@ -480,6 +485,7 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
                 # Missing optional geometry is not zero or a fallback mode.
                 # Exact already observed choices remain usable.
                 geometry_pending=str(exc)
+            if _prepare_timing is not None:_prepare_timing("JOINT_GEOMETRY_SOURCE_END")
             if geometry_pending is None:
                 gm={r["item_id"]:r for r in g["items"]}
                 owners=[craft(r["owner"],{"geometry_sha256":g["geometry_sha256"],
@@ -504,6 +510,7 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
               ("new_native_calls","cache_replays","measurement_attempts","network_calls")},
            "intent":intent}
     compatibility=None
+    if _prepare_timing is not None:_prepare_timing("JOINT_DOMAIN_BUILD_BEGIN")
     if allowed_tokens is None:
         compatibility=_compose_selected_options(flask=flask,crafts=owners,
                                                 intent=intent,fsource=fsource)
@@ -512,6 +519,7 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     domain=prepare_domain(total_T=T,oil=O,lower=lower,upper=upper,
         fixed={"L":L,"E":E,**fixed_crafts},flask=flask,crafts=owners,
         allowed=allowed_tokens,scope=scope)
+    if _prepare_timing is not None:_prepare_timing("JOINT_DOMAIN_BUILD_END")
     return {"schema":SCHEMA,"status":"JOINT_SELECTED_DOMAIN_PREPARED_NOT_ADMITTED",
             "domain":domain,"flask":flask,"crafted":owners,"fixed_crafts":fixed_crafts,"intent":intent,
             **({"source_owned_compatibility":compatibility} if compatibility is not None else {}),

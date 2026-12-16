@@ -172,6 +172,17 @@ class JointOptions(unittest.TestCase):
             self.assertEqual(fowner.call_args.kwargs["max_new_native_calls"],0)
             replay=bootstrap.prepare_joint_selected_profile_source_only(**auto_args)
             self.assertEqual(auto["domain"].identity,replay["domain"].identity)
+            marks=[]
+            traced=options.prepare_from_selected(selected=selected,checked_cache=c,
+                _prepare_timing=marks.append,**auto_args)
+            self.assertEqual(marks,[
+                "JOINT_F_SOURCE_BEGIN","JOINT_F_SOURCE_END",
+                "JOINT_RECIPE_SOURCE_BEGIN","JOINT_RECIPE_SOURCE_END",
+                "JOINT_GEOMETRY_SOURCE_BEGIN","JOINT_GEOMETRY_SOURCE_END",
+                "JOINT_DOMAIN_BUILD_BEGIN","JOINT_DOMAIN_BUILD_END"])
+            self.assertEqual(traced["domain"].identity,auto["domain"].identity)
+            self.assertEqual({k:v for k,v in traced.items() if k!="domain"},
+                             {k:v for k,v in auto.items() if k!="domain"})
             with self.assertRaisesRegex(ValueError,"JOINT_SOURCE_OWNED_SINGLE_F_ENVIRONMENT"):
                 bootstrap.prepare_joint_selected_profile_source_only(
                     **auto_args,flask_manifest_shas=[k,alt])

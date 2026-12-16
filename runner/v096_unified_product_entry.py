@@ -1348,6 +1348,7 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
                     "environment_manifest_sha256"]}
     if _prepare_timing is not None:_prepare_timing("V093_ADAPTIVE_CONTEXT_BEGIN")
     context=adaptive.prepare(prepared,binary_sha,user["native_revision"])
+    if _prepare_timing is not None:_prepare_timing("V093_ADAPTIVE_CONTEXT_END")
     normalized=prepared["prepared"]["scenario"]
     if joint_mode:
         import joint_static_options as joint_options
@@ -1357,19 +1358,24 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
         need(joint_user_identity.get("simc_binary_sha256")==binary_sha and
              joint_user_identity.get("fresh_v212_installed_manifest_sha256")==
                  installed["installed_manifest_sha256"],"JOINT_SESSION_BINARY_OR_ENVIRONMENT_DRIFT")
+        if _prepare_timing is not None:_prepare_timing("JOINT_ALLOCATION_BEGIN")
         if selected_fresh:
             selected=season_source.pop("_joint_selected_preflight")
             original=season_source.pop("_joint_original_scenario")
             allocation=joint_options.prepare_from_selected(selected=selected,checked_cache=cache,
                 stage_root=installed_path.parents[1],sessions_root=installed_path.parents[3],
-                intent=joint_intent,joint_flask_binary=paths["native_binary"])
+                intent=joint_intent,joint_flask_binary=paths["native_binary"],
+                **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
+            if _prepare_timing is not None:_prepare_timing("JOINT_ALLOCATION_END")
             context=joint_runtime.bind_for_proposals(context,allocation,
                 verified_original_scenario=original)
         else:
             allocation=joint_options.prepare_from_plain_admitted(context=context,
                 season_source={**season_source,"joint_anchor_F":user["flask_F"]},
                 sessions_root=installed_path.parents[3],intent=joint_intent,binary=paths["native_binary"])
+            if _prepare_timing is not None:_prepare_timing("JOINT_ALLOCATION_END")
             context=joint_runtime.bind_for_proposals(context,allocation)
+        if _prepare_timing is not None:_prepare_timing("JOINT_BIND_END")
         # New web sessions pin F evidence before deriving their folder.
         # Changed evidence must use a new session, never change its journal.
         pinned=joint_user_identity["user"].get(JOINT_SOURCE_FIELD)
