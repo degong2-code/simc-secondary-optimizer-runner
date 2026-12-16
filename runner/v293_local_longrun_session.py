@@ -65,7 +65,10 @@ def config(folder):
          "V293_CONFIG_INVALID_FILE")
     doc = json.loads(path.read_text(encoding="utf8"))
     fields={"schema","native_budget","manifest_sha256"}
-    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size","research_cubic24","research_parallel_workers","joint_execution"} and
+    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size","research_cubic24","research_parallel_workers","joint_execution","establish_in_worker"} and
+         ("establish_in_worker" not in doc or
+          (doc["establish_in_worker"] is True and doc.get("joint_execution") is True
+           and doc.get("research_cubic24") is True)) and
          ("joint_execution" not in doc or
           (doc["joint_execution"] is True and doc.get("research_cubic24") is True)) and
          ("research_parallel_workers" not in doc or
@@ -173,7 +176,7 @@ def fresh_unestablished(folder, budget):
 
 
 def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing=None,
-                             _plan_replay_item_metadata=None):
+                             _plan_replay_item_metadata=None,_defer_fresh_worker=False):
     """Authenticate a canonical selected v436 runtime fork in one replay.
 
     For a never-staged session, write only the exact derived INPUT bytes;
@@ -183,6 +186,8 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
     The worker independently repeats this verification as before.
     """
     fresh=saved is None and fresh_unestablished(folder,budget)
+    if _defer_fresh_worker and not fresh:
+        return None
     if not fresh and (saved is None or saved["native_budget"]!=budget):
         return None
     stage=stage_path(folder,budget)
@@ -233,6 +238,13 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
     inputs=durable._extended_manifest_inputs(original,paths,budget)
     need(original_sha==source_identity(folder),
          "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
+    def verify_fresh_inputs():
+        need(original_sha==source_identity(folder),
+             "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
+        durable.need(inputs==durable._extended_manifest_inputs(original,paths,budget)
+                     and all(not (stage/name).is_symlink() and
+                             (stage/name).read_bytes()==data for name,data in inputs.items()),
+                     "LONGRUN_STAGED_SESSION_SOURCE_DRIFT")
     created=[]
     if fresh:
         # No existing stage is overwritten. These are unadmitted inputs,
@@ -248,6 +260,11 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
             durable.need(path.read_bytes()==data,
                          "LONGRUN_STAGED_SESSION_SOURCE_DRIFT")
         if _prepare_timing is not None:_prepare_timing("V293_STAGED_BYTES_VERIFIED")
+        if _defer_fresh_worker:
+            # Only the exact cap-only inputs exist here. This is NOT a
+            # prepared runtime context or a successful source admission.
+            verify_fresh_inputs()
+            return {"status":"V293_FRESH_INPUTS_STAGED_WORKER_ADMISSION_PENDING"}
         upgraded=entry.source(stage/"manifest.json",
             **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
                if fresh and _plan_replay_item_metadata is not None else {}),
@@ -263,13 +280,7 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
              and upgraded["context"]["bundle"]["prepared"]["scenario"][
                  "scenario"]["runtime"]["max_native_calls"]==budget,
              "V293_STAGE_OR_APPROVED_BUDGET_DRIFT")
-        if fresh:
-            need(original_sha==source_identity(folder),
-                 "V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
-            durable.need(inputs==durable._extended_manifest_inputs(original,paths,budget)
-                         and all(not (stage/name).is_symlink() and
-                                 (stage/name).read_bytes()==data for name,data in inputs.items()),
-                         "LONGRUN_STAGED_SESSION_SOURCE_DRIFT")
+        if fresh:verify_fresh_inputs()
         return upgraded
     except Exception:
         if fresh and not stage.is_symlink():
@@ -325,8 +336,28 @@ def prepare(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata=N
     return dict(staged,context=rebind_scout_iterations(staged["context"],n))
 
 
-def establish(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata=None):
-    """Seal one opt-in long-run budget per existing v106 session."""
+def _establish_preflight(prepared, budget, group_size, cubic, workers, joint_mode):
+    if joint_mode:
+        import joint_static_runtime as joint
+        joint.checked_execution_domain(prepared["context"])
+    if cubic:
+        durable.cubic_preflight(prepared["context"],prepared["flask"],
+            prepared["paths"]["output_dir"],max_native_calls=budget,group_size=group_size)
+    if workers is not None:
+        import parallel_native_contract as parallel
+        parallel.checked_revision(prepared["context"]["identity"]["revision"])
+
+
+def establish(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata=None,
+              _defer_fresh_joint_worker=False):
+    """Seal a typed budget, normally after full parent admission.
+
+    PERF42b: an explicitly internal fresh joint launch may stage only the
+    exact cap-only input fork. The sealed worker-owned config is execution INTENT,
+    not source admission; the existing locked worker must authenticate the
+    source and run the same establish preflight before any Native or replay.
+    No prepared objects cross processes. Existing/legacy paths are unchanged.
+    """
     existing = config(folder)
     group_size,cubic,workers=requested_execution_mode(folder)
     if cubic:
@@ -341,19 +372,19 @@ def establish(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata
              "LAB153_GROUP_MODE_IMMUTABLE")
         need(existing["native_budget"] == budget,
              "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
-    prepared = prepare(folder, budget,
-        **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
-           if existing is None and _plan_replay_item_metadata is not None else {}),
-        **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
-    if joint_mode:
-        import joint_static_runtime as joint
-        joint.checked_execution_domain(prepared["context"])
-    if cubic:
-        durable.cubic_preflight(prepared["context"],prepared["flask"],
-            prepared["paths"]["output_dir"],max_native_calls=budget,group_size=group_size)
-    if workers is not None:
-        import parallel_native_contract as parallel
-        parallel.checked_revision(prepared["context"]["identity"]["revision"])
+    deferred=None
+    if _defer_fresh_joint_worker and existing is None and joint_mode and cubic:
+        deferred=_existing_selected_stage(folder,budget,source_manifest(folder),None,
+            _defer_fresh_worker=True,
+            **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
+    if deferred is None:
+        prepared = prepare(folder, budget,
+            **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
+               if existing is None and _plan_replay_item_metadata is not None else {}),
+            **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
+        _establish_preflight(prepared,budget,group_size,cubic,workers,joint_mode)
+    else:
+        prepared=deferred
     document = {"schema": SCHEMA, "native_budget": budget,
                 "manifest_sha256": source_identity(folder)}
     if existing is None:
@@ -369,7 +400,10 @@ def establish(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata
         if workers is not None:
             document["research_parallel_workers"]=workers
         if joint_mode:document["joint_execution"]=True
+        if deferred is not None:document["establish_in_worker"]=True
         durable.atomic(config_path(folder), document)
+        if deferred is not None and _prepare_timing is not None:
+            _prepare_timing("V293_WORKER_ADMISSION_DEFERRED")
     return prepared
 
 
@@ -513,6 +547,14 @@ def run_worker(folder, budget, batch, *, cache_only=False,
             if group_size is not None:
                 combat=prepared["context"]["bundle"]["prepared"]["scenario"]["scenario"]["combat"]
                 durable.scenario.checked_research_group_size(group_size,combat.get("report_options"))
+            if saved.get("establish_in_worker") is True:
+                # The first locked worker replaces ONLY the redundant parent
+                # replay. Full v096 source auth above and the same establish
+                # preflight must succeed; failed preparation leaves the seal
+                # intact and no RUNNING state or Native is authorized.
+                _establish_preflight(prepared,budget,group_size,cubic,workers,joint_mode)
+                need(config(folder)==saved,"V293_SEALED_CONFIG_OR_MANIFEST_DRIFT")
+                if timing is not None:timing("V293_WORKER_ADMISSION_FINISHED")
             if timing is not None:timing("V293_PREPARE_END")
             state(folder, "RUNNING")
             if timing is not None:
@@ -613,6 +655,8 @@ def read_status(folder, active=False):
         "native_calls_now": 0,
         "failure_diagnostic": failure_diagnostic(worker, progress, active),
         "native_budget": budget,
+        **({"establish_in_worker":True}
+           if saved.get("establish_in_worker") is True else {}),
         "scout_iterations_per_CHMV":selected_scout_iterations(saved),
         **({"research_profileset_group_size":saved["research_profileset_group_size"],
             "profileset_execution":progress.get("experimental_profileset_group")}

@@ -415,6 +415,12 @@ class JointOptions(unittest.TestCase):
                 self.assertEqual(process.call_count,4)
 
     def test_plain_installed_joint_v096_v293_preparation_and_worker(self):
+        self._plain_installed_joint_v096_v293_preparation_and_worker(False)
+
+    def test_perf42b_fresh_worker_admission_cancel_drift_and_resume(self):
+        self._plain_installed_joint_v096_v293_preparation_and_worker(True)
+
+    def _plain_installed_joint_v096_v293_preparation_and_worker(self,defer_worker):
         # Actual ordinary installed admission, typed cap-only stage, config,
         # N56 rebind and cache-only worker. Synthetic v217/F source, no SimC.
         import tempfile
@@ -500,14 +506,61 @@ class JointOptions(unittest.TestCase):
                 with self.assertRaisesRegex(entry.EntryBlocked,"JOINT_REQUIRES_V293_CUBIC64"):
                     entry.run_manifest(generated/"manifest.json",cache_only=True)
                 fowner.reset_mock()
-                staged=local.establish(session,64)
-                self.assertEqual(fowner.call_count,1)
-                self.assertEqual(staged["context"]["identity"]["scout_iterations"],56)
-                self.assertEqual(staged["context"]["bundle"]["prepared"]["scenario"]["scenario"]["runtime"]["max_native_calls"],64)
-                self.assertTrue(local.config(session)["joint_execution"])
-                self.assertEqual(runtime.checked_execution_domain(staged["context"]).total,3150)
-                self.assertEqual(local.run_worker(session,64,0,cache_only=True),0)
-                report=local.durable.read_json(staged["paths"]["output_dir"]/"V291_RESULT.json")
+                if defer_worker:
+                    # No parent V096/cohort/domain replay. The input fork and
+                    # immutable typed config exist, NOT an admitted context.
+                    staged=local.establish(session,64,_defer_fresh_joint_worker=True)
+                    self.assertEqual(staged,{"status":"V293_FRESH_INPUTS_STAGED_WORKER_ADMISSION_PENDING"})
+                    self.assertEqual(fowner.call_count,0)
+                    self.assertTrue(local.config(session)["establish_in_worker"])
+                    seal=local.config_path(session).read_bytes()
+                    stage=local.stage_path(session,64)
+                    local.state(session,"QUEUED")
+                    status=local.read_status(session,active=True)
+                    self.assertTrue(status["enabled"])
+                    self.assertEqual(status["progress"]["worker"]["status"],"QUEUED")
+                    self.assertFalse(status["result_ready"])
+                    # A source drift or failed preflight cannot enter durable.run.
+                    original=(stage/"profile.simc").read_bytes()
+                    (stage/"profile.simc").write_bytes(original+b"# drift\n")
+                    with mock.patch.object(local.durable,"run") as run:
+                        self.assertEqual(local.run_worker(session,64,4,continuous=True),3)
+                        run.assert_not_called()
+                    self.assertEqual(fowner.call_count,0)
+                    self.assertEqual(local.config_path(session).read_bytes(),seal)
+                    (stage/"profile.simc").write_bytes(original)
+                    with mock.patch.object(local.durable,"cubic_preflight",side_effect=ValueError("TEST_PREFLIGHT")):
+                        with mock.patch.object(local.durable,"run") as run:
+                            self.assertEqual(local.run_worker(session,64,4,continuous=True),3)
+                            run.assert_not_called()
+                    self.assertEqual(fowner.call_count,1)
+                    self.assertEqual(local.config_path(session).read_bytes(),seal)
+                    # Explicit next worker invocation: real v096 and v291,
+                    # pre-existing cancel marker must stop before any Native.
+                    fowner.reset_mock()
+                    (stage/"CANCEL").touch()
+                    self.assertEqual(local.run_worker(session,64,4,continuous=True),0)
+                    report=local.durable.read_json(stage/"simc_results"/"V291_RESULT.json")
+                    self.assertEqual(report["status"],"PAUSED_USER_CANCEL")
+                    self.assertEqual(report["completed_cases"],0)
+                    self.assertEqual(fowner.call_count,1)
+                    process.assert_not_called()
+                    # Resume/cache replay keeps immutable configuration and
+                    # full independent source admission.
+                    (stage/"CANCEL").unlink()
+                    self.assertEqual(local.run_worker(session,64,0,cache_only=True),0)
+                    self.assertEqual(local.config_path(session).read_bytes(),seal)
+                    report=local.durable.read_json(stage/"simc_results"/"V291_RESULT.json")
+                else:
+                    staged=local.establish(session,64)
+                    self.assertEqual(fowner.call_count,1)
+                    self.assertEqual(staged["context"]["identity"]["scout_iterations"],56)
+                    self.assertEqual(staged["context"]["bundle"]["prepared"]["scenario"]["scenario"]["runtime"]["max_native_calls"],64)
+                    self.assertTrue(local.config(session)["joint_execution"])
+                    self.assertNotIn("establish_in_worker",local.config(session))
+                    self.assertEqual(runtime.checked_execution_domain(staged["context"]).total,3150)
+                    self.assertEqual(local.run_worker(session,64,0,cache_only=True),0)
+                    report=local.durable.read_json(staged["paths"]["output_dir"]/"V291_RESULT.json")
                 self.assertEqual(report["status"],"PAUSED_CACHE_ONLY")
                 self.assertEqual(report["completed_cases"],0)
                 self.assertEqual(report["joint_group_execution"]["workers"],1)

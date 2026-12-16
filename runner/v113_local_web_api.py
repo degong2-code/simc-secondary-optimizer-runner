@@ -5105,7 +5105,18 @@ class LocalJobs:
                     if budget is None:
                         raise longrun_sessions.LocalLongRunBlocked(
                             "V293_LONGRUN_START_REQUIRED")
+                    # The existing fresh ordinary A campaign checkpoint has
+                    # already prepared and independently replayed its v436
+                    # source. Keep the parent session/environment precheck
+                    # above, then let the locked worker own the identical
+                    # extended-source admission instead of repeating it here.
+                    # No change to established, restart, cache or import paths.
+                    defer_joint_worker=(
+                        _campaign_item_metadata is not None and budget==64 and
+                        not cache_only and archive is None and
+                        longrun_sessions.fresh_unestablished(folder,budget))
                     longrun_sessions.establish(folder,budget,
+                        **({"_defer_fresh_joint_worker":True} if defer_joint_worker else {}),
                         **({"_plan_replay_item_metadata":_campaign_item_metadata}
                            if _campaign_item_metadata is not None and
                            not cache_only and archive is None else {}),

@@ -141,4 +141,29 @@ class FreshLaunchMetadata(unittest.TestCase):
                 spawn.assert_called_once()
 
 
+    def test_perf42b_web_fresh_campaign_launch_keeps_parent_identity_precheck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp).resolve();jobs=web.LocalJobs(root/'runs');folder=jobs.root/('a'*20)
+            folder.mkdir(parents=True);memo=bootstrap._SelectedPreparationItemMetadata()
+            env={'fresh_v212_installed_manifest_sha256':'a'*64}
+            with (mock.patch.object(jobs,'is_active',return_value=False),
+                  mock.patch.object(jobs,'_read_environment_summary',return_value=env),
+                  mock.patch.object(jobs,'args_for_existing') as precheck,
+                  mock.patch.object(local,'config',return_value=None),
+                  mock.patch.object(local,'fresh_unestablished',return_value=True),
+                  mock.patch.object(local,'establish') as establish,
+                  mock.patch.object(local,'state') as state,
+                  mock.patch.object(web.subprocess,'Popen',return_value=mock.Mock()) as spawn):
+                jobs.longrun_launch(folder,budget=64,continuous=True,_campaign_item_metadata=memo)
+                precheck.assert_called_once_with(folder,environment_summary=env)
+                establish.assert_called_once_with(folder,64,
+                    _defer_fresh_joint_worker=True,_plan_replay_item_metadata=memo)
+                state.assert_called_once_with(folder,"QUEUED")
+                args=spawn.call_args.args[0]
+                self.assertTrue(all(type(x) is str for x in args))
+                self.assertNotIn("metadata"," ".join(args))
+                self.assertNotIn("defer"," ".join(args))
+                spawn.assert_called_once()
+
+
 if __name__=='__main__':unittest.main(verbosity=2)
