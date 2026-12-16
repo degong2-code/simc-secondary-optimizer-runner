@@ -29,6 +29,7 @@ FIELDS={"schema","profile_simc","scenario_json","fillers_json",
         "scouts","material_scouts","native_limit","step","cancel_file"}
 MANUAL_FIELD="manual_final_T"
 JOINT_FIELD="joint_static_intent"
+JOINT_SOURCE_FIELD="joint_static_source_sha256"
 EXPLORATION_FIELD="exploration_policy"
 EXTERNAL_R_FIELD="external_rating_policy"
 NATIVE_ENCHANT_FIELD="v202_verified_enchant_choice"
@@ -1369,8 +1370,12 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
                 season_source={**season_source,"joint_anchor_F":user["flask_F"]},
                 sessions_root=installed_path.parents[3],intent=joint_intent,binary=paths["native_binary"])
             context=joint_runtime.bind_for_proposals(context,allocation)
-        # Existing plan-only call may describe a partial domain; the
-        # v293 execution admission checks resolved source scopes.
+        # New web sessions pin F evidence before deriving their folder.
+        # Changed evidence must use a new session, never change its journal.
+        pinned=joint_user_identity["user"].get(JOINT_SOURCE_FIELD)
+        if pinned is not None:
+            need(allocation["flask_source_scope_sha256"]==pinned,
+                 "JOINT_SESSION_FLASK_SOURCE_SCOPE_CHANGED")
         B=context["joint_proposal"]["domain"].total
     # The same identity-owned v093 E floor is reused by v094 seed/scout,
     # confirm, cache and cancel/resume, never a one-time preflight rule.

@@ -1647,6 +1647,11 @@ def blocked(exc, *, stage=None):
     if isinstance(exc, reference.statics.BudgetBlocked):
         if str(exc) == "SELECTED_SPECIAL_FLOOR_UNFEASIBLE":
             return HTTPException(422, detail={"code": str(exc)})
+    # Controlled joint diagnostic tokens only; no raw paths or logs.
+    if isinstance(exc,ValueError):
+        code=str(exc).split(":",1)[0]
+        if re.fullmatch(r"JOINT_[A-Z0-9_]{2,100}",code):
+            return HTTPException(422,detail={"code":code})
     detail={"code":"LOCAL_SESSION_PRECHECK_BLOCKED",
             "kind":type(exc).__name__}
     if stage in ("SEASON_ENVIRONMENT_BUILD",):
@@ -4045,6 +4050,12 @@ class LocalJobs:
             allow_inherent_variable=params.current_season_product,
             default_ordinary_combat=(params.current_season_product and
                                      params.installed_manifest_sha256 is not None))
+        if bootstrap.entry.JOINT_FIELD in user:
+            sessions.need(params.current_season_product and
+                params.installed_manifest_sha256 is not None and
+                params.installed_season_game_build is not None and
+                re.fullmatch(r"[a-fA-F0-9]{40}",params.revision) is not None,
+                "JOINT_USER_INSTALLED_FULL_REVISION_REQUIRED")
         if user.get(season_modules.FIELD):
             sessions.need(params.current_season_product and
                 params.installed_manifest_sha256 is not None and
@@ -4122,7 +4133,7 @@ class LocalJobs:
         return fresh
 
     def plan(self, params, *, plain_trinket_preparation=None, progress=None,
-             _selected_preparation=None, detail_timing=None):
+             _selected_preparation=None, detail_timing=None,_joint_prepare_native=False):
         try:
             if detail_timing is not None:detail_timing("PREP_FINAL_INPUT")
             user,params = self._effective_user(params)
@@ -4306,6 +4317,27 @@ class LocalJobs:
                         "WEB_FRESH_FURY_DISTINCT_G_AUTO_BUDGET_SOURCE_REQUIRED")
                 environment_manifest.verify_fresh_installed_environment(
                     installed_doc)
+            joint_preparation=None
+            if bootstrap.entry.JOINT_FIELD in user:
+                import joint_static_options as joint
+                sessions.need(fresh is not None and type(_joint_prepare_native) is bool,
+                              "JOINT_USER_VERIFIED_INSTALL_REQUIRED")
+                intent=user[bootstrap.entry.JOINT_FIELD]
+                install=fresh["source_compilation"]["verified_environment_install"]
+                proof={"game_build":pinned_build,"target_ilevel":user["target"]["ilevel"],
+                       "installed_v212_manifest_sha256":install["manifest_sha256"]}
+                if progress is not None and _joint_prepare_native:progress("OPTIMIZER_STATIC")
+                # Explicit Start only: existing cache-first F pair owner,
+                # bounded maximum eight actual Native calls.
+                with self.static_lock:
+                    fsource=joint.source_owned_flasks(sessions_root=self.root,proof=proof,intent=intent,
+                        binary=binary,native_budget=8 if _joint_prepare_native else 0)
+                user[bootstrap.entry.JOINT_SOURCE_FIELD]=joint.flask_source_scope_sha256(fsource)
+                joint_preparation={"new_native_calls":fsource.get("new_native_calls",0),
+                    "compatible_flask_count":len(fsource.get("compatible_tokens",[])),
+                    "pending_count":len(fsource.get("pending",[]))}
+                if _joint_prepare_native and intent["flask"]=="auto":
+                    sessions.need(len(fsource.get("compatible_tokens",[]))>1,"JOINT_GROUP_AUTO_SCOPE_PENDING")
             # A legacy/packaged product with no installed v113 snapshot
             # retains its historical v098 oil path. A *verified fresh*
             # snapshot already rejects missing or ambiguous physical O
@@ -4463,6 +4495,14 @@ class LocalJobs:
                     "environment_build":environment_build_receipt,
                     "profile_stage":profile_stage_receipt,
                     "native_calls":0,
+                    **({"joint_static_preparation":joint_preparation,
+                        "joint_static_allocation":{
+                            "intent":plan["joint_static_allocation"]["intent"],
+                            "domain_sha256":plan["joint_static_allocation"]["domain_sha256"],
+                            "compatible_tuple_count":len(plan["joint_static_allocation"]["compatibility"]["allowed_tokens"]),
+                            "pending_count":len(plan["joint_static_allocation"]["compatibility"]["pending"]),
+                            "auto_flask_scope_resolved":plan["joint_static_allocation"]["compatibility"]["auto_flask_scope_resolved"]}}
+                       if joint_preparation is not None else {}),
                     "static_cache_auto_used":bool(
                         resolved_static and params.static_cache is None),
                     "plan":{
@@ -4621,20 +4661,25 @@ class LocalJobs:
                 prepared_params=params.model_copy(update={
                     "static_cache":hydrated["static_cache_path"]})
         if progress is not None:progress("OPTIMIZER_PROFILE")
+        joint_args=({"_joint_prepare_native":True} if bootstrap.entry.JOINT_FIELD in user else {})
         if needs_plain_trinkets:
             plain_preparation={}
             prepared=self.plan(prepared_params,plain_trinket_preparation=plain_preparation,
-                               progress=progress,**({"detail_timing":detail_timing}
+                               progress=progress,**joint_args,**({"detail_timing":detail_timing}
                                                    if detail_timing is not None else {}))
             hydrated=plain_preparation or None
         else:
-            prepared=self.plan(prepared_params,**(
+            prepared=self.plan(prepared_params,**joint_args,**(
                 {"_selected_preparation":reuse_proof,
                  **({"progress":progress} if progress is not None else {})}
                 if reuse_proof is not None else {}),
                 **({"detail_timing":detail_timing} if detail_timing is not None else {}))
         if detail_timing is not None:detail_timing("PREP_START_RECEIPT_PERSIST")
         folder=self.folder(prepared["session_id"])
+        if prepared.get("joint_static_preparation") is not None:
+            hydrated={"native_new_calls":0,"cache_reused":0} if hydrated is None else hydrated
+            hydrated["joint_static_preparation"]=prepared["joint_static_preparation"]
+            hydrated["joint_static_allocation"]=prepared["joint_static_allocation"]
         receipt_info=None
         if hydrated and "start_receipt" in hydrated:
             receipt_info=exact_L.write_start_receipt(
@@ -4662,6 +4707,8 @@ class LocalJobs:
 
     def start_with_internal_special_L(self, params):
         """Existing six-case start, unchanged execution and L contract."""
+        if bootstrap.entry.JOINT_FIELD in params.controls:
+            raise HTTPException(422,detail={"code":"JOINT_REQUIRES_V293_CUBIC64"})
         folder,hydrated,environment,receipt_info=(
             self.prepare_with_internal_special_L(params))
         response=self.launch(folder)
@@ -5096,6 +5143,11 @@ class LocalJobs:
         """Common source/profile preparation; no long-run replay or spawn."""
         if request.current_season_product is not True:
             raise HTTPException(422,detail={"code":"V293_VERIFIED_SEASON_REQUIRED"})
+        if bootstrap.entry.JOINT_FIELD in request.controls and (
+                request.max_native_calls!=64 or
+                request.controls.get("research_cubic24") is not True or
+                request.installed_manifest_sha256 is None):
+            raise HTTPException(422,detail={"code":"JOINT_REQUIRES_V293_CUBIC64"})
         # Older Windows source ZIPs can still create historical v213 plans.
         # The default 64/continuous product run is different: require an
         # explicitly selected same-build v212 installed READY environment.
@@ -5138,6 +5190,9 @@ class LocalJobs:
                   "static_L_reused_exact_variants":(
                       hydrated["cache_reused"] if hydrated else 0)}
         if hydrated:
+            if "joint_static_preparation" in hydrated:
+                response["joint_static_preparation"]=hydrated["joint_static_preparation"]
+                response["joint_static_allocation"]=hydrated["joint_static_allocation"]
             if receipt_info is not None:
                 response["static_L_start_receipt"]=receipt_info
             if "selected_trinket_static" in hydrated:

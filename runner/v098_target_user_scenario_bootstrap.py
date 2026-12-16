@@ -1663,6 +1663,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
     accepted=accepted+tuple(x|{STAT_CAP_FIELD} for x in accepted)
     accepted=accepted+tuple(x|{season_modules.FIELD} for x in accepted)
     accepted=accepted+tuple(x|{entry.JOINT_FIELD} for x in accepted)
+    accepted=accepted+tuple(x|{entry.JOINT_SOURCE_FIELD} for x in accepted
+                            if entry.JOINT_FIELD in x)
     need(type(user) is dict and set(user) in accepted
          and user.get("schema")==SCHEMA,"USER_SCENARIO_FIELDS")
     joint_mode=entry.JOINT_FIELD in user

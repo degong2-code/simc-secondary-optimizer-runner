@@ -82,6 +82,39 @@ class LocalWebAPIOffline(unittest.TestCase):
         self.assertEqual(override["combat"]["vary_combat_length_pct"],0)
         self.assertIs(override["combat"]["fixed_time"],False)
 
+    def test_joint_controls_only_installed_cubic64_and_safe_source_scope(self):
+        import joint_static_options as joint
+        controls={**self.controls,"joint_static_intent":{"flask":"auto","crafted":{}},
+            "report_options":{"report_details":False,"collect_action_sequence":False},
+            "research_profileset_group_size":64,"research_cubic24":True}
+        p=web.UserRequest(**{**self.payload,"controls":controls,
+            "current_season_product":True,"revision":"a"*40,
+            "installed_manifest_sha256":"b"*64,"installed_season_game_build":"12.1.7.71319"})
+        user,_=self.app.state.jobs._effective_user(p)
+        self.assertEqual(user["joint_static_intent"],controls["joint_static_intent"])
+        self.assertNotIn("joint_static_source_sha256",user)
+        for changes in ({"current_season_product":False},{"revision":"a"*7},
+                        {"installed_manifest_sha256":None}):
+            with self.assertRaises(sessions.SessionBlocked):
+                self.app.state.jobs._effective_user(p.model_copy(update=changes))
+        wrong={**controls,"joint_static_intent":{"flask":"auto","crafted":{"feet":"auto"}}}
+        with self.assertRaisesRegex(sessions.SessionBlocked,"JOINT_INTENT_OWNER_MISMATCH"):
+            self.app.state.jobs._effective_user(p.model_copy(update={"controls":wrong}))
+        with self.assertRaisesRegex(sessions.SessionBlocked,"USER_INPUT_FIELDS"):
+            self.app.state.jobs._effective_user(p.model_copy(update={"controls":{**controls,
+                "joint_static_source_sha256":"c"*64}}))
+        self.assertEqual(joint.flask_source_scope_sha256({"rows":[],"new_native_calls":2}),
+                         joint.flask_source_scope_sha256({"rows":[],"new_native_calls":0}))
+        self.assertNotEqual(joint.flask_source_scope_sha256({"rows":[]}),
+                            joint.flask_source_scope_sha256({"rows":[{"token":"test"}]}))
+        self.assertEqual(web.blocked(ValueError("JOINT_GROUP_OWNER_SCOPE_PENDING:private")).detail,
+                         {"code":"JOINT_GROUP_OWNER_SCOPE_PENDING"})
+        with self.assertRaises(HTTPException) as exc:
+            self.app.state.jobs._longrun_stage(web.LongRunStartRequest(**{
+                **p.model_dump(exclude={"fresh_season_build","measure_fury_G_source_only"}),
+                "max_native_calls":12}))
+        self.assertEqual(exc.exception.detail["code"],"JOINT_REQUIRES_V293_CUBIC64")
+
     def test_optional_season_source_investigation_explicit_route(self):
         payload={"revision":"a"*40,"game_build":"12.1.7.71319"}
         endpoint="/api/v1/season-content/investigate-source"

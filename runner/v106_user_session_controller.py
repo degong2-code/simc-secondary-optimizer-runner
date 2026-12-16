@@ -32,7 +32,7 @@ PURE_TRINKET_IDS=(250215,281215)
 OPTIONAL_CONTROLS=frozenset(("special_items","embellishments",
                              "consumable_choices","enchant_choices",
                              "runeforge_by_hand","max_single_stat_percent","power_infusion",
-                             "vary_combat_length_pct","fixed_time","report_options","research_profileset_group_size","research_cubic24","research_parallel_workers",season_modules.FIELD))
+                             "vary_combat_length_pct","fixed_time","report_options","research_profileset_group_size","research_cubic24","research_parallel_workers",season_modules.FIELD,"joint_static_intent"))
 DUAL_FORMS=frozenset(("dual_two_hand","dual_one_hand"))
 
 class SessionBlocked(ValueError):pass
@@ -344,6 +344,16 @@ def user_scenario(controls,*,allow_inherent_variable=False,
                 output["combat"].get("research_profileset_group_size"))
         except bootstrap.scenario.ScenarioInvalid as exc:
             raise SessionBlocked("V106_"+str(exc)) from exc
+    if bootstrap.entry.JOINT_FIELD in controls:
+        import joint_static_options as joint
+        need(allow_inherent_variable and output["combat"].get("research_cubic24") is True,
+             "JOINT_USER_INSTALLED_CUBIC64_REQUIRED")
+        try:
+            output[bootstrap.entry.JOINT_FIELD]=joint.checked_intent(
+                controls[bootstrap.entry.JOINT_FIELD],
+                [r["slot"] for r in crafted if "crafted_stats" in r["options"]])
+        except ValueError as exc:
+            raise SessionBlocked("V106_"+str(exc)) from exc
     if choice is not None:output["consumable_choices"]=dict(choice)
     if season_modules.FIELD in controls:
         try:
@@ -430,6 +440,11 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
              type(intent) is dict and type(intent.get("crafted")) is dict,
              "JOINT_SESSION_INSTALLED_CUBIC64_REQUIRED")
         joint.checked_intent(intent,intent["crafted"])
+    if bootstrap.entry.JOINT_SOURCE_FIELD in user:
+        need(bootstrap.entry.JOINT_FIELD in user and
+             type(user[bootstrap.entry.JOINT_SOURCE_FIELD]) is str and
+             re.fullmatch(r"[a-f0-9]{64}",user[bootstrap.entry.JOINT_SOURCE_FIELD]),
+             "JOINT_SESSION_SOURCE_SCOPE_INVALID")
     need(not user.get(season_modules.FIELD) or (current_season_product and
          fresh_installed_manifest_sha256 is not None),
          "SEASON_MODULE_REQUIRES_EXACT_INSTALLED_PROFILE")

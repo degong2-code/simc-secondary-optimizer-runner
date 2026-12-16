@@ -278,6 +278,11 @@ def _compose_selected_options(*,flask,crafts,intent,fsource):
             "auto_flask_scope_resolved":resolved}
 
 
+def flask_source_scope_sha256(source):
+    """Same evidence regardless of measurement/cache counters."""
+    return cache.digest({k:v for k,v in source.items() if k not in
+        ("new_native_calls","cache_replays","measurement_attempts","network_calls")})
+
 def source_owned_flasks(*,sessions_root,proof,intent,binary,environment_result=None,native_budget=0):
     """One existing installed environment; no caller-provided option tuples."""
     import v216_environment_build_coordinator as environment
@@ -335,6 +340,7 @@ def prepare_from_plain_admitted(*,context,season_source,sessions_root,intent,bin
     return {"schema":SCHEMA,"status":"JOINT_SELECTED_DOMAIN_PREPARED_NOT_ADMITTED",
         "domain":domain,"flask":flask,"crafted":[],"fixed_crafts":{},"intent":intent,
         "source_owned_compatibility":comp,"flask_source_pending":fsource["pending"],
+        "flask_source_scope_sha256":flask_source_scope_sha256(fsource),
         "source_profile":context["bundle"]["oil"]["profile"],
         "selected_source_binding":{"source_profile_sha256":b["source_profile_sha256"],
             "final_source_identity_sha256":cache.digest(season_source["season_source_identity"]),
@@ -510,6 +516,7 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
             "domain":domain,"flask":flask,"crafted":owners,"fixed_crafts":fixed_crafts,"intent":intent,
             **({"source_owned_compatibility":compatibility} if compatibility is not None else {}),
             "flask_source_pending":fsource["pending"],"geometry_pending":geometry_pending,
+            "flask_source_scope_sha256":flask_source_scope_sha256(fsource),
             "source_profile":profile,
             "selected_source_binding":{"source_profile_sha256":selected["source_profile_sha256"],
                 "final_source_identity_sha256":selected["final_source_identity_sha256"],
