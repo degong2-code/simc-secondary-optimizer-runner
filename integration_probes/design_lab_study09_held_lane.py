@@ -158,12 +158,13 @@ def crash_or_failure(root,crash):
 def main(out):
     report={"scope":"Study08 actual pinned launch/worker/group/campaign seam, source and Native surrogate mocks; new scoped conservative admission only","native_calls":0,"python":sys.version,"checks":{}}
     with tempfile.TemporaryDirectory(prefix="ss09-") as t:
+        root=P.Path(t).resolve() # identical to Study08; preserve canonical binary path comparison
         for name,fn in (("clean",clean),("crash",lambda p:crash_or_failure(p,True)),("failed",lambda p:crash_or_failure(p,False))):
-            try:report["checks"][name]=fn(P.Path(t)/name)
+            try:report["checks"][name]=fn(root/name)
             except BaseException:
-                for log in (P.Path(t)/name).rglob("V293_WORKER.log"):
+                for log in (root/name).rglob("V293_WORKER.log"):
                     print(log.read_text(encoding="utf8"),file=sys.stderr,flush=True)
-                for log in (P.Path(t)/name).rglob("stderr.txt"):
+                for log in (root/name).rglob("stderr.txt"):
                     print(log.read_text(encoding="utf8",errors="replace"),file=sys.stderr,flush=True)
                 raise
             s.write(out,report);print(name,report["checks"][name],flush=True)
