@@ -625,13 +625,23 @@ def hydrate(user,root,binary,revision,existing=None,*,timeout=MAX_SECONDS,
              len({row["slot"] for row in before})==len(before) and
              {row["slot"] for row in before}=={row["slot"] for row in after},
              "SELECTED_G_CHANGED_SLOT_MISMATCH")
-    # v432 manual T consumes exact L, not the automatic G delta.
-    # The installed source and physical profile remain required; only
-    # measurements for the changed ordinary/ crafted G are optional.
+    # Manual T skips automatic G before/after reconciliation, not the
+    # exact selected physical P needed by joint static allocation. Keep
+    # legacy manual fixed sessions unchanged. Both locked and auto crafts
+    # use the same final-slot cache/batch, even if the bare G delta is empty.
     manual=(environment_result is not None and delta is not None and
             type(user.get("target",{}).get("final_T")) is int)
+    joint_manual=manual and bootstrap.entry.JOINT_FIELD in user
+    joint_rows=staged.get("joint_manual_craft_rows")
+    if joint_manual:
+        chosen={r["slot"]:r["item_id"] for r in user["embellishments"]}
+        need(type(joint_rows) is list and len(joint_rows)==len(chosen) and
+             {r["slot"]:r["item_id"] for r in joint_rows}==chosen,
+             "JOINT_MANUAL_CRAFT_SOURCE_SCOPE_DRIFT")
+    else:
+        need(joint_rows is None,"JOINT_MANUAL_CRAFT_SOURCE_UNEXPECTED")
     final_by_slot={row["slot"]:row for row in specials}
-    for row in (() if manual else after):
+    for row in (joint_rows if joint_manual else () if manual else after):
         prior=final_by_slot.get(row["slot"])
         need(prior is None or prior==row,"SELECTED_G_FINAL_SPECIAL_DRIFT")
         final_by_slot[row["slot"]]=row

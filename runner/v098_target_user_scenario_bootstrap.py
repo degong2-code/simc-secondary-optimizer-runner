@@ -2476,6 +2476,9 @@ def build(user,folder,binary,revision,static_cache_path=None,
                    if oil_scope_diagnostics else {}),
                 "profile":probe_profile,
                 "special_rows":[copy.deepcopy(rows[s]) for s in sorted(chosen_slots)],
+                **({"joint_manual_craft_rows":[copy.deepcopy(rows[r["slot"]])
+                       for r in cfg["equipment"]["crafted"]]}
+                   if joint_mode and user["target"]["final_T"] is not None else {}),
                 **({"trinket_rows":[copy.deepcopy(rows[s]) for s in ("trinket1","trinket2")]}
                    if fresh_installed_environment_path is not None else {}),
                 "source_profile_sha256":hashlib.sha256(

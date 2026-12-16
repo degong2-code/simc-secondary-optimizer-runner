@@ -1603,7 +1603,7 @@ function executionFacts160(controls,scope="요청"){
   if(!controls||typeof controls!=="object")return [[scope+" 실행 설정","확인 필요"]];
   const p=controls.report_options,group=controls.research_profileset_group_size;
   const mode=!p?"SimC 기본값":p.report_details===false&&p.collect_action_sequence===false?"경량":p.report_details===true&&p.collect_action_sequence===false?"상세":p.report_details===true&&p.collect_action_sequence===true?"상세 + 행동 순서":"확인 필요";
-  return [[scope+" 탐색 방식",controls.research_cubic24===true?"Cubic64":"기존 적응형"],[scope+" 보고서",mode],[scope+" 묶음 실행",Number.isInteger(group)&&group>=2?"최대 "+group+"개":"미사용"],...(Number.isInteger(controls.research_parallel_workers)?[[scope+" CPU 작업자",controls.research_parallel_workers+"개"]]:[])];
+  return [[scope+" 탐색 방식",controls.research_cubic24===true?"Cubic64":"기존 적응형"],[scope+" 보고서",mode],[scope+" 묶음 실행",Number.isInteger(group)&&group>=2?"최대 "+group+"개":"미사용"],...(Number.isInteger(controls.research_parallel_workers)?[[scope+" CPU 작업자(논리 코어 수)",controls.research_parallel_workers+"개"]]:[])];
 }
 function progressAvailable160(){return Boolean(progressWorkspace160?.visible);}
 function replaceProgressOwner160(owner,id){if(progressWorkspace160?.owner===owner&&progressWorkspace160.id!==id){progressWorkspace160=null;renderProgressWorkspace160();refreshResultNavigation();}}
@@ -1627,7 +1627,7 @@ function campaignProgress160(owner,id,snapshot,{planned=null,driving=false,stopp
   const exact=native&&Number.isSafeInteger(native.completed_cases)&&Number.isSafeInteger(native.native_attempts)&&Number.isSafeInteger(native.native_budget)&&native.native_budget>0&&native.completed_cases>=0&&native.completed_cases<=native.native_attempts&&native.native_attempts<=native.native_budget;
   const controls=progressWorkspace160.controls;
   const facts=exact&&Number.isInteger(native.research_profileset_group_size)?[["확정 탐색 방식",native.research_cubic24===true?"Cubic64":"기존 적응형"],["확정 묶음 실행","최대 "+native.research_profileset_group_size+"개"],["확정 보고서","경량"]]:executionFacts160(controls);
-  if(exact&&Number.isInteger(native.research_parallel_workers))facts.push(["확정 CPU 작업자",native.research_parallel_workers+"개"]);
+  if(exact&&Number.isInteger(native.research_parallel_workers))facts.push(["확정 CPU 작업자(논리 코어 수)",native.research_parallel_workers+"개"]);
   const rows=known?Object.entries(counts).map(([k,n])=>({label:progressStates160[k],value:n+"개",state:k})):[];
   // B's plan arrives on an existing status-transition read. Its row states
   // must agree with the current aggregate; otherwise show aggregates only.
@@ -1723,9 +1723,9 @@ function syncParallelRevisionAvailability(){
   const physical=state.parallelCpuTopology?.available_physical;
   const coreText=Number.isInteger(physical)&&physical>=1&&physical<=cap
     ? " · 가용 물리 코어 "+physical+"개" : " · 물리 코어 미확인";
-  if(hint)hint.textContent="로컬 가용 논리 프로세서 "+cap+"개"+coreText+" · "+(supported?
+  if(hint)hint.textContent="로컬 가용 논리 코어 "+cap+"개"+coreText+" · "+(supported?
     "선택 가능 "+(parallelSupportedWorkers().filter(n=>n<=cap).join(" / ")||"없음")+" · 실제 묶음 결과 검증":
-    "병렬 실행에는 전체 SimC revision 정보가 필요합니다. 기존 단일 작업자를 선택할 수 있습니다.");
+    "병렬 실행에는 전체 SimC revision 정보가 필요합니다. 1개(단일)를 선택할 수 있습니다.");
 }
 function syncExecutionReviewControls(){
   const mode=$("execution-report-mode"),group=$("execution-profileset-size");
@@ -1766,7 +1766,7 @@ function readExecutionReviewControls(){
     const workers=$("execution-parallel-workers");
     if(workers&&workers.value!=="1"){
       if(!parallelRevisionAvailable())throw Object.assign(
-        Error("병렬 실행에는 전체 SimC revision 정보가 필요합니다. CPU 작업자를 기존 단일 작업자로 변경할 수 있습니다."),
+        Error("병렬 실행에는 전체 SimC revision 정보가 필요합니다. CPU 작업자(논리 코어 수)를 1개(단일)로 변경할 수 있습니다."),
         {localInputCode:"PARALLEL_FULL_SIMC_REVISION_REQUIRED"});
       const n=Number(workers.value);
       if(!parallelSupportedWorkers().includes(n)||n>(state.parallelCpuCapacity||1))throw Error("LAB178_LOCAL_CPU_BUDGET_UNAVAILABLE");
@@ -9490,7 +9490,7 @@ function renderProgress(data) {
   if(progressWorkspace160?.owner==="ordinary"&&progressWorkspace160.id===state.session){
     const verified=Number.isSafeInteger(p.completed_jobs)&&Number.isSafeInteger(p.planned_jobs)&&p.completed_jobs>=0&&p.planned_jobs>0&&p.completed_jobs<=p.planned_jobs;
     const facts=data.enabled===true?[["확정 탐색 방식",data.research_cubic24===true?"Cubic64":"기존 적응형"],["확정 묶음 실행",data.research_profileset_group_size?"최대 "+data.research_profileset_group_size+"개":"미사용"],...(data.research_profileset_group_size?[["확정 보고서","경량"]]:executionFacts160(progressWorkspace160.controls).filter(([k])=>k.endsWith("보고서")))]:executionFacts160(progressWorkspace160.controls);
-    if(data.enabled===true&&Number.isInteger(data.research_parallel_workers))facts.push(["확정 CPU 작업자",data.research_parallel_workers+"개"]);
+    if(data.enabled===true&&Number.isInteger(data.research_parallel_workers))facts.push(["확정 CPU 작업자(논리 코어 수)",data.research_parallel_workers+"개"]);
     updateProgress160("ordinary",state.session,{visible:!finished&&!(!data.active&&worker.startsWith("PASS")&&data.result_ready),active:Boolean(data.active),paused:cancelled||paused||interrupted,headline:$("run-label").textContent,count:verified?p.completed_jobs:null,limit:verified?p.planned_jobs:null,actualCubic:data.research_cubic24===true,stage:$("stage-text").textContent,facts,evidence:"서버에서 확인된 실행 방식과 요청 보고서를 구분해 표시합니다.",canStop:!$("cancel-btn").disabled,canResume:!$("resume-btn").disabled});
   }
 }

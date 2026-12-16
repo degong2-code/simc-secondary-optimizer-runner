@@ -83,6 +83,7 @@ def main():
     p = argparse.ArgumentParser()
     for name in ("cli-zip", "prior-receipt", "workspace", "out"):
         p.add_argument("--" + name, required=True, type=pathlib.Path)
+    p.add_argument("--prior-h1-dir", type=pathlib.Path)
     a = p.parse_args()
     out = a.out.resolve(); out.mkdir(parents=True, exist_ok=False)
     workspace = a.workspace.resolve(); workspace.mkdir(parents=True, exist_ok=False)
@@ -90,7 +91,7 @@ def main():
     rec = {"schema": "lab189_main_actual_native_h1_v1", "status": "STARTED",
            "source_revision": PIN, "game_build": BUILD, "binary_sha256": CLI_SHA,
            "compile_attempts": 0, "base_build_attempts": 0, "selected_oil_variant_attempts": 0,
-           "dps_ceiling_total": CAP * 2, "cases": [], "user_pc_tested": False,
+           "dps_ceiling_total": CAP if a.prior_h1_dir else CAP * 2, "cases": [], "user_pc_tested": False,
            "scope": "PUBLIC_DEVELOPER_QA_ACTUAL_HTTP_WORKER_NATIVE_NOT_USER_PC"}
     start = time.monotonic()
     def save(): write_json(out / "receipt.json", rec)
@@ -288,7 +289,27 @@ def main():
                             case["native_archive_sha256"] = file_sha(out / (name + "-native.zip"))
                         save()
 
-            execute("F_ONLY", base_doc, [], {}, None, False)
+            if a.prior_h1_dir:
+                phase("REUSE_VERIFIED_F_ONLY_HISTORICAL_RECEIPT")
+                previous=a.prior_h1_dir.resolve()
+                raw=previous/"receipt.json"
+                need(file_sha(raw)=="d487223f93f679ab9a8a8451d384d478f5a5355b8ceee502e86256d8a3e10d54",
+                     "H1_PRIOR_PARTIAL_RECEIPT_SHA")
+                prior_h1=json.loads(raw.read_bytes())
+                f=prior_h1["cases"][0]
+                need(prior_h1["status"]=="FAIL_OR_BLOCKED" and
+                     prior_h1["http_failure"]["code"]=="JOINT_SELECTED_CRAFT_BARE_RECORD_PENDING"
+                     and prior_h1["binary_sha256"]==CLI_SHA and prior_h1["game_build"]==BUILD
+                     and f["name"]=="F_ONLY" and f["status"]=="PASS_ACTUAL_JOINT_64"
+                     and f["completed_cases"]==64 and f["observed_option_counts"]["flask"]>1
+                     and file_sha(previous/"F_ONLY-best.zip")==f["export_sha256"]
+                     and file_sha(previous/"F_ONLY-native.zip")==f["native_archive_sha256"],
+                     "H1_PRIOR_PARTIAL_SCOPE")
+                rec["reused_historical_f_only"]={"run_id":49717825035,"artifact_id":16962484635,
+                    "receipt_sha256":file_sha(raw),"evidence":f,"new_dps_calls":0}
+                save()
+            else:
+                execute("F_ONLY", base_doc, [], {}, None, False)
             phase("REUSE_BASE_FOR_POSITIVE_O_VARIANT")
             choices = oil_source.preparation_options_from_sealed_stage(stage_root=stage, game_build=BUILD)
             oils = [r for r in choices["items"] if r["simc_enchant_id"] == 8052]
@@ -321,7 +342,8 @@ def main():
             need(bool(options), "H1_CRAFT_SOURCE_UNAVAILABLE")
             crafts = selected_crafts(catalog, public, options)
             execute("MIXED", doc, crafts, {"main_hand": oilid}, doc["official_T"] + 10, True)
-        rec["status"] = "PASS_TWO_ACTUAL_MAIN_JOINT_64"
+        rec["status"] = ("PASS_MIXED_ACTUAL_MAIN_JOINT_64" if a.prior_h1_dir else
+                         "PASS_TWO_ACTUAL_MAIN_JOINT_64")
     except Exception as exc:
         rec["status"] = "FAIL_OR_BLOCKED"
         rec["reason"] = str(exc).splitlines()[0][:300] if isinstance(exc, ValueError) else type(exc).__name__

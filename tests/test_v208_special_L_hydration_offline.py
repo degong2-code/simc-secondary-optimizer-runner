@@ -308,6 +308,73 @@ class OneExactSpecialHydration(unittest.TestCase):
         self.assertEqual(result["start_receipt"]["selected_special_count"],0)
         self.assertEqual(cache.load(pathlib.Path(result["static_cache_path"]))["variants"],{})
 
+    def test_joint_manual_T_selected_crafts_one_batch_then_exact_cache(self):
+        staged=hydrate.bootstrap.build(
+            self.user,self.root/"unwritten",self.binary,"710c2408bf",
+            static_special_probe_only=True,current_season_product=True)
+        final=[{"slot":"wrists","item_id":239648,"ilevel":334,
+                "options":{"crafted_stats":"49/36","embellishment":"adorned_fang"}},
+               {"slot":"waist","item_id":239649,"ilevel":334,
+                "options":{"crafted_stats":"49/36","embellishment":"arcanoweave_lining"}}]
+        by_slot={r["slot"]:r for r in final}
+        lines=[]
+        for line in staged["profile"].splitlines():
+            slot=line.partition("=")[0]
+            if slot in by_slot:
+                row=by_slot[slot]
+                line=hydrate.selector.equipment_line(slot,row["item_id"],row["ilevel"],row["options"])
+            lines.append(line)
+        staged["profile"]="\n".join(lines)+"\n"
+        staged["source_profile_sha256"]=hydrate.sha(staged["profile"].encode("utf8"))
+        staged["special_rows"]=[]
+        before={**final[0],"item_id":271876,"options":{}}
+        staged["changed_G_rows"]={"before":[before],"after":[final[0]]}
+        staged["joint_manual_craft_rows"]=final
+        manual={**self.user,"target":{**self.user["target"],"final_T":3500},
+                "special_items":[],"embellishments":final,
+                hydrate.bootstrap.entry.JOINT_FIELD:{"flask":"auto",
+                    "crafted":{"wrists":"auto","waist":"locked"}}}
+        observed=[]
+        def native(cmd,**kwargs):
+            physical=pathlib.Path(cmd[1]).read_text("utf8")
+            gear={}
+            for row in final:
+                slot=row["slot"]
+                encoded=next(l.partition("=")[2] for l in physical.splitlines()
+                             if l.startswith(slot+"="))
+                _,opts=cache.parse_encoded(encoded)
+                self.assertEqual(int(opts["id"]),row["item_id"])
+                self.assertEqual(opts["crafted_stats"],"49/36")
+                gear[slot]={"ilevel":334,"encoded_item":_resolved_native_item(encoded),
+                            "haste_rating":70,"mastery_rating":70}
+            observed.append(sorted(gear))
+            target=pathlib.Path(next(l.partition("=")[2] for l in physical.splitlines()
+                                     if l.startswith("json2=")))
+            target.write_text(json.dumps({"report_version":"2.0.0","git_revision":"710c2408bf",
+                "sim":{"players":[{"gear":gear}]}}),encoding="utf8")
+            return FakeNativeCompleted()
+        with (mock.patch.object(hydrate.bootstrap,"preview_from_environment_build",
+                                return_value=staged),
+              mock.patch.object(hydrate.subprocess,"run",side_effect=native)):
+            first=hydrate.hydrate(manual,self.root/"runs",self.binary,
+                "710c2408bf",environment_result={})
+            path=pathlib.Path(first["static_cache_path"]);oldbytes=path.read_bytes()
+            again=hydrate.hydrate(manual,self.root/"runs",self.binary,
+                "710c2408bf",existing=path,environment_result={})
+        self.assertEqual(observed,[["waist","wrists"]])
+        self.assertEqual(first["native_new_calls"],0)
+        self.assertEqual(first["selected_static_native_calls"],1)
+        self.assertEqual(first["start_receipt"]["selected_special_count"],0)
+        self.assertEqual(again["selected_static_native_calls"],0)
+        self.assertEqual(again["static_cache_path"],str(path))
+        self.assertEqual(path.read_bytes(),oldbytes)
+        saved=cache.load(path)
+        self.assertEqual(len(saved["variants"]),2)
+        import joint_static_options as joint
+        for row in final:
+            opts={"id":str(row["item_id"]),"ilevel":str(row["ilevel"]),**row["options"]}
+            self.assertIsNotNone(joint._record(saved,row["slot"],opts,bare_static=True))
+
     def test_crafted_only_unchanged_delta_empty_cache_zero_native(self):
         crafted={**self.user,"special_items":[],
                  "embellishments":[{"slot":"chest","item_id":271486}]}
