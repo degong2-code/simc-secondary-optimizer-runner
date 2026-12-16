@@ -968,14 +968,15 @@ def season_profile_source_only(*, profile, cfg, weapon_layout, user,
              "SEASON_PROFILE_EXACT_FILLERS_REQUIRED")
         compiled=static_budget.compile_static_budget(
             typed_plan,fillers,cache_mod.empty_cache())
-        feasible=scheduler.budget_with_fixed_components(
+        joint_mode=entry.JOINT_FIELD in user
+        feasible=(compiled if joint_mode else scheduler.budget_with_fixed_components(
             typed_plan,compiled,native_flask_vector,fixed_o,
             **({"fixed_enchant_E":positive_E}
-               if positive_E is not None else {}))
+               if positive_E is not None else {})))
         planned_B,lower,upper=scheduler.bounds(typed_plan,feasible)
         need(planned_B==budget["base_B"],
              "SEASON_PROFILE_ADAPTIVE_BASE_B_DRIFT")
-        seeds=initial_seeds(planned_B,lower,upper)
+        seeds=[] if joint_mode else initial_seeds(planned_B,lower,upper)
         seed_plan={
             "schema":"v098_v065_unadmitted_seed_plan_v1",
             "status":"EXISTING_ADAPTIVE_SEEDS_SOURCE_ONLY",
@@ -1065,7 +1066,7 @@ def _materialize_admitted_season_v096(*, source_only,season_profile_inputs,
     need(type(seed) is dict and seed.get("schema")==(
              "v098_v065_unadmitted_seed_plan_v1")
          and seed.get("runtime_native_authorized") is False
-         and len(seed.get("seed_targets_B",[]))==2,
+         and len(seed.get("seed_targets_B",[]))==(0 if entry.JOINT_FIELD in user else 2),
          "SEASON_WRITER_ORIGINAL_SEED_PLAN_REQUIRED")
     receipt_path=pathlib.Path(
         fresh_installed_environment_path if
@@ -1172,6 +1173,8 @@ def _materialize_admitted_season_v096(*, source_only,season_profile_inputs,
               "native_limit":6,"step":100,
               "cancel_file":"CANCEL",
               source_field:manifest_source,
+              **({entry.JOINT_FIELD:copy.deepcopy(user[entry.JOINT_FIELD])}
+                 if entry.JOINT_FIELD in user else {}),
               **({entry.NONCHMV_ENCHANT_FIELD:
                        dict(user[SEASON_ENCHANT_FIELD])}
                  if fresh_installed_environment_path is not None and
@@ -1659,8 +1662,14 @@ def build(user,folder,binary,revision,static_cache_path=None,
     accepted=accepted+tuple(x|{RUNEFORGE_FIELD} for x in accepted)
     accepted=accepted+tuple(x|{STAT_CAP_FIELD} for x in accepted)
     accepted=accepted+tuple(x|{season_modules.FIELD} for x in accepted)
+    accepted=accepted+tuple(x|{entry.JOINT_FIELD} for x in accepted)
     need(type(user) is dict and set(user) in accepted
          and user.get("schema")==SCHEMA,"USER_SCENARIO_FIELDS")
+    joint_mode=entry.JOINT_FIELD in user
+    if joint_mode:
+        need(current_season_product and fresh_installed_environment_path is not None and
+             not pure_stage and user.get("combat",{}).get("research_cubic24") is True,
+             "JOINT_USER_INSTALLED_CUBIC64_REQUIRED")
     module_choices=user.get(season_modules.FIELD,[])
     need(type(module_choices) is list and (not module_choices or (
          current_season_product and fresh_installed_environment_path is not None
@@ -2501,6 +2510,10 @@ def build(user,folder,binary,revision,static_cache_path=None,
             profile.encode("utf8")).hexdigest()
     if report_options is not None:
         profile=apply_runtime_report_options(profile,cfg,report_options)
+    if joint_mode:
+        import joint_static_options as joint
+        joint.checked_intent(user[entry.JOINT_FIELD],
+            [row["slot"] for row in cfg["equipment"]["crafted"] if "crafted_stats" in row["options"]])
     if season_selected_static_cache_path is not None:
         selected_result=_selected_season_profile_budget_preflight(
             user=user,profile=profile,cfg=cfg,rows=rows,
@@ -2515,6 +2528,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
             weapon_layout=weapon_layout,fillers=fillers,
             final_direct_oil_binding=final_direct_oil_binding,
             final_measured_oil_binding=final_measured_oil_binding,
+            **({"_joint_preparation":True} if joint_mode else {}),
             **({"_selected_cache_consumer":_selected_cache_consumer}
                if _selected_cache_consumer is not None else {}),
             **({"selected_enchant_budget":joint_enchant_budget}
@@ -3852,6 +3866,8 @@ def materialize_selected_verified_environment(*,user,folder,binary,revision,
         "scouts":1,"material_scouts":1,
         "native_limit":6,"step":100,"cancel_file":"CANCEL",
         entry.SELECTED_FRESH_SEASON_FIELD:manifest_source,
+        **({entry.JOINT_FIELD:copy.deepcopy(user[entry.JOINT_FIELD])}
+           if entry.JOINT_FIELD in user else {}),
         **({entry.EXPLORATION_FIELD:exploration_policy}
            if exploration_policy is not None else {})
     }

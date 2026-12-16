@@ -422,6 +422,14 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
          "SPECIAL_EQUIPMENT_REQUIRES_EXACT_STATIC_CACHE")
     need(type(current_season_product) is bool,
          "CURRENT_SEASON_PRODUCT_MODE_BOOL_REQUIRED")
+    if bootstrap.entry.JOINT_FIELD in user:
+        import joint_static_options as joint
+        intent=user[bootstrap.entry.JOINT_FIELD]
+        need(current_season_product and fresh_installed_manifest_sha256 is not None and
+             user.get("combat",{}).get("research_cubic24") is True and
+             type(intent) is dict and type(intent.get("crafted")) is dict,
+             "JOINT_SESSION_INSTALLED_CUBIC64_REQUIRED")
+        joint.checked_intent(intent,intent["crafted"])
     need(not user.get(season_modules.FIELD) or (current_season_product and
          fresh_installed_manifest_sha256 is not None),
          "SEASON_MODULE_REQUIRES_EXACT_INSTALLED_PROFILE")

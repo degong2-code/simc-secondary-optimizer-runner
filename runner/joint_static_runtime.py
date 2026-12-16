@@ -53,7 +53,7 @@ def _validate_replacement(slot,original,replacement):
          "JOINT_RUNTIME_CRAFT_BONUS_DRIFT:"+slot)
     need(len(b.get("crafted_stats","").split("/"))==2,"JOINT_RUNTIME_CRAFT_STATS")
 
-def bind_for_proposals(context,prepared_joint):
+def bind_for_proposals(context,prepared_joint,*,verified_original_scenario=None):
     """Bind existing v091/adaptive context once; not a runnable seal."""
     need(context.get("schema")==adaptive.SCHEMA and
          context.get("status")=="READY_TO_SELECT_B_SCOUT_WITH_FINAL_T_NATIVE" and
@@ -66,11 +66,24 @@ def bind_for_proposals(context,prepared_joint):
          type(prepared_joint.get("source_owned_compatibility")) is dict,
          "JOINT_RUNTIME_SOURCE_OWNED_PREPARATION_REQUIRED")
     d=prepared_joint["domain"];s=prepared_joint["selected_source_binding"]
+    scenario_digest=b["scenario_digest"]
+    if verified_original_scenario is not None:
+        # v096 has authenticated the original v436 scenario and the
+        # cap-only longrun fork. Independently check the exact typed delta.
+        import v061_scenario_contract as scenario
+        original=scenario.normalize(verified_original_scenario)
+        need(original["scenario_digest"]==s["scenario_digest"],
+             "JOINT_RUNTIME_ORIGINAL_SCENARIO_DRIFT")
+        expected=copy.deepcopy(original["scenario"])
+        actual=p["scenario"]["scenario"]
+        expected["runtime"]["max_native_calls"]=actual["runtime"]["max_native_calls"]
+        need(expected==actual,"JOINT_RUNTIME_ONLY_CAP_MAY_CHANGE")
+        scenario_digest=original["scenario_digest"]
     need(isinstance(d,geometry.Domain) and
          cache.digest(prepared_joint["source_profile"].encode("utf8"))==
             s["source_profile_sha256"]==b["source_profile_sha256"] and
          prepared_joint["source_profile"]==bundle["oil"]["profile"] and
-         s["scenario_digest"]==b["scenario_digest"] and
+         s["scenario_digest"]==scenario_digest and
          d.total==s["base_B"]==b["base_B"] and
          d.total_T==s["final_T"]==b["approved_final_T"] and
          d.oil==vector(s["fixed_O"])==vector(b["oil_vector"]) and
@@ -132,12 +145,23 @@ def checked_execution_domain(context):
          comp["auto_flask_scope_resolved"] is True,
          "JOINT_GROUP_AUTO_SCOPE_PENDING")
     for owner,mode in {"flask":intent["flask"],**intent["crafted"]}.items():
-        tokens={x.token for choice,_,_ in d._choices for x in choice if x.owner==owner}
+        # Source-proven alternatives can legitimately collapse to one
+        # feasible choice under a user's bounds. Do not conflate those.
+        tokens={row[owner] for row in comp["allowed_tokens"]}
         need((mode=="locked" and tokens=={identity["selected_tokens"][owner]}) or
              (mode=="auto" and len(tokens)>1),"JOINT_GROUP_OWNER_SCOPE_PENDING:"+owner)
     need(set(identity["selected_tokens"])=={"flask",*intent["crafted"]},
          "JOINT_GROUP_OWNER_SCOPE_DRIFT")
     return d
+
+def rebind_iterations(context,rebound):
+    """Retain exact domain and owner policy across the existing N56 rebind."""
+    checked_domain(context)
+    old=context["identity"];new=rebound["identity"]
+    need(new==dict(old,scout_iterations=new["scout_iterations"]),
+         "JOINT_RUNTIME_ITERATION_REBIND_DRIFT")
+    j=context["joint_proposal"];identity=dict(j["identity"],base_context_sha256=cache.digest(new))
+    return {**rebound,"joint_proposal":{**j,"identity":identity,"identity_sha256":cache.digest(identity)}}
 
 def request(context,base_target,path,*,phase):
     d=checked_domain(context);b=context["identity"];j=context["joint_proposal"]

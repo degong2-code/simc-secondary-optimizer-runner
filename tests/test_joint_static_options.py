@@ -289,6 +289,17 @@ class JointOptions(unittest.TestCase):
                    "scenario_digest":bound["scenario_digest"],"base_B":total,"final_T":d.total_T,
                    "J":138,"F":165,"fixed_L":zero,"fixed_E":zero,"fixed_O":O,"selected_F":DECLARED_F}}
             joint=runtime.bind_for_proposals(ctx,j)
+            # A cap can remove source-proven options from the feasible union;
+            # resolution is determined by the proven source tuples, not
+            # by the number of remaining feasible tuples.
+            with mock.patch.object(d,"_choices",d._choices[:1]):
+                self.assertIs(runtime.checked_execution_domain(joint),d)
+            import v293_local_longrun_session as local
+            rebound=local.rebind_scout_iterations(joint,48)
+            self.assertIs(rebound["joint_proposal"]["domain"],d)
+            self.assertNotEqual(rebound["joint_proposal"]["identity_sha256"],
+                                joint["joint_proposal"]["identity_sha256"])
+            self.assertEqual(rebound["identity"]["scout_iterations"],48)
             target=vec(1500,0,900,950)
             out=pathlib.Path(folder)
             def proposal(phase,it):

@@ -65,7 +65,9 @@ def config(folder):
          "V293_CONFIG_INVALID_FILE")
     doc = json.loads(path.read_text(encoding="utf8"))
     fields={"schema","native_budget","manifest_sha256"}
-    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size","research_cubic24","research_parallel_workers"} and
+    need(type(doc) is dict and fields<=set(doc)<=fields|{"scout_iterations","research_profileset_group_size","research_cubic24","research_parallel_workers","joint_execution"} and
+         ("joint_execution" not in doc or
+          (doc["joint_execution"] is True and doc.get("research_cubic24") is True)) and
          ("research_parallel_workers" not in doc or
           (doc.get("research_cubic24") is True and
            type(doc["research_parallel_workers"]) is int and
@@ -140,6 +142,9 @@ def rebind_scout_iterations(context, n):
         confirm_iterations=old["confirm_iterations"])
     need(rebound["identity"]==dict(old,scout_iterations=n),
          "V293_SCOUT_N_CHANGED_NON_ITERATION_IDENTITY")
+    if "joint_proposal" in context:
+        import joint_static_runtime as joint
+        return joint.rebind_iterations(context,rebound)
     return rebound
 
 
@@ -191,7 +196,8 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
     original=entry.read_object(manifest)
     if (type(original) is not dict or
             original.get("schema")!=entry.SCHEMA or
-            entry.SELECTED_FRESH_SEASON_FIELD not in original or
+            (entry.SELECTED_FRESH_SEASON_FIELD not in original and not
+             (entry.JOINT_FIELD in original and entry.FRESH_SEASON_FIELD in original)) or
             any(original.get(field)!=name for field,name in (
                 ("profile_simc","profile.simc"),("scenario_json","scenario.json"),
                 ("fillers_json","fillers.json"),("output_dir","simc_results"),
@@ -199,7 +205,7 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
             type(original.get("native_limit")) is not int or
             original["native_limit"]!=6):
         return None
-    season=original[entry.SELECTED_FRESH_SEASON_FIELD]
+    season=original.get(entry.SELECTED_FRESH_SEASON_FIELD,original.get(entry.FRESH_SEASON_FIELD))
     # Only the real v436 writer's absolute external source paths qualify.
     # Other (including historical) layouts retain the original two passes.
     external=(original.get("static_cache_json"),original.get("native_binary"),
@@ -244,9 +250,12 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
             **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
                if fresh and _plan_replay_item_metadata is not None else {}),
             **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
+        expected_selected=entry.SELECTED_FRESH_SEASON_FIELD in original
         need(upgraded["plan"].get("budget_source")==
-                 "ADMITTED_SELECTED_FRESH_SEASON_B8_V436" and
-             upgraded["plan"].get("selected_source_replay_recomputed_at_native_entry") is True
+                 ("ADMITTED_SELECTED_FRESH_SEASON_B8_V436" if expected_selected else
+                  "ADMITTED_FRESH_SEASON_GJFO_V212_V217") and
+             (not expected_selected or
+              upgraded["plan"].get("selected_source_replay_recomputed_at_native_entry") is True)
              and upgraded["paths"]["output_dir"]==stage/"simc_results"
              and upgraded["paths"]["cancel_file"]==stage/"CANCEL"
              and upgraded["context"]["bundle"]["prepared"]["scenario"][
@@ -320,10 +329,13 @@ def establish(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata
     group_size,cubic,workers=requested_execution_mode(folder)
     if cubic:
         need(budget==64,"LAB154_EXPLICIT_64_CALL_RESEARCH_BUDGET_REQUIRED")
+    joint_mode=entry.JOINT_FIELD in entry.read_object(source_manifest(folder))
+    need(not joint_mode or cubic,"JOINT_REQUIRES_V293_CUBIC64")
     if existing is not None:
         need(existing.get("research_profileset_group_size")==group_size and
              existing.get("research_cubic24",False)==cubic and
-             existing.get("research_parallel_workers")==workers,
+             existing.get("research_parallel_workers")==workers and
+             existing.get("joint_execution",False)==joint_mode,
              "LAB153_GROUP_MODE_IMMUTABLE")
         need(existing["native_budget"] == budget,
              "V293_EXISTING_SESSION_BUDGET_CANNOT_CHANGE")
@@ -331,6 +343,9 @@ def establish(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata
         **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
            if existing is None and _plan_replay_item_metadata is not None else {}),
         **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
+    if joint_mode:
+        import joint_static_runtime as joint
+        joint.checked_execution_domain(prepared["context"])
     if cubic:
         durable.cubic_preflight(prepared["context"],prepared["flask"],
             prepared["paths"]["output_dir"],max_native_calls=budget,group_size=group_size)
@@ -351,6 +366,7 @@ def establish(folder, budget, *, _prepare_timing=None,_plan_replay_item_metadata
             document["research_cubic24"]=True
         if workers is not None:
             document["research_parallel_workers"]=workers
+        if joint_mode:document["joint_execution"]=True
         durable.atomic(config_path(folder), document)
     return prepared
 
@@ -485,11 +501,13 @@ def run_worker(folder, budget, batch, *, cache_only=False,
             grouped_trace=timing is not None and group_size is not None
             cubic=saved.get("research_cubic24",False)
             workers=saved.get("research_parallel_workers")
+            joint_mode=saved.get("joint_execution",False)
             need((group_size,cubic,workers)==requested_execution_mode(folder),"LAB153_GROUP_MODE_IMMUTABLE")
             need(group_size is None or not portable_archive,"LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")
             if timing is not None:timing("V293_PREPARE_BEGIN")
             prepared = prepare(folder, budget,
                 **({"_prepare_timing":timing} if timing is not None else {}))
+            need(("joint_proposal" in prepared["context"])==joint_mode,"JOINT_SESSION_MODE_DRIFT")
             if group_size is not None:
                 combat=prepared["context"]["bundle"]["prepared"]["scenario"]["scenario"]["combat"]
                 durable.scenario.checked_research_group_size(group_size,combat.get("report_options"))
@@ -524,6 +542,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                     recover_verified_journal_tail=True,
                     local_reuse_root=folder.parent if not cache_only else None,
                     open_folder=False,
+                    **({"joint_execution":True} if joint_mode else {}),
                     **({"research_profileset_group_size":group_size,
                         **({"research_cubic24":True} if cubic else {}),
                         **({"research_parallel_workers":workers} if workers is not None else {})} if group_size is not None else

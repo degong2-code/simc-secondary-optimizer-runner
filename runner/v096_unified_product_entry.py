@@ -28,6 +28,7 @@ FIELDS={"schema","profile_simc","scenario_json","fillers_json",
         "seed_targets_B","native_binary","native_revision","output_dir",
         "scouts","material_scouts","native_limit","step","cancel_file"}
 MANUAL_FIELD="manual_final_T"
+JOINT_FIELD="joint_static_intent"
 EXPLORATION_FIELD="exploration_policy"
 EXTERNAL_R_FIELD="external_rating_policy"
 NATIVE_ENCHANT_FIELD="v202_verified_enchant_choice"
@@ -779,7 +780,7 @@ def preflight_selected_fresh_source_only(*, selected, composed, fillers,
 
 
 
-def _selected_replay_origin(manifest_path, season, user_scenario):
+def _selected_replay_origin(manifest_path, season, user_scenario,*,source_field=SELECTED_FRESH_SEASON_FIELD):
     """Resolve the original v436 owner for a normal v291 runtime fork.
 
     A longrun stage changes ONLY max_native_calls. It is not a different
@@ -803,7 +804,7 @@ def _selected_replay_origin(manifest_path, season, user_scenario):
     original=read_object(parent_manifest)
     staged=read_object(pathlib.Path(manifest_path))
     need(type(original) is dict and type(staged) is dict and
-         original.get(SELECTED_FRESH_SEASON_FIELD)==season and
+         original.get(source_field)==season and
          original.get("scenario_json")=="scenario.json",
          "B8_SELECTED_LONGRUN_ORIGINAL_SOURCE_DRIFT")
     expected=dict(original)
@@ -889,6 +890,7 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
                                    profile, fillers, cache_path, binary,
                                    seed_targets,weapon_layout,
                                    _reuse_verified_cache=False,
+                                   _joint_intent=None,
                                    _prepare_timing=None,
                                    _plan_replay_item_metadata=None):
     """Selected v212 runtime source: re-run actual v098/v432/v434/v435.
@@ -944,6 +946,9 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
               replay["user"].get("embellishments")) and
          replay["user"]["target"].get("ilevel")==doc["target_ilevel"],
          "B8_SELECTED_V096_USER_LAYOUT_OR_LEVEL_REQUIRED")
+    need((JOINT_FIELD in replay["user"])==(_joint_intent is not None) and
+         (_joint_intent is None or replay["user"][JOINT_FIELD]==_joint_intent),
+         "JOINT_SELECTED_REPLAY_INTENT_DRIFT")
     import v098_target_user_scenario_bootstrap as bootstrap
     cache_snapshot=[]
     def capture_cache(path,sha,parsed):
@@ -1074,6 +1079,9 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
             "fresh_selected_v436_admitted":True,
             "selected_session_identity_sha256":future["identity_sha256"],
             "selected_native_binary_sha256":binary_sha,
+            **({"_joint_selected_preflight":computed,
+                "_joint_original_scenario":original_scenario}
+               if _joint_intent is not None else {}),
             **({"_selected_runtime_cache":cache_snapshot[0][1]}
                if _reuse_verified_cache else {}),
             "user_manual_final_T":replay["user"]["target"]["final_T"],
@@ -1085,6 +1093,34 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
                     "fixed_E":dict(budget["fixed_E"]),
                     "effect_proc_dps_owner":"SimC"}}
                if signed is not None else {})}
+
+
+def _joint_session_user(manifest_path,manifest,scenario_doc):
+    """New explicit intent must live in the original v106 identity.
+    No old folder/manifest may be relabeled as a joint session.
+    """
+    import v106_user_session_controller as sessions
+    import joint_static_options as joint
+    directory=pathlib.Path(manifest_path).parent
+    owner=directory.parent if re.fullmatch(r"v291_longrun_[1-9][0-9]*",directory.name) else directory
+    need(owner.name=="generated" and not owner.is_symlink(),"JOINT_SESSION_OWNER")
+    folder=owner.parent
+    identity=read_object(folder/"V106_SESSION_IDENTITY.json")
+    saved_user=read_object(folder/"user.json")
+    need(identity.get("schema")==sessions.SCHEMA and identity.get("user")==saved_user and
+         sessions.sha(sessions.canonical(identity).encode("utf8"))[:20]==folder.name and
+         JOINT_FIELD in saved_user and saved_user[JOINT_FIELD]==manifest[JOINT_FIELD] and
+         saved_user.get("combat",{}).get("research_cubic24") is True and
+         identity.get("simc_revision")==manifest["native_revision"] and
+         (FRESH_SEASON_FIELD in manifest or SELECTED_FRESH_SEASON_FIELD in manifest),
+         "JOINT_SESSION_INTENT_IDENTITY_DRIFT")
+    slots=[r["slot"] for r in scenario_doc["equipment"]["crafted"] if "crafted_stats" in r["options"]]
+    intent=joint.checked_intent(manifest[JOINT_FIELD],slots)
+    # Validate the original manifest and cap-only fork for plain mode too.
+    if directory!=owner and FRESH_SEASON_FIELD in manifest:
+        _selected_replay_origin(manifest_path,manifest[FRESH_SEASON_FIELD],scenario_doc,
+                                source_field=FRESH_SEASON_FIELD)
+    return intent,identity
 
 
 def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=None):
@@ -1107,6 +1143,8 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
     # Existing manifests are unchanged and continue to accept old semantics.
     allowed+=tuple(x|{EXPLORATION_FIELD} for x in allowed)
     allowed+=tuple(x|{EXTERNAL_R_FIELD} for x in allowed)
+    allowed+=tuple(x|{JOINT_FIELD} for x in allowed
+                   if FRESH_SEASON_FIELD in x or SELECTED_FRESH_SEASON_FIELD in x)
     need(type(user) is dict and set(user) in allowed
          and user.get("schema")==SCHEMA,"ENTRY_SCHEMA_OR_FIELDS")
     if EXTERNAL_R_FIELD in user:
@@ -1131,6 +1169,9 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
     fillers=read_object(paths["fillers_json"])
     need(type(fillers) is list,"EXACT_FILLER_ROWS_LIST")
     selected_fresh=(SELECTED_FRESH_SEASON_FIELD in user)
+    joint_mode=JOINT_FIELD in user
+    joint_intent,joint_user_identity=(_joint_session_user(manifest_path,user,doc)
+                                     if joint_mode else (None,None))
     need(_plan_replay_item_metadata is None or selected_fresh,
          "B8_PLAN_REPLAY_ITEM_METADATA_SCOPE")
     if not selected_fresh:
@@ -1139,7 +1180,7 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
     contract.vector(user["flask_F"],"DECLARED_FLASK_VECTOR")
     need(type(user["oil_hands"]) is list,"OIL_HANDS_LIST")
     need(type(user["seed_targets_B"]) is list
-         and len(user["seed_targets_B"])==2,
+         and len(user["seed_targets_B"])==(0 if joint_mode else 2),
          "TWO_SEED_B_VECTORS_REQUIRED")
     seeds=[contract.vector(v,"EXACT_INITIAL_BASE_VECTOR")
            for v in user["seed_targets_B"]]
@@ -1179,6 +1220,7 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
             seed_targets=user["seed_targets_B"],
             weapon_layout=user["weapon_layout"],
             _reuse_verified_cache=True,
+            **({"_joint_intent":joint_intent} if joint_mode else {}),
             **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
                if _plan_replay_item_metadata is not None else {}),
             **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
@@ -1287,13 +1329,38 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
     if _prepare_timing is not None:_prepare_timing("V093_ADAPTIVE_CONTEXT_BEGIN")
     context=adaptive.prepare(prepared,binary_sha,user["native_revision"])
     normalized=prepared["prepared"]["scenario"]
+    if joint_mode:
+        import joint_static_options as joint_options
+        import joint_static_runtime as joint_runtime
+        installed=user[SELECTED_FRESH_SEASON_FIELD if selected_fresh else FRESH_SEASON_FIELD]
+        installed_path=path_for(manifest_path.parent,installed["installed_environment_path"])
+        need(joint_user_identity.get("simc_binary_sha256")==binary_sha and
+             joint_user_identity.get("fresh_v212_installed_manifest_sha256")==
+                 installed["installed_manifest_sha256"],"JOINT_SESSION_BINARY_OR_ENVIRONMENT_DRIFT")
+        if selected_fresh:
+            selected=season_source.pop("_joint_selected_preflight")
+            original=season_source.pop("_joint_original_scenario")
+            allocation=joint_options.prepare_from_selected(selected=selected,checked_cache=cache,
+                stage_root=installed_path.parents[1],sessions_root=installed_path.parents[3],
+                intent=joint_intent,joint_flask_binary=paths["native_binary"])
+            context=joint_runtime.bind_for_proposals(context,allocation,
+                verified_original_scenario=original)
+        else:
+            allocation=joint_options.prepare_from_plain_admitted(context=context,
+                season_source={**season_source,"joint_anchor_F":user["flask_F"]},
+                sessions_root=installed_path.parents[3],intent=joint_intent,binary=paths["native_binary"])
+            context=joint_runtime.bind_for_proposals(context,allocation)
+        # Existing plan-only call may describe a partial domain; the
+        # v293 execution admission checks resolved source scopes.
+        B=context["joint_proposal"]["domain"].total
     # The same identity-owned v093 E floor is reused by v094 seed/scout,
     # confirm, cache and cancel/resume, never a one-time preflight rule.
-    B,lo,hi=scheduler.bounds(normalized,
-                          adaptive.feasible_budget(context,user["flask_F"]))
-    need(all(scheduler.eligible(tuple(x[s] for s in contract.STATS),
-                                B,lo,hi) for x in seeds)
-         and seeds[0]!=seeds[1],"SEEDS_FAIL_BASE_B_L_BOUNDS")
+    if not joint_mode:
+        B,lo,hi=scheduler.bounds(normalized,
+                              adaptive.feasible_budget(context,user["flask_F"]))
+        need(all(scheduler.eligible(tuple(x[s] for s in contract.STATS),
+                                    B,lo,hi) for x in seeds)
+             and seeds[0]!=seeds[1],"SEEDS_FAIL_BASE_B_L_BOUNDS")
     max_calls=normalized["scenario"]["runtime"]["max_native_calls"]
     minimum_calls=2+user["scouts"]+user["material_scouts"]+2
     need(minimum_calls<=user["native_limit"]<=max_calls,
@@ -1400,6 +1467,11 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
     elif manual_T is not None:
         plan["user_manual_final_T"]=manual_T
         plan["legacy_v061_base_B"]=B
+    if joint_mode:
+        plan["joint_static_allocation"]={"intent":joint_intent,
+            "domain_sha256":context["joint_proposal"]["domain"].identity,
+            "compatibility":allocation["source_owned_compatibility"],
+            "runtime_requires_cubic64":True}
     if _prepare_timing is not None:_prepare_timing("V096_SOURCE_END")
     return {"manifest":user,"context":context,"seeds":seeds,
             "flask":user["flask_F"],"paths":paths,"plan":plan}
@@ -1464,6 +1536,7 @@ def run_manifest(manifest_path,*,plan_only=False,cache_only=False,
         **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
            if _plan_replay_item_metadata is not None else {}))
     if plan_only:return ready["plan"]
+    need(JOINT_FIELD not in ready["manifest"],"JOINT_REQUIRES_V293_CUBIC64")
     staged=ready["manifest"].get(STAGE_FIELD) is True
     witness=None
     if staged:

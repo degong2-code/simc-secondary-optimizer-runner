@@ -11,6 +11,7 @@ import joint_static_domain as geometry
 STATS=cache.STATS
 MODS={32:0,36:1,49:2,40:3}
 SCHEMA="joint_static_selected_options_v1"
+INTENT_FIELD="joint_static_intent"
 SLOTS=frozenset(("head","neck","shoulders","back","chest","wrists","hands",
                  "waist","legs","feet","finger1","finger2","main_hand","off_hand"))
 
@@ -277,6 +278,73 @@ def _compose_selected_options(*,flask,crafts,intent,fsource):
             "auto_flask_scope_resolved":resolved}
 
 
+def source_owned_flasks(*,sessions_root,proof,intent,binary,environment_result=None,native_budget=0):
+    """One existing installed environment; no caller-provided option tuples."""
+    import v216_environment_build_coordinator as environment
+    anchor=proof["installed_v212_manifest_sha256"]
+    args=dict(sessions_root=sessions_root,game_build=proof["game_build"],
+              target_ilevel=proof["target_ilevel"])
+    if intent["flask"]=="auto" and (environment_result is not None or binary is not None):
+        try:
+            return environment.prepare_joint_flask_cohort(**args,manifest_sha=anchor,
+                environment_result=environment_result,binary=binary,
+                max_new_native_calls=native_budget,source_owned=True)
+        except environment.EnvironmentBuildBlocked as exc:
+            if str(exc)!="JOINT_F_RECOVERY_SOURCE_PENDING":raise
+            out=environment.read_joint_flask_owner_rows(**args,manifest_shas=[anchor])
+            out["pending"].append({"reason":str(exc)})
+            return out
+    return environment.read_joint_flask_owner_rows(**args,manifest_shas=[anchor])
+
+
+def prepare_from_plain_admitted(*,context,season_source,sessions_root,intent,binary):
+    """F-only joint domain from the normal authenticated v212/v096 owner.
+    No synthetic selected G proof, no extra profile, no fresh source download.
+    """
+    import math
+    import v065_v015_scheduler_adapter as scheduler
+    need(season_source.get("fresh_v212_installed") is True and
+         not season_source.get("fresh_selected_v436_admitted"),"JOINT_PLAIN_INSTALLED_SOURCE")
+    p=context["bundle"]["prepared"];b=context["identity"];cfg=p["scenario"]["scenario"]
+    need(not cfg["equipment"]["crafted"] and not cfg["equipment"]["special"] and
+         not cfg["equipment"].get("catalyst_special_tier_slots"),"JOINT_PLAIN_NO_SELECTED_CRAFT_OR_L")
+    intent=checked_intent(intent,())
+    proof={**season_source["season_budget"],
+        "installed_v212_manifest_sha256":season_source["season_source_identity"]["environment_manifest_sha256"]}
+    B=proof["base_B"];T=proof["final_T"];O=vector(proof["fixed_O"])
+    L=vector(p["static_budget"]["locked_L_when_all_specials_observed"])
+    E=vector(season_source.get("signed_installed_E",season_source.get("positive_user_E",dict.fromkeys(STATS,0))))
+    need(B==T-sum(O) and B>=proof["J"]+proof["F"]+sum(L)+sum(E),"JOINT_PHYSICAL_BUDGET_INFEASIBLE")
+    fsource=source_owned_flasks(sessions_root=sessions_root,proof=proof,intent=intent,binary=binary)
+    token=cfg["consumables"]["flask"]
+    flask=project_flasks(rows=fsource["rows"],selected_token=token,owner_total=proof["F"],mode=intent["flask"])
+    selected_F=dict(zip(STATS,next(x.rating for x in flask["options"] if x.token==token)))
+    need(selected_F==season_source["joint_anchor_F"],"JOINT_PLAIN_ANCHOR_F_DRIFT")
+    comp=_compose_selected_options(flask=flask,crafts=[],intent=intent,fsource=fsource)
+    total,_,upper=scheduler.bounds(p["scenario"],p["static_budget"])
+    c=cfg["constraints"]
+    lower=tuple(max(c["minimum_rating"][k],math.ceil(c["min_fraction"][k]*B-1e-9)) for k in STATS)
+    need(total==B,"JOINT_PLAIN_B_DRIFT")
+    scope={"admitted_plain_source":season_source["season_source_identity"],
+           "profile_sha256":b["source_profile_sha256"],"intent":intent,
+           "F_sources":{k:v for k,v in fsource.items() if k not in
+               ("new_native_calls","cache_replays","measurement_attempts","network_calls")},
+           "source_owned_compatibility":comp}
+    domain=prepare_domain(total_T=T,oil=O,lower=lower,upper=upper,fixed={"L":L,"E":E},
+                          flask=flask,crafts=[],allowed=comp["allowed_tokens"],scope=scope)
+    return {"schema":SCHEMA,"status":"JOINT_SELECTED_DOMAIN_PREPARED_NOT_ADMITTED",
+        "domain":domain,"flask":flask,"crafted":[],"fixed_crafts":{},"intent":intent,
+        "source_owned_compatibility":comp,"flask_source_pending":fsource["pending"],
+        "source_profile":context["bundle"]["oil"]["profile"],
+        "selected_source_binding":{"source_profile_sha256":b["source_profile_sha256"],
+            "final_source_identity_sha256":cache.digest(season_source["season_source_identity"]),
+            "installed_v212_manifest_sha256":proof["installed_v212_manifest_sha256"],
+            "base_B":B,"final_T":T,"J":proof["J"],"F":proof["F"],
+            "fixed_L":dict(zip(STATS,L)),"fixed_E":dict(zip(STATS,E)),
+            "fixed_O":proof["fixed_O"],"selected_F":selected_F,"scenario_digest":b["scenario_digest"]},
+        "runtime_native_authorized":False}
+
+
 def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
                           intent,flask_manifest_shas=None,allowed_tokens=None,
                           joint_environment_result=None,joint_flask_binary=None,
@@ -320,8 +388,11 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
         need(flask_manifest_shas in (None,[anchor],(anchor,)),
              "JOINT_SOURCE_OWNED_SINGLE_F_ENVIRONMENT")
 
-    if intent["flask"]=="auto" and (joint_environment_result is not None or
-                                    (allowed_tokens is None and joint_flask_binary is not None)):
+    if allowed_tokens is None:
+        fsource=source_owned_flasks(sessions_root=sessions_root,proof=proof,intent=intent,
+            binary=joint_flask_binary,environment_result=joint_environment_result,
+            native_budget=joint_flask_native_budget)
+    elif intent["flask"]=="auto" and joint_environment_result is not None:
         need(flask_manifest_shas in (None,[anchor],(anchor,)),
              "JOINT_SINGLE_ENVIRONMENT_F_SCOPE")
         try:
