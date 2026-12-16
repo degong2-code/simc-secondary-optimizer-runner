@@ -602,6 +602,12 @@ def main():
                     all(f["inside"] and f["width"]>0 for f in c["fields"])
                     for c in dimensions),dimensions
             driver.set_window_size(1440,1000)
+            # Both fixed and auto plans above were explicitly declined.
+            # The following invalid-source/conflict checks must add neither
+            # a consent nor a new saved campaign.
+            consent_before_invalid=driver.execute_script("return window.sharedConsent.length")
+            assert consent_before_invalid==2,consent_before_invalid
+            paths_before_invalid=set(pathlib.Path(home).rglob("campaign.sqlite3"))
             # Same-season source refresh: retain the exact now-missing wrist
             # ID visibly, do not quietly choose the newly available ID.
             driver.execute_script("""
@@ -632,7 +638,9 @@ def main():
             assert not primary.is_enabled()
             assert "부위 충돌" in driver.find_element(By.CSS_SELECTOR,
                 '[data-shared-slot="wrists"]').text
-            assert len(driver.execute_script("return window.sharedConsent"))==1
+            consent_after_invalid=driver.execute_script("return window.sharedConsent.length")
+            assert consent_after_invalid==consent_before_invalid,(consent_before_invalid,consent_after_invalid)
+            assert set(pathlib.Path(home).rglob("campaign.sqlite3"))==paths_before_invalid
             print("ADDON_A_SHARED_SLOT_PREVIEW_LAYOUT_SOURCE_DRIFT_CONFLICT_PASS widths=1440/1024/390 Native=0")
 
 

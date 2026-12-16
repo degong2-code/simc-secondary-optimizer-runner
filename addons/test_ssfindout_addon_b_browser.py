@@ -194,8 +194,18 @@ def main():
             find("addon-b-duration").clear();find("addon-b-duration").send_keys("180")
             assert "특성 변환 및 비교 계획" in find("addon-b-create").text
             driver.execute_script("""
-                const actualApi=api;window.addonBPlanCalls=[];
-                api=async (path,opts)=>{if(path.startsWith("/api/v1/addon-b"))window.addonBPlanCalls.push([path,opts?.method||"GET"]);return actualApi(path,opts);};
+                const actualApi=api;window.addonBPlanCalls=[];window.addonBConvertTrace=[];
+                api=async (path,opts)=>{
+                    if(path.startsWith("/api/v1/addon-b"))window.addonBPlanCalls.push([path,opts?.method||"GET"]);
+                    if(path!=="/api/v1/addon-b/convert")return actualApi(path,opts);
+                    const entry={method:opts?.method||"GET",selected:opts?.payload?.selected_pairs?.length,
+                        targets:opts?.payload?.base_request?.controls?.targets,
+                        duration:opts?.payload?.base_request?.controls?.duration_seconds};
+                    window.addonBConvertTrace.push(entry);
+                    try{const d=await actualApi(path,opts);entry.conversions=d?.conversions?.length;
+                        entry.newDps=d?.new_dps_native_calls;entry.counters=d?.counters;return d;}
+                    catch(e){entry.error=e.message;entry.httpStatus=e.httpStatus;throw e;}
+                };
             """)
             click("addon-b-create")
             wait.until(lambda d:"단일 대상 · 180초" in find("addon-b-plan").text)
@@ -212,8 +222,44 @@ def main():
             mode.select_by_value("multi")
             find("addon-b-duration").clear();find("addon-b-duration").send_keys("240")
             driver.execute_script("document.getElementById('addon-b-convert').closest('details').open=true")
+            # Capture the real click, common preparation and response without
+            # bypassing UI actions or relaxing the existing visible success check.
+            driver.execute_script("""
+                window.addonBConvertClicks=[];
+                document.getElementById('addon-b-convert').addEventListener('click',e=>{
+                    window.addonBConvertClicks.push({trusted:e.isTrusted,view:currentView,
+                        coreBusy:state.busy,coreRunning:state.running});
+                },true);
+            """)
+            def convert_observation():
+                return driver.execute_script("""
+                    const s=document.getElementById('addon-b-status');
+                    const c=document.getElementById('addon-b-convert');
+                    return {view:currentView,status:s.textContent,visible:s.getClientRects().length>0,
+                        parent:s.parentElement?.className,disabled:c.disabled,
+                        selected:[...document.querySelectorAll('#addon-b-candidates input:checked')].map(e=>e.id),
+                        preparationCalls:window.addonBPreparationCalls,
+                        clicks:window.addonBConvertClicks,requests:window.addonBConvertTrace,
+                        coreBusy:state.busy,coreRunning:state.running,
+                        pendingStart:!!state.pendingStartId,uncertain:!!state.executionStatusUncertain};
+                """)
             click("addon-b-convert")
-            wait.until(lambda d:"변환 완료 2개" in find("addon-b-status").text)
+            try:
+                wait.until(lambda d:"변환 완료 2개" in find("addon-b-status").text
+                    or "확인 필요" in find("addon-b-status").text)
+            except TimeoutException as exc:
+                raise AssertionError("B_CONVERT_COMPLETION_TIMEOUT "+json.dumps(
+                    convert_observation(),ensure_ascii=False)) from exc
+            observed=convert_observation()
+            assert "변환 완료 2개" in find("addon-b-status").text,observed
+            assert len(observed["clicks"])==1 and observed["clicks"][0]["trusted"],observed
+            assert len(observed["requests"])==1,observed
+            conversion=observed["requests"][0]
+            assert (conversion.get("method"),conversion.get("selected"),conversion.get("targets"),
+                    conversion.get("duration"),conversion.get("conversions"),conversion.get("newDps"))==(
+                    "POST",2,3,240,2,0),observed
+            assert set((home/"runs"/"_addon_b_campaigns").glob("*/campaign.sqlite3"))==set(first)
+            print("ADDON_B_EXPLICIT_CONVERSION_HTTP_PASS",json.dumps(observed,ensure_ascii=False),flush=True)
             click("addon-b-create")
             wait.until(lambda d:"대기 2" in find("addon-b-status").text)
             wait.until(lambda d:"다중 대상 3명 · 240초" in find("addon-b-plan").text)
