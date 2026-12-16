@@ -810,7 +810,8 @@ def _selected_replay_origin(manifest_path, season, user_scenario,*,source_field=
     expected=dict(original)
     expected.update(profile_simc="profile.simc",scenario_json="scenario.json",
         fillers_json="fillers.json",
-        static_cache_json=str(path_for(owner,original.get("static_cache_json"))),
+        static_cache_json=(str(path_for(owner,original["static_cache_json"]))
+                           if original.get("static_cache_json") is not None else None),
         native_binary=str(path_for(owner,original.get("native_binary"))),
         output_dir="simc_results",cancel_file="CANCEL")
     need(staged==expected,"B8_SELECTED_LONGRUN_MANIFEST_SOURCE_DRIFT")
@@ -1105,8 +1106,11 @@ def _joint_session_user(manifest_path,manifest,scenario_doc):
     owner=directory.parent if re.fullmatch(r"v291_longrun_[1-9][0-9]*",directory.name) else directory
     need(owner.name=="generated" and not owner.is_symlink(),"JOINT_SESSION_OWNER")
     folder=owner.parent
-    identity=read_object(folder/"V106_SESSION_IDENTITY.json")
-    saved_user=read_object(folder/"user.json")
+    identity_path=folder/"V106_SESSION_IDENTITY.json";user_path=folder/"user.json"
+    need(all(p.is_file() and not p.is_symlink() for p in (identity_path,user_path)),
+         "JOINT_SESSION_OWNER_BYTES_REQUIRED")
+    identity=read_object(identity_path)
+    saved_user=read_object(user_path)
     need(identity.get("schema")==sessions.SCHEMA and identity.get("user")==saved_user and
          sessions.sha(sessions.canonical(identity).encode("utf8"))[:20]==folder.name and
          JOINT_FIELD in saved_user and saved_user[JOINT_FIELD]==manifest[JOINT_FIELD] and
@@ -1175,8 +1179,23 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
     need(_plan_replay_item_metadata is None or selected_fresh,
          "B8_PLAN_REPLAY_ITEM_METADATA_SCOPE")
     if not selected_fresh:
-        cache=(item_cache.empty_cache() if paths["static_cache_json"] is None
-               else item_cache.load(paths["static_cache_json"]))
+        if joint_mode:
+            cache_path=paths["static_cache_json"]
+            if cache_path is None:
+                need(joint_user_identity.get("static_cache_sha256") is None,
+                     "JOINT_SESSION_STATIC_CACHE_IDENTITY_DRIFT")
+                cache=item_cache.empty_cache()
+            else:
+                need(cache_path.is_file() and not cache_path.is_symlink() and
+                     0<cache_path.stat().st_size<=item_cache.MAX_NATIVE_BYTES,
+                     "JOINT_SESSION_STATIC_CACHE_BYTES_REQUIRED")
+                raw_cache=cache_path.read_bytes()
+                need(hashlib.sha256(raw_cache).hexdigest()==joint_user_identity.get("static_cache_sha256"),
+                     "JOINT_SESSION_STATIC_CACHE_IDENTITY_DRIFT")
+                cache=item_cache.check_cache(json.loads(raw_cache))
+        else:
+            cache=(item_cache.empty_cache() if paths["static_cache_json"] is None
+                   else item_cache.load(paths["static_cache_json"]))
     contract.vector(user["flask_F"],"DECLARED_FLASK_VECTOR")
     need(type(user["oil_hands"]) is list,"OIL_HANDS_LIST")
     need(type(user["seed_targets_B"]) is list

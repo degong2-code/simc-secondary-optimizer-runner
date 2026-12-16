@@ -332,7 +332,6 @@ class JointOptions(unittest.TestCase):
             # using synthetic JSON2 from the executed batch (not Native).
             import joint_static_group as groups
             import json
-            from unittest import mock
             result_dir=out/"joint-results";cancel=out/"CANCEL"
             kwargs={"max_native_calls":64,"research_profileset_group_size":64,
                 "research_cubic24":True,"research_parallel_workers":8,
@@ -413,6 +412,110 @@ class JointOptions(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"EXECUTED_INPUT_DRIFT"):
                     runner.run(joint,DECLARED_F,binary,result_dir,cache_only=True,**kwargs)
                 self.assertEqual(process.call_count,4)
+
+    def test_plain_installed_joint_v096_v293_preparation_and_worker(self):
+        # Actual ordinary installed admission, typed cap-only stage, config,
+        # N56 rebind and cache-only worker. Synthetic v217/F source, no SimC.
+        import tempfile
+        import json
+        import hashlib
+        import v096_unified_product_entry as entry
+        import v293_local_longrun_session as local
+        import v106_user_session_controller as sessions
+        import v061_scenario_contract as scenario
+        import v212_environment_manifest as installed
+        import v216_environment_build_coordinator as env
+        import joint_static_runtime as runtime
+        import joint_static_group as groups
+        from test_p3_ho_fresh_v212_user_bridge import FreshInstalledV096Bridge
+        from test_v091_weapon_oil_external_adapter import frost
+        with tempfile.TemporaryDirectory() as folder:
+            root=pathlib.Path(folder).resolve()
+            ip,doc,_,F,_,selection,attested=FreshInstalledV096Bridge().make_case(root)
+            revision="a"*40
+            payload={k:v for k,v in doc.items() if k!="manifest_sha256"}
+            payload["simc_revision"]=revision
+            doc={**payload,"manifest_sha256":installed.sha(installed.canonical(payload).encode())}
+            ip.unlink()
+            ip=ip.with_name("v212_installed_"+doc["manifest_sha256"][:20]+".json")
+            ip.write_bytes((installed.canonical(doc)+"\n").encode())
+            selection.update(installed_environment_path=str(ip),installed_manifest_sha256=doc["manifest_sha256"])
+            attested["installed_manifest_sha256"]=doc["manifest_sha256"]
+            profile,cfg,fill=frost(root)
+            crafted=cfg["equipment"]["crafted"]
+            slots={r["slot"] for r in crafted}
+            for row in crafted:
+                clean={**row,"options":{k:v for k,v in row["options"].items() if k!="crafted_stats"}}
+                fill.append(clean)
+            cfg["equipment"]["crafted"]=[]
+            token=doc["official_F_physical_source"]["simc_input_token"]
+            lines=[]
+            for line in profile.splitlines():
+                key,sep,val=line.partition("=")
+                if key=="flask":line="flask="+token
+                if key in slots:
+                    line=key+"="+",".join(x for x in val.split(",") if not x.startswith("crafted_stats="))
+                if key not in ("report_details","collect_action_sequence"):lines.append(line)
+            profile="\n".join(lines+["report_details=0","collect_action_sequence=0"])+"\n"
+            cfg["source"]["profile_sha256"]=cache.digest(profile.encode())
+            cfg["target"]={"mode":"manual_total","ilevel":334,"manual_total":3150,
+                           "manual_total_scope":scenario.MANUAL_TOTAL_SCOPE}
+            cfg["consumables"]["flask"]=token
+            cfg["combat"]["report_options"]={"report_details":False,"collect_action_sequence":False}
+            cfg["runtime"]["max_native_calls"]=6
+            binary=root/"fake.exe";binary.write_bytes(b"synthetic")
+            user={entry.JOINT_FIELD:{"flask":"auto","crafted":{}},
+                  "combat":{"research_profileset_group_size":64,"research_cubic24":True,
+                            "report_options":cfg["combat"]["report_options"]}}
+            identity={"schema":sessions.SCHEMA,"user":user,"simc_revision":revision,
+                "simc_binary_sha256":cache.digest(binary.read_bytes()),"static_cache_sha256":None,
+                "fresh_v212_installed_manifest_sha256":doc["manifest_sha256"]}
+            key=sessions.sha(sessions.canonical(identity).encode())[:20]
+            session=root/key;generated=session/"generated";generated.mkdir(parents=True)
+            def write(path,value):path.write_bytes((json.dumps(value,sort_keys=True,separators=(",",":"),
+                ensure_ascii=False)+"\n").encode())
+            write(session/"user.json",user);write(session/"V106_SESSION_IDENTITY.json",identity)
+            (generated/"profile.simc").write_bytes(profile.encode())
+            write(generated/"scenario.json",cfg);write(generated/"fillers.json",fill)
+            manifest={"schema":entry.SCHEMA,"profile_simc":"profile.simc","scenario_json":"scenario.json",
+                "fillers_json":"fillers.json","static_cache_json":None,"native_binary":str(binary),
+                "native_revision":revision,"weapon_layout":"one_hand_frill","oil_hands":[],"flask_F":F,
+                "seed_targets_B":[],"scouts":1,"material_scouts":1,"native_limit":6,"step":100,
+                "output_dir":"simc_results","cancel_file":"CANCEL",entry.FRESH_SEASON_FIELD:selection,
+                entry.JOINT_FIELD:user[entry.JOINT_FIELD]}
+            write(generated/"manifest.json",manifest)
+            cohort={"schema":"joint_single_environment_F_sources_v1","rows":[
+                {"token":token,"rating":F,"evidence_sha256":"b"*64},
+                {"token":"flask_synthetic_crit","rating":vec(sum(F.values()),0,0,0),"evidence_sha256":"c"*64}],
+                "compatible_tokens":[token,"flask_synthetic_crit"],
+                "compatibility_source":{"status":"JOINT_F_DIRECT_SOURCE_SCOPE_PROJECTED"},"pending":[]}
+            with mock.patch.object(env,"find_verified_installed_season_environment",return_value=attested), \
+                 mock.patch.object(env,"prepare_joint_flask_cohort",return_value=cohort) as fowner, \
+                 mock.patch.object(groups.subprocess,"run",side_effect=AssertionError("NO_NATIVE")) as process:
+                ready=entry.source(generated/"manifest.json")
+                self.assertEqual(ready["seeds"],[])
+                self.assertEqual(ready["plan"]["base_B"],3150)
+                self.assertEqual(fowner.call_count,1)
+                with self.assertRaisesRegex(entry.EntryBlocked,"JOINT_REQUIRES_V293_CUBIC64"):
+                    entry.run_manifest(generated/"manifest.json",cache_only=True)
+                fowner.reset_mock()
+                staged=local.establish(session,64)
+                self.assertEqual(fowner.call_count,1)
+                self.assertEqual(staged["context"]["identity"]["scout_iterations"],56)
+                self.assertEqual(staged["context"]["bundle"]["prepared"]["scenario"]["scenario"]["runtime"]["max_native_calls"],64)
+                self.assertTrue(local.config(session)["joint_execution"])
+                self.assertEqual(runtime.checked_execution_domain(staged["context"]).total,3150)
+                self.assertEqual(local.run_worker(session,64,0,cache_only=True),0)
+                report=local.durable.read_json(staged["paths"]["output_dir"]/"V291_RESULT.json")
+                self.assertEqual(report["status"],"PAUSED_CACHE_ONLY")
+                self.assertEqual(report["completed_cases"],0)
+                self.assertEqual(report["joint_group_execution"]["workers"],1)
+                self.assertEqual(fowner.call_count,2)
+                process.assert_not_called()
+                manifest[entry.JOINT_FIELD]={"flask":"locked","crafted":{}}
+                write(generated/"manifest.json",manifest)
+                with self.assertRaisesRegex(entry.EntryBlocked,"JOINT_SESSION_INTENT_IDENTITY_DRIFT"):
+                    entry.source(generated/"manifest.json")
 
     def test_joint_domain_cubic_schedule(self):
         craft,root,other,_=self.craft();flask=self.flasks()

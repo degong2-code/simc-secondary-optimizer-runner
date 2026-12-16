@@ -156,6 +156,32 @@ class SelectedV436Receipt(unittest.TestCase):
             "selected_static_cache_path"],self.cache)
         self.assertFalse((self.folder/"V094_RESULT.json").exists())
 
+    def test_joint_replay_transfers_original_preflight_and_checked_cache_once(self):
+        intent={"flask":"locked","crafted":{}}
+        self.user[entry.JOINT_FIELD]=intent
+        self.computed["seed_targets_B_unadmitted"]=[]
+        self.args["seed_targets"]=[]
+        self.receipt.write_bytes((canonical(self.replay)+"\n").encode("utf8"))
+        self.season["selected_replay_sha256"]=hashlib.sha256(self.receipt.read_bytes()).hexdigest()
+        parsed=json.loads(self.cache.read_bytes())
+        def replay(*args,**kwargs):
+            kwargs["_selected_cache_consumer"](self.cache.resolve(),
+                hashlib.sha256(self.cache.read_bytes()).hexdigest(),parsed)
+            return self.computed
+        with mock.patch.object(coordinator,"find_verified_installed_season_environment",
+                              return_value=self.attested), \
+             mock.patch.object(bootstrap,"preview_from_environment_build",side_effect=replay) as preview:
+            out=entry._admitted_selected_fresh_source(**self.args,_reuse_verified_cache=True,
+                                                      _joint_intent=intent)
+            self.assertIs(out["_joint_selected_preflight"],self.computed)
+            self.assertIs(out["_selected_runtime_cache"],parsed)
+            self.assertEqual(out["_joint_original_scenario"],self.cfg)
+            preview.assert_called_once()
+            with self.assertRaisesRegex(entry.EntryBlocked,"JOINT_SELECTED_REPLAY_INTENT_DRIFT"):
+                entry._admitted_selected_fresh_source(**self.args,_reuse_verified_cache=True,
+                    _joint_intent={"flask":"auto","crafted":{}})
+            self.assertEqual(preview.call_count,1)
+
     def test_v1078_replay_preserves_old_identity_only_for_code_fingerprint_change(self):
         # Real historical identity comparison at the v096 admission
         # boundary. Upstream v098 physical proof is the existing fixture.

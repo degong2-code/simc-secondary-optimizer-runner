@@ -210,10 +210,12 @@ def _existing_selected_stage(folder, budget, manifest, saved, *, _prepare_timing
     # Other (including historical) layouts retain the original two passes.
     external=(original.get("static_cache_json"),original.get("native_binary"),
               season.get("installed_environment_path") if type(season) is dict else None)
-    if not all(type(value) is str and pathlib.Path(value).is_absolute()
-               for value in external):
+    plain_joint=(entry.JOINT_FIELD in original and entry.FRESH_SEASON_FIELD in original)
+    if not all((value is None and i==0 and plain_joint) or
+               (type(value) is str and pathlib.Path(value).is_absolute())
+               for i,value in enumerate(external)):
         return None
-    paths={key:entry.path_for(manifest.parent,original[key])
+    paths={key:entry.path_for(manifest.parent,original[key],nullable=key=="static_cache_json")
            for key in ("profile_simc","scenario_json","fillers_json",
                        "static_cache_json","native_binary")}
     if any((manifest.parent/name).is_symlink() or
