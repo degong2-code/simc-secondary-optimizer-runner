@@ -4,6 +4,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 import joint_static_recipe_source as src
@@ -77,13 +78,23 @@ class JointRecipeSource(unittest.TestCase):
                 for k,v in data.items():stages._atomic_write(root/outputs[k],v)
             stages.execute_stage(root=root,stage_id="fresh-v229-full-item-data-for-one-spec",
                 stage_version="v229-reuse-three-download-one-v1",inputs={},outputs=outputs,execute=execute)
-            result=src.read_selected_geometry(root,BUILD,[9001,9012])
-            self.assertEqual(result["items"][0]["stat_allocations_from_simc_source"][0]["allocation"],100)
-            self.assertEqual(result["simc_revision"],REVISION)
-            self.assertEqual(result,src.read_selected_geometry(root,BUILD,[9001,9012]))
-            (root/outputs["item_data.inc"]).write_bytes(raw+b"\n")
-            with self.assertRaisesRegex(ValueError,"BLOB_DRIFT"):
+            with patch.object(src,"_selected_allocations",wraps=src._selected_allocations) as parse:
+                result=src.read_selected_geometry(root,BUILD,[9001,9012])
+                self.assertEqual(result["items"][0]["stat_allocations_from_simc_source"][0]["allocation"],100)
+                self.assertEqual(result["simc_revision"],REVISION)
+                second=src.read_selected_geometry(root,BUILD,[9012,9001])
+                self.assertEqual(result,second)
+                second["items"][0]["stat_allocations_from_simc_source"][0]["allocation"]=0
+                self.assertEqual(result,src.read_selected_geometry(root,BUILD,[9001,9012]))
+                self.assertEqual(parse.call_count,1)
+                # A new selected scope needs a new parse.
                 src.read_selected_geometry(root,BUILD,[9001])
+                self.assertEqual(parse.call_count,2)
+                # Same selected scope must still reject raw drift on a hit.
+                (root/outputs["item_data.inc"]).write_bytes(raw+b"\n")
+                with self.assertRaisesRegex(ValueError,"BLOB_DRIFT"):
+                    src.read_selected_geometry(root,BUILD,[9001])
+                self.assertEqual(parse.call_count,2)
 
     def test_read_exact_existing_source_stages(self):
         with tempfile.TemporaryDirectory() as d:
@@ -112,9 +123,16 @@ class JointRecipeSource(unittest.TestCase):
                     seal("season-"+family+"-raw-"+t,"same-build-raw-v1",
                         {"game_build":BUILD,"source_url":url},{"raw":("source/raw_"+t+".csv",paths[t].read_bytes())})
             before={p.relative_to(root).as_posix():stages.digest(p.read_bytes()) for p in root.rglob("*") if p.is_file()}
-            result=src.read_existing(root,BUILD,[777001])
-            self.assertEqual(result["items"][0]["options"][0]["bonus_id"],1000)
-            self.assertEqual(result,src.read_existing(root,BUILD,[777001]))
+            with patch.object(src,"project",wraps=src.project) as parse:
+                result=src.read_existing(root,BUILD,[777001])
+                self.assertEqual(result["items"][0]["options"][0]["bonus_id"],1000)
+                second=src.read_existing(root,BUILD,[777001])
+                self.assertEqual(result,second)
+                second["items"][0]["options"][0]["pair"][0]=999
+                self.assertEqual(result,src.read_existing(root,BUILD,[777001]))
+                self.assertEqual(parse.call_count,1)
+                src.read_existing(root,BUILD,[777001,777002])
+                self.assertEqual(parse.call_count,2)
             self.assertEqual(set(result["sources"]),set(src.TABLES))
             self.assertFalse(result["numeric_admission"])
             self.assertEqual(before,{p.relative_to(root).as_posix():stages.digest(p.read_bytes()) for p in root.rglob("*") if p.is_file()})
@@ -123,5 +141,38 @@ class JointRecipeSource(unittest.TestCase):
             (root/"source/raw_ItemBonus.csv").write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError,"ORIGINAL_STAGE_BYTES"):
                 src.read_existing(root,BUILD,[777001])
+
+    def test_parsed_bytes_must_match_authenticated_snapshot(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths,data,write=fixture(pathlib.Path(d))
+            shas={t:stages.digest(p.read_bytes()) for t,p in paths.items()}
+            plain=src.project(paths,[777001])
+            self.assertEqual(plain,src.project(paths,[777001],_expected_raw_shas=shas))
+            # Different valid recipe bytes, same file length, same identity scope.
+            data["ItemBonus"][0]["Value_0"]=40
+            write("ItemBonus")
+            with self.assertRaisesRegex(ValueError,"JOINT_CRAFT_PARSED_SOURCE_BYTES_DRIFT:ItemBonus"):
+                src.project(paths,[777001],_expected_raw_shas=shas)
+
+    def test_memo_is_bounded_and_never_retains_failed_projection(self):
+        memo=src._ProjectionMemo(limit=2)
+        calls=[]
+        def compute(k):
+            calls.append(k)
+            return {"key":k}
+        self.assertEqual(memo.get_or_compute("a",lambda:compute("a")),{"key":"a"})
+        memo.get_or_compute("b",lambda:compute("b"))
+        memo.get_or_compute("a",lambda:compute("a"))
+        memo.get_or_compute("c",lambda:compute("c"))
+        self.assertEqual(list(memo._entries),["a","c"])
+        self.assertEqual(calls,["a","b","c"])
+        def bad():
+            raise ValueError("invalid source")
+        with self.assertRaisesRegex(ValueError,"invalid source"):
+            memo.get_or_compute("d",bad)
+        self.assertNotIn("d",memo._entries)
+        memo.get_or_compute("b",lambda:compute("b"))
+        self.assertEqual(calls,["a","b","c","b"])
+        self.assertEqual(len(memo._entries),2)
 
 if __name__=="__main__":unittest.main()

@@ -5,10 +5,15 @@ or option admission. The current environment owner supplies its game build.
 Only selected equipment is projected; no HTTP, SimC, writes or per-candidate
 work. Exact level/slot/effect/rating evidence belongs to selected preparation.
 """
+import copy
 import csv
+import hashlib
+import io
 import json
 import re
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
+from contextlib import contextmanager
+from threading import Lock
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -37,7 +42,67 @@ def selected_ids(values):
     return tuple(sorted(set(values)))
 
 
-def rows(path, fields, predicate, *, large=False):
+# PERF42a: cache only pure selected projections (at most two items per
+# entry). No persistent source/admission/DPS authority, no raw data retained.
+# Every read_existing/read_selected_geometry invocation still authenticates
+# its actual source files and receipts before consulting these memos.
+class _ProjectionMemo:
+    def __init__(self, limit=4):
+        self.limit = limit
+        self._entries = OrderedDict()
+        self._lock = Lock()
+
+    def get_or_compute(self, key, compute):
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
+                return copy.deepcopy(self._entries[key])
+        # Do not serialize unrelated I/O or hold a lock while parsing.
+        # Concurrent misses may compute twice; only verified values enter.
+        value = compute()
+        with self._lock:
+            self._entries[key] = copy.deepcopy(value)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self.limit:
+                self._entries.popitem(last=False)
+        return value
+
+_RECIPE_PROJECTIONS = _ProjectionMemo()
+_GEOMETRY_PROJECTIONS = _ProjectionMemo()
+
+
+class _HashingReader(io.RawIOBase):
+    """Bind a memo miss to the bytes actually consumed by the CSV parser."""
+    def __init__(self, raw):
+        self.raw = raw
+        self.sha = hashlib.sha256()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        count = self.raw.readinto(buffer)
+        if count:
+            self.sha.update(memoryview(buffer)[:count])
+        return count
+
+
+@contextmanager
+def _csv_source(path, expected_sha):
+    if expected_sha is None:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            yield stream
+        return
+    with path.open("rb", buffering=0) as raw:
+        checked = _HashingReader(raw)
+        with io.TextIOWrapper(io.BufferedReader(checked),
+                              encoding="utf-8-sig", newline="") as stream:
+            yield stream
+            need(checked.sha.hexdigest() == expected_sha,
+                 "JOINT_CRAFT_PARSED_SOURCE_BYTES_DRIFT:" + path.name)
+
+
+def rows(path, fields, predicate, *, large=False, _expected_raw_sha=None):
     """Read one table once; retain only the selected foreign-key closure."""
     path = Path(path)
     need(path.is_file() and not path.is_symlink() and
@@ -45,7 +110,7 @@ def rows(path, fields, predicate, *, large=False):
     limit = 2_500_000 if large else recipes.MAX_ROWS
     found = []
     seen = set()
-    with path.open(encoding="utf-8-sig", newline="") as stream:
+    with _csv_source(path, _expected_raw_sha) as stream:
         reader = csv.DictReader(stream)
         need(set(fields) | {"ID"} <= set(reader.fieldnames or ()),
              "JOINT_CRAFT_SOURCE_COLUMNS:" + path.name)
@@ -67,7 +132,7 @@ def index(records, key):
     return result
 
 
-def project(paths, item_ids):
+def project(paths, item_ids, *, _expected_raw_shas=None):
     """Project source-only relationships for at most two selected item IDs.
 
     Contextual, mixed-effect, ambiguous, unsupported and missing variants
@@ -77,8 +142,12 @@ def project(paths, item_ids):
     """
     ids = selected_ids(item_ids)
     need(set(paths) == set(TABLES), "JOINT_CRAFT_SOURCE_TABLE_SET")
+    need(_expected_raw_shas is None or set(_expected_raw_shas) == set(TABLES),
+         "JOINT_CRAFT_SOURCE_HASH_SET")
     def read(table, fields, pred, **kw):
-        return rows(paths[table], fields, pred, **kw)
+        return rows(paths[table], fields, pred,
+                    **({"_expected_raw_sha": _expected_raw_shas[table]}
+                       if _expected_raw_shas is not None else {}), **kw)
     def i(r, k):
         return int(r[k])
     craft = index(read("CraftingData", ("CraftedItemID","Type","ItemBonusTreeID"),
@@ -266,8 +335,14 @@ def read_existing(stage_root, game_build, item_ids):
             bind(table,data[table],receipt["receipt_sha256"],records[table]["sha256"])
         else:
             bind(table,*_raw(root,game_build,table,"bonus"))
+    key=(str(root.resolve()),game_build,ids,
+         tuple((table,stamps[table]["receipt_sha256"],stamps[table]["raw_sha256"])
+               for table in TABLES))
+    items=_RECIPE_PROJECTIONS.get_or_compute(key,lambda:project(
+        paths,ids,_expected_raw_shas={table:stamp["raw_sha256"]
+                                    for table,stamp in stamps.items()}))
     result={"schema":SCHEMA,"game_build":game_build,"sources":stamps,
-            "items":project(paths,ids),"numeric_admission":False,
+            "items":items,"numeric_admission":False,
             "network_calls":0,"native_calls":0}
     result["source_projection_sha256"]=stages.digest(stages.canonical(result).encode("utf8"))
     return result
@@ -346,7 +421,15 @@ def read_selected_geometry(stage_root,game_build,item_ids):
     item_raw=seed.bounded_read(data_path,seed.MAX_ITEM_FILE)
     meta=doc["source_files"][seed.OPTIONAL_ITEM_FILE]
     need(seed.git_blob(item_raw)==meta["git_blob_sha1"],"JOINT_GEOMETRY_BLOB_DRIFT")
-    value=_selected_allocations(item_raw,game_build,ids)
+    raw_sha=seed.digest(item_raw)
+    need(raw_sha==meta["sha256"] and len(item_raw)==meta["bytes"]
+         and receipt["outputs"][seed.OPTIONAL_ITEM_FILE]=={
+             "path":expected[seed.OPTIONAL_ITEM_FILE],"size":len(item_raw),
+             "sha256":raw_sha},"JOINT_CRAFT_GEOMETRY_ORIGINAL_SOURCE_DRIFT")
+    key=(str(root.resolve()),game_build,ids,doc["receipt_sha256"],
+         receipt["receipt_sha256"],raw_sha)
+    value=_GEOMETRY_PROJECTIONS.get_or_compute(key,
+        lambda:_selected_allocations(item_raw,game_build,ids))
     need(value["source_sha256"]==meta["sha256"] and value["source_bytes"]==meta["bytes"]
          and receipt["outputs"][seed.OPTIONAL_ITEM_FILE]=={
             "path":expected[seed.OPTIONAL_ITEM_FILE],"size":value["source_bytes"],
