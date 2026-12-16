@@ -416,6 +416,14 @@ def _selected_allocations(raw,build,item_ids):
     return value
 
 
+def _git_blob_without_copy(raw):
+    # Exact v229 Git blob identity, without concatenating a second full
+    # item_data.inc buffer. This is not a new source or receipt identity.
+    digest=hashlib.sha1(b"blob "+str(len(raw)).encode("ascii")+b"\x00")
+    digest.update(raw)
+    return digest.hexdigest()
+
+
 def read_selected_geometry(stage_root,game_build,item_ids):
     """Original sealed v256/v229 seed and v230 parser; no new acquisition."""
     import v229_simc_only_source_seed as seed
@@ -443,7 +451,7 @@ def read_selected_geometry(stage_root,game_build,item_ids):
     _,data_path=paths[seed.OPTIONAL_ITEM_FILE]
     item_raw=seed.bounded_read(data_path,seed.MAX_ITEM_FILE)
     meta=doc["source_files"][seed.OPTIONAL_ITEM_FILE]
-    need(seed.git_blob(item_raw)==meta["git_blob_sha1"],"JOINT_GEOMETRY_BLOB_DRIFT")
+    need(_git_blob_without_copy(item_raw)==meta["git_blob_sha1"],"JOINT_GEOMETRY_BLOB_DRIFT")
     raw_sha=seed.digest(item_raw)
     need(raw_sha==meta["sha256"] and len(item_raw)==meta["bytes"]
          and receipt["outputs"][seed.OPTIONAL_ITEM_FILE]=={

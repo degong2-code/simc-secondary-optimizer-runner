@@ -236,4 +236,17 @@ class JointRecipeSource(unittest.TestCase):
             self.assertEqual(optimized,baseline)
             self.assertEqual(optimized[0]["options"][0]["bonus_id"],1000)
 
+    def test_geometry_git_blob_hash_matches_original_seed_identity(self):
+        import v229_simc_only_source_seed as seed
+        import random
+        rng=random.Random(4403)
+        for size in (0,1,31,32,63,64,65,1024,4097,1000000):
+            with self.subTest(size=size):
+                raw=rng.randbytes(size)
+                self.assertEqual(src._git_blob_without_copy(raw),seed.git_blob(raw))
+        raw=b"0123456789abcdef"*1875000
+        self.assertLessEqual(len(raw),seed.MAX_ITEM_FILE)
+        self.assertEqual(src._git_blob_without_copy(raw),seed.git_blob(raw))
+        self.assertNotEqual(src._git_blob_without_copy(raw),src._git_blob_without_copy(raw[:-1]+b"g"))
+
 if __name__=="__main__":unittest.main()
