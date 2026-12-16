@@ -585,7 +585,7 @@ def _selected_season_profile_budget_preflight(*, user, profile, cfg, rows,
 
 
 def prepare_joint_selected_profile_source_only(*, intent, sessions_root, stage_root,
-                                               allowed_tokens,flask_manifest_shas=None,
+                                               allowed_tokens=None,flask_manifest_shas=None,
                                                joint_environment_result=None,
                                                joint_flask_binary=None,joint_flask_native_budget=0,
                                                **selected_kwargs):

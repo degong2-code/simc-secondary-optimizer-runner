@@ -1,6 +1,7 @@
 """Internal selected-owner preparation for Lab184 joint allocation.
-Caller owns authenticated source, physical budget, selected slot/effect
-compatibility and F family/quality. No new cache, IO, Native or admission.
+Selected preparation owns authenticated source and physical budget. Stat-only
+craft alternatives can be composed without caller tuples; numeric F evidence
+alone is not compatible-use evidence. No new cache, IO, Native or admission.
 """
 import re
 from decimal import Decimal, InvalidOperation
@@ -213,14 +214,65 @@ def prepare_domain(*,total_T,oil,lower,upper,fixed,flask,crafts,allowed,scope):
         lower=lower,upper=upper,allowed=tuples,scope=scope_sha)
 
 
+def _compose_selected_options(*,flask,crafts,intent,fsource):
+    """Only called after the actual selected profile and each P owner were
+    verified. Stat-only recipe substitutions preserve the selected item,
+    slot, level, non-stat bonuses, embellishment and other options, so do
+    not change the already selected physical equipment limits. The recipe
+    projection admits only unconditional stat-only relations, and each
+    numeric option was checked against the selected bare owner.
+
+    F's current cohort proves numbers, not equal applicability/effect
+    scope across distinct on-use spells. Keep the selected F as the known
+    anchor of this *partial* domain; explicitly record unresolved auto F.
+    This is not a locked-mode fallback or runnable auto admission.
+    """
+    from itertools import product
+    selected=flask["selected_token"]
+    need(any(o.token==selected for o in flask["options"]),
+         "JOINT_F_SELECTED_OPTION_REQUIRED")
+    pending=[]
+    if intent["flask"]=="auto":
+        pending.append({"owner":"flask","reason":"AUTO_F_COMPATIBLE_SCOPE_PENDING",
+                        "cohort_available":fsource.get("schema")=="joint_single_environment_F_sources_v1"})
+        pending.extend({"owner":"flask","token":o.token,
+                        "reason":"F_USE_EFFECT_COMPATIBILITY_PENDING"}
+                       for o in flask["options"] if o.token!=selected)
+    owners=[("flask",(selected,))]
+    for row in sorted(crafts,key=lambda r:r["owner"]):
+        slot=row["owner"]
+        need(slot in intent["crafted"] and 1<=len(row["options"])<=6 and
+             len({o.token for o in row["options"]})==len(row["options"]) and
+             all(o.owner==slot and row["origins"].get(o.token) in
+                 ("EXACT_NATIVE_VARIANT","SOURCE_DERIVED_EQUAL_ALLOCATION")
+                 for o in row["options"]),"JOINT_CRAFT_COMPOSITION_OWNER")
+        if intent["crafted"][slot]=="locked":
+            need([o.token for o in row["options"]]==[row["selected_token"]],
+                 "JOINT_LOCKED_CRAFT_COMPOSITION_DRIFT")
+        owners.append((slot,tuple(sorted(o.token for o in row["options"]))))
+        pending.extend({"owner":slot,**p} for p in row["pending"])
+        if intent["crafted"][slot]=="auto" and len(row["options"])==1:
+            pending.append({"owner":slot,"reason":"AUTO_CRAFT_NO_VERIFIED_ALTERNATIVE"})
+    names=[name for name,_ in owners]
+    need(len(set(names))==len(names) and set(names)=={"flask",*intent["crafted"]},
+         "JOINT_COMPOSITION_OWNER_SCOPE")
+    allowed=[dict(zip(names,choice)) for choice in product(*(tokens for _,tokens in owners))]
+    return {"schema":"joint_selected_compatible_tuples_v1",
+            "status":"PARTIAL_SOURCE_OWNED_OPTIONS" if pending else
+                     "SOURCE_OWNED_OPTIONS_PREPARED",
+            "allowed_tokens":allowed,"pending":pending,
+            "auto_flask_scope_resolved":intent["flask"]=="locked"}
+
+
 def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
-                          intent,flask_manifest_shas,allowed_tokens,
+                          intent,flask_manifest_shas=None,allowed_tokens=None,
                           joint_environment_result=None,joint_flask_binary=None,
                           joint_flask_native_budget=0):
     """Internal next-mode preparation from the real v098/v432/v434 result.
     Call only after the original selected preparation and its exact cache
     consumer have succeeded. This returns an in-memory domain, not a
-    runnable manifest. Compatible tuples must come from the source owner.
+    runnable manifest. With no explicit diagnostic tuples, compose the
+    source-owned stat-only craft domain and disclose unresolved auto F.
     """
     import math
     import pathlib
@@ -249,6 +301,11 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     root=pathlib.Path(stage_root)
     need(root.name=="wago_"+proof["game_build"],"JOINT_SELECTED_BUILD_DRIFT")
     anchor=proof["installed_v212_manifest_sha256"]
+    # Multiple installed F environments remain an explicit historical
+    # diagnostic only; the source-owned path uses one selected environment.
+    if allowed_tokens is None:
+        need(flask_manifest_shas in (None,[anchor],(anchor,)),
+             "JOINT_SOURCE_OWNED_SINGLE_F_ENVIRONMENT")
     if joint_environment_result is not None and intent["flask"]=="auto":
         need(flask_manifest_shas in (None,[anchor],(anchor,)),
              "JOINT_SINGLE_ENVIRONMENT_F_SCOPE")
@@ -341,15 +398,23 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     lower=tuple(max(constraints["minimum_rating"][s],
           math.ceil(constraints["min_fraction"][s]*B-1e-9)) for s in STATS)
     upper=vector(verified["upper_B"])
+    scope={"selected_final_source_sha256":selected["final_source_identity_sha256"],
+           "source_profile_sha256":selected["source_profile_sha256"],
+           "F_sources":{k:v for k,v in fsource.items() if k not in
+              ("new_native_calls","cache_replays","measurement_attempts","network_calls")},
+           "intent":intent}
+    compatibility=None
+    if allowed_tokens is None:
+        compatibility=_compose_selected_options(flask=flask,crafts=owners,
+                                                intent=intent,fsource=fsource)
+        allowed_tokens=compatibility["allowed_tokens"]
+        scope["source_owned_compatibility"]=compatibility
     domain=prepare_domain(total_T=T,oil=O,lower=lower,upper=upper,
-        fixed={"L":L,"E":E,**fixed_crafts},flask=flask,crafts=owners,allowed=allowed_tokens,
-        scope={"selected_final_source_sha256":selected["final_source_identity_sha256"],
-               "source_profile_sha256":selected["source_profile_sha256"],
-               "F_sources":{k:v for k,v in fsource.items() if k not in
-                  ("new_native_calls","cache_replays","measurement_attempts","network_calls")},
-               "intent":intent})
+        fixed={"L":L,"E":E,**fixed_crafts},flask=flask,crafts=owners,
+        allowed=allowed_tokens,scope=scope)
     return {"schema":SCHEMA,"status":"JOINT_SELECTED_DOMAIN_PREPARED_NOT_ADMITTED",
             "domain":domain,"flask":flask,"crafted":owners,"fixed_crafts":fixed_crafts,"intent":intent,
+            **({"source_owned_compatibility":compatibility} if compatibility is not None else {}),
             "flask_source_pending":fsource["pending"],"geometry_pending":geometry_pending,
             "source_profile":profile,"new_native_calls":fsource.get("new_native_calls",0),
             "network_calls":0,

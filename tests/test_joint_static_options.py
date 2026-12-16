@@ -153,6 +153,71 @@ class JointOptions(unittest.TestCase):
         self.assertFalse(out["domain"].feasible((600,0,400,0)))
         self.assertEqual(cache.digest(c),before)
         self.assertEqual(out["source_profile"],profile)
+        # Real selected wrapper, no caller-provided tuple or extra install.
+        cohort={"schema":"joint_single_environment_F_sources_v1",
+            "rows":[{"token":"flask_a","rating":vec(0,0,0,90),"evidence_sha256":"c"*64},
+                    {"token":"flask_b","rating":vec(0,90,0,0),"evidence_sha256":"d"*64}],
+            "pending":[],"new_native_calls":0,"compatible_group_inferred":False}
+        with mock.patch.object(bootstrap,"_selected_season_profile_budget_preflight",side_effect=old_prepare), \
+             mock.patch.object(environment,"prepare_joint_flask_cohort",return_value=cohort) as fowner, \
+             mock.patch.object(environment,"read_selected_crafted_stat_sources",return_value={
+                  "items":[source],"source_projection_sha256":"a"*64}), \
+             mock.patch.object(recipe,"read_selected_geometry",side_effect=ValueError("GEOMETRY_PENDING")):
+            auto_args=dict(intent={"flask":"auto","crafted":{"wrists":"auto"}},
+                sessions_root=pathlib.Path("test"),stage_root=pathlib.Path("wago_"+build),
+                joint_environment_result={"fixture":True})
+            auto=bootstrap.prepare_joint_selected_profile_source_only(**auto_args)
+            fowner.assert_called_once()
+            self.assertEqual(fowner.call_args.kwargs["manifest_sha"],k)
+            self.assertEqual(fowner.call_args.kwargs["max_new_native_calls"],0)
+            replay=bootstrap.prepare_joint_selected_profile_source_only(**auto_args)
+            self.assertEqual(auto["domain"].identity,replay["domain"].identity)
+            with self.assertRaisesRegex(ValueError,"JOINT_SOURCE_OWNED_SINGLE_F_ENVIRONMENT"):
+                bootstrap.prepare_joint_selected_profile_source_only(
+                    **auto_args,flask_manifest_shas=[k,alt])
+        comp=auto["source_owned_compatibility"]
+        self.assertEqual(comp["status"],"PARTIAL_SOURCE_OWNED_OPTIONS")
+        self.assertFalse(comp["auto_flask_scope_resolved"])
+        self.assertEqual(comp["allowed_tokens"],sorted(
+            [{"flask":"flask_a","wrists":root},{"flask":"flask_a","wrists":other}],
+            key=lambda row:row["wrists"]))
+        self.assertIn({"owner":"flask","token":"flask_b",
+            "reason":"F_USE_EFFECT_COMPATIBILITY_PENDING"},comp["pending"])
+        self.assertFalse(auto["runtime_native_authorized"])
+        self.assertEqual(cache.digest(c),before)
+        self.assertEqual(auto["domain"].allocate((500,50,100,350))["options"][0]["token"],
+                         "flask_a")
+
+    def test_source_owned_composition_zero_two_and_mixed(self):
+        flask=self.flasks("locked")
+        def compose(crafts,modes):
+            return options._compose_selected_options(flask=flask,crafts=crafts,
+                intent={"flask":"locked","crafted":modes},fsource={})
+        zero=compose([],{})
+        self.assertEqual(zero["allowed_tokens"],[{"flask":"flask_a"}])
+        self.assertEqual(zero["status"],"SOURCE_OWNED_OPTIONS_PREPARED")
+        left,root,other,_=self.craft()
+        # Independent second selected slot, different physical ID.
+        r2,o2,p2,src,c=fixture()
+        src={**src,"item_id":90002}
+        for token in (r2,o2):
+            _,opts=cache.parse_encoded(token)
+            old=c["variants"][cache.digest(options._variant_key(c["season"],"wrists",opts))]
+            _,opts2=cache.parse_encoded(token.replace("90001","90002"))
+            ident=options._variant_key(c["season"],"finger1",opts2)
+            c["variants"][cache.digest(ident)]={**old,"identity":ident,"observed_slot":"finger1"}
+        def right(mode):
+            return options.project_craft(slot="finger1",selected_line=r2.replace("90001","90002"),
+                source_item=src,checked_cache=c,owner_total=74,source_sha="f"*64,mode=mode)
+        both=compose([left,right("auto")],{"wrists":"auto","finger1":"auto"})
+        self.assertEqual(len(both["allowed_tokens"]),4)
+        self.assertEqual(both,compose([right("auto"),left],{"finger1":"auto","wrists":"auto"}))
+        mixed=compose([left,right("locked")],{"wrists":"auto","finger1":"locked"})
+        self.assertEqual(len(mixed["allowed_tokens"]),2)
+        self.assertTrue(all(row["finger1"]==r2.replace("90001","90002")
+                            for row in mixed["allowed_tokens"]))
+        with self.assertRaisesRegex(ValueError,"JOINT_LOCKED_CRAFT_COMPOSITION_DRIFT"):
+            compose([left],{"wrists":"locked"})
 
     def flasks(self,mode="auto"):
         return options.project_flasks(rows=[
