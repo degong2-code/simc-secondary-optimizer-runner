@@ -3828,6 +3828,53 @@ class LocalJobs:
                 "embellishment_scope":"EXPLICIT_CRAFTED_ROWS_ONLY",
                 "choices":result}
 
+    @staticmethod
+    def history_allocation_preview(first, ratings):
+        """Advisory compact projection of already recorded accepted options.
+
+        Omit absent/inconsistent option evidence without hiding the existing
+        observation. Do not expose full crafted input strings or source paths.
+        This is not replay admission and performs no new I/O or calculation.
+        """
+        joint=first.get("joint")
+        if type(joint) is not dict:
+            return None
+        w=joint.get("allocation")
+        native=joint.get("native_options")
+        if type(w) is not dict or type(native) is not dict:
+            return None
+        digest=w.get("allocation_sha256")
+        if (type(digest) is not str or re.fullmatch(r"[0-9a-f]{64}",digest) is None or
+                native.get("allocation_sha256")!=digest):
+            return None
+        keys=("crit_rating","haste_rating","mastery_rating","versatility_rating")
+        target=[ratings[k] for k in keys]
+        if w.get("final")!=target:
+            return None
+        opts=w.get("options");reported=native.get("reported_options")
+        if type(opts) is not list or not 1<=len(opts)<=3 or type(reported) is not dict:
+            return None
+        allowed={"flask","head","neck","shoulders","back","chest","wrists","hands",
+                 "waist","legs","feet","finger1","finger2","main_hand","off_hand"}
+        seen=set();items=[];sums=[0]*4
+        for o in opts:
+            if type(o) is not dict:
+                return None
+            owner=o.get("owner");token=o.get("token");v=o.get("rating")
+            if (type(owner) is not str or owner not in allowed or owner in seen or
+                    type(token) is not str or not token or type(reported.get(owner)) is not str or
+                    not reported[owner] or type(v) is not list or len(v)!=4 or
+                    any(type(x) is not int or x<0 for x in v)):
+                return None
+            if owner=="flask" and (reported[owner]!=token or w.get("flask")!=v or
+                                   (token=="disabled" and any(v))):
+                return None
+            seen.add(owner);sums=[a+b for a,b in zip(sums,v)]
+            items.append({"owner":owner,"rating":v,**({"disabled":token=="disabled",**({"token":token} if re.fullmatch(r"[A-Za-z0-9_]{1,90}",token) else {})} if owner=="flask" else {})})
+        if "flask" not in seen or set(reported)!=seen or any(a>b for a,b in zip(sums,target)):
+            return None
+        return {"source":"RECORDED_JOINT_OPTIONS","options":items}
+
     def history_result_preview(self, folder, status, longrun):
         """Advisory, bounded read of a stored report, not a replay admission."""
         try:
@@ -3895,7 +3942,9 @@ class LocalJobs:
                     "source":"V106_USER_RESULT" if longrun is None else "V291_RESULT",
                     "report_status":recorded,"completed_cases":count,
                     "final_T":total,"absolute_rating_T":ratings,
-                    "observed_dps_mean":dps,"simc_sem":sem}
+                    "observed_dps_mean":dps,"simc_sem":sem,
+                    **({"allocation_preview":allocation} if
+                       (allocation:=self.history_allocation_preview(first,ratings)) is not None else {})}
         except (OSError,ValueError,TypeError,KeyError,ArithmeticError,AttributeError,
                 RuntimeError):
             return {"state":"DETAIL_REQUIRED"}

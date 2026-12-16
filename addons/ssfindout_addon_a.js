@@ -329,7 +329,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     const c=isC()?craftPreviewCount(pool):1;
     return {t,c,total:t*c};}
   let campaignControls160=null;
-  let guidanceIssue117='',guidanceKey117=null;
+  let guidanceIssue117='',guidanceKey117=null, guidanceCraftCount205=0;
   function refreshAAdmission(n=previewCount(),enabled=toggleT.checked||toggleC.checked,stale=scope!==null&&scope!==currentScope()){
     guidanceIssue117=!enabled?'':stale?'조건 변경 · 후보 초기화 필요':
       toggleC.checked&&sharedIssue?sharedIssue:
@@ -344,6 +344,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     const metadata=craftMetadata(),matrix=craftChoiceMatrix();
     if(toggleC.checked)refreshSharedRows(false,{metadata,matrix});
     const pool=combinedCraftPool();
+    guidanceCraftCount205=pool.size;
     const enabled=toggleT.checked||toggleC.checked, n=previewCount(pool);
     const countT=rawPairs(trinkets,2),countC=isC()?n.c:0;
     infoT.textContent=`고정 ${[...trinkets.values()].filter(v=>v.lock).length}/2`;
@@ -1006,7 +1007,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   designAddonATrinketView={
     active:()=>toggleT.checked,craftActive:()=>toggleT.checked||toggleC.checked,
     guidance:()=>({searchTrinkets:toggleT.checked,searchCrafts:toggleC.checked,
-      trinketCount:trinkets.size,stale:scope!==null&&scope!==currentScope(),
+      trinketCount:trinkets.size,craftCount:guidanceCraftCount205,stale:scope!==null&&scope!==currentScope(),
       issue:guidanceIssue117,disabled:createBtn.disabled,
       active:Boolean(campaign&&(running||cancelPending||["ACTIVE","LAUNCHING","PREPARING"].includes(knownStatus?.current?.state)))}),
     selected:id=>trinkets.has(Number(id)),locked:id=>trinkets.get(Number(id))?.lock===true,

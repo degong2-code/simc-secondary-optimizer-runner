@@ -880,8 +880,7 @@ body[data-gear-layout=selected] #design-selected-trinkets .selected-trinket:not(
  #view-settings .environment-main>.panel .two{grid-template-columns:minmax(0,1fr)}
  #view-settings .environment-main>.panel .actions{flex-wrap:wrap}
  #view-settings .environment-main>.panel input,#view-settings .environment-main>.panel select{min-width:0;max-width:100%}
- #view-settings .environment-main>.panel:has(>details[open]:not([hidden])){grid-column:1/-1}
- #view-settings .environment-main>.panel:has(>details[open]:not([hidden])) .two{grid-template-columns:repeat(2,minmax(0,1fr))}
+ /* Lab197: expanded details stay within their existing column. */
 }
 @media(max-width:680px){#view-settings .environment-workspace{gap:10px}#view-settings .environment-main>.panel{padding:12px 0}#view-settings .environment-main .section-head .btn{margin-left:auto;min-width:0;min-height:36px}#view-settings .environment-main .section-head h2{font-size:16px}#view-settings .environment-main .settings-status-pair{padding:3px 0}}
 
@@ -931,12 +930,152 @@ body:not([data-lab160-history="true"])[data-lab160-result-owner="a"] #result-pan
 .joint-craft-mode{margin-top:6px}
 .gear-row[data-craft-display="empty"] .joint-craft-mode{display:none}
 .gear-row[data-joint-craft-auto="true"] label:has(>select[data-field="stat_a"]),.gear-row[data-joint-craft-auto="true"] label:has(>select[data-field="stat_b"]){display:none}
-.joint-result-options{margin-top:12px;display:grid;gap:6px}
+.joint-result-options{margin:12px 0;display:block}
 .joint-result-options[hidden]{display:none}
-.joint-result-options h4{margin:0 0 3px;font-size:13px}
-.joint-result-row{display:flex;justify-content:space-between;gap:10px;font-size:12px;line-height:1.4}
-.joint-result-row strong{text-align:right;overflow-wrap:anywhere}
+.joint-result-options h4{margin:0 0 6px;font-size:13px;color:var(--ink);font-weight:600}
+.joint-result-list{display:grid;grid-template-columns:minmax(48px,.65fr) minmax(0,1.35fr);gap:6px 9px;margin:0;font-size:12px;line-height:1.45;align-items:start}
+.joint-result-list dt{color:var(--muted)}
+.joint-result-list dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.result-condition-rail #design-context-summary dl{grid-template-columns:minmax(48px,.65fr) minmax(0,1.35fr);gap:6px 9px;line-height:1.45}
+.result-condition-rail #design-context-summary dd{text-align:right;font-variant-numeric:tabular-nums}
+.joint-result-options small.hint{display:block;margin:5px 0 0}
 .joint-alt-options{white-space:normal;overflow-wrap:anywhere;font-size:11px}
 
 [data-shared-slot][data-joint-craft-auto="true"] label:has(>select[data-field="stat_a"]),[data-shared-slot][data-joint-craft-auto="true"] label:has(>select[data-field="stat_b"]){display:none}
 .joint-inline-mode[hidden]{display:none}
+
+/* Lab191: actual product execution settings band, review only. */
+.profile-panel>.lab191-execution{grid-column:1/-1;min-width:0;border-top:1px solid var(--softedge);margin-top:12px;padding-top:14px}
+.lab191-execution-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1.2fr);gap:14px;align-items:start}
+.lab191-execution-grid .field{margin-bottom:0}.lab191-execution-grid select{height:38px}
+.lab191-workers{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px;min-height:38px}
+.lab191-workers button{min-width:0;padding:5px 1px;background:var(--input);border:1px solid var(--softedge);border-radius:4px;color:var(--ink);font-size:12px;cursor:pointer}
+.lab191-workers button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--input));border-color:var(--accent);font-weight:700}
+.lab191-workers button:disabled{opacity:.46;cursor:not-allowed}.lab191-workers button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lab191-conflict{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--bad);font-size:12px;margin-top:8px}.lab191-conflict[hidden]{display:none!important}.lab191-help{border-top:0;margin:6px 0 0;padding:0}.lab191-help summary{padding:3px 0}
+@media(max-width:760px){.lab191-execution-grid{grid-template-columns:1fr;gap:10px}.lab191-workers button{min-height:38px}}
+
+/* Lab193: preserve original two-column character layout. */
+.profile-panel .lab193-talents{border-top:1px solid var(--softedge);padding-top:12px;margin-top:10px;min-width:0}
+.profile-panel .lab193-talents textarea{min-height:76px;resize:vertical}
+.profile-panel .lab193-talents .hint{font-size:11px;line-height:1.55;margin:4px 0}
+#talent-paste-status[data-error=true]{color:var(--bad)}
+.lab193-execution-col #execution-review-settings{min-width:0;margin:0;padding:0;border:0}
+.lab193-execution-col .stat-cap-line{margin:0 0 8px;min-height:38px;gap:8px}
+.lab193-execution-col .lab191-execution-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;align-items:start}
+.lab193-execution-col .lab191-execution-grid>.field:last-child{grid-column:1/-1}
+.lab193-execution-col .lab191-execution-grid select{font-size:13px;min-width:0;width:100%;height:36px}
+.lab193-execution-col .lab191-workers{min-height:34px;gap:4px}
+.lab193-execution-col .lab191-workers button{min-height:34px}
+.lab193-execution-col .lab191-help{margin-top:5px}
+.lab193-execution-col .lab191-execution-grid .hint{margin:4px 0 0;font-size:11px}
+.lab193-execution-col .lab191-execution-grid .field{margin:0}
+.lab193-env-intro{align-items:center;justify-content:space-between}
+.lab193-env-intro>.btn{min-width:0;white-space:nowrap}
+@media(max-width:680px){.lab193-execution-col .lab191-execution-grid{grid-template-columns:1fr}.lab193-execution-col .lab191-execution-grid>.field:last-child{grid-column:auto}.profile-panel .lab193-talents{padding-top:10px}.lab193-env-intro{flex-wrap:nowrap}.lab193-env-intro>.btn{font-size:12px;padding:8px 10px}}
+
+/* Lab194: persistent result route, inline environment action, unified Addon B rhythm. */
+body[data-lab194-has-run="false"] #view-results #lab62-run-card{display:none}
+#view-results .lab194-result-empty{padding:40px 12px 36px;text-align:center;color:var(--muted)}
+#view-results .lab194-result-empty strong{font-size:18px;color:var(--ink);font-weight:650}
+#view-results .lab194-result-empty p{margin:8px 0 18px;font-size:13px}
+#view-results .lab194-result-empty .actions{justify-content:center;gap:8px}
+/* Lab195: reuse existing guide rail; highlight its actual next action. */
+#view-settings .lab194-next-action:not(:disabled){color:var(--bg);background:var(--accent);border-color:transparent;font-weight:700}
+#addon-b-panel>.lab90-b-heading{padding-top:18px;margin-bottom:22px}
+#addon-b-panel .lab90-b-heading h1{margin:0}
+#addon-b-panel #addon-b-status{margin:4px 0 14px}
+#addon-b-panel .lab90-b-setup{grid-template-columns:minmax(0,1fr) minmax(265px,310px);gap:24px}
+#addon-b-panel .lab90-b-main{gap:0}
+#addon-b-panel .lab90-section{gap:8px;padding:14px 0 16px}
+#addon-b-panel .lab90-section:first-child{padding-top:0}
+#addon-b-panel .lab90-section h3,.lab90-b h3[data-section-icon]{font-size:17px;line-height:1.4;margin:0 0 5px!important}
+#addon-b-panel .lab90-b-rail{padding:14px 16px!important;background:transparent;gap:10px;border:1px solid var(--softedge);box-shadow:none}
+#addon-b-panel .lab90-b-rail h3[data-section-icon="target"]{border-top:1px solid var(--softedge);padding-top:12px;margin-top:4px!important}
+#addon-b-panel .lab90-b-common{gap:5px}
+#addon-b-panel .lab90-b-common>.hint{margin:0;line-height:1.55;overflow-wrap:anywhere}
+#addon-b-panel .lab90-b-common>strong{margin-bottom:2px}
+#addon-b-panel .lab90-source-row{gap:8px}
+#addon-b-panel .lab90-source-row :is(button,select){min-height:38px}
+#addon-b-panel .lab90-section .actions{gap:8px;margin:0}
+#addon-b-panel .lab90-section .fold{margin:3px 0 0!important;padding-top:8px}
+@media(max-width:800px){#addon-b-panel .lab90-b-setup{grid-template-columns:minmax(0,1fr);gap:16px}#addon-b-panel .lab90-b-rail{position:static}}
+@media(max-width:680px){#view-results .lab194-result-empty{padding:30px 5px}}
+
+/* Lab196: one visible next-action owner, with stronger hierarchy in environment only. */
+#view-settings #user-guide{gap:12px;padding-bottom:16px}
+#view-settings #user-guide-title{font-size:19px;line-height:1.4;font-weight:700}
+#view-settings #user-guide-detail{font-size:13px;line-height:1.6;margin-top:6px}
+#view-settings #user-guide-action:not([hidden]){width:100%;min-height:44px;padding:10px 12px;font-size:14px;line-height:1.4;font-weight:700;white-space:normal}
+#view-settings .lab119-summary>summary{font-size:13px;font-weight:600;color:var(--ink)}
+
+/* Lab197: keep one separator between next action and recent checks. */
+#view-settings #user-guide{border-bottom:0;padding-bottom:8px}
+#view-settings .lab119-summary{margin-top:4px}
+
+/* Lab198: one consistent action-first hierarchy, existing guide owner only. */
+.user-guide[data-lab198-rail=true]{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:10px;padding-bottom:12px;min-width:0}
+.user-guide[data-lab198-rail=true] .user-guide-copy>strong{display:block;font-size:19px;line-height:1.4;font-weight:700}
+.user-guide[data-lab198-rail=true] .user-guide-copy>span{font-size:13px;line-height:1.6;margin-top:5px;overflow-wrap:anywhere}
+.user-guide[data-lab198-rail=true] #user-guide-action:not([hidden]){width:100%;min-height:44px;padding:10px 12px;font-size:14px;line-height:1.4;font-weight:700;white-space:normal;justify-self:stretch;max-width:100%}
+.user-guide[data-lab198-rail=true] .lab198-primary:not(:disabled){color:var(--bg);background:var(--accent);border-color:transparent}
+.user-guide[data-lab198-rail=true]>.guide-checklist{margin:0;padding:0;border:0;font-size:12px}
+.user-guide[data-lab198-rail=true] .guide-step{border:0;padding:4px 0}
+#lab61-guide-addon-b{margin:0 0 8px}
+#lab61-guide-addon-b .user-guide{border-bottom:1px solid var(--softedge)}
+#view-settings #user-guide[data-lab198-rail=true]{padding-bottom:8px}
+
+/* Lab200: identical two-column geometry and responsive breakpoints; display only. */
+#addon-b-panel .lab90-b-setup,#view-settings .environment-workspace{grid-template-columns:minmax(0,1fr) 288px;gap:24px}
+#addon-b-panel .lab90-b-rail{border:1px solid var(--edge);border-radius:5px;padding:18px!important;background:color-mix(in srgb,var(--bg) var(--rail-alpha),transparent);backdrop-filter:blur(var(--rail-blur));top:calc(var(--nav-height) + 20px)}
+#design-budget-empty{font-size:16px;line-height:1.45;font-weight:650;letter-spacing:-.02em;color:var(--muted)}
+#design-summary-combat-extra{font-size:11px;color:var(--muted);line-height:1.45}
+@media(max-width:1100px){#addon-b-panel .lab90-b-setup,#view-settings .environment-workspace{grid-template-columns:minmax(0,1fr) 260px;gap:18px}#addon-b-panel .lab90-b-rail{padding:14px!important}}
+@media(max-width:970px){#addon-b-panel .lab90-b-setup,#view-settings .environment-workspace{grid-template-columns:minmax(0,1fr);gap:12px}#addon-b-panel .lab90-b-rail,#view-settings .environment-summary-rail{position:static}}
+
+/* Lab201 — intent-first rail, no unresolved budget placeholder or duplicated number. */
+.atelier-rail{gap:12px}
+.atelier-rail .rail-identity{border-bottom:0;padding-bottom:0;gap:5px}
+.atelier-rail .budget-mode{gap:7px;padding:0 0 11px;border-bottom:1px solid var(--softedge)}
+.atelier-rail .manual-toggle{margin:0;min-height:22px}
+.atelier-rail #manual-t-field .hint{font-size:11px;margin:3px 0 0;line-height:1.45}
+.atelier-rail #manual-t-field .lab201-input-warning{color:var(--warn)}
+#lab201-current-check[hidden]{display:none!important}
+
+/* Lab202: compact aligned selection segments; all conditions remain visible. */
+#design-ready-slots .lab202-conditions{border:0;padding:0;gap:7px}
+.lab202-condition-row{min-width:0;line-height:1.4;gap:6px}
+.lab202-condition-row>span:first-child{flex:0 0 auto}
+.lab202-condition-row .ready-slot-meter{min-width:0;max-width:72%;justify-content:flex-end;gap:4px}
+.lab202-condition-row .ready-slot-meter strong{white-space:nowrap;min-width:30px;overflow-wrap:normal}
+.lab202-condition-row .ready-slot-meter i{flex-shrink:0}
+.lab202-condition-row .lab202-dense-meter{gap:2px}
+.lab202-condition-row .lab202-dense-meter i{width:5px;height:7px;border-radius:1px}
+
+/* Lab207: retain Lab205 result layout and chart; compact DPS evidence only. */
+#filled-result .result-evidence .metrics{grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}
+#filled-result .result-evidence .metrics>div:first-child,#filled-result .result-evidence .metrics>div:nth-child(2){grid-column:auto}
+#filled-result .result-evidence .metrics>div:first-child>strong{font-size:clamp(22px,2.5vw,35px);color:var(--accent);line-height:1.15;white-space:nowrap}
+#filled-result .result-evidence .metrics>div:nth-child(2)>strong{font-size:17px;line-height:1.4;color:var(--ink)}
+#filled-result .result-scope{font-size:12px;line-height:1.5}
+/* Preserve full-height desktop chart when compact evidence no longer stretches the row. */
+@media(min-width:1201px){#filled-result .result-stat-column .stat-line{min-height:147px}}
+@media(max-width:520px){#filled-result .result-evidence .metrics>div:first-child>strong{font-size:clamp(23px,7vw,29px)}}
+
+/* Lab212: full-width history, details only inside selected row. */
+.history-workspace{grid-template-columns:minmax(0,1fr);gap:0}
+#lab61-guide-history[hidden],#lab212-history-detail[hidden],#lab212-history-detail-parking[hidden]{display:none!important}
+.history-inline-detail{min-width:0;margin:4px 0 0;padding:14px 0 4px;border-top:1px solid var(--softedge);scroll-margin-top:calc(var(--nav-height) + 16px)}
+.history-inline-detail h2{font-size:15px;margin:0 0 10px}.history-inline-detail h3{font-size:16px;margin:0}
+.history-inline-detail #design-history-detail{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px 24px}
+.history-inline-detail #design-history-detail>*{min-width:0}.history-inline-detail #design-history-detail>.history-detail-facts{grid-column:1/-1;grid-template-columns:minmax(80px,1fr) minmax(0,3fr);padding:8px 0}
+.history-inline-detail #design-history-detail>.history-stats,.history-inline-detail #design-history-detail>.rating-band,.history-inline-detail #design-history-detail>.history-icons,.history-inline-detail #design-history-detail>.history-request-detail{grid-column:1/-1}
+.history-inline-detail #design-history-detail>.btn{justify-self:end}.history-inline-detail #design-history-detail>.hint{grid-column:1/-1}
+.history-icons{flex-wrap:wrap;min-width:0;gap:3px}
+.history-craft-pair{display:inline-flex;align-items:center;gap:2px;white-space:nowrap;margin-left:4px}
+.history-stat-tile{color:var(--history-stat-color);font-size:12px;font-weight:650;background:color-mix(in srgb,var(--history-stat-color) 12%,var(--input));border-color:color-mix(in srgb,var(--history-stat-color) 45%,var(--softedge))}
+.history-craft-pair .history-stat-tile{color:var(--ink);background:var(--input);border-color:var(--softedge)}
+.history-stat-tile:focus-visible,.history-icon:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* A dedicated flexible center region prevents longer icon groups colliding with DPS. */
+@container (min-width:761px){.history-card-head{grid-template-columns:minmax(125px,1fr) minmax(0,2.45fr) minmax(116px,1fr) minmax(0,1fr);gap:8px}.history-card-head>.history-card-status{grid-column:4;grid-row:1}.history-card-head>.history-icons{justify-self:start}}
+@media(max-width:680px){.history-inline-detail #design-history-detail{grid-template-columns:minmax(0,1fr)}.history-inline-detail #design-history-detail>.btn{justify-self:stretch}}
