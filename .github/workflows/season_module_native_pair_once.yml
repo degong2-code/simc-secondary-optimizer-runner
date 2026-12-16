@@ -20,6 +20,7 @@ on:
       - integration_probes/p1_static_oil_installed_71423_once.py
       - integration_probes/p1_static_g_installed_71423_once.py
       - integration_probes/lab189_main_actual_native_once.py
+      - tests/test_joint_static_options.py
       - integration_probes/p1_exact_source_reuse_cost_once.py
       - integration_probes/p1_worker_startup_cost_once.py
       - integration_probes/p1_code_closure_cost_once.py
