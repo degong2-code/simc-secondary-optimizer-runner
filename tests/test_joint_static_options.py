@@ -246,9 +246,16 @@ class JointOptions(unittest.TestCase):
         from v082_fury_plate_dual_twohand_native import DECLARED_F
         with tempfile.TemporaryDirectory() as folder:
             profile,cfg,fill=fury(folder)
+            profile="\n".join(l for l in profile.splitlines()
+                 if not l.startswith(("report_details=","collect_action_sequence=")))+"\n"
+            profile+="report_details=0\ncollect_action_sequence=0\n"
+            cfg["source"]["profile_sha256"]=cache.digest(profile.encode())
+            cfg["combat"]["report_options"]={"report_details":False,"collect_action_sequence":False}
+            cfg["runtime"]["max_native_calls"]=64
+            binary=pathlib.Path(folder)/"fake-simc.exe";binary.write_bytes(b"synthetic fixture")
             b=oil.prepare(profile,cfg,fill,cache.empty_cache(),"dual_two_hand",
                 ["main_hand","off_hand"])
-            ctx=adaptive.prepare(b,BIN,REV,56,320)
+            ctx=adaptive.prepare(b,cache.digest(binary.read_bytes()),"a"*40,56,320)
             p=b["oil"]["profile"];bound=ctx["identity"]
             fl=cfg["consumables"]["flask"]
             fs=options.project_flasks(rows=[
@@ -276,7 +283,7 @@ class JointOptions(unittest.TestCase):
                 flask=fs,crafts=crafts,allowed=comp["allowed_tokens"],scope={"fixture":True})
             j={"status":"JOINT_SELECTED_DOMAIN_PREPARED_NOT_ADMITTED","runtime_native_authorized":False,
                 "source_profile":p,"domain":d,"flask":fs,"crafted":crafts,"fixed_crafts":{},
-                "source_owned_compatibility":comp,
+                "intent":intent,"source_owned_compatibility":comp,
                 "selected_source_binding":{"source_profile_sha256":bound["source_profile_sha256"],
                    "final_source_identity_sha256":"e"*64,"installed_v212_manifest_sha256":"f"*64,
                    "scenario_digest":bound["scenario_digest"],"base_B":total,"final_T":d.total_T,
@@ -309,6 +316,75 @@ class JointOptions(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"JOINT_GROUP_EXECUTION_NOT_ADMITTED"):
                 runner.run(joint,DECLARED_F,out/"nonexistent.exe",out/"no-write",max_native_calls=64)
             self.assertFalse((out/"no-write").exists())
+
+            # Exercise actual v291 writer + Cubic64 + complete wave replay
+            # using synthetic JSON2 from the executed batch (not Native).
+            import joint_static_group as groups
+            import json
+            from unittest import mock
+            result_dir=out/"joint-results";cancel=out/"CANCEL"
+            kwargs={"max_native_calls":64,"research_profileset_group_size":64,
+                "research_cubic24":True,"research_parallel_workers":8,
+                "joint_execution":True,"cancel_file":cancel}
+            counter=[0];seen_tokens=set()
+            def fake_process(args,**kw):
+                path=pathlib.Path(args[1]);lines=path.read_text("utf8").splitlines()
+                parent={}
+                children={}
+                for line in lines:
+                    if line.startswith('profileset."candidate_'):
+                        key,setting=line.split('"+=',1)
+                        idx=int(key.rsplit("_",1)[1])
+                        k,_,v=setting.partition("=");children.setdefault(idx,{})[k]=v
+                    else:
+                        k,sep,v=line.partition("=")
+                        if sep:parent[k]=v
+                n=len(children)+1;iterations=int(parent["iterations"]);means=[]
+                for i in range(n):means.append(200000+100*counter[0]+i)
+                for i in range(n):
+                    opts=parent|children.get(i,{})
+                    threads=8 if i==0 else 1
+                    actor={"flask":opts["flask"],"temporary_enchant":opts["temporary_enchant"],
+                           "gear":{slot:{"encoded_item":opts[slot],"ilevel":334}
+                                   for slot in ("wrists","off_hand")},
+                           "collected_data":{"buffed_stats":{"stats":{k:int(opts["gear_"+k]) for k in S}},
+                               "dps":{"count":iterations-1,"mean":means[i],"mean_std_dev":500}}}
+                    seen_tokens.add((opts["flask"],opts["wrists"],opts["off_hand"]))
+                    sim={"options":{"seed":1000+counter[0]*64+i,"iterations":iterations+threads-1,
+                          "threads":threads,"target_error":0,"deterministic":0},"players":[actor]}
+                    if i==0:sim["profilesets"]={"results":[{"name":"candidate_%03d"%k,
+                         "mean":means[k],"mean_stddev":500,"iterations":iterations} for k in range(1,n)]}
+                    pathlib.Path(opts["json2"]).write_text(json.dumps({"report_version":"2.0.0",
+                         "git_revision":"a"*40,"sim":sim}),encoding="utf8")
+                counter[0]+=1
+                if counter[0]==1:cancel.touch()
+                return mock.Mock(returncode=0)
+            with mock.patch.object(groups,"available_cpu_count",return_value=16), \
+                 mock.patch.object(groups.subprocess,"run",side_effect=fake_process) as process:
+                first=runner.run(joint,DECLARED_F,binary,result_dir,**kwargs)
+                self.assertEqual(first["status"],"PAUSED_USER_CANCEL")
+                self.assertEqual(first["completed_cases"],24)
+                self.assertEqual(process.call_count,1)
+                cancel.unlink()
+                replay=runner.run(joint,DECLARED_F,binary,result_dir,cache_only=True,**kwargs)
+                self.assertEqual(replay["completed_cases"],24)
+                self.assertEqual(process.call_count,1)
+                done=runner.run(joint,DECLARED_F,binary,result_dir,**kwargs)
+                self.assertEqual(done["completed_cases"],64)
+                self.assertEqual(process.call_count,4)
+                self.assertEqual(done["joint_group_execution"]["requested_iterations"],5696)
+                self.assertEqual(done["joint_group_execution"]["counted_samples"],5632)
+                self.assertIn("native_options",done["summary"]["observed_best_joint"])
+                self.assertGreater(len(seen_tokens),1)
+                replay=runner.run(joint,DECLARED_F,binary,result_dir,cache_only=True,**kwargs)
+                self.assertEqual(replay["completed_cases"],64)
+                self.assertEqual(process.call_count,4)
+                # Alter original executed bytes: no retry and no new launch.
+                batch=result_dir/"groups"/"group_00000"/"attempt_000001"/"input.simc"
+                batch.write_bytes(batch.read_bytes()+b"# tamper\n")
+                with self.assertRaisesRegex(ValueError,"EXECUTED_INPUT_DRIFT"):
+                    runner.run(joint,DECLARED_F,binary,result_dir,cache_only=True,**kwargs)
+                self.assertEqual(process.call_count,4)
 
     def test_joint_domain_cubic_schedule(self):
         craft,root,other,_=self.craft();flask=self.flasks()

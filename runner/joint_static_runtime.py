@@ -107,6 +107,8 @@ def bind_for_proposals(context,prepared_joint):
     identity={"schema":SCHEMA,"domain_sha256":d.identity,
               "selected_source_sha256":s["final_source_identity_sha256"],
               "base_context_sha256":cache.digest(b),"selected_tokens":selected,
+              "selected_F":dict(s["selected_F"]),
+              "intent":copy.deepcopy(prepared_joint.get("intent")),
               "source_owned_compatibility":copy.deepcopy(prepared_joint["source_owned_compatibility"])}
     return {**context,"joint_proposal":{"identity":identity,
                "identity_sha256":cache.digest(identity),"domain":d,
@@ -118,6 +120,23 @@ def checked_domain(context):
          identity["domain_sha256"]==d.identity and
          identity["base_context_sha256"]==cache.digest(context["identity"]) and
          cache.digest(identity)==j["identity_sha256"],"JOINT_RUNTIME_PROPOSAL_IDENTITY_DRIFT")
+    return d
+
+def checked_execution_domain(context):
+    """Internal F mode only. No silent anchor-only fallback for auto owners."""
+    d=checked_domain(context)
+    identity=context["joint_proposal"]["identity"]
+    comp=identity["source_owned_compatibility"]
+    intent=identity["intent"]
+    need(type(intent) is dict and set(intent)=={"flask","crafted"} and
+         comp["auto_flask_scope_resolved"] is True,
+         "JOINT_GROUP_AUTO_SCOPE_PENDING")
+    for owner,mode in {"flask":intent["flask"],**intent["crafted"]}.items():
+        tokens={x.token for choice,_,_ in d._choices for x in choice if x.owner==owner}
+        need((mode=="locked" and tokens=={identity["selected_tokens"][owner]}) or
+             (mode=="auto" and len(tokens)>1),"JOINT_GROUP_OWNER_SCOPE_PENDING:"+owner)
+    need(set(identity["selected_tokens"])=={"flask",*intent["crafted"]},
+         "JOINT_GROUP_OWNER_SCOPE_DRIFT")
     return d
 
 def request(context,base_target,path,*,phase):

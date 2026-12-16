@@ -320,7 +320,24 @@ def _summary(observations, context):
          "dps_sem": row["dps_sem"]}
         for row in observations
     ]
-    return bounded._candidate_summary(records, B, O)
+    result=bounded._candidate_summary(records, B, O)
+    if "joint_proposal" in context:
+        # Existing summary's winner/near-alternative selection is unchanged.
+        # Use the highest iteration row for each identical target and retain
+        # the exact actual option evidence, not a new inferred allocation.
+        by_target={}
+        for row in observations:
+            key=constraints.key(row["final_T"])
+            if key not in by_target or row["iterations"]>by_target[key]["iterations"]:
+                by_target[key]=row
+        def actual_options(target):
+            row=by_target[constraints.key(target)]
+            return {"case_key":row["case_key"],"allocation":row["joint_allocation"],
+                    "native_options":row["joint_native_options"]}
+        result["observed_best_joint"]=actual_options(result["observed_best_T"])
+        for alt in result["material_alternatives"]:
+            alt["joint"]=actual_options(alt["T"])
+    return result
 
 
 def confirmed_selected_pair_95(observations, confirm_iterations):
@@ -417,15 +434,23 @@ def run(context, flask_vector, binary, output, *,
         case_timing_trace=False, sem_precision_priority_optin=False,
         local_reuse_root=None, warm_start_vectors=None,
         research_profileset_group_size=None, research_cubic24=False,
-        research_parallel_workers=None):
+        research_parallel_workers=None, joint_execution=False):
     """Resume an exact source-bound session, or execute one Native per plan.
 
     A previously committed journal is always re-validated against ORIGINAL
     exact-case Native bytes. A pending case has been sealed on disk before
     Native begins; a partial outcome cannot be silently retried.
     """
-    # E2 prepares exact proposals only. F must connect group/replay.
-    need("joint_proposal" not in context,"JOINT_GROUP_EXECUTION_NOT_ADMITTED")
+    joint_mode="joint_proposal" in context
+    need(type(joint_execution) is bool and joint_execution==joint_mode,
+         "JOINT_GROUP_EXECUTION_NOT_ADMITTED")
+    if joint_mode:
+        import joint_static_runtime as joint
+        joint.checked_execution_domain(context)
+        need(research_cubic24 is True and max_native_calls==64 and
+             type(research_profileset_group_size) is int and
+             24<=research_profileset_group_size<=64,
+             "JOINT_GROUP_EXPLICIT_CUBIC64_REQUIRED")
     binary = pathlib.Path(binary).resolve(strict=True)
     output = pathlib.Path(output).resolve()
     need(type(recover_verified_journal_tail) is bool,
@@ -586,8 +611,14 @@ def run(context, flask_vector, binary, output, *,
     scenario.vector(flask_vector, "V291_FLASK_F")
     need(sum(flask_vector.values()) == normalized["budget"]["F"],
          "FLASK_F_NOT_SCENARIO")
-    B, lower, upper = constraints.bounds(
-        normalized, adaptive.feasible_budget(context, flask_vector))
+    if joint_mode:
+        domain=joint.checked_execution_domain(context)
+        B,lower,upper=domain.total,domain.lower,domain.upper
+        need(flask_vector==context["joint_proposal"]["identity"]["selected_F"],
+             "JOINT_GROUP_ANCHOR_F_DRIFT")
+    else:
+        B, lower, upper = constraints.bounds(
+            normalized, adaptive.feasible_budget(context, flask_vector))
     need(B == identity["base_B"], "APPROVED_B_CHANGED")
     warm_enabled=warm_start_vectors is not None
     if warm_enabled:
@@ -674,7 +705,18 @@ def run(context, flask_vector, binary, output, *,
             "source_sha256":hashlib.sha256(pathlib.Path(groups.__file__).read_bytes()).hexdigest(),
             "cancel":"finish_group_then_pause","retry":"whole_incomplete_group",
             "ordinary_portable_cache_admission":False}
-    if research_parallel_workers is not None:
+    if joint_mode:
+        import functools
+        import joint_static_group as joint_group
+        workers=1 if research_parallel_workers is None else research_parallel_workers
+        prior_path=output/"V291_SESSION.json"
+        prior_mode=(read_json(prior_path).get("joint_group_execution") if prior_path.exists() else None)
+        if prior_path.exists():need(prior_mode is not None,"JOINT_GROUP_SESSION_CONTRACT_DRIFT")
+        _,mode=joint_group.select(identity["revision"],workers,prior_mode)
+        execute_group=functools.partial(joint_group.execute_or_replay,workers=workers)
+        seal["joint_group_execution"]=mode
+        seal["joint_proposal_identity"]=context["joint_proposal"]["identity"]
+    elif research_parallel_workers is not None:
         import functools
         import parallel_extended_contract as parallel_contract
         prior_path=output/"V291_SESSION.json"
@@ -685,7 +727,10 @@ def run(context, flask_vector, binary, output, *,
                                        workers=research_parallel_workers)
         seal["experimental_profileset_parallel"]=mode
     if research_cubic24:
-        import lab135_method_policy as cubic
+        if joint_mode:
+            import joint_static_method_policy as cubic
+        else:
+            import lab135_method_policy as cubic
         cubic_kwargs,cubic_initial=cubic_preflight(context,flask_vector,output,
             max_native_calls=max_native_calls,group_size=research_profileset_group_size)
         seal["experimental_cubic24"]={
@@ -1510,7 +1555,13 @@ def run(context, flask_vector, binary, output, *,
         report["experimental_profileset_group"]=_group_execution_cost(output)|{
             "logical_candidate_count":attempts,"max_group_size":research_profileset_group_size,
             "cancel":"finish_group_then_pause","product_portable_cache_admission":False}
-    if research_parallel_workers is not None:
+    if joint_mode:
+        report["joint_group_execution"]=seal["joint_group_execution"] | {
+            "requested_iterations":sum(r["iterations"] for r in observations),
+            "reported_iterations":sum(r["reported_iterations"] for r in observations),
+            "counted_samples":sum(r["samples"] for r in observations)}
+        report["joint_proposal_identity"]=seal["joint_proposal_identity"]
+    elif research_parallel_workers is not None:
         report["experimental_profileset_parallel"]=seal["experimental_profileset_parallel"] | {
             "requested_iterations":sum(r["iterations"] for r in observations),
             "reported_iterations":sum(r["reported_iterations"] for r in observations),
