@@ -301,7 +301,8 @@ class JointOptions(unittest.TestCase):
                                 joint["joint_proposal"]["identity_sha256"])
             self.assertEqual(rebound["identity"]["scout_iterations"],48)
             target=vec(1500,0,900,950)
-            out=pathlib.Path(folder)
+            # Match the product's canonical output root on Windows as well.
+            out=pathlib.Path(folder).resolve()
             def proposal(phase,it):
                 return runner._request(joint,DECLARED_F,out,
                     {"index":0,"phase":phase,"target":target,"iterations":it})[0]
