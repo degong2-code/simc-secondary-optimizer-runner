@@ -71,7 +71,7 @@ class JointFlaskCohort(unittest.TestCase):
                     "flask":list(self.source.values())}},
             "native_effect_numeric_sources_unadmitted":[observation(10)]}
         self.missing={14};self.failed=False
-    def run_cohort(self,budget):
+    def run_cohort(self,budget,source_owned=False,scope=None):
         def measure(**kw):
             self.assertEqual(kw["source_profile_path"],self.profile)
             iid=next(k for k,s in self.source.items() if s["simc_input_token"]==kw["token"])
@@ -86,10 +86,13 @@ class JointFlaskCohort(unittest.TestCase):
                     return_value=object()) as load, \
              mock.patch.object(env.consumable_simc_relation,"_resolve_loaded_native_item",
                     side_effect=lambda **kw:self.source[kw["item_id"]]), \
-             mock.patch.object(env.native_effect_pair,"measure",side_effect=measure) as native:
+
+             mock.patch.object(env.native_effect_pair,"measure",side_effect=measure) as native, \
+             mock.patch.object(env,"_joint_flask_source_scope",return_value=scope) as source_scope:
             out=env.prepare_joint_flask_cohort(sessions_root=self.base,game_build=self.build,
                 target_ilevel=501,manifest_sha=self.key,environment_result=self.result,
-                binary="test-only",max_new_native_calls=budget)
+                binary="test-only",max_new_native_calls=budget,source_owned=source_owned)
+        self.assertEqual(source_scope.call_count,int(source_owned))
         lookup.assert_called_once();load.assert_called_once()
         return out,native
     def test_single_install_cache_only_quality_and_unequal_F(self):
@@ -110,6 +113,79 @@ class JointFlaskCohort(unittest.TestCase):
         replay,_=self.run_cohort(0)
         self.assertEqual(out["source_identity_sha256"],replay["source_identity_sha256"])
         self.assertEqual(replay["new_native_calls"],0)
+
+    def test_source_owned_scope_before_measurement_and_direction(self):
+        scope={"status":"JOINT_F_DIRECT_SOURCE_SCOPE_PROJECTED","items":[
+            {"physical_item_id":10,"stats":["crit_rating"]},
+            {"physical_item_id":11,"stats":["haste_rating"]},
+            {"physical_item_id":13,"stats":["mastery_rating"]}]}
+        out,native=self.run_cohort(8,True,scope)
+        self.assertEqual(out["compatible_tokens"],["flask_crit_2","flask_haste_2"])
+        self.assertEqual(out["new_native_calls"],0)
+        self.assertNotIn("flask_vers_2",[c.kwargs["token"] for c in native.call_args_list])
+        self.assertIn({"physical_item_id":14,"reason":"F_USE_EFFECT_COMPATIBILITY_PENDING"},out["pending"])
+        scope["items"][1]["stats"]=["crit_rating"]
+        wrong,_=self.run_cohort(0,True,scope)
+        self.assertEqual(wrong["compatible_tokens"],["flask_crit_2"])
+        self.assertIn({"physical_item_id":11,"reason":"F_STATIC_DIRECTION_SOURCE_DRIFT"},wrong["pending"])
+
+    def test_original_raw_direct_scope_and_recovery(self):
+        import csv
+        se=env.stage_engine
+        root=self.root
+        use_id="fresh-consumable-item-use-spell-source-other"
+        spell_id="fresh-consumable-simc-spell-effect-source-other"
+        use_rel="source/v283_ItemEffect.csv";spell_rel="source/v284_SpellEffect.csv"
+        use_fields=["ID","SpellID","TriggerType","Charges","CoolDownMSec",
+                    "CategoryCoolDownMSec","SpellCategoryID","ChrSpecializationID",
+                    "PlayerConditionID","LegacySlotIndex"]
+        spell_fields=["ID","SpellID","DifficultyID","EffectIndex","Effect","EffectAura",
+                      "EffectAuraPeriod","EffectMiscValue_0","EffectMiscValue_1",
+                      "ImplicitTarget_0","ImplicitTarget_1"]
+        def write(path,fields,values):
+            with (root/path).open("w",encoding="utf8",newline="") as f:
+                w=csv.writer(f);w.writerow(fields);w.writerows(values)
+        def use_rows():
+            write(use_rel,use_fields,[(i+200,i+100,0,1,0,0,0,0,1 if i==13 else 0,0)
+                                     for i in self.source])
+        use=se.execute_stage(root=root,stage_id=use_id,stage_version="v280-real-other-consumables-v2",
+            inputs={"fixture":True},outputs={"item_effect":use_rel},execute=use_rows)
+        candidate_rel="source/v284_simc_consumable_relations.json"
+        items={}
+        masks=[0x700,0xe0000,0x700,0x2000000,0x70000000]
+        for iid in self.source:
+            items[iid]=[{"item_effect_source":{"observed_effects":[{"item_effect_id":iid+200,
+                "spell_id":iid+100,"trigger_type":0}],"missing_item_effect_ids":[],
+                "item_effect_ids":[iid+200]},"spell_effect_source":{"observed_spell_effects":[
+                {"effect":6,"difficulty_id":0}]}}]
+        source={"item_use_spell_join":{"item_effect_sha256":env.digest((root/use_rel).read_bytes())}}
+        def spell_rows():
+            write(spell_rel,spell_fields,[(i+300,i+100,0,0,6,23 if i==14 else 189,0,m,0,1,0)
+                for i,m in zip(self.source,masks)])
+            (root/candidate_rel).write_text("{}",encoding="utf8")
+        spell=se.execute_stage(root=root,stage_id=spell_id,stage_version="v281-real-other-consumables-v2",
+            inputs={"fixture":True},outputs={"spell_effect":spell_rel,"candidate":candidate_rel},
+            execute=spell_rows)
+        relation={"source_stage":spell}
+        loaded=(source,items,spell["receipt_sha256"],"c"*64,set())
+        proof=env._joint_flask_source_scope(root,relation,loaded,self.source,10)
+        self.assertEqual([r["physical_item_id"] for r in proof["items"]],[10,11,12])
+        self.assertEqual(proof["items"][1]["stats"],["haste_rating"])
+        # Recovery matches the installed original F identity, not the most
+        # recent or arbitrary source locator.
+        anchor=self.doc["official_F_physical_source"]
+        identity=env._selected_F_source_identity(build=self.build,revision=self.rev,
+            item_id=10,quality=2,token=anchor["simc_input_token"],
+            candidate_sha=env.digest((root/candidate_rel).read_bytes()),
+            receipts=anchor["v278_native_pair_receipt_sha256"],vector=anchor["static_CHMV_vector"])
+        anchor["original_F_source_sha256"]=env.digest(env.canonical(identity).encode("utf8"))
+        recovered=env._recover_joint_F_relation(root,self.doc)
+        self.assertEqual(recovered["candidate_path"],str(root/candidate_rel))
+        self.assertEqual(recovered["source_stage"]["receipt_sha256"],spell["receipt_sha256"])
+        (root/use_rel).write_text("changed",encoding="utf8")
+        with self.assertRaisesRegex(ValueError,"JOINT_CRAFT_ORIGINAL_STAGE_BYTES"):
+            env._joint_flask_source_scope(root,relation,loaded,self.source,10)
+
     def test_tamper_does_not_launch(self):
         self.missing.clear();self.failed=True
         with self.assertRaisesRegex(ValueError,"TAMPERED"):self.run_cohort(8)

@@ -222,23 +222,36 @@ def _compose_selected_options(*,flask,crafts,intent,fsource):
     projection admits only unconditional stat-only relations, and each
     numeric option was checked against the selected bare owner.
 
-    F's current cohort proves numbers, not equal applicability/effect
-    scope across distinct on-use spells. Keep the selected F as the known
-    anchor of this *partial* domain; explicitly record unresolved auto F.
-    This is not a locked-mode fallback or runnable auto admission.
+    Source-owned F cohorts carry an exact use-scope/direct CHMV projection
+    in addition to original measured vectors. A numeric-only cohort cannot
+    authorize alternatives. Partial domains remain explicit and non-runnable.
     """
     from itertools import product
     selected=flask["selected_token"]
     need(any(o.token==selected for o in flask["options"]),
          "JOINT_F_SELECTED_OPTION_REQUIRED")
-    pending=[]
+
+    pending=[];flask_tokens=(selected,);resolved=intent["flask"]=="locked"
     if intent["flask"]=="auto":
-        pending.append({"owner":"flask","reason":"AUTO_F_COMPATIBLE_SCOPE_PENDING",
-                        "cohort_available":fsource.get("schema")=="joint_single_environment_F_sources_v1"})
+        verified=fsource.get("compatible_tokens",[])
+        if verified:
+            need(fsource.get("schema")=="joint_single_environment_F_sources_v1" and
+                 (fsource.get("compatibility_source") or {}).get("status")==
+                    "JOINT_F_DIRECT_SOURCE_SCOPE_PROJECTED" and
+                 type(verified) is list and selected in verified and
+                 len(set(verified))==len(verified) and
+                 set(verified)<={o.token for o in flask["options"]},
+                 "JOINT_F_COMPATIBLE_SOURCE_DRIFT")
+            flask_tokens=tuple(sorted(verified))
+        resolved=len(flask_tokens)>1
+        if not resolved:
+            pending.append({"owner":"flask","reason":"AUTO_F_COMPATIBLE_SCOPE_PENDING",
+                            "cohort_available":fsource.get("schema")=="joint_single_environment_F_sources_v1"})
         pending.extend({"owner":"flask","token":o.token,
                         "reason":"F_USE_EFFECT_COMPATIBILITY_PENDING"}
-                       for o in flask["options"] if o.token!=selected)
-    owners=[("flask",(selected,))]
+                       for o in flask["options"] if o.token not in flask_tokens)
+        pending.extend({"owner":"flask",**p} for p in fsource.get("pending",[]))
+    owners=[("flask",flask_tokens)]
     for row in sorted(crafts,key=lambda r:r["owner"]):
         slot=row["owner"]
         need(slot in intent["crafted"] and 1<=len(row["options"])<=6 and
@@ -261,7 +274,7 @@ def _compose_selected_options(*,flask,crafts,intent,fsource):
             "status":"PARTIAL_SOURCE_OWNED_OPTIONS" if pending else
                      "SOURCE_OWNED_OPTIONS_PREPARED",
             "allowed_tokens":allowed,"pending":pending,
-            "auto_flask_scope_resolved":intent["flask"]=="locked"}
+            "auto_flask_scope_resolved":resolved}
 
 
 def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
@@ -306,13 +319,23 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     if allowed_tokens is None:
         need(flask_manifest_shas in (None,[anchor],(anchor,)),
              "JOINT_SOURCE_OWNED_SINGLE_F_ENVIRONMENT")
-    if joint_environment_result is not None and intent["flask"]=="auto":
+
+    if intent["flask"]=="auto" and (joint_environment_result is not None or
+                                    (allowed_tokens is None and joint_flask_binary is not None)):
         need(flask_manifest_shas in (None,[anchor],(anchor,)),
              "JOINT_SINGLE_ENVIRONMENT_F_SCOPE")
-        fsource=environment.prepare_joint_flask_cohort(sessions_root=sessions_root,
-            game_build=proof["game_build"],target_ilevel=proof["target_ilevel"],
-            manifest_sha=anchor,environment_result=joint_environment_result,
-            binary=joint_flask_binary,max_new_native_calls=joint_flask_native_budget)
+        try:
+            fsource=environment.prepare_joint_flask_cohort(sessions_root=sessions_root,
+                game_build=proof["game_build"],target_ilevel=proof["target_ilevel"],
+                manifest_sha=anchor,environment_result=joint_environment_result,
+                binary=joint_flask_binary,max_new_native_calls=joint_flask_native_budget,
+                source_owned=allowed_tokens is None)
+        except environment.EnvironmentBuildBlocked as exc:
+            if allowed_tokens is not None or str(exc)!="JOINT_F_RECOVERY_SOURCE_PENDING":raise
+            fsource=environment.read_joint_flask_owner_rows(sessions_root=sessions_root,
+                game_build=proof["game_build"],target_ilevel=proof["target_ilevel"],
+                manifest_shas=[anchor])
+            fsource["pending"].append({"reason":str(exc)})
     else:
         manifests=[anchor] if flask_manifest_shas is None else flask_manifest_shas
         need(anchor in manifests,"JOINT_SELECTED_F_INSTALL_REQUIRED")

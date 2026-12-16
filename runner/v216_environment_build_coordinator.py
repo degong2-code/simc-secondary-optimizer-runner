@@ -4517,9 +4517,157 @@ def read_joint_flask_owner_rows(*,sessions_root,game_build,target_ilevel,manifes
             "compatible_group_inferred":False}
 
 
+
+def _recover_joint_F_relation(root,doc):
+    """Find only the original v281 source named by the installed F identity.
+
+    The previous Build result need not remain in memory. No new Build,
+    table download, or guessed current source. The normal v281 loader will
+    verify the selected candidate bytes/build/revision after recovery.
+    """
+    anchor=doc["official_F_physical_source"]
+    for sid,version,relative in (
+            ("fresh-consumable-simc-spell-effect-source-other",
+             "v281-real-other-consumables-v2","source/v284_simc_consumable_relations.json"),
+            ("fresh-consumable-simc-spell-effect-source",
+             "v281-same-build-db2-simc-source-join-v1","source/v281_simc_consumable_relations.json")):
+        path=root/".stage_receipts"/(sid+".json")
+        if not path.exists():continue
+        receipt=stage_engine._read_receipt(path)
+        need(receipt.get("stage_id")==sid and receipt.get("stage_version")==version and
+             receipt.get("status")=="COMPLETE" and
+             receipt.get("output_paths",{}).get("candidate")==relative,
+             "JOINT_F_RECOVERED_V281_STAGE_DRIFT")
+        candidate=receipt["outputs"]["candidate"]
+        identity=_selected_F_source_identity(build=doc["game_build"],revision=doc["simc_revision"],
+            item_id=anchor["physical_item_id"],quality=anchor["crafting_quality"],
+            token=anchor["simc_input_token"],candidate_sha=candidate["sha256"],
+            receipts=anchor["v278_native_pair_receipt_sha256"],vector=anchor["static_CHMV_vector"])
+        if digest(canonical(identity).encode("utf8"))!=anchor["original_F_source_sha256"]:
+            continue
+        if not (root/relative).exists():return None
+        return {"candidate_path":str(root/relative),
+                "source_stage":stage_engine._summary(receipt,"REUSED_VERIFIED",False,False,0,
+                    sum(row["size"] for row in receipt["outputs"].values()))}
+    return None
+
+
+# Existing v484 direct rating aura mask semantics. These are DB2 stat
+# identifiers, not seasonal spells, item IDs, or rating magnitudes.
+_JOINT_F_RATING_MASKS={"crit_rating":0x00000700,"haste_rating":0x000e0000,
+                       "mastery_rating":0x02000000,"versatility_rating":0x70000000}
+
+
+def _joint_flask_source_scope(root,relation,loaded,sources,anchor_id):
+    """Project a narrow stat-only replacement scope from original v280/v281.
+
+    Compare actual ItemEffect use fields, and distinguish direct CHMV aura
+    sources from mixed/conditional/non-rating shapes. Do not calculate aura
+    values, proc behavior, or DPS; original SimC observations own F. Distinct
+    on-use IDs remain distinct options. Read the sealed raw owners only
+    once for this cohort, never for a DPS candidate.
+    """
+    from joint_static_recipe_source import _subset, rows
+    source,items,relation_sha,_,_=loaded
+    possible={}
+    anchor_scope=sources[anchor_id]["flask_use_source_scope"]
+    keys=("item_class","item_subclass","inventory_type","expansion_id")
+    for iid,src in sorted(sources.items()):
+        matches=items.get(iid,[])
+        if len(matches)!=1:continue
+        item=matches[0];link=item.get("item_effect_source") or {}
+        observed=link.get("observed_effects",[])
+        compact=(item.get("spell_effect_source") or {}).get("observed_spell_effects",[])
+        scope=src["flask_use_source_scope"]
+        if (any(scope.get(k)!=anchor_scope.get(k) for k in keys) or
+                len(observed)!=1 or link.get("missing_item_effect_ids")!=[] or
+                len(link.get("item_effect_ids",[]))!=1 or
+                len(scope.get("on_use_spell_ids",[]))!=1 or
+                not compact or any(r.get("effect")!=6 or r.get("difficulty_id")!=0
+                                   for r in compact)):
+            continue
+        hit=observed[0];sid=scope["on_use_spell_ids"][0];eid=link["item_effect_ids"][0]
+        if (hit.get("item_effect_id"),hit.get("spell_id"),hit.get("trigger_type"))==(eid,sid,0):
+            possible[iid]=(eid,sid)
+    def result(status,verified=(),**proof):
+        accepted=list(verified);ids={r["physical_item_id"] for r in accepted}
+        return {"status":status,"items":accepted,
+                "pending":[{"physical_item_id":iid,"reason":"F_USE_EFFECT_COMPATIBILITY_PENDING"}
+                           for iid in sorted(sources) if iid not in ids],**proof}
+    if anchor_id not in possible or len(possible)<2:
+        return result("JOINT_F_DIRECT_SOURCE_SCOPE_PENDING")
+    stage=relation["source_stage"]
+    corrected=stage["stage_id"]=="fresh-consumable-simc-spell-effect-source-other"
+    use_sid="fresh-consumable-item-use-spell-source"+("-other" if corrected else "")
+    use_version="v280-real-other-consumables-v2" if corrected else "v280-first-party-itemeffect-db2-v1"
+    use_rel="source/v283_ItemEffect.csv" if corrected else "source/v280_ItemEffect.csv"
+    spell_rel=stage["output_paths"]["spell_effect"]
+    if not all(p.exists() for p in (root/use_rel,root/spell_rel,
+                 root/".stage_receipts"/(use_sid+".json"))):
+        return result("JOINT_F_ORIGINAL_RAW_SCOPE_PENDING")
+    up,ur,us=_subset(root,use_sid,use_version,{"item_effect":use_rel})
+    sp,sr,ss=_subset(root,stage["stage_id"],stage["stage_version"],
+                     {"spell_effect":spell_rel})
+    need(sr["receipt_sha256"]==relation_sha and
+         us["item_effect"]["sha256"]==source["item_use_spell_join"]["item_effect_sha256"],
+         "JOINT_F_ORIGINAL_RAW_SCOPE_DRIFT")
+    # Compare all physical-use fields other than identity and driver spell.
+    # No missing restriction column is interpreted as zero.
+    use_fields=("SpellID","TriggerType","Charges","CoolDownMSec","CategoryCoolDownMSec",
+                "SpellCategoryID","ChrSpecializationID","PlayerConditionID","LegacySlotIndex")
+    spell_fields=("SpellID","DifficultyID","EffectIndex","Effect","EffectAura","EffectAuraPeriod",
+                  "EffectMiscValue_0","EffectMiscValue_1","ImplicitTarget_0","ImplicitTarget_1")
+    eids={v[0] for v in possible.values()};sids={v[1] for v in possible.values()}
+    try:
+        uses={int(r["ID"]):r for r in rows(up["item_effect"],use_fields,
+                                            lambda r:int(r["ID"]) in eids)}
+        effects={}
+        for r in rows(sp["spell_effect"],spell_fields,lambda r:int(r["SpellID"]) in sids,large=True):
+            effects.setdefault(int(r["SpellID"]),[]).append(r)
+    except ValueError as exc:
+        if not str(exc).startswith("JOINT_CRAFT_SOURCE_COLUMNS:"):raise
+        return result("JOINT_F_RAW_SCOPE_COLUMNS_PENDING")
+    def project(iid):
+        eid,sid=possible[iid];use=uses.get(eid);direct=effects.get(sid,[])
+        if (not use or int(use["SpellID"])!=sid or int(use["TriggerType"])!=0 or
+                any(type(v) is not str or v=="" for v in use.values()) or
+                ("ParentItemID" in use and int(use["ParentItemID"]) not in (0,iid)) or
+                not direct or len({r["EffectIndex"] for r in direct})!=len(direct)):
+            return None
+        stats=set();shape=set()
+        mask_all=optional_source_join._QUALITY_RATING_MASK
+        for row in direct:
+            mask=int(row["EffectMiscValue_0"])
+            if (any(type(v) is not str or v=="" for v in row.values()) or
+                    tuple(int(row[k]) for k in ("DifficultyID","Effect","EffectAura","EffectAuraPeriod",
+                                                "EffectMiscValue_1"))!=(0,6,189,0,0) or
+                    int(row["ImplicitTarget_0"]) not in (0,1) or int(row["ImplicitTarget_1"])!=0 or
+                    not 0<mask or mask&~mask_all or
+                    any(int(v)!=0 for k,v in row.items() if k.startswith("EffectSpellClassMask"))):
+                return None
+            stats.update(k for k,v in _JOINT_F_RATING_MASKS.items() if mask&v)
+            shape.add((row["ImplicitTarget_0"],row["ImplicitTarget_1"],row.get("EffectAttributes")))
+        signature={k:v for k,v in use.items() if k not in ("ID","SpellID","ParentItemID")}
+        return {"signature":signature,"shape":sorted(shape,key=str),"stats":sorted(stats),
+                "effect_ids":sorted(int(r["ID"]) for r in direct)}
+    anchor=project(anchor_id)
+    if anchor is None:return result("JOINT_F_ANCHOR_DIRECT_SCOPE_PENDING")
+    accepted=[]
+    for iid in sorted(possible):
+        p=project(iid)
+        if p is None or p["signature"]!=anchor["signature"] or p["shape"]!=anchor["shape"]:continue
+        proof={"physical_item_id":iid,"on_use_spell_id":possible[iid][1],
+               "item_effect_id":possible[iid][0],"stats":p["stats"],
+               "spell_effect_ids":p["effect_ids"],"use_signature_sha256":digest(canonical(p["signature"]).encode("utf8")),
+               "v280_receipt_sha256":ur["receipt_sha256"],"v281_receipt_sha256":relation_sha,
+               "spell_effect_sha256":ss["spell_effect"]["sha256"]}
+        accepted.append({**proof,"source_scope_sha256":digest(canonical(proof).encode("utf8"))})
+    return result("JOINT_F_DIRECT_SOURCE_SCOPE_PROJECTED",accepted)
+
+
 def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
                                manifest_sha,environment_result,binary,
-                               max_new_native_calls=0):
+                               max_new_native_calls=0,source_owned=False):
     """One installed F anchor; other F numbers from the original v281/v278.
 
     Explicit joint preparation, not a separate environment install, F
@@ -4530,32 +4678,51 @@ def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
     """
     need(type(max_new_native_calls) is int and 0<=max_new_native_calls<=8,
          "JOINT_F_NATIVE_BUDGET")
-    need(type(environment_result) is dict and
-         environment_result.get("expected_game_build")==game_build,
-         "JOINT_F_ENVIRONMENT_BUILD_SCOPE")
-    compilation=environment_result["source_compilation"]
-    revision=compilation["simc_revision"]
-    root=pathlib.Path(compilation["stage_root"]).resolve(strict=True)
+
+    need(type(source_owned) is bool,"JOINT_F_SOURCE_OWNED_MODE")
+    recovering=source_owned and environment_result is None
     expected=pathlib.Path(sessions_root).resolve()/"_fresh_season_sources"/("wago_"+game_build)
-    need(root==expected and not pathlib.Path(compilation["stage_root"]).is_symlink()
-         and not root.parent.is_symlink(),"JOINT_F_STAGE_ROOT_SCOPE")
+    if recovering:
+        need(expected.is_dir(),"JOINT_F_RECOVERY_SOURCE_PENDING")
+        root=expected.resolve(strict=True)
+        need(root==expected and not expected.is_symlink() and not root.parent.is_symlink(),
+             "JOINT_F_STAGE_ROOT_SCOPE")
+    else:
+        need(type(environment_result) is dict and
+             environment_result.get("expected_game_build")==game_build,
+             "JOINT_F_ENVIRONMENT_BUILD_SCOPE")
+        compilation=environment_result["source_compilation"]
+        revision=compilation["simc_revision"]
+        root=pathlib.Path(compilation["stage_root"]).resolve(strict=True)
+        need(root==expected and not pathlib.Path(compilation["stage_root"]).is_symlink()
+             and not root.parent.is_symlink(),"JOINT_F_STAGE_ROOT_SCOPE")
     verified=find_verified_installed_season_environment(
         sessions_root,target_ilevel,expected_game_build=game_build,
         expected_installed_manifest_sha256=manifest_sha,exact_catalog_documents=True)
     need(verified is not None,"JOINT_F_ANCHOR_INSTALL_PENDING")
     doc,_=verified
+
     anchor=doc.get("official_F_physical_source")
+    if recovering:revision=doc["simc_revision"]
     need(doc["manifest_sha256"]==manifest_sha and doc["game_build"]==game_build
          and doc["target_ilevel"]==target_ilevel and doc["simc_revision"]==revision
          and type(anchor) is dict and environment_manifest._installed_F_source_consistent(doc)
          and (doc.get("trusted_budget_component_source_identities") or {}).get("F")=={
              "source_sha256":anchor["original_F_source_sha256"],"source_verification":"EXACT_NATIVE"},
          "JOINT_F_ANCHOR_SOURCE_DRIFT")
-    relation=environment_result.get("fresh_consumable_simc_effect_relation")
+
+    if recovering:
+        relation=_recover_joint_F_relation(root,doc)
+        need(relation is not None,"JOINT_F_RECOVERY_SOURCE_PENDING")
+        plan=consumable_simc_relation.plan_physical_native_measurements(
+            stage_root=root,relation=relation,build=game_build,simc_revision=revision)
+        environment_result={}
+    else:
+        relation=environment_result.get("fresh_consumable_simc_effect_relation")
+        plan=compilation["automatic_F_O_measurement_candidates_unadmitted"]
     loaded=consumable_simc_relation._load_native_item_source(
         stage_root=root,relation=relation,build=game_build,simc_revision=revision)
     need(loaded is not None,"JOINT_F_ORIGINAL_V281_PENDING")
-    plan=compilation["automatic_F_O_measurement_candidates_unadmitted"]
     need(plan.get("status")=="MEASURABLE_PHYSICAL_F_O_CANDIDATES_UNADMITTED"
          and type(plan.get("flask")) is list and 1<=len(plan["flask"])<=128,
          "JOINT_F_ORIGINAL_WORKLIST_PENDING")
@@ -4638,7 +4805,15 @@ def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
          [r["receipt_sha256"] for r in first["native_case_receipts"]]==
             anchor["v278_native_pair_receipt_sha256"],
          "JOINT_F_ORIGINAL_ANCHOR_REPLAY_DRIFT")
+
     observations=[{**first,"physical_item_native_source_unadmitted":asrc}]
+    scope_proof=None;direct={}
+    if source_owned:
+        scope_proof=_joint_flask_source_scope(root,relation,loaded,by_id,aid)
+        direct={r["physical_item_id"]:r for r in scope_proof["items"]}
+        def support(v):return sorted(k for k,n in v.items() if n>0)
+        if aid not in direct or direct[aid]["stats"]!=support(first["static_CHMV_candidate"]):
+            direct={}
     # Existing source-priority is measurement ordering, not proof that
     # lower ranks are interchangeable. Keep unmeasured options explicit.
     priority=_prioritize_highest_source_quality_F(plan["flask"])
@@ -4651,7 +4826,11 @@ def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
     # Restrict to same source-use class/expansion. Different stat directions
     # have different on-use spells; never merge their effect identities.
     for iid,src in sorted(by_id.items(),key=lambda x:(x[0] not in top,x[0])):
+
         if iid==aid:continue
+        if source_owned and iid not in direct:
+            pending.append({"physical_item_id":iid,"reason":"F_USE_EFFECT_COMPATIBILITY_PENDING"})
+            continue
         scope=src["flask_use_source_scope"]
         if any(scope.get(k)!=base_scope[k] for k in scope_keys) or not scope.get("on_use_spell_ids"):
             pending.append({"physical_item_id":iid,"reason":"DIFFERENT_SOURCE_USE_SCOPE"})
@@ -4688,7 +4867,7 @@ def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
     best={g["highest_observed_quality_item_id_unadmitted"]
           for g in groups["flask_quality_groups_observed_unadmitted"]
           if g["observed_strongest_effect_sufficient_quality_policy"] is True}
-    rows=[];evidence=[]
+    rows=[];evidence=[];compatible=[]
     for r in numeric["flask"]:
         iid=r["physical_item_id"]
         v=r["static_CHMV_vector_unadmitted"]
@@ -4705,13 +4884,22 @@ def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
             receipts=r["simc_native_receipt_sha256"],vector=v)
         rows.append({"token":r["simc_input_token"],"rating":dict(v),
                      "evidence_sha256":digest(canonical(s).encode("utf8"))})
+
         evidence.append({"physical_item_id":iid,"source":s,
                          "use_scope":r["flask_use_source_scope"]})
+        if source_owned and iid in direct:
+            if direct[iid]["stats"]==support(v):
+                compatible.append(r["simc_input_token"])
+            else:
+                pending.append({"physical_item_id":iid,"reason":"F_STATIC_DIRECTION_SOURCE_DRIFT"})
     need(any(r["token"]==anchor["simc_input_token"] and
              r["evidence_sha256"]==anchor["original_F_source_sha256"] for r in rows),
          "JOINT_F_ANCHOR_NOT_COMPARABLE_IN_OBSERVED_QUALITY")
+    if source_owned and anchor["simc_input_token"] not in compatible:compatible=[]
     identity={"game_build":game_build,"simc_revision":revision,
               "manifest_sha256":manifest_sha,"source_profile_sha256":psha,
+              **({"compatible_tokens":sorted(compatible),"compatibility_source":scope_proof}
+                 if source_owned else {}),
               "rows":sorted(rows,key=lambda r:r["token"]),
               "physical_sources":sorted(evidence,key=lambda r:r["physical_item_id"]),
               "pending":sorted(pending,key=lambda r:r["physical_item_id"])}

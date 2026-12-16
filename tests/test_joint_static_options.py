@@ -193,8 +193,17 @@ class JointOptions(unittest.TestCase):
         def compose(crafts,modes):
             return options._compose_selected_options(flask=flask,crafts=crafts,
                 intent={"flask":"locked","crafted":modes},fsource={})
+
         zero=compose([],{})
         self.assertEqual(zero["allowed_tokens"],[{"flask":"flask_a"}])
+        auto=options._compose_selected_options(flask=self.flasks(),crafts=[],
+            intent={"flask":"auto","crafted":{}},fsource={
+                "schema":"joint_single_environment_F_sources_v1",
+                "compatible_tokens":["flask_a","flask_b"],
+                "compatibility_source":{"status":"JOINT_F_DIRECT_SOURCE_SCOPE_PROJECTED"},
+                "pending":[]})
+        self.assertTrue(auto["auto_flask_scope_resolved"])
+        self.assertEqual(auto["allowed_tokens"],[{"flask":"flask_a"},{"flask":"flask_b"}])
         self.assertEqual(zero["status"],"SOURCE_OWNED_OPTIONS_PREPARED")
         left,root,other,_=self.craft()
         # Independent second selected slot, different physical ID.
