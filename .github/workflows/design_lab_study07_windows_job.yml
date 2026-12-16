@@ -1,0 +1,37 @@
+name: Design Lab Study07 Windows ownership probe
+on:
+  push:
+    branches: [research/design-lab182-static-native-20261215]
+    paths: ['.github/workflows/design_lab_study07_windows_job.yml']
+permissions:
+  contents: read
+jobs:
+  windows-lock-job:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12','3.14']
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: da520edb992edf018120cebfa322166a281fbe75
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Extract exact existing lock and test isolated OS primitives
+        run: |
+          python -c "import pathlib,subprocess; pathlib.Path('v106_exact.py').write_bytes(subprocess.check_output(['git','-C','baseline','show','HEAD:runner/v106_user_session_controller.py']))"
+          python integration_probes/design_lab_study07_windows_job.py v106_exact.py study07.json
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: designlab-study07-python-${{ matrix.python }}
+          path: study07.json
+          if-no-files-found: warn
