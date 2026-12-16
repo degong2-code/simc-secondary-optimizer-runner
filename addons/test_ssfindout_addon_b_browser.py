@@ -240,10 +240,51 @@ def main():
                         selected:[...document.querySelectorAll('#addon-b-candidates input:checked')].map(e=>e.id),
                         preparationCalls:window.addonBPreparationCalls,
                         clicks:window.addonBConvertClicks,requests:window.addonBConvertTrace,
+                        pointerTrace:window.addonBPointerTrace||[],
                         coreBusy:state.busy,coreRunning:state.running,
                         pendingStart:!!state.pendingStartId,uncertain:!!state.executionStatusUncertain};
                 """)
-            click("addon-b-convert")
+            # The prior run returned from element.click() without delivering
+            # even a trusted click to this button. Check settled hit geometry
+            # and use a single real viewport pointer click, with no implicit
+            # WebDriver element scrolling or second mutating click.
+            from selenium.webdriver.common.actions.action_builder import ActionBuilder
+            target=find("addon-b-convert")
+            driver.execute_script("""
+                window.addonBPointerTrace=[];
+                for(const type of ['pointerdown','pointerup','click']){
+                    document.addEventListener(type,e=>{
+                        if(window.addonBPointerTrace.length<12)window.addonBPointerTrace.push({
+                            type:e.type,trusted:e.isTrusted,target:e.target.id||e.target.tagName,
+                            x:e.clientX,y:e.clientY});
+                    },true);
+                }
+                arguments[0].scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+            """,target)
+            def hit_geometry():
+                return driver.execute_script("""
+                    const e=arguments[0],r=e.getBoundingClientRect();
+                    const x=Math.floor((Math.max(0,r.left)+Math.min(innerWidth,r.right))/2);
+                    const y=Math.floor((Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2);
+                    const hit=document.elementFromPoint(x,y);
+                    return {ok:e.isConnected&&!e.disabled&&!!hit&&(hit===e||e.contains(hit)),
+                        x,y,rect:r.toJSON(),scrollY,hit:hit?.id||hit?.tagName};
+                """,target)
+            previous=None
+            stable_count=0
+            def settled(_):
+                nonlocal previous,stable_count
+                sample=hit_geometry()
+                stable_count=stable_count+1 if sample["ok"] and sample==previous else 0
+                previous=sample
+                return sample if stable_count>=2 else False
+            point=WebDriverWait(driver,8,poll_frequency=.1).until(settled)
+            pointer=ActionBuilder(driver,duration=0)
+            pointer.pointer_action.move_to_location(point["x"],point["y"])
+            pointer.perform()
+            assert hit_geometry()==point,("B_CONVERT_POINTER_TARGET_MOVED",point,hit_geometry())
+            pointer.pointer_action.click()
+            pointer.perform()
             try:
                 wait.until(lambda d:"변환 완료 2개" in find("addon-b-status").text
                     or "확인 필요" in find("addon-b-status").text)
