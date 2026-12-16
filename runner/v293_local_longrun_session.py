@@ -709,7 +709,9 @@ def _result_projection(folder,saved,report,result):
                if "experimental_profileset_group" in report else {}),
             **({"profileset_parallel_execution":report["experimental_profileset_parallel"]}
                if "experimental_profileset_parallel" in report else {}),
-            **({"joint_group_execution":report["joint_group_execution"]}
+            **({"joint_group_execution":report["joint_group_execution"],
+                "joint_scope":{"verified_tuple_count":len(report["joint_proposal_identity"]["source_owned_compatibility"]["allowed_tokens"]),
+                               "pending_count":len(report["joint_proposal_identity"]["source_owned_compatibility"]["pending"])}}
                if "joint_group_execution" in report else {}),
             "confirmed_selected_pair_95":report.get("confirmed_selected_pair_95"),
             "selected_from_multiple_candidates":True,

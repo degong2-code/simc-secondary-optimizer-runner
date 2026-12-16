@@ -51,6 +51,21 @@ class AddonB(unittest.TestCase):
             a.campaign_status(self.folder)
         self.assertEqual(b.read_plan(self.folder)[0]["state"],"PENDING")
 
+    def test_joint_intent_survives_each_talent_child(self):
+        self.request["controls"].update(
+            report_options={"report_details":False,"collect_action_sequence":False},
+            research_profileset_group_size=64,research_cubic24=True,
+            joint_static_intent={"flask":"auto","crafted":{}})
+        before=copy.deepcopy(self.request)
+        plans=b.plan_candidates(self.request,[PAIRS,ALT],converter=self.converter)
+        self.assertEqual(len(plans),2)
+        for plan in plans:
+            self.assertEqual(plan["start_request"]["controls"]["joint_static_intent"],
+                             before["controls"]["joint_static_intent"])
+        self.assertNotEqual(plans[0]["controls"]["talents"],plans[1]["controls"]["talents"])
+        self.assertEqual(self.request,before)
+        self.jobs.longrun_prepare.assert_not_called()
+
     def test_shared_lifecycle_two_independent_results(self):
         self.create(self.folder,self.request,[PAIRS,ALT])
         with mock.patch.object(a,"verify_exact_two",side_effect=AssertionError("A constraint in B")):

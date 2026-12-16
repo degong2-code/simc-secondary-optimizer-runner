@@ -9897,7 +9897,7 @@ function jointAllocationLabels(candidate){
     return {label:slotNames[opt.owner]||opt.owner,value:stats,token:opt.token};
   });
 }
-function renderJointAllocation(candidate){
+function renderJointAllocation(candidate,scope){
   const root=$("joint-result-options");if(!root)return;
   root.replaceChildren();const rows=jointAllocationLabels(candidate);root.hidden=!rows.length;
   if(!rows.length)return;
@@ -9906,6 +9906,11 @@ function renderJointAllocation(candidate){
     const row=designNode("div","joint-result-row");
     const value=designNode("strong","",item.value);value.title=item.token;
     row.append(designNode("span","",item.label),value);root.append(row);
+  }
+  if(Number.isInteger(scope?.verified_tuple_count)&&Number.isInteger(scope?.pending_count)){
+    const label="검증된 배정 조합 "+number(scope.verified_tuple_count)+"개"+
+      (scope.pending_count?" · 보류 증거 "+number(scope.pending_count)+"건 제외":"");
+    root.append(designNode("small","hint",label));
   }
 }
 function renderResult(payload,scope="") {
@@ -9924,7 +9929,7 @@ function renderResult(payload,scope="") {
     scope==="saved"?"이전 저장 관측 · 이번 실행 완료 결과 아님":"",
     state.viewedSession?"저장된 과거 계산 기준":state.budgetPreviewDirty?"현재 입력과 다른 계산 조건":""].filter(Boolean).join(" · ");
   const best=r.observed_first_choice;
-  renderJointAllocation(best);
+  renderJointAllocation(best,payload.joint_scope);
   const total=r.final_T;
   $("dps").textContent=number(best.observed_dps_mean,1);
   $("sem").textContent=number(best.simc_sem,2);

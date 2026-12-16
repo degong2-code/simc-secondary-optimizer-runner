@@ -222,6 +222,17 @@ def main():
             controls.update(driver.execute_script("return readExecutionReviewControls()"))
             click(review.find_element(By.TAG_NAME,"summary"))
             print("LAB155_EXECUTION_CONTROLS_BROWSER_PASS",flush=True)
+            # Actual ordinary flask checkbox, no default auto or new POST.
+            driver.execute_script("designSetTask('enhance')")
+            toggle=driver.find_element(By.ID,"joint-flask-auto")
+            assert not toggle.is_selected()
+            click(toggle)
+            assert driver.execute_script("return jointIntentForControls({embellishments:[]})")=={
+                "flask":"auto","crafted":{}}
+            click(toggle)
+            assert driver.execute_script("return jointIntentForControls({embellishments:[]})") is None
+            driver.execute_script("designSetTask('character')")
+            print("JOINT_ORDINARY_FLASK_ACTUAL_CHROME_PASS Native=0",flush=True)
             # Exact existing season selection ownership is tested elsewhere.
             # Here supply a synthetic catalogue and typed request, while the
             # actual addon browser code, API, token and SQLite are unchanged.
@@ -535,6 +546,38 @@ def main():
                     assert r["item_id"]=={"wrists":101,"feet":102}[r["slot"]]
                     assert r["ilevel"]==334 and r["options"]["crafted_stats"]=="49/36"
             print("ADDON_A_SHARED_SLOT_EFFECT_POOL_ACTUAL_CHROME_PASS physical_assignments=4 Native=0")
+            # Exercise the new real visible toggle and resulting per-child
+            # intent through the same HTTP/SQLite planner. No DPS is started.
+            driver.execute_script("""
+                window.jointRequest=arguments[0];
+                window.jointRequest.controls.report_options={report_details:false,collect_action_sequence:false};
+                window.jointRequest.controls.research_profileset_group_size=64;
+                window.jointRequest.controls.research_cubic24=true;
+                buildRequest=()=>window.jointRequest;
+            """,copy.deepcopy(shared_request))
+            auto=driver.find_element(By.ID,"addon-a-auto-craft-stats")
+            assert not auto.is_selected()
+            click(auto)
+            assert auto.is_selected()
+            assert all(not el.is_displayed() for el in driver.find_elements(By.CSS_SELECTOR,
+                '#addon-a-shared-crafts [data-field="stat_a"],#addon-a-shared-crafts [data-field="stat_b"]'))
+            old_paths=set(pathlib.Path(home).rglob("campaign.sqlite3"))
+            click(primary)
+            consent(False,"조합 계산 시작")
+            wait.until(lambda d:len(d.execute_script("return window.sharedConsent"))==2)
+            wait.until(lambda d:"계산 시작 취소" in d.execute_script("return document.getElementById('addon-a-status').textContent"))
+            new_paths=set(pathlib.Path(home).rglob("campaign.sqlite3"))-old_paths
+            assert len(new_paths)==1
+            with sqlite3.connect(new_paths.pop()) as db:
+                joint_plans=[json.loads(x[0]) for x in db.execute("SELECT plan FROM candidates ORDER BY ordinal")]
+            valid_joint=[p for p in joint_plans if p["status"]=="PENDING_CORE_SOURCE_VALIDATION"]
+            assert len(valid_joint)==4
+            for p in valid_joint:
+                assert p["controls"]["joint_static_intent"]=={"flask":"locked","crafted":{
+                    r["slot"]:"auto" for r in p["controls"]["embellishments"]}}
+            click(auto)
+            assert not auto.is_selected()
+            print("JOINT_ADDON_A_AUTO_CRAFT_ACTUAL_CHROME_PASS physical_assignments=4 Native=0",flush=True)
             # Distinct-slot preview counts include possible 0/1 rows only as
             # an upper bound. With A pinned here: 4 pairs + 2 single rows.
             assert "최대 6조합" in driver.find_element(By.CSS_SELECTOR,

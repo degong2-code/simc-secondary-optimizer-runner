@@ -937,3 +937,6 @@ body:not([data-lab160-history="true"])[data-lab160-result-owner="a"] #result-pan
 .joint-result-row{display:flex;justify-content:space-between;gap:10px;font-size:12px;line-height:1.4}
 .joint-result-row strong{text-align:right;overflow-wrap:anywhere}
 .joint-alt-options{white-space:normal;overflow-wrap:anywhere;font-size:11px}
+
+[data-shared-slot][data-joint-craft-auto="true"] label:has(>select[data-field="stat_a"]),[data-shared-slot][data-joint-craft-auto="true"] label:has(>select[data-field="stat_b"]){display:none}
+.joint-inline-mode[hidden]{display:none}

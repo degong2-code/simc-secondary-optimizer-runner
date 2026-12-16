@@ -373,7 +373,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     document.getElementById("equipment-trinket-available").hidden=toggleT.checked;
     for(const b of document.querySelectorAll("#equipment-trinket-grid [data-addon-candidate]")) {const id=Number(b.dataset.itemId);b.disabled=Boolean(stale||busy||running||cancelPending);const pin=trinkets.get(id)?.lock===true;b.dataset.addonLocked=String(pin);b.querySelector(".inline-item-mark").textContent=pin?"고정":trinkets.has(id)?"":"+";} 
     toggleT.disabled=toggleC.disabled=busy||running||cancelPending;
-    autoCraftStats.disabled=busy||running||cancelPending;
+    autoCraftStats.disabled=busy||running||cancelPending||state.busy||state.running;
     autoCraftLabel.hidden=!isC()||!toggleC.checked;
     updateRail83(n,pool.size);
   }
@@ -698,7 +698,14 @@ document.addEventListener("DOMContentLoaded",()=>{
   const sharedActions=node('div','','actions lab-shared-actions');sharedActions.append(sharedSlotSelect,sharedAdd);
   const sharedHint=node('p','부위를 추가하면 대표 제작장비를 자동 지정합니다. 장비는 변경할 수 있으며, 레벨·스탯과 비교할 장식 효과를 설정하세요.','hint');
   const sharedSerialization=node('div');sharedSerialization.id='addon-a-shared-serialization';sharedSerialization.hidden=true;
-  sharedRoot.append(sharedTitle,sharedHint,sharedActions,sharedSlotList,sharedSerialization);
+  sharedRoot.append(sharedTitle,autoCraftLabel,sharedHint,sharedActions,sharedSlotList,sharedSerialization);
+  // The old campaign editor is no longer the visible craft owner.
+  // Keep the toggle alongside the actual shared-slot templates.
+  autoCraftStats.addEventListener("change",()=>{
+    if(draftLocked())return;
+    for(const t of sharedSlots.values())syncAutoCraftAnchor(t);
+    updateCompact();
+  });
   cDetails.insertBefore(sharedRoot,craftSelected);
   function craftRowKey(r){
     // Property insertion order is not a physical item difference.
@@ -742,6 +749,13 @@ document.addEventListener("DOMContentLoaded",()=>{
     }
     return best?.item_id??'';
   }
+  function syncAutoCraftAnchor(t){
+    if(autoCraftStats.checked&&(!t.a.value||!t.b.value||t.a.value===t.b.value)){
+      t.a.value=t.a.value||"crit";
+      if(!t.b.value||t.b.value===t.a.value)t.b.value=t.a.value==="haste"?"crit":"haste";
+    }
+    t.card.dataset.jointCraftAuto=String(autoCraftStats.checked);
+  }
   function addSharedSlot(slot){
     if(!slot||draftLocked()||sharedSlots.has(slot))return;
     try{
@@ -768,6 +782,7 @@ document.addEventListener("DOMContentLoaded",()=>{
         choiceItems:state.seasonGear?.choices?.selectable_stat_craft,
         choiceEffects:state.seasonGear?.embellishments??state.options?.embellishments,
         choiceScope:currentScope()});sharedSlotList.append(card);
+      syncAutoCraftAnchor(sharedSlots.get(slot));
       body.addEventListener('change',()=>updateCompact());draw(true);
     }catch(e){craftNotice.textContent=e.message;}
   }
@@ -795,7 +810,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   function refreshSharedRows(force=false,context=null){
     const occupied=sharedOccupied();
-    const signature=JSON.stringify([currentScope(),[...occupied].sort(),[...sharedEffects],
+    for(const t of sharedSlots.values())syncAutoCraftAnchor(t);
+    const signature=JSON.stringify([currentScope(),autoCraftStats.checked,[...occupied].sort(),[...sharedEffects],
       [...sharedSlots].map(([s,t])=>[s,t.item.value,t.level.value,t.a.value,t.b.value]),currentCraftedDefaultIlevel()]);
     if(!force&&signature===sharedSignature&&sharedGear===state.seasonGear)return;
     sharedSignature=signature;sharedGear=state.seasonGear;sharedRows=[];sharedIssue='';
