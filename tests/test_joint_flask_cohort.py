@@ -86,7 +86,6 @@ class JointFlaskCohort(unittest.TestCase):
                     return_value=object()) as load, \
              mock.patch.object(env.consumable_simc_relation,"_resolve_loaded_native_item",
                     side_effect=lambda **kw:self.source[kw["item_id"]]), \
-
              mock.patch.object(env.native_effect_pair,"measure",side_effect=measure) as native, \
              mock.patch.object(env,"_joint_flask_source_scope",return_value=scope) as source_scope:
             out=env.prepare_joint_flask_cohort(sessions_root=self.base,game_build=self.build,
