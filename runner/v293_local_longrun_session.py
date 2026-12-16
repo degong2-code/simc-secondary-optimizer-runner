@@ -637,7 +637,8 @@ def user_result(report):
             "simc_sem":alt["dps_sem"],
             "observed_dps_loss_pct":100.0*alt["observed_relative_dps_loss"],
             "rating_moved_fraction_B":alt["fraction_B_moved"],
-            "pairwise_95_label": alt["label"]
+            "pairwise_95_label": alt["label"],
+            **({"joint":alt["joint"]} if "joint" in alt else {})
         })
     return {
         "confidence_level":0.95, "global_optimum_proven":False,
@@ -647,7 +648,8 @@ def user_result(report):
             "absolute_rating_T":best,
             "percent_of_final_T":{k:100.0*v/T for k,v in best.items()},
             "observed_dps_mean":summary["observed_best_dps"],
-            "simc_sem":summary["observed_best_sem"]},
+            "simc_sem":summary["observed_best_sem"],
+            **({"joint":summary["observed_best_joint"]} if "observed_best_joint" in summary else {})},
         "observed_unique_candidates":summary["observed_unique_targets"],
         "material_near_alternatives":alternatives,
         # Display-only metadata from the saved summary. Never invent a
@@ -686,6 +688,8 @@ def _result_projection(folder,saved,report,result):
                if "experimental_profileset_group" in report else {}),
             **({"profileset_parallel_execution":report["experimental_profileset_parallel"]}
                if "experimental_profileset_parallel" in report else {}),
+            **({"joint_group_execution":report["joint_group_execution"]}
+               if "joint_group_execution" in report else {}),
             "confirmed_selected_pair_95":report.get("confirmed_selected_pair_95"),
             "selected_from_multiple_candidates":True,
             "global_optimum_proven":False}
@@ -913,7 +917,10 @@ def result_context(folder, *, include_result=False):
         "scout_iterations_per_CHMV":selected_scout_iterations(saved),
         "simc_reported_revision":native.get("native_revision"),
         "candidate":{"iterations":row["iterations"],"samples":row["samples"],
-                     "phase":row["phase"],"case_key":row["case_key"]},
+                     "phase":row["phase"],"case_key":row["case_key"],
+                     **({"joint_allocation":row["joint_allocation"],
+                         "joint_native_options":row["joint_native_options"]}
+                        if "joint_allocation" in row else {})},
         "accepted_input_choices":accepted_input_choices(assignments),
         "saved_budget_context":saved_budget,
         "profile_settings":{k:assignments.get(k) for k in profile_fields},

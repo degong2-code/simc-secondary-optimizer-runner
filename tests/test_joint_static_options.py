@@ -379,6 +379,23 @@ class JointOptions(unittest.TestCase):
                 replay=runner.run(joint,DECLARED_F,binary,result_dir,cache_only=True,**kwargs)
                 self.assertEqual(replay["completed_cases"],64)
                 self.assertEqual(process.call_count,4)
+                # Read-only export path uses saved batch and actual winning
+                # child's assignments, not the installed anchor flask.
+                import lab152_saved_group_result as export
+                rows=runner._load_journal(result_dir/"V291_JOURNAL.jsonl")
+                win=next(row for row in rows if row["case_key"]==
+                    done["summary"]["observed_best_joint"]["case_key"])
+                ident={"simc_binary_sha256":bound["binary_sha256"],"simc_revision":bound["revision"]}
+                saved={"native_budget":64,"research_parallel_workers":8,"joint_execution":True}
+                snapshot={str(path):path.read_bytes() for path in result_dir.rglob("*") if path.is_file()}
+                for row in (rows[0],rows[1],win):
+                    native,profile,evidence=export.resolve(result_dir,rows,row,ident,saved,done)
+                    self.assertEqual(native["joint_native_options"],row["joint_native_options"])
+                    self.assertEqual(cache.digest(profile),evidence["ordinary_input_sha256"])
+                    for opt in row["joint_allocation"]["options"]:
+                        self.assertIn(opt["owner"]+"="+opt["token"],profile.decode().splitlines())
+                self.assertEqual(snapshot,{str(path):path.read_bytes() for path in result_dir.rglob("*") if path.is_file()})
+                self.assertEqual(process.call_count,4)
                 # Alter original executed bytes: no retry and no new launch.
                 batch=result_dir/"groups"/"group_00000"/"attempt_000001"/"input.simc"
                 batch.write_bytes(batch.read_bytes()+b"# tamper\n")

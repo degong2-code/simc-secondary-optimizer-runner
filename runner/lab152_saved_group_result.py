@@ -40,7 +40,20 @@ def resolve(output, rows, winner, identity, saved, report):
     workers=saved.get("research_parallel_workers")
     parallel_mode=seal.get("experimental_profileset_parallel")
     execution_schema=group.SCHEMA
-    if workers is not None:
+    joint_mode=seal.get("joint_group_execution")
+    joint_identity=seal.get("joint_proposal_identity")
+    if joint_mode is not None:
+        import joint_static_group as joint_group
+        import joint_static_runtime as joint
+        need(type(joint_identity) is dict and saved.get("joint_execution") is True and
+             parallel_mode is None and joint_identity["base_context_sha256"]==cache.digest(ctx) and
+             report.get("joint_proposal_identity")==joint_identity,"JOINT_SESSION_BINDING")
+        workers=1 if workers is None else workers
+        _,expected_mode=joint_group.select(ctx["revision"],workers,joint_mode)
+        shown=report.get("joint_group_execution",{})
+        need(all(shown.get(k)==v for k,v in expected_mode.items()),"JOINT_SESSION_BINDING")
+        execution_schema=joint_group.SCHEMA
+    elif workers is not None:
         import parallel_extended_contract as parallel_contract
         need(type(parallel_mode) is dict,"PARALLEL_SESSION_BINDING")
         parallel,expected_mode=parallel_contract.select(ctx["revision"],workers,parallel_mode)
@@ -76,7 +89,13 @@ def resolve(output, rows, winner, identity, saved, report):
          0<=slot<n and len(results)==len(keys)==len(hashes)==n and
          len(set(keys))==n and type(attempt_id) is int and attempt_id>0,
          "GROUP_MANIFEST")
-    if workers is not None:
+    if joint_mode is not None:
+        need(manifest.get("workers")==workers and manifest.get("child_threads")==1 and
+             manifest.get("joint_context_sha256")==cache.digest(joint_identity) and
+             manifest.get("allocation_sha256")==[
+                 r["joint_allocation"]["allocation_sha256"] for r in rows[start:start+n]],
+             "JOINT_MANIFEST")
+    elif workers is not None:
         need(manifest.get("workers")==workers and manifest.get("child_threads")==1 and
              manifest.get("legacy_source_sha256")==group.sha(pathlib.Path(group.__file__).read_bytes()),
              "PARALLEL_MANIFEST")
@@ -92,11 +111,33 @@ def resolve(output, rows, winner, identity, saved, report):
          "BATCH_BINDING")
     # Bind all logical rows to the committed group, without reparsing every
     # child's JSON2 or rereading the potentially large stdout/stderr.
+    owner_rows=[];flask_rows=[]
     for i,(plan,native) in enumerate(zip(plans,results)):
         r=rows[start+i]
         key=group.sha(group.canonical({"schema":execution_schema,"batch":batch_sha,
                                        "slot":i,"ordinary_key":keys[i],
                                        **({"workers":workers} if workers is not None else {})}))
+        if joint_mode is not None:
+            w=r["joint_allocation"]
+            tokens={q["owner"]:q["token"] for q in w["options"]}
+            need(joint.geometry.digest({k:v for k,v in w.items() if k!="allocation_sha256"})==
+                 w["allocation_sha256"] and w["domain_sha256"]==joint_identity["domain_sha256"] and
+                 len(tokens)==len(w["options"]) and
+                 set(tokens)==set(joint_identity["selected_tokens"]) and
+                 any(tokens==allowed for allowed in joint_identity["source_owned_compatibility"]["allowed_tokens"]) and
+                 joint.vector(r["v092_base_target"])==tuple(w["base"]) and
+                 joint.vector(r["final_T"])==tuple(w["final"]) and
+                 native["joint_native_options"]==r["joint_native_options"] and
+                 native["joint_native_options"]["allocation_sha256"]==w["allocation_sha256"],
+                 "JOINT_ROW_ALLOCATION")
+            for owner,token in tokens.items():
+                joint._validate_replacement(owner,joint_identity["selected_tokens"][owner],token)
+            f=dict(zip(numeric.STATS,w["flask"]))
+            need(native["flask_F_component"]==f and
+                 all(native["raw_gear_override"][s]+f[s]==r["final_T"][s]+
+                     (ctx.get("external_trinkets") or {}).get("known_vector",{}).get(s,0)
+                     for s in numeric.STATS),"JOINT_ROW_STATIC_ACCOUNTING")
+            owner_rows.append(tokens);flask_rows.append(f)
         if workers is not None:
             threads=workers if i==0 else 1
             need(type(native.get("actual_threads")) is int and native["actual_threads"]==threads and
@@ -123,9 +164,10 @@ def resolve(output, rows, winner, identity, saved, report):
     need(len({r["simc_seed"] for r in results})==n,"GROUP_SEEDS")
     native=results[slot]
     lines=batch.decode("utf8").splitlines()
-    # Exact make_batch suffix: two settings then four gear assignments and
-    # one destination for each child. Original parent is the prefix.
-    cut=len(lines)-2-5*(n-1)
+    # Historical suffix remains exactly 5 rows/child. Joint mode adds
+    # each explicit F/P assignment, including unchanged values.
+    width=5+(len(owner_rows[0]) if joint_mode is not None else 0)
+    cut=len(lines)-2-width*(n-1)
     need(cut>0 and lines[cut:cut+2]==
          ["profileset_work_threads=1","profileset_init_threads=1"],"BATCH_SHAPE")
     base=lines[:cut]
@@ -133,6 +175,9 @@ def resolve(output, rows, winner, identity, saved, report):
         need([l for l in base if l.startswith("threads=")]==[f"threads={workers}"],
              "PARALLEL_BATCH_THREADS")
     parent=numeric.input_parts("\n".join(base)+"\n")
+    if joint_mode is not None:
+        need(joint._settings("\n".join(base)+"\n",owner_rows[0])==owner_rows[0],
+             "JOINT_PARENT_OPTIONS")
     destinations=[l[6:] for l in base if l.startswith("json2=")]
     need(len(destinations)==1,"BATCH_DESTINATION")
     # Use the recorded path syntax even for a copied Windows session.
@@ -148,18 +193,21 @@ def resolve(output, rows, winner, identity, saved, report):
     need(original_output.parts[-4:]==output.parts[-4:],"BATCH_SESSION_PATH")
     ratings=parent["gear_override"]
     for i in range(1,n):
-        offset=cut+2+5*(i-1)
+        offset=cut+2+width*(i-1)
         prefix='profileset."candidate_%03d"+=' % i
         gear=results[i]["raw_gear_override"]
         expected=[prefix+"gear_"+s+"="+str(gear[s]) for s in numeric.STATS]
+        if joint_mode is not None:
+            expected.extend(prefix+owner+"="+token for owner,token in sorted(owner_rows[i].items()))
         expected.append(prefix+"json2="+str(original.parent/("case_%03d.json"%i)))
-        need(lines[offset:offset+5]==expected,"BATCH_CHILD_PROJECTION")
+        need(lines[offset:offset+width]==expected,"BATCH_CHILD_PROJECTION")
         if i==slot:
             ratings=gear
     need(ratings==native["raw_gear_override"] and
          parent["gear_override"]==results[0]["raw_gear_override"],"WINNER_RATING")
+    flask=flask_rows[slot] if joint_mode is not None else seal["flask_F"]
     for s in numeric.STATS:
-        need(ratings[s]+seal["flask_F"][s]==winner["final_T"][s]+
+        need(ratings[s]+flask[s]==winner["final_T"][s]+
              (ctx.get("external_trinkets") or {}).get("known_vector",{}).get(s,0),
              "STATIC_ACCOUNTING")
     proposed_path=original_output/"cases"/("case_%05d"%index)/"native"/"result.json"
@@ -172,6 +220,8 @@ def resolve(output, rows, winner, identity, saved, report):
             line="json2="+str(proposed_path)
         elif key=="threads" and workers is not None:
             line="threads=1"
+        elif joint_mode is not None and key in owner_rows[slot]:
+            line=key+"="+owner_rows[slot][key]
         proposed.append(line)
     profile=("\n".join(proposed)+"\n").encode("utf8")
     need(group.sha(profile)==hashes[slot],"ORDINARY_PROPOSAL_HASH")
@@ -183,7 +233,7 @@ def resolve(output, rows, winner, identity, saved, report):
          "iterations":winner["iterations"],"input_sha256":batch_sha,
          "simc_binary_sha256":ctx["binary_sha256"],"scenario_digest":ctx["scenario_digest"],
          "native_revision":ctx["revision"],"raw_gear_override":ratings,
-         "static_flask_F_vector":seal["flask_F"],
+         "static_flask_F_vector":flask,
          "v091_expected_temporary_enchant":ctx["oil_temporary_enchant"],
          "v091_oil_hands":ctx["oil_hands"],"v091_declaration_O":ctx["oil_vector"],
          "v092_base_B":ctx["base_B"],"v092_final_T":ctx["approved_final_T"]}
@@ -193,6 +243,9 @@ def resolve(output, rows, winner, identity, saved, report):
             s:winner["final_T"][s]+ctx["external_trinkets"]["known_vector"][s]
             for s in numeric.STATS}
     actual,doc=durable.oil.ingest_native_bytes(request,observed)
+    if joint_mode is not None:
+        request["joint_allocation"]=winner["joint_allocation"]
+        actual["joint_native_options"]=joint.accept_options(request,doc)
     opts=doc["sim"]["options"]
     actual["simc_seed"]=opts["seed"]
     threads=(workers if slot==0 else 1) if workers is not None else 1

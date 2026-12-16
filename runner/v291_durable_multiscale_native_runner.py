@@ -328,7 +328,8 @@ def _summary(observations, context):
         by_target={}
         for row in observations:
             key=constraints.key(row["final_T"])
-            if key not in by_target or row["iterations"]>by_target[key]["iterations"]:
+            if key not in by_target or (row["iterations"],row["case_key"])>(
+                    by_target[key]["iterations"],by_target[key]["case_key"]):
                 by_target[key]=row
         def actual_options(target):
             row=by_target[constraints.key(target)]

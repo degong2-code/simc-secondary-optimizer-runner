@@ -67,6 +67,8 @@ MANDATORY=(
     "runner/joint_static_domain.py",
     "runner/joint_static_method_policy.py",
     "runner/joint_static_options.py",
+    "runner/joint_static_runtime.py",
+    "runner/joint_static_group.py",
     "runner/v217_stage_execution_engine.py",
     "runner/v218_v098_profile_stage_adapter.py",
     "runner/v094_durable_inclusive_adaptive_runner.py",
