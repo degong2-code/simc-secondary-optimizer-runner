@@ -28,6 +28,31 @@ class RealHTTPPageOffline(unittest.TestCase):
         cls.head={"x-simc-local-token":"ui-offline-token",
                   "origin":"http://127.0.0.1:8765"}
 
+    def test_cpu_worker_suggestion_is_advisory_and_preserves_explicit_request(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+state.parallelSupportedWorkers=[2,3,4,8,16];
+state.parallelContract='native_result_validated_v2';
+node('revision').value='a'.repeat(40);
+node('execution-report-mode').value='lean';node('execution-profileset-size').value='64';node('execution-search-method').value='cubic24';
+const workers=node('execution-parallel-workers');workers.options=[1,2,3,4,8,16].map(n=>({value:String(n)}));workers.value='16';
+for(const [cap,physical,expected] of [[1,null,null],[2,2,1],[3,3,2],[4,4,3],[8,4,4],[16,8,8],[16,16,8],[16,null,8],[32,16,16],[32,8,8],[8,9,4],[8,'4',4],[8,0,4]]){
+  state.parallelCpuCapacity=cap;state.parallelCpuTopology={available_logical:cap,available_physical:physical};syncParallelRevisionAvailability();
+  const t=node('execution-parallel-capacity').textContent;
+  assert.equal(suggestedParallelWorkers(cap,physical),expected);
+  if(expected===null)assert(!t.includes('여유 우선 제안'));else assert(t.includes('여유 우선 제안 '+expected+'개(추정)'));
+  assert.equal(workers.value,'16');
+  for(const o of workers.options)assert.equal(o.disabled,Number(o.value)>cap);
+}
+state.parallelCpuCapacity=16;state.parallelCpuTopology={available_physical:8};syncParallelRevisionAvailability();
+assert.equal(readExecutionReviewControls().research_parallel_workers,16);
+workers.value='8';syncParallelRevisionAvailability();assert.equal(readExecutionReviewControls().research_parallel_workers,8);
+workers.value='1';syncParallelRevisionAvailability();assert(!Object.hasOwn(readExecutionReviewControls(),'research_parallel_workers'));
+state.parallelSupportedWorkers=[2,3,4];syncParallelRevisionAvailability();assert(node('execution-parallel-capacity').textContent.includes('여유 우선 제안 4개'));
+node('revision').value='a';syncParallelRevisionAvailability();assert(!node('execution-parallel-capacity').textContent.includes('여유 우선 제안'));assert(node('execution-parallel-capacity').textContent.includes('전체 SimC revision'));
+node('revision').value='a'.repeat(40);node('execution-search-method').value='legacy';syncParallelRevisionAvailability();assert(!node('execution-parallel-capacity').textContent.includes('여유 우선 제안'));
+""")
+
     def test_generic_season_module_selection_import_restore_and_stale_scope(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""

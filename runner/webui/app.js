@@ -1702,6 +1702,14 @@ function parallelSupportedWorkers(){
   const declared=state.parallelSupportedWorkers;
   return Array.isArray(declared)?[2,3,4,8,16].filter(n=>declared.includes(n)):[2,3,4];
 }
+// Display-only heuristic: leave logical capacity for other work, prefer
+// observed physical capacity when available. Never change the saved choice.
+function suggestedParallelWorkers(cap,physical){
+  if(!Number.isSafeInteger(cap)||cap<2)return null;
+  const ceiling=Math.max(1,Math.min(cap-1,
+    Number.isSafeInteger(physical)&&physical>=1&&physical<=cap?physical:Math.floor(cap/2)));
+  return Math.max(1,...parallelSupportedWorkers().filter(n=>n<=ceiling));
+}
 // Lab191: visible controls share the existing exact request fields.
 function executionSettingsConflict191(){
   const mode=$("execution-report-mode"), group=$("execution-profileset-size"), method=$("execution-search-method"), workers=$("execution-parallel-workers");
@@ -1722,8 +1730,12 @@ function syncParallelRevisionAvailability(){
   }
   const physical=state.parallelCpuTopology?.available_physical;
   const coreText=Number.isInteger(physical)&&physical>=1&&physical<=cap?" · 가용 물리 코어 "+physical+"개":" · 물리 코어 미확인";
-  $("execution-parallel-capacity").textContent=!cubic?"개별/기존 적응형: 단일 작업자 적용"+(workers.value!=="1"?" · Cubic64 선택값 "+workers.value+"개 유지":""):
-    "가용 논리 코어 "+cap+"개"+coreText+(supported?"":" · 전체 SimC revision 필요 · 1개(단일) 선택 가능");
+  const recommendation=cubic&&supported?suggestedParallelWorkers(cap,physical):null;
+  const capacityNote=$("execution-parallel-capacity");
+  capacityNote.textContent=!cubic?"개별/기존 적응형: 단일 작업자 적용"+(workers.value!=="1"?" · Cubic64 선택값 "+workers.value+"개 유지":""):
+    "가용 논리 코어 "+cap+"개"+coreText+(supported?"":" · 전체 SimC revision 필요 · 1개(단일) 선택 가능")+
+    (recommendation!==null?" · 여유 우선 제안 "+recommendation+"개(추정)":"");
+  capacityNote.title=recommendation===null?"":"가용 논리 코어보다 적고, 확인된 물리 코어 이하인 지원 작업자 수를 제안합니다. 물리 코어 미확인 시 논리 코어의 절반을 기준으로 합니다. 실제 CPU 사용률이나 최단 실행시간을 보장하지 않으며 선택값은 자동 변경하지 않습니다.";
   const problem=executionSettingsConflict191();$("execution-setting-conflict").hidden=!problem;$("execution-setting-conflict-text").textContent=problem;
   $("execution-use-lean").hidden=!(Number($("execution-profileset-size").value)>0&&$("execution-report-mode").value!=="lean");
 }
