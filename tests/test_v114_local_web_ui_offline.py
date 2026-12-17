@@ -159,6 +159,43 @@ assert(!simcProvisionFailureMessage({...base,source_diagnostics:{
     head_source:{status:"BUILD_MISMATCH",source_build:"<private path>",problem:"C:/private"}}}).includes("private"));
 """)
 
+    def test_fresh_flask_automatic_and_twenty_percent_combat_defaults(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupOptimizerRequestFixture(),h=setupHistoryFixture();
+const baseline={class:"hunter",spec:"survival",race:"human",trinket_ids:[270175,270173],
+  ilevel:334,targets:1,duration_seconds:300,raid_buffs:true,vary_combat_length_pct:0};
+state.defaults=[baseline];
+fillDefault(baseline);
+assert.equal(field("combat-variation"),"20");
+assert.equal(field("combat-fixed-time"),"1");
+assert.equal(field("execution-report-mode"),"lean");
+assert.equal(field("execution-profileset-size"),"64");
+assert.equal(field("execution-search-method"),"cubic24");
+assert.equal(field("execution-parallel-workers"),"1");
+assert.equal(node("joint-flask-auto").checked,true);
+assert.deepEqual(JSON.parse(JSON.stringify(jointIntentForControls({embellishments:[]}))),{flask:"auto",crafted:{}});
+assert.equal(readExecutionReviewControls().research_cubic24,true);
+// Fixture has no verified oil loadout; explicitly choose no oil.
+oilUseIntent=false;state.oilSelectionTouched=true;
+const request=buildRequest().controls;
+assert.equal(request.vary_combat_length_pct,20);
+assert.equal(request.research_cubic24,true);
+assert.equal(request.joint_static_intent.flask,"auto");
+node("joint-flask-auto").checked=false;
+node("combat-variation").value="12.5";
+fillDefault(baseline,{preserveScenario:true});
+assert.equal(field("combat-variation"),"12.5");
+assert.equal(node("joint-flask-auto").checked,false);
+assert.equal(jointIntentForControls({embellishments:[]}),null);
+h.input.user.oil_hands=[];h.input.verified_oil_item_ids_by_hand={};
+h.input.user.combat.vary_combat_length_pct=0;
+fillSessionInputs(h.input);
+assert.equal(field("combat-variation"),"0");
+assert.equal(field("execution-report-mode"),"legacy");
+assert.equal(node("joint-flask-auto").checked,false);
+""")
+
     def test_ordinary_combat_html_defaults_and_explicit_choice_restore(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
