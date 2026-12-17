@@ -152,9 +152,15 @@ def main():
             assert driver.execute_script("return !!document.querySelector('#view-history #addon-a-panel')")
             assert driver.find_element(By.ID,"start-btn").is_displayed()
             assert not driver.find_element(By.CSS_SELECTOR,".lab65-plan-actions").is_displayed()
-            # Real shared execution settings, not a fixture default.
-            # Keep legacy field absence and detailed/action fallback.
-            assert driver.execute_script("return readExecutionReviewControls()")=={}
+            # Fresh UI defaults are compatible with default automatic flask.
+            # The legacy field-absence and details/action fallback are checked
+            # below after explicitly selecting those modes.
+            assert driver.execute_script("return readExecutionReviewControls()")=={
+                "report_options":{"report_details":False,"collect_action_sequence":False},
+                "research_profileset_group_size":64,"research_cubic24":True}
+            assert driver.execute_script("return readCombatExecutionControls()")=={
+                "vary_combat_length_pct":20,"fixed_time":True}
+            assert driver.find_element(By.ID,"joint-flask-auto").is_selected()
             review=driver.find_element(By.ID,"execution-review-settings")
             assert review.is_displayed()
             def report_mode(target):
@@ -225,10 +231,13 @@ def main():
             print("PERF23_CUBIC24_UI_ROUNDTRIP_PASS",flush=True)
             controls.update(read_controls())
             print("LAB155_EXECUTION_CONTROLS_BROWSER_PASS",flush=True)
-            # Actual ordinary flask checkbox, no default auto or new POST.
+            # Actual ordinary flask checkbox starts auto; exercise explicit
+            # fixed/auto/fixed choices before the existing synthetic campaign.
             driver.execute_script("designSetTask('enhance')")
             toggle=driver.find_element(By.ID,"joint-flask-auto")
-            assert not toggle.is_selected()
+            assert toggle.is_selected()
+            click(toggle)
+            assert driver.execute_script("return jointIntentForControls({embellishments:[]})") is None
             click(toggle)
             assert driver.execute_script("return jointIntentForControls({embellishments:[]})")=={
                 "flask":"auto","crafted":{}}
