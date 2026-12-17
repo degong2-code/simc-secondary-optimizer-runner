@@ -894,7 +894,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
                                    _reuse_verified_cache=False,
                                    _joint_intent=None,
                                    _prepare_timing=None,
-                                   _plan_replay_item_metadata=None):
+                                   _plan_replay_item_metadata=None,
+                                   _selected_item_observation_consumer=None):
     """Selected v212 runtime source: re-run actual v098/v432/v434/v435.
 
     A copied SHA-filled numeric preview is never sufficient. Re-read the
@@ -970,6 +971,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
            if _reuse_verified_cache else {}),
         **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
            if _plan_replay_item_metadata is not None else {}),
+        **({"_selected_item_observation_consumer":_selected_item_observation_consumer}
+           if _selected_item_observation_consumer is not None else {}),
         **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
     if _prepare_timing is not None:_prepare_timing("V098_SELECTED_PREVIEW_END")
     need(computed.get("status")==
@@ -1228,6 +1231,14 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
          NONCHMV_ENCHANT_FIELD not in user and
          STAGE_FIELD not in user),
          "B8_SELECTED_NO_LEGACY_OR_UNVERIFIED_ENCHANT_ENTRY")
+    # Only an independent selected joint replay with auto crafted stats can
+    # consume this transient observation. It never enters a session seal,
+    # cache identity, or the parent/child process arguments.
+    item_observation=None
+    if (selected_fresh and joint_mode and type(joint_intent) is dict and
+            _plan_replay_item_metadata is None and "auto" in joint_intent["crafted"].values()):
+        import joint_static_recipe_source as joint_recipe
+        item_observation=joint_recipe._AuthenticatedItemObservation()
     season_source=(
         _admitted_selected_fresh_source(
             manifest_path=manifest_path,
@@ -1243,6 +1254,8 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
             **({"_joint_intent":joint_intent} if joint_mode else {}),
             **({"_plan_replay_item_metadata":_plan_replay_item_metadata}
                if _plan_replay_item_metadata is not None else {}),
+            **({"_selected_item_observation_consumer":item_observation.capture}
+               if item_observation is not None else {}),
             **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
         if selected_fresh else
         _admitted_season_source(
@@ -1365,6 +1378,7 @@ def source(manifest_path, *, _prepare_timing=None,_plan_replay_item_metadata=Non
             allocation=joint_options.prepare_from_selected(selected=selected,checked_cache=cache,
                 stage_root=installed_path.parents[1],sessions_root=installed_path.parents[3],
                 intent=joint_intent,joint_flask_binary=paths["native_binary"],
+                **({"_item_observation":item_observation} if item_observation is not None else {}),
                 **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
             if _prepare_timing is not None:_prepare_timing("JOINT_ALLOCATION_END")
             context=joint_runtime.bind_for_proposals(context,allocation,

@@ -390,6 +390,12 @@ def _selected_allocations(raw,build,item_ids):
     value=metadata.parse_exact(raw,build=build,candidate_filter=select,
                                candidate_limit=len(wanted))
     need(set(pointers)==wanted,"JOINT_GEOMETRY_SELECTED_IDS_PENDING")
+    return _attach_stat_allocations(raw,value,pointers)
+
+
+def _attach_stat_allocations(raw,value,pointers):
+    """Existing stat prefix and modifier-code witness, shared by both projections."""
+    import v230_simc_item_metadata as metadata
     indices={n for start,count in pointers.values() for n in range(start,start+count)}
     records={};inside=False;seen=0;total=None
     for binary_line in io.BytesIO(raw):
@@ -416,6 +422,67 @@ def _selected_allocations(raw,build,item_ids):
     return value
 
 
+class _AuthenticatedItemObservation:
+    """Request-local copy of the original v230 exact metadata result.
+
+    Capture only an already-authenticated source-owner result, never a
+    persisted or user-provided projection. Geometry still verifies its own
+    sealed seed/stage before asking for this optional fast projection.
+    """
+    def __init__(self):
+        self._previous=None
+
+    def capture(self,directory,observed):
+        self._previous=(Path(directory).resolve(),copy.deepcopy(observed))
+
+    def project(self,directory,raw,build,item_ids,*,raw_sha,seed_sha,revision):
+        import v230_simc_item_metadata as metadata
+        if self._previous is None:return None
+        path,value=self._previous
+        if (path!=Path(directory).resolve() or
+                value.get("schema")!=metadata.SCHEMA or
+                value.get("selection_mode") not in ("EXACT_REQUESTED_IDS","EXACT_REQUESTED_IDS_ALLOW_MISSING") or
+                value.get("game_build")!=build or value.get("simc_revision")!=revision or
+                value.get("source_sha256")!=raw_sha or value.get("source_bytes")!=len(raw) or
+                value.get("source_receipt_sha256")!=seed_sha):
+            return None
+        items={row["item_id"]:row for row in value["items"]}
+        if not set(item_ids)<=items.keys():return None
+        # The identical bytes have already passed the authoritative v230
+        # full chunk/row validation for these exact IDs. Locate only the
+        # known item names in actual generated chunks; split matching rows
+        # with the unchanged v230 parser. If a match cannot be established,
+        # fall back to the original complete geometry parser.
+        names={i:('"'+items[i]["name"]+'"').encode("utf8") for i in item_ids}
+        pointers={};inside=False
+        for line in io.BytesIO(raw):
+            if line.startswith(b"static const std::array<dbc_item_data_t,"):
+                inside=metadata.CHUNK_HEAD.fullmatch(line.decode("utf8").rstrip("\r\n")) is not None
+                continue
+            if not inside:continue
+            if line.strip()==b"} };":
+                inside=False
+                continue
+            if not any(name in line for name in names.values()):continue
+            fields=metadata.split_cpp_record(line.decode("utf8"))
+            iid=metadata.number(fields[1],"JOINT_GEOMETRY_ITEM_ID")
+            if iid not in names or fields[0].encode("utf8")!=names[iid]:continue
+            if iid in pointers:return None
+            count=metadata.number(fields[18],"JOINT_GEOMETRY_STAT_COUNT")
+            match=metadata.POINTER.fullmatch(fields[17])
+            if count and match is None:return None
+            if count!=len(items[iid]["stat_modifier_codes"]):return None
+            pointers[iid]=(int(match.group(2)) if count else 0,count)
+        if set(pointers)!=set(item_ids):return None
+        # Preserve precisely the existing candidate projection structure.
+        projected={k:copy.deepcopy(v) for k,v in value.items() if k not in
+                   ("source_receipt_sha256","simc_revision","missing_item_ids","source_matched_item_count","items")}
+        projected.update(requested_item_count=len(item_ids),
+                         selection_mode="SOURCE_CANDIDATE_UNAPPROVED",
+                         items=[copy.deepcopy(items[i]) for i in sorted(item_ids)])
+        return _attach_stat_allocations(raw,projected,pointers)
+
+
 def _git_blob_without_copy(raw):
     # Exact v229 Git blob identity, without concatenating a second full
     # item_data.inc buffer. This is not a new source or receipt identity.
@@ -424,7 +491,7 @@ def _git_blob_without_copy(raw):
     return digest.hexdigest()
 
 
-def read_selected_geometry(stage_root,game_build,item_ids):
+def read_selected_geometry(stage_root,game_build,item_ids,*,_item_observation=None):
     """Original sealed v256/v229 seed and v230 parser; no new acquisition."""
     import v229_simc_only_source_seed as seed
     ids=selected_ids(item_ids);root=Path(stage_root)
@@ -459,8 +526,18 @@ def read_selected_geometry(stage_root,game_build,item_ids):
              "sha256":raw_sha},"JOINT_CRAFT_GEOMETRY_ORIGINAL_SOURCE_DRIFT")
     key=(str(root.resolve()),game_build,ids,doc["receipt_sha256"],
          receipt["receipt_sha256"],raw_sha)
-    value=_GEOMETRY_PROJECTIONS.get_or_compute(key,
-        lambda:_selected_allocations(item_raw,game_build,ids))
+    def compute():
+        if type(_item_observation) is _AuthenticatedItemObservation:
+            try:
+                projected=_item_observation.project(data_path.parent,item_raw,game_build,ids,
+                    raw_sha=raw_sha,seed_sha=doc["receipt_sha256"],revision=doc["simc_revision"])
+            except (ValueError,TypeError,KeyError):
+                # Re-run the authoritative path if the optional locator
+                # cannot prove a projection; it still owns any source error.
+                projected=None
+            if projected is not None:return projected
+        return _selected_allocations(item_raw,game_build,ids)
+    value=_GEOMETRY_PROJECTIONS.get_or_compute(key,compute)
     need(value["source_sha256"]==meta["sha256"] and value["source_bytes"]==meta["bytes"]
          and receipt["outputs"][seed.OPTIONAL_ITEM_FILE]=={
             "path":expected[seed.OPTIONAL_ITEM_FILE],"size":value["source_bytes"],

@@ -354,7 +354,8 @@ def prepare_from_plain_admitted(*,context,season_source,sessions_root,intent,bin
 def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
                           intent,flask_manifest_shas=None,allowed_tokens=None,
                           joint_environment_result=None,joint_flask_binary=None,
-                          joint_flask_native_budget=0,_prepare_timing=None):
+                          joint_flask_native_budget=0,_prepare_timing=None,
+                          _item_observation=None):
     """Internal next-mode preparation from the real v098/v432/v434 result.
     Call only after the original selected preparation and its exact cache
     consumer have succeeded. This returns an in-memory domain, not a
@@ -480,7 +481,8 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
             if _prepare_timing is not None:_prepare_timing("JOINT_GEOMETRY_SOURCE_BEGIN")
             try:
                 g=recipe.read_selected_geometry(root,proof["game_build"],
-                      [variable[slot]["item_id"] for slot in need_geometry])
+                      [variable[slot]["item_id"] for slot in need_geometry],
+                      **({"_item_observation":_item_observation} if _item_observation is not None else {}))
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 # Missing optional geometry is not zero or a fallback mode.
                 # Exact already observed choices remain usable.

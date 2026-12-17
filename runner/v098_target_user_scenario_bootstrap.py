@@ -3393,7 +3393,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                                    _selected_cache_consumer=None,
                                    _prepare_timing=None,
                                    _preparation_item_metadata=None,
-                                   _plan_replay_item_metadata=None):
+                                   _plan_replay_item_metadata=None,
+                                   _selected_item_observation_consumer=None):
     """Normal v216 source → v098 preview without manual gear/tier/J/F bundling.
 
     The v216 zero-history Build already compiles v191/v213 gear/tier and
@@ -3441,6 +3442,15 @@ def preview_from_environment_build(user,folder,binary,revision,*,
          "B8_PLAN_REPLAY_ITEM_METADATA_SCOPE")
     if _plan_replay_item_metadata is not None:
         _preparation_item_metadata=_plan_replay_item_metadata
+    # Only the authenticated, fresh selected v096 joint replay may capture
+    # exact socket metadata for this same invocation's later geometry.
+    need(_selected_item_observation_consumer is None or (
+         callable(_selected_item_observation_consumer) and selected_items and
+         installed_path is not None and selected_static_cache_path is not None and
+         not allow_existing_effect_refresh and not _defer_selected_session_key and
+         not static_special_probe_only and not plain_trinket_probe_only and
+         _preparation_item_metadata is None and callable(_selected_cache_consumer)),
+         "B8_SELECTED_ITEM_OBSERVATION_SCOPE")
     # Internal web plan may leave v435 generation to the actual v106 store.
     # Standalone previews and independent v096 replay keep the default.
     need(type(_defer_selected_session_key) is bool and
@@ -3669,6 +3679,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
              observed["source_receipt_sha256"]==one_spec_candidate.get(
                  "source_seed_receipt_sha256"),
              "FINAL_SOCKET_PINNED_ITEM_SOURCE_SHA_DRIFT")
+        if _selected_item_observation_consumer is not None:
+            _selected_item_observation_consumer(seed["source_dir"],observed)
         projection=owner._fresh_socket_bonus_source_projection(
             collected=environment_result,compilation=compilation,final_rows=rows,
             installed_socket_scope=scope)
