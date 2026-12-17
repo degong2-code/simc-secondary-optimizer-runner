@@ -72,4 +72,46 @@ class PlanReplayMetadata(unittest.TestCase):
                 self.assertEqual(memo.read(root,ids)['source_sha256'],seed.digest(changed))
                 self.assertEqual(scan.call_count,2)
 
+    def test_interleaved_scopes_keep_all_authenticating_and_reject_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);raw=fixture(60);write_seed(root,raw)
+            memo=bootstrap._SelectedPreparationItemMetadata()
+            scopes=[[9001,9002],[9001,9003],[9001,9004]]
+            expected=[item.from_seed(directory=root,item_ids=s,allow_missing=True) for s in scopes]
+            with mock.patch.object(item,'parse_exact',wraps=item.parse_exact) as scans, \
+                 mock.patch.object(seed,'bounded_read',wraps=seed.bounded_read) as reads:
+                for i in range(30):
+                    result=memo.read(root,scopes[i%3])
+                    self.assertEqual(result,expected[i%3])
+                    result['items'].clear()
+                self.assertEqual((scans.call_count,reads.call_count),(3,60))
+                changed=raw.replace(b'Fixture 0',b'Changed 0')
+                self.assertEqual(len(changed),len(raw))
+                (root/'item_data.inc').write_bytes(changed)
+                with self.assertRaisesRegex(item.ItemMetadataBlocked,'BYTES_NOT_IN_PINNED_SEED'):
+                    memo.read(root,scopes[0])
+                write_seed(root,changed)
+                for i in (0,1,2):
+                    result=memo.read(root,scopes[i])
+                    self.assertEqual(result['source_sha256'],seed.digest(changed))
+                self.assertEqual(scans.call_count,6)
+
+    def test_order_type_and_bounded_recent_scope_eviction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);write_seed(root,fixture(60))
+            memo=bootstrap._SelectedPreparationItemMetadata()
+            scopes=[[9001,9002],[9002,9001],[9003],[9004],[9005]]
+            with mock.patch.object(item,'parse_exact',wraps=item.parse_exact) as scans:
+                for s in scopes[:4]:
+                    memo.read(root,s)
+                memo.read(root,scopes[0]);memo.read(root,scopes[4])
+                self.assertEqual(scans.call_count,5)
+                memo.read(root,scopes[0]);self.assertEqual(scans.call_count,5)
+                memo.read(root,scopes[1]);self.assertEqual(scans.call_count,6)
+                self.assertEqual(len(memo._entries),4)
+                for invalid in ([9001.0,9002],[9001,True],[9001,[]],[9001,9001]):
+                    with self.subTest(invalid=invalid),self.assertRaises(item.ItemMetadataBlocked):
+                        memo.read(root,invalid)
+                self.assertEqual(len(memo._entries),4)
+
 if __name__=='__main__':unittest.main(verbosity=2)

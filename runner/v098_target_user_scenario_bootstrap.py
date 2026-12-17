@@ -3228,7 +3228,7 @@ def _retarget_fresh_user_inputs(*,inputs,user,compilation,installed_path):
 
 
 class _SelectedPreparationItemMetadata:
-    """One bounded exact observation across static and final Start previews.
+    """Four bounded exact observations across static and final Start previews.
 
     A new preview re-authenticates the pinned receipt and item bytes. Only
     parsing is reused; no profile, mask, budget or admission is reused.
@@ -3236,7 +3236,7 @@ class _SelectedPreparationItemMetadata:
     reuse only this exact parse. Never persisted or passed to a worker.
     """
     def __init__(self):
-        self._previous=None
+        self._entries={}
 
     def read(self,directory,item_ids):
         import v230_simc_item_metadata as source
@@ -3246,9 +3246,9 @@ class _SelectedPreparationItemMetadata:
         key=(root.resolve(),ids)
         # Numeric equality is not exact ID identity (int == float/bool).
         # Non-integer requests must reach the original v230 validation.
-        if (all(type(i) is int for i in ids) and
-                self._previous is not None and self._previous[0]==key):
-            observed=self._previous[1]
+        observed=(self._entries.get(key)
+                  if all(type(i) is int for i in ids) else None)
+        if observed is not None:
             receipt=json.loads(seed.bounded_read(root/seed.RECEIPT,2_000_000))
             if receipt.get("receipt_sha256")==observed["source_receipt_sha256"]:
                 # Same validated receipt content, not merely a matching
@@ -3262,10 +3262,15 @@ class _SelectedPreparationItemMetadata:
                 source.need(seed.digest(raw)==meta.get("sha256")==observed["source_sha256"] and
                     seed.git_blob(raw)==meta.get("git_blob_sha1"),
                     "V230_ITEM_DATA_BYTES_NOT_IN_PINNED_SEED")
+                self._entries.pop(key,None)
+                self._entries[key]=observed
                 return copy.deepcopy(observed)
         # New exact scope or receipt: run the unchanged authoritative parser.
         observed=source.from_seed(directory=directory,item_ids=list(ids),allow_missing=True)
-        self._previous=(key,copy.deepcopy(observed))
+        self._entries.pop(key,None)
+        self._entries[key]=copy.deepcopy(observed)
+        if len(self._entries)>4:
+            self._entries.pop(next(iter(self._entries)))
         return observed
 
     def view(self,item_ids):
