@@ -1747,6 +1747,12 @@ function syncParallelRevisionAvailability(){
   const problem=executionSettingsConflict191();$("execution-setting-conflict").hidden=!problem;$("execution-setting-conflict-text").textContent=problem;
   $("execution-use-lean").hidden=!(Number($("execution-profileset-size").value)>0&&$("execution-report-mode").value!=="lean");
 }
+function syncJointFlaskHelp(){
+  const help=$("joint-flask-help");
+  if(help)help.hidden=$("joint-flask-auto")?.value!=="auto"||
+    ($("execution-report-mode")?.value==="lean"&&$("execution-search-method")?.value==="cubic24"&&
+      Number($("execution-profileset-size")?.value)>=24);
+}
 function syncExecutionReviewControls(){
   const mode=$("execution-report-mode"),group=$("execution-profileset-size"),method=$("execution-search-method"),choice=$("execution-method-choice");
   if(!mode||!group||!choice)return;
@@ -4456,12 +4462,6 @@ function applyNewCalculationDefaults(){
   setJointFlaskMode(true);
   for(const row of $("crafted-rows")?.querySelectorAll(".gear-row")||[])
     jointCraftMode(row,true);
-}
-function syncJointFlaskHelp(){
-  const help=$("joint-flask-help");
-  if(help)help.hidden=$("joint-flask-auto")?.value!=="auto"||
-    ($("execution-report-mode")?.value==="lean"&&$("execution-search-method")?.value==="cubic24"&&
-      Number($("execution-profileset-size")?.value)>=24);
 }
 function setJointFlaskMode(auto){
   const mode=$("joint-flask-auto");
