@@ -4,6 +4,7 @@ import json
 import pathlib
 import sys
 import tempfile
+import sqlite3
 import unittest
 from unittest.mock import patch
 
@@ -67,6 +68,39 @@ class ConsumableAxes(unittest.TestCase):
             self.axes(potion_tokens=["unverified"])
         with self.assertRaisesRegex(ValueError,"POTION_POOL_INVALID"):
             self.axes(potion_tokens=["disabled","disabled"])
+
+    def test_different_gem_proof_same_physical_f_and_per_gem_checkpoint(self):
+        variants=[{"special_gem_id":None,"installed_manifest_sha256":A},
+                  {"special_gem_id":123,"installed_manifest_sha256":B}]
+        rows=self.axes(gem_variants=variants,potion_tokens=["disabled","test_potion"])
+        # Independently valid installations can attest the same physical
+        # F using different original proof receipts.
+        a=install(None,web.LongRunStartRequest.model_validate(BASE),None)
+        b=copy.deepcopy(a);b["official_F_physical_source"]["original_F_source_sha256"]="c"*64
+        self.assertEqual(planner._gem_fixed_install_scope(a),planner._gem_fixed_install_scope(b))
+        b["official_F_physical_source"]["physical_item_id"]=998
+        self.assertNotEqual(planner._gem_fixed_install_scope(a),planner._gem_fixed_install_scope(b))
+        field=planner.core.bootstrap.entry.JOINT_FIELD
+        source=planner.core.bootstrap.entry.JOINT_SOURCE_FIELD
+        def actual(row,pin):
+            user=planner.core.user_scenario(row["controls"],allow_inherent_variable=True,default_ordinary_combat=True)
+            user[field]={"flask":"auto","crafted":{}}
+            user[source]=pin
+            return user
+        with tempfile.TemporaryDirectory() as d:
+            folder=pathlib.Path(d)/"campaign"
+            execution._create_campaign(folder,iter(rows),mode="consumables",schema=execution.A_SCHEMA)
+            with execution._open(folder) as db:
+                get=lambda n:db.execute("SELECT * FROM candidates WHERE ordinal=?",(n,)).fetchone()
+                execution._record_prepared(db,get(1),"1"*20,actual(rows[0],"a"*64),{})
+                execution._record_prepared(db,get(3),"3"*20,actual(rows[2],"b"*64),{})
+                with self.assertRaisesRegex(ValueError,"GEM_FLASK_SOURCE_SCOPE_DRIFT"):
+                    execution._record_prepared(db,get(2),"2"*20,actual(rows[1],"c"*64),{})
+                execution._record_prepared(db,get(2),"2"*20,actual(rows[1],"a"*64),{})
+                changed=actual(rows[3],"b"*64);changed["target"]["final_T"]=1234
+                with self.assertRaisesRegex(ValueError,"FIXED_EFFECTIVE_SCOPE_DRIFT"):
+                    execution._record_prepared(db,get(4),"4"*20,changed,{})
+                execution._record_prepared(db,get(4),"4"*20,actual(rows[3],"b"*64),{})
 
     def test_legacy_fixed_craft_requirement_preserved(self):
         with self.assertRaisesRegex(ValueError,"TWO_FIXED_CRAFT_ROWS_REQUIRED"):

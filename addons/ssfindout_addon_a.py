@@ -633,6 +633,18 @@ def _iter_gear_start_requests(base_request, trinket_ids=None, embellishment_cand
         yield {**candidate,"start_request":payload}
 
 
+def _gem_fixed_install_scope(doc):
+    """Compare fixed physical choices, not environment-specific evidence IDs.
+    Each v212 is separately verified; J is the only searched budget owner.
+    """
+    f=doc.get("official_F_physical_source") or {}
+    o=doc.get("official_O_physical_source") or {}
+    return (doc.get("simc_revision"),doc.get("official_G_reference_track","general"),
+            doc.get("official_G"),doc.get("official_F"),doc.get("official_O"),
+            {k:f.get(k) for k in ("physical_item_id","simc_input_token","crafting_quality","static_CHMV_vector")},
+            o.get("selected_oil_item_ids_by_hand",{}),o.get("oil_by_hand",{}))
+
+
 def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
                         *, mode="joint", sessions_root=None,
                         locked_trinket_ids=None, locked_embellishments=None,
@@ -683,9 +695,8 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                          "user_special_gem_id":gem,"installed_manifest_sha256":sha})
         if gem_variants is not None:
             doc=_v680_exact_installed_optional_document(sessions_root,variant_request,user)
-            core.need(doc is not None and all(doc.get(k)==original.get(k) for k in
-                ("simc_revision","official_G_reference_track","official_G","official_F_physical_source",
-                 "official_O_physical_source")), "ADDON_A_GEM_FIXED_INSTALL_SCOPE_DRIFT")
+            core.need(doc is not None and _gem_fixed_install_scope(doc)==_gem_fixed_install_scope(original),
+                      "ADDON_A_GEM_FIXED_INSTALL_SCOPE_DRIFT")
             j=doc.get("official_J_physical_socket_source")
             # The original default four-socket layout may not have its own
             # physical-J override; use only the same already pinned layout.

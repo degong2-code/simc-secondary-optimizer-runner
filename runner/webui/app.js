@@ -318,9 +318,13 @@ function visibleEquipmentChoices(group,spec,items){
   const outsidePrimary=item=>!includeOther&&
     Array.isArray(item.loot_spec_metadata?.primary_loot_dps_specs)&&
     !item.loot_spec_metadata.primary_loot_dps_specs.includes(spec);
-  return items.filter(x=>selected.has(String(x.item_id))||
-    (typeof designAddonATrinketView!=="undefined"&&designAddonATrinketView?.active()&&designAddonATrinketView.selected(x.item_id))||
-    (!explicitlyNonDpsTrinket(x)&&!outsidePrimary(x)));
+  const addonView=typeof designAddonATrinketView!=="undefined"&&
+    designAddonATrinketView?.active()?designAddonATrinketView:null;
+  const hidden=x=>!selected.has(String(x.item_id))&&!addonView?.selected(x.item_id)&&
+    (explicitlyNonDpsTrinket(x)||outsidePrimary(x));
+  // Preserve the existing sorted-array reuse when no row is removed.
+  if(!items.some(hidden))return items;
+  return items.filter(x=>!hidden(x));
 }
 function mergeTrinketRoleMetadata(items,metadata){
   if(!metadata||typeof metadata!=="object"||Array.isArray(metadata))return false;
@@ -13775,7 +13779,7 @@ function designSummary(needs){
   const food=field("food"),potion=field("potion");
   const foodChosen=Boolean(food&&!["source_default","disabled"].includes(food));
   const potionChosen=Boolean(potion&&!["source_default","disabled"].includes(potion));
-  const enchantControls=["env-enchant-weapon","env-enchant-offhand","season_enchant_finger1","season_enchant_finger2","env-enchant-chest","env-enchant-legs","env-enchant-helm","env-enchant-shoulders","env-enchant-back","env-enchant-boots","env-enchant-waist","env-enchant-hands","env-enchant-wrists","env-enchant-neck"];
+  const enchantControls=["env-enchant-weapon","env-enchant-offhand","season_enchant_finger1","season_enchant_finger2","env-enchant-chest","env-enchant-legs","env-enchant-helm","env-enchant-shoulders","env-enchant-back","env-enchant-boots","env-enchant-waist","env-enchant-hands","env-enchant-wrists","env-enchant-neck"].filter(id=>!spec.startsWith("deathknight/")||!["env-enchant-weapon","env-enchant-offhand"].includes(id));
   let enchantCap=0,enchantN=0,enchantPending=0;
   for(const id of enchantControls){const e=$(id),chosen=selectedOption(id),available=!e.disabled&&Array.from(e.options).some(isSelectable);
     if(available){enchantCap++;if(isSelectable(chosen))enchantN++;}

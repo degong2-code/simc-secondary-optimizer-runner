@@ -35,6 +35,7 @@ nodes.spec.value="warrior/arms";context.refreshPrimaryEnchantChoices();assert.eq
 const items=[{item_id:1,loot_spec_metadata:{primary_loot_dps_specs:["mage/fire"]}},{item_id:2}];
 assert.deepEqual(Array.from(context.visibleEquipmentChoices("trinket","warrior/arms",items),x=>x.item_id),[2]);
 nodes["trinket-show-other-primary"].checked=true;
+assert.equal(context.visibleEquipmentChoices("trinket","warrior/arms",items),items);
 assert.deepEqual(Array.from(context.visibleEquipmentChoices("trinket","warrior/arms",items),x=>x.item_id),[1,2]);
 assert.equal((html.match(/id="dk_rune_main"/g)||[]).length,1);
 assert.equal((html.match(/id="dk_rune_off"/g)||[]).length,1);

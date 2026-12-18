@@ -300,11 +300,24 @@ def _record_prepared(db,row,sid,actual,oils,*,exact_two=None,
         del fixed["character"]["talents"]
     if (plan.get("consumable_search") or {}).get("potion"):
         fixed.get("consumable_choices",{}).pop("potion",None)
+    gem_scope=None
+    if (plan.get("consumable_search") or {}).get("gem"):
+        # The existing F owner includes selected v212 SHA in its digest.
+        # That proof must stay exact for this J layout, not equal to a
+        # different J layout's independently authenticated F proof.
+        source=core.bootstrap.entry.JOINT_SOURCE_FIELD
+        key="effective_gem_flask_scope:"+plan["start_request"]["installed_manifest_sha256"]
+        value=_json(fixed.pop(source,None))
+        pinned=db.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
+        core.need(pinned is None or pinned[0]==value,"ADDON_A_GEM_FLASK_SOURCE_SCOPE_DRIFT")
+        if pinned is None:gem_scope=(key,value)
     scope=_json({"user":fixed,"verified_oils":oils})
     prior=db.execute("SELECT value FROM meta WHERE key='effective_fixed_scope'").fetchone()
     core.need(prior is None or prior[0]==scope,"ADDON_A_FIXED_EFFECTIVE_SCOPE_DRIFT")
     if prior is None:
         db.execute("INSERT INTO meta VALUES ('effective_fixed_scope',?)",(scope,))
+    if gem_scope is not None:
+        db.execute("INSERT INTO meta VALUES (?,?)",gem_scope)
     if exact_two is not None or worker_validation_deferred:
         # Retain the original planning diagnostics and immutable request.
         # This is execution evidence, not a new source or session identity.
