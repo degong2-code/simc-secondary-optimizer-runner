@@ -159,8 +159,11 @@ document.addEventListener("DOMContentLoaded",()=>{
   mode.value="joint";
   const trinketBox=node("div"),craftBox=node("div");
   const autoCraftLabel=node("label","", "joint-inline-mode");
-  const autoCraftStats=node("input");autoCraftStats.type="checkbox";autoCraftStats.id="addon-a-auto-craft-stats";
-  autoCraftLabel.append(autoCraftStats,document.createTextNode("탐색 장식의 제작 스탯 자동 배정"));
+  const autoCraftStats=node("select");autoCraftStats.id="addon-a-auto-craft-stats";
+  autoCraftStats.setAttribute("aria-label","탐색 장식 제작 스탯 배정");
+  for(const [value,label] of [["auto","자동 배정"],["locked","수동 입력"]]){const o=node("option",label);o.value=value;autoCraftStats.append(o);}
+  autoCraftStats.value="auto";
+  autoCraftLabel.append(document.createTextNode("탐색 장식 제작 스탯"),autoCraftStats);
   const trinkets=new Map(),crafts=new Map();
   const sharedSlots=new Map(),sharedEffects=new Set(),sharedEffectLocks=new Set();
   let sharedRows=[],sharedIssue='',sharedSignature='',sharedGear=null;
@@ -489,7 +492,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(isT()&&[...trinkets.keys()].some(id=>!seasonChoice("trinket",id)))
       throw Error("시즌 준비 후 사용할 수 없는 장신구 후보가 있습니다. 후보를 다시 확인하세요.");
     if(isC()){refreshSharedRows(true);if(sharedIssue)throw Error(sharedIssue);}
-    if(isC()&&autoCraftStats.checked&&request.controls.research_cubic24!==true)
+    if(isC()&&(autoCraftStats.value==="auto")&&request.controls.research_cubic24!==true)
       throw Error("제작 스탯 자동 배정은 Cubic64 방식에서 이용할 수 있습니다.");
     const payload={base_request:{...request,max_native_calls:64,continuous:true},
       mode:mode.value,trinket_ids:isT()?[...trinkets.keys()]:null,
@@ -497,7 +500,7 @@ document.addEventListener("DOMContentLoaded",()=>{
       locked_trinket_ids:isT()?[...trinkets.values()].filter(x=>x.lock).map(x=>x.value):null,
       locked_embellishments:isC()?[...crafts.values()].filter(x=>x.lock).map(x=>x.value):null,
       locked_effect_tokens:isC()&&sharedEffectLocks.size?[...sharedEffectLocks]:null,
-      ...(isC()&&autoCraftStats.checked?{auto_craft_stats:true}:{})};
+      ...(isC()&&(autoCraftStats.value==="auto")?{auto_craft_stats:true}:{})};
     // The existing server plans and saves candidates without launching DPS.
     // The sole execution consent uses actual server counts, not the draft bound.
     stage("실제 조합 생성 및 저장");
@@ -751,11 +754,11 @@ document.addEventListener("DOMContentLoaded",()=>{
     return best?.item_id??'';
   }
   function syncAutoCraftAnchor(t){
-    if(autoCraftStats.checked&&(!t.a.value||!t.b.value||t.a.value===t.b.value)){
+    if((autoCraftStats.value==="auto")&&(!t.a.value||!t.b.value||t.a.value===t.b.value)){
       t.a.value=t.a.value||"crit";
       if(!t.b.value||t.b.value===t.a.value)t.b.value=t.a.value==="haste"?"crit":"haste";
     }
-    t.card.dataset.jointCraftAuto=String(autoCraftStats.checked);
+    t.card.dataset.jointCraftAuto=String((autoCraftStats.value==="auto"));
   }
   function addSharedSlot(slot){
     if(!slot||draftLocked()||sharedSlots.has(slot))return;
@@ -812,7 +815,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   function refreshSharedRows(force=false,context=null){
     const occupied=sharedOccupied();
     for(const t of sharedSlots.values())syncAutoCraftAnchor(t);
-    const signature=JSON.stringify([currentScope(),autoCraftStats.checked,[...occupied].sort(),[...sharedEffects],
+    const signature=JSON.stringify([currentScope(),(autoCraftStats.value==="auto"),[...occupied].sort(),[...sharedEffects],
       [...sharedSlots].map(([s,t])=>[s,t.item.value,t.level.value,t.a.value,t.b.value]),currentCraftedDefaultIlevel()]);
     if(!force&&signature===sharedSignature&&sharedGear===state.seasonGear)return;
     sharedSignature=signature;sharedGear=state.seasonGear;sharedRows=[];sharedIssue='';

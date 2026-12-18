@@ -2894,8 +2894,8 @@ function fillDefault(item,{preserveScenario=false}={}) {
     // restored separately; the automatic flask requires lean Cubic64.
     setCombatExecutionControls(null,20);
     setExecutionReviewControls({report_options:{report_details:false,collect_action_sequence:false},
-      research_profileset_group_size:64,research_cubic24:true});
-    if($("joint-flask-auto"))$("joint-flask-auto").checked=true;
+      research_profileset_group_size:64,research_cubic24:true,research_parallel_workers:4});
+    setJointFlaskMode(true);
     $("raid_buffs").checked=item.raid_buffs;
     $("design-pi-preview").checked=false;
     setSeasonModuleDraft([]);
@@ -4408,27 +4408,33 @@ function syncGearOptionOwnership(row,reset=false) {
   if(craft)refreshCraftIdentityFeedback(row);
   designSyncCraftPresentation(row);
 }
+function setJointFlaskMode(auto){
+  const mode=$("joint-flask-auto");
+  if(mode)mode.value=auto?"auto":"locked";
+  if($("joint-flask-manual"))$("joint-flask-manual").hidden=auto;
+}
 function jointCraftMode(row,auto,{seed=true}={}){
   const mode=row.querySelector(".joint-craft-auto");
   if(!mode)return;
-  mode.checked=Boolean(auto);
+  mode.value=auto?"auto":"locked";
   const a=row.querySelector('[data-field="stat_a"]'),b=row.querySelector('[data-field="stat_b"]');
-  if(mode.checked&&seed&&a&&b&&(!a.value||!b.value||a.value===b.value)){
+  if(auto&&seed&&a&&b&&row.querySelector('[data-field="slot"]')?.value&&
+     row.querySelector('[data-field="embellishment"]')?.value&&(!a.value||!b.value||a.value===b.value)){
     a.value=a.value||"crit";
     if(!b.value||b.value===a.value)b.value=a.value==="haste"?"crit":"haste";
     syncGearOptionOwnership(row);
   }
-  row.dataset.jointCraftAuto=String(mode.checked);
+  row.dataset.jointCraftAuto=String(Boolean(auto));
 }
 function jointIntentForControls(controls,{searchCrafts=false}={}){
-  const flaskAuto=$("joint-flask-auto")?.checked===true;
+  const flaskAuto=$("joint-flask-auto")?.value==="auto";
   const crafted={};
   if(!searchCrafts){
     for(const r of controls.embellishments){
       if(!r.options?.crafted_stats)continue;
       const row=Array.from($("crafted-rows").querySelectorAll(".gear-row")).find(
         q=>q.querySelector('[data-field="slot"]')?.value===r.slot);
-      crafted[r.slot]=row?.querySelector(".joint-craft-auto")?.checked?"auto":"locked";
+      crafted[r.slot]=row?.querySelector(".joint-craft-auto")?.value==="auto"?"auto":"locked";
     }
   }
   if(!flaskAuto&&!Object.values(crafted).includes("auto"))return null;
@@ -4523,11 +4529,13 @@ function gearInputs(nodeId, config) {
     row.appendChild(grid);
     if(!isSpecial){
       const label=document.createElement("label");label.className="joint-inline-mode joint-craft-mode";
-      const input=document.createElement("input");input.type="checkbox";input.className="joint-craft-auto";
-      input.setAttribute("aria-label","장식 "+(i+1)+" 제작 스탯 자동 배정");
-      label.append(input,document.createTextNode("제작 스탯 자동 배정"));
+      const input=document.createElement("select");input.className="joint-craft-auto";
+      input.setAttribute("aria-label","장식 "+(i+1)+" 제작 스탯 배정");
+      input.append(option("auto","자동 배정"),option("locked","수동 입력"));
+      label.append(document.createTextNode("제작 스탯"),input);
       row.append(label);
-      input.addEventListener("change",()=>{jointCraftMode(row,input.checked);refreshEquipmentSelectionUI();updateBudgetPreview();buttonState(state.running,state.longrunResultReady);});
+      jointCraftMode(row,true,{seed:false});
+      input.addEventListener("change",()=>{jointCraftMode(row,input.value==="auto");refreshEquipmentSelectionUI();updateBudgetPreview();buttonState(state.running,state.longrunResultReady);});
     }
     const note=document.createElement("p");
     note.className="hint "+(isSpecial?"auto-slot-note":"craft-slot-note");
@@ -4539,7 +4547,7 @@ function gearInputs(nodeId, config) {
     clear.textContent="×";clear.setAttribute("aria-label",config.title+" "+(i+1)+" 선택 해제");clear.title="선택 해제";
     clear.addEventListener("click",()=>{
       for(const input of row.querySelectorAll("[data-field]"))input.value="";
-      if(!isSpecial)jointCraftMode(row,false,{seed:false});
+      if(!isSpecial)jointCraftMode(row,true,{seed:false});
       syncGearOptionOwnership(row,true);
       if(isSpecial)refreshSpecialSlots();else syncCraftRow(row);
       refreshEquipmentSelectionUI();syncSearchChoices();updateBudgetPreview();
@@ -4595,7 +4603,7 @@ function fillGearRows(nodeId, entries,{refresh=true}={}) {
   const byCode={32:"crit",36:"haste",49:"mastery",40:"vers"};
   for(const [index,row] of rows.entries()) {
     const entry=entries[index]||null;
-    if(nodeId==="crafted-rows")jointCraftMode(row,false,{seed:false});
+    if(nodeId==="crafted-rows")jointCraftMode(row,!entry,{seed:false});
     row.hidden=nodeId==="special-rows"&&index>=Math.max(2,entries.length);
     const stats=(entry?.options?.crafted_stats||"").split("/");
     for(const input of row.querySelectorAll("[data-field]")) {
@@ -4757,9 +4765,9 @@ function fillSessionInputs(payload) {
   diamond.value=diamondValue;
   fillGearRows("special-rows",u.special_items||[]);
   fillGearRows("crafted-rows",u.embellishments||[]);
-  if($("joint-flask-auto"))$("joint-flask-auto").checked=u.joint_static_intent?.flask==="auto";
+  setJointFlaskMode(u.joint_static_intent?.flask==="auto");
   for(const row of $("crafted-rows").querySelectorAll(".gear-row"))
-    jointCraftMode(row,u.joint_static_intent?.crafted?.[row.querySelector('[data-field="slot"]')?.value]==="auto",{seed:false});
+    jointCraftMode(row,!row.querySelector('[data-field="slot"]')?.value||u.joint_static_intent?.crafted?.[row.querySelector('[data-field="slot"]')?.value]==="auto",{seed:false});
   const restoredId=u.selected_season_enchants?.finger1;
   const restoredSignedE0=state.installedE0Ids?.has(restoredId)===true;
   const savedEnchant=$("season_enchant_finger1");
@@ -4834,7 +4842,7 @@ function selectedGear(nodeId, group) {
     if(!Object.values(fields).some(Boolean))continue;
     // Automatic allocation still needs a valid physical source anchor.
     // Use an ordinary pair only for a blank anchor; do not invent IDs.
-    if(isCraft&&row.querySelector(".joint-craft-auto")?.checked&&fields.slot&&fields.embellishment){
+    if(isCraft&&row.querySelector(".joint-craft-auto")?.value==="auto"&&fields.slot&&fields.embellishment){
       jointCraftMode(row,true);
       for(const k of ["stat_a","stat_b","item_id","bonus_id"])
         fields[k]=row.querySelector('[data-field="'+k+'"]')?.value||"";
@@ -4970,12 +4978,12 @@ function rememberSelectedSimcBuild(build){
 }
 // Only an explicit new-calculation action may change old seasonal intent.
 // Saved sessions and physical installed sources are never modified.
-function switchToCurrentSeasonForNewRun(build){
+function switchToCurrentSeasonForNewRun(build,{oneClickApproved=false}={}){
   const seen=state.simcBuildObservation;
   if(!selectedSimcBuildMismatch(build))return false;
   if(!field("season-game-build")&&seen.transitionAttempted)
     throw Error("현재 시즌 환경과 선택한 SimC 게임 빌드가 다릅니다. SimC 자동 확보·설치를 먼저 실행하세요.");
-  if(!window.confirm("선택한 SimC 게임 빌드("+seen.build+")와 환경("+build+
+  if(!oneClickApproved&&!window.confirm("선택한 SimC 게임 빌드("+seen.build+")와 환경("+build+
     ")가 다릅니다. 현재 KR 시즌 자동 준비로 전환할까요? 이전 영약·특수보석·기름 품목 및 환경 선택만 해제하고 새 목록에서 다시 선택합니다. "+
     "캐릭터·목표 ilvl·수동 T·전체 소켓 수·기름 사용 여부와 기존 계산 기록은 유지합니다."))return false;
   seen.transitionAttempted=true;
@@ -5308,15 +5316,15 @@ function prepareEquipmentFromStep() {
 }
 // Every explicit preparation entry uses the same transition before touching
 // old season-specific selections. Never change restored history on startup.
-async function prepareMismatchedSeason(optimizerEntry=false,onReport=null){
+async function prepareMismatchedSeason(optimizerEntry=false,onReport=null,{oneClickApproved=false}={}){
   const existingBuild=field("season-game-build")||state.verifiedInstalledBuildFromThisPage;
   if(!selectedSimcBuildMismatch(existingBuild))return false;
-  if(!switchToCurrentSeasonForNewRun(existingBuild))return true;
+  if(!switchToCurrentSeasonForNewRun(existingBuild,{oneClickApproved}))return true;
   // Common sources first; no DPS and no stale F/J/O IDs. Settings retains
   // its independently selected common ilvl and explicit advanced controls.
   guideSettingsIntent="season";
   switchView("settings");
-  const transitioned=await buildSeasonEnvironment(false,optimizerEntry);
+  const transitioned=await buildSeasonEnvironment(false,optimizerEntry,...(oneClickApproved?[{oneClickApproved}]:[]));
   onReport?.(transitioned);
   if(transitioned?.web_environment_scope?.environment_ready===true&&
      transitioned?.web_environment_scope?.environment_installed===true){
@@ -5327,9 +5335,9 @@ async function prepareMismatchedSeason(optimizerEntry=false,onReport=null){
   }
   return true;
 }
-async function prepareSeasonFromSettings(onReport=null){
-  if(await prepareMismatchedSeason(false,onReport))return;
-  const report=await buildSeasonEnvironment(false);onReport?.(report);return report;
+async function prepareSeasonFromSettings(onReport=null,{oneClickApproved=false}={}){
+  if(await prepareMismatchedSeason(false,onReport,{oneClickApproved}))return;
+  const report=await buildSeasonEnvironment(false,...(oneClickApproved?[false,{oneClickApproved}]:[]));onReport?.(report);return report;
 }
 async function prepareSelectedEnvironmentFromSettings(){
   if(await prepareMismatchedSeason(true))return;
@@ -6981,6 +6989,7 @@ function buttonState(active=false,ready=false) {
   }
   // Ignore overlapping flask changes while the exact install is rebinding.
   $("season-verified-flask").disabled=busy;
+  $("joint-flask-auto").disabled=busy||active;
   $("optimizer-oil-use-mode").disabled=busy||active;
   $("optimizer-oil-apply-btn").disabled=busy||active||!state.token||
     !field("optimizer-oil-loadout");
@@ -7934,6 +7943,7 @@ function performSeasonBuildRecovery() {
   }else if(seasonBuildRemedyAction==="optimizer"){
     switchView("optimizer");
     designSetTask("enhance");
+    $("joint-flask-manual").hidden=false;
     $("season-verified-flask").focus();
   }else if(seasonBuildRemedyAction==="retry"){
     guideSettingsIntent="season";switchView("settings");
@@ -8814,11 +8824,12 @@ async function recoverVerifiedFjSelection(err,targetLevel,scope,forUserVariant,o
   updateBudgetPreview();
   switchView("optimizer");
   designSetTask("enhance");
+  $("joint-flask-manual").hidden=false;
   $("season-verified-flask").focus();
   setNotice("환경 데이터가 여러 개입니다. 사용할 영약을 선택하세요. 같은 조건의 데이터가 충돌하면 내부 정합성 확인이 필요합니다. 새 측정은 시작하지 않았습니다.");
   return true;
 }
-async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false) {
+async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false,{oneClickApproved=false}={}) {
   // A normal optimizer click owns the target and automatic preparation.
   // Advanced settings apply only to their explicitly requested Build.
   if(forUserVariant){
@@ -8951,7 +8962,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false)
       "필요 시 외부 네트워크를 사용할 수 있습니다.";
   // The optimizer button is the explicit selected-layout preparation
   // action. Keep explicit settings and first-season consent unchanged.
-  if(!(forUserVariant&&optimizerEntry&&selectedScopeReady)&&!window.confirm(preparationPrompt+
+  if(!oneClickApproved&&!(forUserVariant&&optimizerEntry&&selectedScopeReady)&&!window.confirm(preparationPrompt+
       (auto_initial_core_build?
        " 동일 시즌·ilvl 검증 프로필이 있으면 SimC 경로 없이 Native 0회로 재사용합니다. 없으면 실행 파일 경로가 필요하며, 신규 시즌 G 최대 1회와 대표 영약 F 최대 2회만 측정할 수 있습니다. 원본 검증이 부족하면 설치하지 않습니다.":
        (nativeRequested?" 기존 G Native 최대 1회 실행될 수 있습니다.":" Native는 기본적으로 실행하지 않습니다."))+
@@ -11173,6 +11184,7 @@ function applySelectiveDraft(plan){
     state.autoActiveFlaskId=null;state.autoActiveFlaskScope=null;
     $("season-selected-flask-id").value=plan.flask;
     $("season-verified-flask").value=plan.flask;
+    setJointFlaskMode(false);
   }
   if(has("oil")){
     const ids=plan.oil,enabled=Object.keys(ids).length>0;
@@ -12290,7 +12302,7 @@ function simcProvisionFailureMessage(result) {
 async function autoPrepareSimc({combined=false}={}) {
   const status=$("simc-auto-prepare-status");
   const button=$("simc-auto-prepare-btn");
-  if(!window.confirm("현재 한국 Live 빌드에 맞는 기존 SimC를 확인하고, 없으면 공식 배포본 또는 기존 자체 빌드를 다운로드합니다. 모두 없으면 공식 소스를 이 PC에서 컴파일합니다. 연결 확인과 저장까지 자동으로 처리할까요?"+(combined?"\n\n이어서 시즌 환경을 확인·준비합니다. 기존 검증 자료를 우선 사용하며 필요한 원본 수집 및 정적 SimC 확인이 발생할 수 있습니다. DPS 계산은 시작하지 않습니다.":"")))return false;
+  if(!window.confirm("현재 한국 Live 빌드에 맞는 기존 SimC를 확인하고, 없으면 공식 배포본 또는 기존 자체 빌드를 다운로드합니다. 모두 없으면 공식 소스를 이 PC에서 컴파일합니다. 연결 확인과 저장까지 자동으로 처리할까요?"+(combined?"\n\n이어서 시즌 환경을 자동으로 확인·준비합니다. 필요 시 공식 안정 배포판이 아닌 Live 갱신 브랜치의 정확한 커밋을 검증해 빌드하고, C++ Build Tools·Windows SDK·CMake·Ninja·Git 설치(수 GB, Windows 관리자 승인 가능)를 진행합니다. Microsoft/Git 설치 및 소스·패키지 라이선스 약관에 동의하는 경우 확인을 선택하세요. 시즌이 바뀌면 이전 시즌의 영약·보석·기름 선택만 해제하며, 기존 검증 자료를 보존·재사용합니다. 필요한 원본 수집 및 정적 SimC 측정이 발생할 수 있습니다. DPS 계산은 시작하지 않습니다.":"")))return false;
   button.disabled=true;
   rememberPreManagedBinary();
   status.textContent="현재 게임 빌드 및 호환 SimC 확보 경로 확인 중…";
@@ -12299,23 +12311,23 @@ async function autoPrepareSimc({combined=false}={}) {
   const activity=beginSimcPrepareActivity();
   try{
     let result=await api("/api/v1/simc-updates/prepare-auto",
-      {method:"POST",payload:{allow_local_build:true},progressId:activity.progressId});
+      {method:"POST",payload:{allow_local_build:true,...(combined?{allow_tool_install:true}:{})},progressId:activity.progressId});
     let approvedLiveUpdateSha=null;
     // Bind approval to the exact source, never to a floating branch.
     // A second offer (branch moved) is displayed without auto approval.
     if(result.status==="LIVE_UPDATE_SOURCE_APPROVAL_REQUIRED"){
       const source=result.source_only_candidate||{};
       if(typeof source.revision_full==="string"&&/^[a-f0-9]{40}$/.test(source.revision_full)){
-        activity.consent();
-        if(window.confirm("현재 KR Live "+result.game_build+"에 맞는 공식 SimC 게임 데이터 갱신 브랜치가 있습니다. 아직 기본 브랜치에 병합되지 않았을 수 있으며 공식 안정 배포판이 아닙니다.\n\n"+source.source_branch+"\n"+source.revision_full+"\n\n이 정확한 커밋으로 로컬 컴파일하고 실제 실행파일 검증 후 연결할까요?")){
+        if(!combined)activity.consent();
+        if(combined||window.confirm("현재 KR Live "+result.game_build+"에 맞는 공식 SimC 게임 데이터 갱신 브랜치가 있습니다. 아직 기본 브랜치에 병합되지 않았을 수 있으며 공식 안정 배포판이 아닙니다.\n\n"+source.source_branch+"\n"+source.revision_full+"\n\n이 정확한 커밋으로 로컬 컴파일하고 실제 실행파일 검증 후 연결할까요?")){
           approvedLiveUpdateSha=source.revision_full;
-          activity.resume();
+          if(!combined)activity.resume();
           result=await api("/api/v1/simc-updates/prepare-auto",
-            {method:"POST",payload:{allow_local_build:true,approved_live_update_sha:approvedLiveUpdateSha},progressId:activity.progressId});
+            {method:"POST",payload:{allow_local_build:true,approved_live_update_sha:approvedLiveUpdateSha,...(combined?{allow_tool_install:true}:{})},progressId:activity.progressId});
         }
       }
     }
-    if(result.status==="LOCAL_BUILD_TOOLS_REQUIRED"){
+    if(!combined&&result.status==="LOCAL_BUILD_TOOLS_REQUIRED"){
       activity.consent();
       if(window.confirm("호환 실행파일이 없어 이 PC에서 공식 SimC 소스를 빌드해야 합니다. 필요한 경우 Microsoft C++ Build Tools·Windows SDK·CMake·Ninja·Git을 설치합니다. 수 GB의 디스크 공간 및 관리자 승인이 필요할 수 있습니다. Microsoft/Git 설치 및 패키지 라이선스·소스 약관에 동의하고 계속할까요?")){
         activity.resume();
@@ -12401,7 +12413,7 @@ async function lab192PrepareAll(){
       if(!await autoPrepareSimc({combined:true}))return;
 
       let report=null;
-      await prepareSeasonFromSettings(value=>{report=value;});
+      await prepareSeasonFromSettings(value=>{report=value;},{oneClickApproved:true});
       const scope=report?.web_environment_scope;
       if(scope?.environment_ready===true&&scope?.environment_installed===true&&scope.game_build===selectedObservedSimcBuild())
         setNotice("시즌 환경 확인 완료 · 개별 계산 조건은 실행 전에 확인합니다.");
@@ -12886,7 +12898,7 @@ function registerHandlers() {
     "max-single-stat-percent","trinket1","trinket2","targets","duration",
     "combat-variation","combat-fixed-time","execution-report-mode","execution-profileset-size","execution-search-method","execution-parallel-workers","raid_buffs","design-pi-preview","food","potion","augmentation","diamond","omnium",
     "season-target-socket-count","season-existing-special-gem-id",
-    "season-selected-flask-id","season-verified-flask",
+    "season-selected-flask-id","season-verified-flask","joint-flask-auto",
     "optimizer-oil-enabled","optimizer-oil-use-mode","optimizer-oil-loadout",
     "optimizer-oil-main-id","optimizer-oil-off-id","oil_main","oil_off",
     "season_enchant_finger1","season_enchant_finger2",
@@ -13726,7 +13738,7 @@ function designSummary(needs){
   const socketIssue=selectedSocketInputIssue();
   add("전체 소켓",Number.isInteger(socketCount)&&socketCount>=4&&socketCount<=64?socketCount+"개":"확인 필요",null,socketIssue?"확인 필요":"",socketIssue?.message||"");
   const flaskOption=[...$("season-verified-flask").options].find(o=>o.value===flaskId);
-  add($("joint-flask-auto")?.checked?"영약 · 자동":"영약",Number(flaskId)>0?1:0,1,Number(flaskId)>0&&!isSelectable(flaskOption)?"확인 필요":"",Number(flaskId)>0?"":"시즌 기본값 준비 전");
+  add($("joint-flask-auto")?.value==="auto"?"영약 · 자동":"영약",Number(flaskId)>0?1:0,1,Number(flaskId)>0&&!isSelectable(flaskOption)?"확인 필요":"",Number(flaskId)>0?"":"시즌 기본값 준비 전");
   const oilWarning=oilUseIntent?(oilCap===null?"무기 손 확인 필요":selectedOilInputIssue()?"확인 필요":""):"";
   add("무기 기름",oilCap===null?(oilUseIntent?"확인 필요":"미사용"):oilN,oilCap,oilWarning,!oilUseIntent?"미사용":"");
   for(const [id,label,chosen] of [["food","음식",foodChosen],["potion","딜 물약",potionChosen]]){
@@ -14097,4 +14109,7 @@ function designInitialize(){
 document.addEventListener("DOMContentLoaded",initialize);
 
 // Lab208 display-only: reflect explicit flask automation in the selection summary.
-document.addEventListener("DOMContentLoaded",()=>{$("joint-flask-auto")?.addEventListener("change",()=>updateUserGuide());});
+document.addEventListener("DOMContentLoaded",()=>{$("joint-flask-auto")?.addEventListener("change",()=>{
+  setJointFlaskMode($("joint-flask-auto").value==="auto");syncSearchChoices();updateBudgetPreview();
+  buttonState(state.running,state.longrunResultReady);updateUserGuide();
+});});

@@ -155,12 +155,19 @@ def main():
             # Fresh UI defaults are compatible with default automatic flask.
             # The legacy field-absence and details/action fallback are checked
             # below after explicitly selecting those modes.
+            assert driver.execute_script("return $('execution-parallel-workers').value")=="4"
+            # Fresh connection may not have full revision / >=4 CPUs yet.
+            # Make only the synthetic capacity boundary available for request readback.
+            driver.execute_script("""
+                state.parallelContract='native_result_validated_v2';state.parallelCpuCapacity=8;
+                $('revision').value='a'.repeat(40);syncParallelRevisionAvailability();
+            """)
             assert driver.execute_script("return readExecutionReviewControls()")=={
                 "report_options":{"report_details":False,"collect_action_sequence":False},
-                "research_profileset_group_size":64,"research_cubic24":True}
+                "research_profileset_group_size":64,"research_cubic24":True,"research_parallel_workers":4}
             assert driver.execute_script("return readCombatExecutionControls()")=={
                 "vary_combat_length_pct":20,"fixed_time":True}
-            assert driver.find_element(By.ID,"joint-flask-auto").is_selected()
+            assert Select(driver.find_element(By.ID,"joint-flask-auto")).first_selected_option.get_attribute("value")=="auto"
             review=driver.find_element(By.ID,"execution-review-settings")
             assert review.is_displayed()
             def report_mode(target):
@@ -231,17 +238,20 @@ def main():
             print("PERF23_CUBIC24_UI_ROUNDTRIP_PASS",flush=True)
             controls.update(read_controls())
             print("LAB155_EXECUTION_CONTROLS_BROWSER_PASS",flush=True)
-            # Actual ordinary flask checkbox starts auto; exercise explicit
+            # Actual ordinary flask dropdown starts auto; exercise explicit
             # fixed/auto/fixed choices before the existing synthetic campaign.
             driver.execute_script("designSetTask('enhance')")
-            toggle=driver.find_element(By.ID,"joint-flask-auto")
-            assert toggle.is_selected()
-            click(toggle)
+            toggle=Select(driver.find_element(By.ID,"joint-flask-auto"))
+            assert toggle.first_selected_option.get_attribute("value")=="auto"
+            assert not driver.find_element(By.ID,"joint-flask-manual").is_displayed()
+            toggle.select_by_value("locked")
+            assert driver.find_element(By.ID,"joint-flask-manual").is_displayed()
             assert driver.execute_script("return jointIntentForControls({embellishments:[]})") is None
-            click(toggle)
+            toggle.select_by_value("auto")
+            assert not driver.find_element(By.ID,"joint-flask-manual").is_displayed()
             assert driver.execute_script("return jointIntentForControls({embellishments:[]})")=={
                 "flask":"auto","crafted":{}}
-            click(toggle)
+            toggle.select_by_value("locked")
             assert driver.execute_script("return jointIntentForControls({embellishments:[]})") is None
             driver.execute_script("designSetTask('character')")
             print("JOINT_ORDINARY_FLASK_ACTUAL_CHROME_PASS Native=0",flush=True)
@@ -511,6 +521,9 @@ def main():
                 buildRequest=()=>req;
             """,shared_request)
             click(driver.find_element(By.ID,"lab65-search-crafts"))
+            auto=Select(driver.find_element(By.ID,"addon-a-auto-craft-stats"))
+            assert auto.first_selected_option.get_attribute("value")=="auto"
+            auto.select_by_value("locked")
             for slot,item in [("wrists","101"),("feet","102")]:
                 Select(driver.find_element(By.ID,"addon-a-shared-slot")).select_by_value(slot)
                 click(driver.find_element(By.XPATH,"//*[@id='addon-a-shared-crafts']//button[normalize-space()='부위 추가']"))
@@ -567,10 +580,10 @@ def main():
                 window.jointRequest.controls.research_cubic24=true;
                 buildRequest=()=>window.jointRequest;
             """,copy.deepcopy(shared_request))
-            auto=driver.find_element(By.ID,"addon-a-auto-craft-stats")
-            assert not auto.is_selected()
-            click(auto)
-            assert auto.is_selected()
+            auto=Select(driver.find_element(By.ID,"addon-a-auto-craft-stats"))
+            assert auto.first_selected_option.get_attribute("value")=="locked"
+            auto.select_by_value("auto")
+            assert auto.first_selected_option.get_attribute("value")=="auto"
             assert all(not el.is_displayed() for el in driver.find_elements(By.CSS_SELECTOR,
                 '#addon-a-shared-crafts [data-field="stat_a"],#addon-a-shared-crafts [data-field="stat_b"]'))
             old_paths=set(pathlib.Path(home).rglob("campaign.sqlite3"))

@@ -172,28 +172,84 @@ assert.equal(field("combat-fixed-time"),"1");
 assert.equal(field("execution-report-mode"),"lean");
 assert.equal(field("execution-profileset-size"),"64");
 assert.equal(field("execution-search-method"),"cubic24");
-assert.equal(field("execution-parallel-workers"),"1");
-assert.equal(node("joint-flask-auto").checked,true);
+assert.equal(field("execution-parallel-workers"),"4");
+assert.equal(node("joint-flask-auto").value,"auto");
+assert.equal(node("joint-flask-manual").hidden,true);
+state.parallelContract="native_result_validated_v2";state.parallelCpuCapacity=8;
+node("revision").value="a".repeat(40);
 assert.deepEqual(JSON.parse(JSON.stringify(jointIntentForControls({embellishments:[]}))),{flask:"auto",crafted:{}});
 assert.equal(readExecutionReviewControls().research_cubic24,true);
+assert.equal(readExecutionReviewControls().research_parallel_workers,4);
 // Fixture has no verified oil loadout; explicitly choose no oil.
 oilUseIntent=false;state.oilSelectionTouched=true;
 const request=buildRequest().controls;
 assert.equal(request.vary_combat_length_pct,20);
 assert.equal(request.research_cubic24,true);
+assert.equal(request.research_parallel_workers,4);
 assert.equal(request.joint_static_intent.flask,"auto");
-node("joint-flask-auto").checked=false;
+setJointFlaskMode(false);
 node("combat-variation").value="12.5";
 fillDefault(baseline,{preserveScenario:true});
 assert.equal(field("combat-variation"),"12.5");
-assert.equal(node("joint-flask-auto").checked,false);
+assert.equal(node("joint-flask-auto").value,"locked");
+assert.equal(node("joint-flask-manual").hidden,false);
 assert.equal(jointIntentForControls({embellishments:[]}),null);
 h.input.user.oil_hands=[];h.input.verified_oil_item_ids_by_hand={};
 h.input.user.combat.vary_combat_length_pct=0;
 fillSessionInputs(h.input);
 assert.equal(field("combat-variation"),"0");
 assert.equal(field("execution-report-mode"),"legacy");
-assert.equal(node("joint-flask-auto").checked,false);
+assert.equal(node("joint-flask-auto").value,"locked");
+assert.equal(node("joint-flask-manual").hidden,false);
+""")
+
+    def test_one_click_setup_confirmation_and_exact_source_approval(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const requests=[],confirmations=[];
+rememberPreManagedBinary=()=>{};
+const activity=()=>{};activity.progressId="fixture";
+activity.consent=()=>{throw Error("SECOND_CONSENT");};
+activity.resume=()=>{throw Error("SECOND_RESUME");};
+beginSimcPrepareActivity=()=>activity;
+renderSettingsStatusFacts=()=>{};displaySimcConnectionReceipt=()=>{};
+rememberGuideSimcConnection=()=>{};guideSimcConnectionConfirmed=()=>true;
+const build="12.1.7.71319",revision="a".repeat(40);
+selectedObservedSimcBuild=()=>build;
+api=async(path,opts)=>{
+  assert.equal(path,"/api/v1/simc-updates/prepare-auto");
+  requests.push(opts.payload);
+  return requests.length===1?{status:"LIVE_UPDATE_SOURCE_APPROVAL_REQUIRED",game_build:build,
+    source_only_candidate:{revision_full:revision,source_branch:"fixture"}}:
+    {status:"ALREADY_COMPATIBLE_SAVED_CONNECTION",game_build:build,
+      connection:{verified_now:true,saved:{binary:"simc.exe",revision}}};
+};
+window.confirm=msg=>{confirmations.push(msg);return false;};
+assert.equal(await autoPrepareSimc({combined:true}),false);
+assert.equal(requests.length,0);
+confirmations.length=0;
+window.confirm=msg=>{confirmations.push(msg);return true;};
+assert.equal(await autoPrepareSimc({combined:true}),true);
+assert.equal(confirmations.length,1);
+assert.deepEqual(JSON.parse(JSON.stringify(requests)),[
+ {allow_local_build:true,allow_tool_install:true},
+ {allow_local_build:true,approved_live_update_sha:revision,allow_tool_install:true}]);
+""")
+
+    def test_one_click_season_transition_does_not_confirm_again(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+state.token="test";state.autoSeasonTargetEnabled=false;
+state.userTargetIlevelManualOverride=true;state.seasonBuildTargetManualOverride=true;
+setFields({"season-game-build":f.oldBuild,ilevel:342,"season-target-ilevel":334,
+ "season-selected-flask-id":241324,"season-existing-special-gem-id":12345});
+rememberSelectedSimcBuild(f.build);
+window.confirm=()=>{throw Error("UNEXPECTED_SECOND_CONFIRM");};
+await prepareSeasonFromSettings(null,{oneClickApproved:true});
+assert.equal(f.calls.filter(x=>x.method==="POST").length,1);
+assert.equal(field("season-selected-flask-id"),"");
+assert.equal(field("ilevel"),"342");
 """)
 
     def test_ordinary_combat_html_defaults_and_explicit_choice_restore(self):
@@ -1863,6 +1919,7 @@ assert.equal(node("optimizer-oil-enabled").checked,true);
 assert.equal(node("oil_main").checked,false);assert.equal(node("oil_off").checked,false);
 assert.equal(field("optimizer-oil-main-id"),"");assert.equal(field("optimizer-oil-off-id"),"");
 assert.equal(field("season-oil-main-id"),"");assert.equal(field("season-oil-off-id"),"");
+node("execution-parallel-workers").value="1"; // isolate the oil contract in this historical fixture
 assert.throws(()=>buildRequest(),/기름/);
 h.input.user.oil_hands=[];h.input.verified_oil_item_ids_by_hand={};
 fillSessionInputs(h.input);
@@ -4792,6 +4849,15 @@ assert.deepEqual(values(kind),["","lining"]);
 assert.equal(kind.disabled,false);
 g.edit(row,"embellishment","lining");
 assert.equal(kind.value,"lining");
+assert.equal(row.querySelector(".joint-craft-auto").value,"auto");
+g.edit(row,"ilevel","334");
+const autoResult=selectedGear("crafted-rows","embellishments");
+assert.equal(autoResult[0].options.crafted_stats,"32/36");
+assert.equal(jointIntentForControls({embellishments:autoResult}).crafted.head,"auto");
+jointCraftMode(row,false);
+assert.equal(row.dataset.jointCraftAuto,"false");
+setJointFlaskMode(false);
+assert.equal(jointIntentForControls({embellishments:autoResult}),null);
 g.edit(row,"slot","shoulders");
 assert.equal(kind.value,"");
 assert.deepEqual(values(kind),["","thread"]);
@@ -4801,6 +4867,7 @@ assert.equal(slot.value,"head");
 assert.equal(kind.value,"lining");
 assert.equal(selectedGear("crafted-rows","embellishments")[0].item_id,246001);
 assert.equal(selectedGear("crafted-rows","embellishments")[0].options.bonus_id,"777");
+assert.equal(row.querySelector(".joint-craft-auto").value,"locked");
 state.seasonGear.embellishments={thread:{name:"실",slots:["shoulders"]}};
 refreshCraftChoices();
 assert.equal(slot.value,"head");assert.equal(kind.value,"lining");
