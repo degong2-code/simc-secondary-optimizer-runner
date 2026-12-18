@@ -3179,8 +3179,8 @@ assert.equal(field("season-oil-off-id"),"241124");
 assert.equal(node("oil_main").checked,true);assert.equal(node("oil_off").checked,true);
 assert.equal(state.oilSelectionTouched,true);
 assert.equal(field("dk_rune_main"),"3370");assert.equal(field("dk_rune_off"),"3368");
-assert.equal(field("env-enchant-weapon"),"main_hand:1234");
-assert.equal(field("env-enchant-offhand"),"off_hand:1235");
+assert.equal(field("env-enchant-weapon"),"");
+assert.equal(field("env-enchant-offhand"),"");
 assert.equal(selectedFullVerifiedOil(),null,"retained IDs do not authenticate a loadout");
 assert.equal(state.draftCharacterSpec,"deathknight/unholy");
 state.seasonGear.weapon_forms["deathknight/frost"]="two_hand";
@@ -6570,10 +6570,11 @@ function exercise(raw,document,$,assert){
  // Known incompatible form follows existing rune reset policy.
  choose('env-enchant-offhand','off_hand:91236');
  state.seasonGear.weapon_forms[spec]='two_hand';R(B);assert.strictEqual($('dk_rune_off').value,'');assert($('dk_rune_off').disabled);
- assert.strictEqual($('env-enchant-offhand').value,'off_hand:91236');
- assert($('env-enchant-offhand').selectedOptions[0].disabled);
- assert.throws(app.collect,/UNVERIFIED_ENCHANT/);
- choose('env-enchant-offhand','');R(B);assert($('env-enchant-offhand').disabled);
+ // DK now owns both permanent weapon slots via runeforging. The
+ // hidden ordinary enchant must not survive rebinding or enter a new plan.
+ assert.strictEqual($('env-enchant-offhand').value,'');
+ assert(!app.collect().enchant_choices?.off_hand);
+ R(B);assert($('env-enchant-offhand').disabled);
  assert.strictEqual($('env-enchant-offhand').options[0].textContent,'마법부여 불가');
  state.seasonGear.weapon_forms[spec]='dual_one_hand';R(B);assert(!$('env-enchant-offhand').disabled);
  state.seasonGear.weapon_forms[spec]='two_hand';R(B);
@@ -7669,12 +7670,12 @@ node("dk_rune_main").value="3370";
 node("env-enchant-boots").value="feet:91234";synchronizeInstalledEnchantChoice("env-enchant-boots");
 state.token="fixture";markSession("a".repeat(20));state.viewedSession="b".repeat(20);
 const old={installed_season_game_build:f.build,installed_manifest_sha256:"c".repeat(64),
- user:{selected_season_enchants:{finger1:89999,finger2:89999,main_hand:91236},
+ user:{selected_season_enchants:{finger1:89999,finger2:89999},
  runeforge_by_hand:{off_hand:3368}}};
 const plan=(input=old,groups=["enchants","runes"])=>planSelectiveDraft(input,groups,spec);
 assert.deepEqual(plan({user:{}}),{});
-assert.throws(()=>plan(old,["enchants"]),/동시에 적용/);
-assert.throws(()=>plan({...old,user:{...old.user,runeforge_by_hand:{main_hand:3370}}}),/동시에 적용/);
+assert.throws(()=>plan({...old,user:{...old.user,selected_season_enchants:{main_hand:91236}}},["enchants"]),/룬벼리기만/);
+assert.throws(()=>plan({...old,user:{...old.user,selected_season_enchants:{off_hand:91236},runeforge_by_hand:{off_hand:3368}}}),/룬벼리기만/);
 assert.throws(()=>plan({...old,user:{selected_season_enchants:{feet:99999}}},["enchants"]),/현재 시즌/);
 assert.throws(()=>plan({...old,user:{selected_season_enchants:{unknown:91234}}},["enchants"]),/부위/);
 assert.throws(()=>plan({...old,installed_season_game_build:"12.9.9.99999"}),/현재 시즌/);
@@ -7684,8 +7685,8 @@ for(const key of ["enchants","runes"])node("history-copy-"+key).checked=true;
 await loadSelectedViewedDraft();
 assert.deepEqual(calls,[["/api/v1/sessions/"+"b".repeat(20)+"/inputs","GET"]]);
 assert.equal(field("season_enchant_finger1"),"89999");assert.equal(field("season_enchant_finger2"),"89999");
-assert.equal(field("env-enchant-boots"),"");assert.equal(field("env-enchant-weapon"),"main_hand:91236");
-assert.equal(field("season_enchant_other"),"main_hand:91236");
+assert.equal(field("env-enchant-boots"),"");assert.equal(field("env-enchant-weapon"),"");
+assert.equal(field("season_enchant_other"),"");
 assert.equal(field("dk_rune_main"),"");assert.equal(field("dk_rune_off"),"3368");
 assert.equal(state.session,"a".repeat(20));assert.equal(state.viewedSession,"b".repeat(20));
 assert.equal(state.seasonGear.installed_manifest_sha256,f.sha);
@@ -8286,8 +8287,8 @@ console.log("V600_SIGNED_RING_BOTH_HANDS_AND_SINGLE_INPUT_PASS");
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self, r"""
 setupOptimizerRequestFixture();
-const spec="deathknight/frost";
-state.defaults=[{class:"deathknight",spec:"frost",race:"human"}];
+const spec="rogue/outlaw";
+state.defaults=[{class:"rogue",spec:"outlaw",race:"human"}];
 node("spec").value=spec;
 state.seasonGear.weapon_forms={[spec]:"dual_one_hand"};
 const physical=[
@@ -8341,12 +8342,17 @@ node("spec").value=spec;
 node("env-enchant-chest").value="chest:99999";
 assert.throws(collect,/UNVERIFIED_ENCHANT_SELECTION_BLOCKED/);
 node("env-enchant-chest").value="chest:7957";
+const dk="deathknight/frost";state.defaults.push({class:"deathknight",spec:"frost",race:"human"});
+node("spec").value=dk;state.seasonGear.weapon_forms[dk]="dual_one_hand";
 state.dkRuneIds=new Set([3370]);
 node("dk_rune_main").appendChild(option("3370","rune"));
 node("dk_rune_main").disabled=false;
 node("dk_rune_main").value="3370";
-assert.throws(collect,e=>e.localInputCode==="USER_WEAPON_ENCHANT_RUNEFORGE_CONFLICT");
-node("dk_rune_main").value="";
+const dkReq=buildRequest().controls;assert.equal(dkReq.runeforge_by_hand.main_hand,3370);
+assert(!dkReq.enchant_choices.main_hand&&!dkReq.enchant_choices.off_hand);
+node("dk_rune_main").value="";node("spec").value=spec;
+node("env-enchant-weapon").value="main_hand:89990";
+node("env-enchant-offhand").value="off_hand:89990";
 node("season_enchant_other").value="chest:7957";
 assert.deepEqual(plain(collect()),plain(expected));
 node("season_enchant_other").value="chest:89991";

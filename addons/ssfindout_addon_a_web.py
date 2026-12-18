@@ -33,13 +33,15 @@ CAMPAIGN_ID=re.compile(r"[a-f0-9]{32}\Z")
 class CreateRequest(BaseModel):
     model_config=ConfigDict(extra="forbid")
     base_request:web.LongRunStartRequest
-    mode:Literal["trinkets","embellishments","joint"]="joint"
+    mode:Literal["trinkets","embellishments","joint","consumables"]="joint"
     trinket_ids:list[StrictInt]|None=None
     embellishment_candidates:list[dict]|None=None
     locked_trinket_ids:list[StrictInt]|None=None
     locked_embellishments:list[dict]|None=None
     locked_effect_tokens:list[str]|None=None
     auto_craft_stats:StrictBool=False
+    gem_variants:list[dict]|None=None
+    potion_tokens:list[str]|None=None
 
 
 class AdvanceRequest(BaseModel):
@@ -128,7 +130,9 @@ def mount(app,jobs):
                     locked_trinket_ids=request.locked_trinket_ids,
                     locked_embellishments=request.locked_embellishments,
                     locked_effect_tokens=request.locked_effect_tokens,
-                    **({"auto_craft_stats":True} if request.auto_craft_stats else {}))
+                    **({"auto_craft_stats":True} if request.auto_craft_stats else {}),
+                    **({"gem_variants":request.gem_variants} if request.gem_variants is not None else {}),
+                    **({"potion_tokens":request.potion_tokens} if request.potion_tokens is not None else {}))
             except FileExistsError:raise
             except Exception:
                 if folder.is_dir() and not folder.is_symlink():shutil.rmtree(folder)

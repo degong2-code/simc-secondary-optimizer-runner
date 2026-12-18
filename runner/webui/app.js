@@ -314,8 +314,13 @@ function visibleEquipmentChoices(group,spec,items){
   // new recommendations. Metadata can be merged into cached rows in place.
   if(group!=="trinket"||!Object.hasOwn(specLabels,spec))return items;
   const selected=new Set([field("trinket1"),field("trinket2")]);
-  if(!items.some(x=>explicitlyNonDpsTrinket(x)&&!selected.has(String(x.item_id))))return items;
-  return items.filter(x=>!explicitlyNonDpsTrinket(x)||selected.has(String(x.item_id)));
+  const includeOther=$("trinket-show-other-primary")?.checked===true;
+  const outsidePrimary=item=>!includeOther&&
+    Array.isArray(item.loot_spec_metadata?.primary_loot_dps_specs)&&
+    !item.loot_spec_metadata.primary_loot_dps_specs.includes(spec);
+  return items.filter(x=>selected.has(String(x.item_id))||
+    (typeof designAddonATrinketView!=="undefined"&&designAddonATrinketView?.active()&&designAddonATrinketView.selected(x.item_id))||
+    (!explicitlyNonDpsTrinket(x)&&!outsidePrimary(x)));
 }
 function mergeTrinketRoleMetadata(items,metadata){
   if(!metadata||typeof metadata!=="object"||Array.isArray(metadata))return false;
@@ -695,7 +700,7 @@ let designAddonATrinketView=null;
 function designAddonAContext(){
   if(currentView!=="optimizer"||state.running)return null;
   const view=designAddonATrinketView?.guidance?.();
-  return view&&(view.searchTrinkets||view.searchCrafts||view.active)?view:null;
+  return view&&(view.searchTrinkets||view.searchCrafts||view.searchConsumables||view.active)?view:null;
 }
 // Search is display-only. Every non-search caller retains the full shared refresh.
 function drawInlineEquipment(searchKind=null){
@@ -2941,6 +2946,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
   if(!preserveScenario||(!keepWeaponEnchants&&/^(?:main_hand|off_hand):/.test(field("season_enchant_other"))))
     $("season_enchant_other").value="";
   syncOffhandEnchantAvailability();
+  if(typeof refreshPrimaryEnchantChoices==="function")refreshPrimaryEnchantChoices();
   if(!preserveScenario){
     fillGearRows("special-rows",[]);
     fillGearRows("crafted-rows",[]);
@@ -4218,10 +4224,41 @@ async function chooseVerifiedGem(){
     }
   }finally{renderVerifiedGemChoices();}
 }
+function refreshPrimaryEnchantChoices(){
+  const spec=field("spec");
+  for(const id of ["env-enchant-helm","env-enchant-neck","env-enchant-shoulders",
+      "env-enchant-back","env-enchant-chest","env-enchant-wrists","env-enchant-hands",
+      "env-enchant-waist","env-enchant-legs","env-enchant-boots"]){
+    const select=$(id);if(!select)continue;
+    for(const opt of Array.from(select.options)){
+      if(!opt.dataset.primaryDisplaySpecs)continue;
+      const mismatch=Boolean(spec&&!opt.dataset.primaryDisplaySpecs.split(",").includes(spec));
+      // Only these ordinary armor option rows are owned by this advisory.
+      // Historical and independently disabled choices remain disabled.
+      opt.disabled=opt.dataset.primaryOriginalDisabled==="true"||mismatch;
+    }
+    searchChoices.get(select)?.sync();
+  }
+}
 function runeCompatibility() {
   const key=field("spec");
   const isDK=key.startsWith("deathknight/");
   $("dk-runeforge-panel").hidden=!isDK;
+  // Same original input owners, different visible field for DK. Hidden
+  // ordinary weapon options must never leak into a new rune selection.
+  for(const id of ["ordinary-main-enchant-field","ordinary-off-enchant-field"]){
+    const node=$(id);if(node)node.hidden=isDK;
+  }
+  for(const id of ["dk-main-enchant-field","dk-off-enchant-field"]){
+    const node=$(id);if(node)node.hidden=!isDK;
+  }
+  if(isDK){
+    for(const id of ["env-enchant-weapon","env-enchant-offhand"]){
+      const node=$(id);if(node)node.value="";
+    }
+    const mirror=$("season_enchant_other");
+    if(mirror&&/^(?:main_hand|off_hand):/.test(mirror.value))mirror.value="";
+  }
   const form=state.seasonGear?.weapon_forms?.[key];
   const dual=form==="dual_one_hand";
   const sourceReady=state.dkRuneIds.size>0;
@@ -4239,6 +4276,7 @@ function runeCompatibility() {
 function syncOffhandEnchantAvailability(){
   const node=$("env-enchant-offhand"),mirror=$("season_enchant_other");
   if(!node)return;
+  if(field("spec").startsWith("deathknight/"))runeCompatibility();
   const form=state.seasonGear?.weapon_forms?.[field("spec")];
   const dual=form==="dual_one_hand"||form==="dual_two_hand";
   const applicable=dual;
@@ -6469,6 +6507,7 @@ function buildRequest() {
       controls.runeforge_by_hand=runeByHand;
     }
   }
+  if(source.class==="deathknight")runeCompatibility();
   // Each physical slot can have one registered permanent enchant.
   // No total slot cap, ring/armor exclusion, or duplicate-ID ban.
   const slotControls=[["head","env-enchant-helm"],["neck","env-enchant-neck"],
@@ -7325,9 +7364,9 @@ function updateUserGuide(needsEnvironment){
       row("2. 시즌 환경 준비","준비 필요","todo",true);
       row("장비·소모품 선택","환경 준비 후","optional");
       label="선택 확인 · 시즌 환경 준비";next="prepare";
-    }else if(addon&&(addon.searchTrinkets||addon.searchCrafts)){
+    }else if(addon&&(addon.searchTrinkets||addon.searchCrafts||addon.searchConsumables)){
       if(!addon.searchTrinkets&&(!field("trinket1")||!field("trinket2")||field("trinket1")===field("trinket2"))){
-        heading="장신구 선택";message="장식 탐색에 사용할 서로 다른 장신구 두 개를 선택하세요.";
+        heading="장신구 선택";message="조합 탐색에 사용할 서로 다른 장신구 두 개를 선택하세요.";
         label="장비 선택 위치";next="equipment";
       }else if(addon.issue){
         heading="탐색 후보 확인";message=addon.issue;
@@ -11072,6 +11111,8 @@ function planSelectiveDraft(inputs,groups,currentSpec){
   if(selected.has("enchants")&&has(u,"selected_season_enchants")){
     const copy=readMap(u.selected_season_enchants,enchantSlots,"영구 마부");
     for(const [slot,id] of Object.entries(copy)){
+      if(currentSpec.startsWith("deathknight/")&&["main_hand","off_hand"].includes(slot))
+        throw Error("죽음의 기사 무기는 새 계산에서 룬벼리기만 선택합니다. 과거 일반 무기 마부는 원본 기록에 유지됩니다.");
       const node=$(enchantSlots.find(([key])=>key===slot)[1]);
       const ring=slot.startsWith("finger"),value=ring?String(id):slot+":"+id;
       const opt=Array.from(node.options).find(o=>o.value===value&&!o.disabled&&o.dataset?.historic!=="true");
@@ -11550,6 +11591,8 @@ function renderSeasonOptionCatalog(catalog,preserveExactOptional=false) {
       "마법부여 미사용":node.value?"선택 해제":"마법부여 확인 필요";
   }
   if(typeof syncOffhandEnchantAvailability==="function")syncOffhandEnchantAvailability();
+  runeCompatibility();
+  if(typeof refreshPrimaryEnchantChoices==="function")refreshPrimaryEnchantChoices();
   const active=Object.values(directSlotSelectors).map(id=>$(id).value).filter(Boolean);
   const mirror=$("season_enchant_other");
   // Only mirror a single currently offered slot. An unapproved visible
@@ -11740,6 +11783,10 @@ function renderSeasonOptionCatalogChoices(catalog,directSlotSelectors,preserveEx
         if(directId) {
           const widget=$(directId);
           const opt=option(key,Elabel);
+          if(ordinarySlots.has(slot)&&Array.isArray(item.primary_display_dps_specs)){
+            opt.dataset.primaryDisplaySpecs=item.primary_display_dps_specs.join(",");
+            opt.dataset.primaryOriginalDisabled=String(opt.disabled);
+          }
           opt.dataset.choiceBaseName=enchantSourceName(item);opt.dataset.choiceNameKind="enchant";
           opt.dataset.choiceSuffix=Elabel.slice(opt.dataset.choiceBaseName.length);
           if(Number.isSafeInteger(item.physical_scroll_item_id))
@@ -12956,6 +13003,9 @@ function registerHandlers() {
   $("equipment-diagnostic-copy").addEventListener("click",copyEquipmentDiagnostic);
   $("equipment-prepare-btn")?.addEventListener("click",()=>prepareEquipmentFromStep());
   $("user-guide-action").addEventListener("click",followUserGuide);
+  $("trinket-show-other-primary")?.addEventListener("change",()=>{
+    drawInlineEquipment();window.ssfindoutAddonARefreshAdmission?.();
+  });
   $("equipment-trinket-search").addEventListener("input",()=>drawInlineEquipment("trinket"));
   $("equipment-special-search").addEventListener("input",()=>drawInlineEquipment("special"));
   for(const kind of ["trinket","special"]){

@@ -13,19 +13,19 @@ import itertools
 import v106_user_session_controller as core
 
 
-MODES=("trinkets","embellishments","joint")
+MODES=("trinkets","embellishments","joint","consumables")
 
 
 def _trinket_pool(base_controls,trinket_ids,mode):
     core.need(mode in MODES,"ADDON_A_UNKNOWN_MODE")
-    if mode=="embellishments":
+    if mode in ("embellishments","consumables"):
         core.need(trinket_ids is None,"ADDON_A_FIXED_TRINKETS_NO_POOL")
         ids=base_controls.get("trinket_ids")
     else:
         ids=trinket_ids
     core.need(type(ids) is list and all(type(i) is int and i>0 for i in ids),
               "ADDON_A_EXACT_TRINKET_IDS_REQUIRED")
-    if mode=="embellishments":
+    if mode in ("embellishments","consumables"):
         core.need(len(ids)==2 and len(set(ids))==2,
                   "ADDON_A_TWO_FIXED_DISTINCT_TRINKETS_REQUIRED")
         return list(ids)
@@ -83,17 +83,17 @@ def iter_control_candidates(base_controls, trinket_ids=None,
     fixed=copy.deepcopy(base_controls)
     field=core.bootstrap.entry.JOINT_FIELD
     core.need(type(auto_craft_stats) is bool and
-              (not auto_craft_stats or mode!="trinkets"),"ADDON_A_AUTO_CRAFT_SCOPE")
-    if mode!="trinkets" and field in fixed:
+              (not auto_craft_stats or mode not in ("trinkets","consumables")),"ADDON_A_AUTO_CRAFT_SCOPE")
+    if mode not in ("trinkets","consumables") and field in fixed:
         core.need(type(fixed[field]) is dict and fixed[field].get("crafted")=={},
                   "ADDON_A_SEARCH_CRAFT_INTENT_SCOPE")
     if auto_craft_stats and field not in fixed:
         fixed[field]={"flask":"locked","crafted":{}}
-    if mode=="trinkets":
+    if mode in ("trinkets","consumables"):
         core.need(embellishment_candidates is None,"ADDON_A_FIXED_CRAFTS_NO_POOL")
         rows=fixed.get("embellishments")
         core.need(type(rows) is list and
-                  (len(rows)==2 or (_source_counts is not None and len(rows)<2)),
+                  (len(rows)==2 or ((mode=="consumables" or _source_counts is not None) and len(rows)<2)),
                   "ADDON_A_TWO_FIXED_CRAFT_ROWS_REQUIRED")
         core.validated_selected_gear(rows,"crafted",2,allow_inherent_variable=True)
     else:
@@ -122,7 +122,7 @@ def iter_control_candidates(base_controls, trinket_ids=None,
     def row_key(raw):
         # Search rows and pins already passed the exact parser.
         # Fixed legacy rows remain unmodified in controls.
-        return core.canonical(raw if mode!="trinkets" else
+        return core.canonical(raw if mode not in ("trinkets","consumables") else
             core.validated_selected_gear([copy.deepcopy(raw)],"crafted",2,
                                         allow_inherent_variable=True)[0])
     e_pins=_pin_indices(rows,normalized_locks,row_key,"ADDON_A_LOCKED_EMBELLISHMENTS")
@@ -135,7 +135,7 @@ def iter_control_candidates(base_controls, trinket_ids=None,
               all(type(t) is str and t for t in effect_pins) and
               len(set(effect_pins))==len(effect_pins),
               "ADDON_A_LOCKED_EFFECT_TOKENS_INVALID")
-    core.need(not effect_pins or mode!="trinkets",
+    core.need(not effect_pins or mode not in ("trinkets","consumables"),
               "ADDON_A_FIXED_CRAFTS_NO_EFFECT_PINS")
     def effect_token(row):
         return row["options"].get("embellishment","inherent_craft_"+str(row["item_id"]))
@@ -143,17 +143,17 @@ def iter_control_candidates(base_controls, trinket_ids=None,
               "ADDON_A_LOCKED_EFFECT_TOKENS_NOT_IN_POOL")
     if effect_pins:locks["effect_tokens"]=list(effect_pins)
     required_effects=set(effect_pins)
-    if mode!="embellishments":
+    if mode not in ("embellishments","consumables"):
         fixed["trinket_ids"]=ids[:2]
     core.user_scenario(fixed,allow_inherent_variable=True,
                        default_ordinary_combat=True)
     ordinal=0
     fixed_slots={r["slot"] for r in fixed.get("special_items",[])}
-    pairs=(iter((tuple(ids),)) if mode=="embellishments"
+    pairs=(iter((tuple(ids),)) if mode in ("embellishments","consumables")
            else _choose_with_pins(ids,2,t_pins))
     for pair in pairs:
         counts=(2,) if _source_counts is None else _source_counts(pair)
-        selections=(iter((tuple(rows),)) if mode=="trinkets"
+        selections=(iter((tuple(rows),)) if mode in ("trinkets","consumables")
                     else itertools.chain.from_iterable(
                         _choose_with_pins(rows,n,e_pins) for n in counts))
         for selected in selections:
@@ -164,7 +164,7 @@ def iter_control_candidates(base_controls, trinket_ids=None,
             controls=copy.deepcopy(fixed)
             controls["trinket_ids"]=list(pair)
             controls["embellishments"]=copy.deepcopy(list(selected))
-            if mode!="trinkets" and field in fixed:
+            if mode not in ("trinkets","consumables") and field in fixed:
                 controls[field]={"flask":fixed[field]["flask"],
                     "crafted":{r["slot"]:"auto" if auto_craft_stats else "locked"
                                for r in selected if "crafted_stats" in r["options"]}}
@@ -485,7 +485,7 @@ def verify_smaller_exact_two(sessions_root,request):
     return None
 
 
-def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
+def _iter_gear_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
                         *, mode="joint", sessions_root=None,
                         locked_trinket_ids=None, locked_embellishments=None,
                         locked_effect_tokens=None,auto_craft_stats=False):
@@ -510,7 +510,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
     sources=None
     source_loaded=sessions_root is not None
     if source_loaded:
-        pool=(fixed["controls"].get("embellishments",[]) if mode=="trinkets"
+        pool=(fixed["controls"].get("embellishments",[]) if mode in ("trinkets","consumables")
               else embellishment_candidates)
         # Malformed candidate rows still receive the normal parser's exact
         # error below. This source lookup never legitimizes a candidate.
@@ -519,7 +519,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
         sources=_observed_sources(sessions_root,request,
                                   _trinket_pool(fixed["controls"],trinket_ids,mode),
                                   craft_ids=craft_ids,
-                                  inspect_added_crafts=mode!="trinkets")
+                                  inspect_added_crafts=mode not in ("trinkets","consumables"))
     limits=None if sources is None else sources["limits"]
     def counts(pair):
         inherited=_inherited_count(fixed["controls"],pair,sources)
@@ -553,7 +553,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                 yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT","reason":conflict}
                 continue
         physical_ids=[];craft_cap=2
-        if source_loaded and mode!="trinkets":
+        if source_loaded and mode not in ("trinkets","consumables"):
             conflict,repeat_pending,physical_ids,craft_cap=_added_craft_physical_check(
                 candidate["controls"],sources)
             if conflict:
@@ -614,7 +614,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
                     yield {**candidate,"status":"OBSERVED_SOURCE_CONFLICT",
                            "reason":"V106_COMBINED_EMBELLISHMENT_LIMIT_EXCEEDED"}
                     continue
-                if small and count!=2:
+                if small and mode!="consumables" and count!=2:
                     yield {**candidate,"status":"EXACT_TWO_SOURCE_PENDING",
                            "reason":"ADDON_A_EXACT_TWO_EFFECT_SOURCE_PENDING"}
                     continue
@@ -631,3 +631,94 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
             yield {**candidate,"status":"EMBELLISHMENT_SOURCE_PENDING","reason":missing}
             continue
         yield {**candidate,"start_request":payload}
+
+
+def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates=None,
+                        *, mode="joint", sessions_root=None,
+                        locked_trinket_ids=None, locked_embellishments=None,
+                        locked_effect_tokens=None, auto_craft_stats=False,
+                        gem_variants=None, potion_tokens=None):
+    """Optional outer axes: exact installed J variant and approved potion token.
+    No new SimC effect engine or implicit environment substitution. Gear plans
+    are reused for each potion, with the ordinary core admitting each request.
+    """
+    import re
+    from v113_local_web_api import LongRunStartRequest
+    kwargs=dict(mode=mode,sessions_root=sessions_root,locked_trinket_ids=locked_trinket_ids,
+                locked_embellishments=locked_embellishments,locked_effect_tokens=locked_effect_tokens,
+                auto_craft_stats=auto_craft_stats)
+    if gem_variants is None and potion_tokens is None:
+        core.need(mode!="consumables","ADDON_A_CONSUMABLE_POOL_REQUIRED")
+        yield from _iter_gear_start_requests(base_request,trinket_ids,embellishment_candidates,**kwargs)
+        return
+    base=LongRunStartRequest.model_validate(base_request)
+    core.need(sessions_root is not None,"ADDON_A_CONSUMABLE_EXACT_INSTALL_REQUIRED")
+    core.need(gem_variants is None or type(gem_variants) is list and 1<=len(gem_variants)<=64,
+              "ADDON_A_GEM_POOL_INVALID")
+    core.need(potion_tokens is None or type(potion_tokens) is list and 1<=len(potion_tokens)<=64
+              and all(type(t) is str and re.fullmatch(r"[a-zA-Z0-9_]+",t) for t in potion_tokens)
+              and len(set(potion_tokens))==len(potion_tokens),"ADDON_A_POTION_POOL_INVALID")
+    if potion_tokens is not None:
+        core.need(type(base.controls.get("consumable_choices")) is dict,"ADDON_A_EXPLICIT_CONSUMABLE_CHOICES_REQUIRED")
+    if gem_variants is not None:
+        from v113_local_web_api import _v680_exact_installed_optional_document
+        core.need(base.user_socket_total is not None,"ADDON_A_GEM_SOCKET_TOTAL_REQUIRED")
+        # Gear-search base can contain placeholder gear; document lookup needs
+        # target only. The gear planner validates the actual candidate user.
+        user={"target":{"ilevel":base.controls["ilevel"]}}
+        original=_v680_exact_installed_optional_document(sessions_root,base,user)
+        core.need(original is not None,"ADDON_A_CONSUMABLE_EXACT_INSTALL_REQUIRED")
+    variants=gem_variants if gem_variants is not None else [{
+        "special_gem_id":base.user_special_gem_id,"installed_manifest_sha256":base.installed_manifest_sha256}]
+    seen=set();ordinal=0
+    for variant in variants:
+        core.need(type(variant) is dict and set(variant)=={"special_gem_id","installed_manifest_sha256"},
+                  "ADDON_A_GEM_VARIANT_INVALID")
+        gem,sha=variant["special_gem_id"],variant["installed_manifest_sha256"]
+        core.need((gem is None or type(gem) is int and 0<gem<=999999999 and (base.user_socket_total or 0)>=5)
+                  and type(sha) is str and re.fullmatch(r"[a-f0-9]{64}",sha) and gem not in seen,
+                  "ADDON_A_GEM_VARIANT_INVALID")
+        seen.add(gem)
+        variant_request=LongRunStartRequest.model_validate({**base.model_dump(mode="json"),
+                         "user_special_gem_id":gem,"installed_manifest_sha256":sha})
+        if gem_variants is not None:
+            doc=_v680_exact_installed_optional_document(sessions_root,variant_request,user)
+            core.need(doc is not None and all(doc.get(k)==original.get(k) for k in
+                ("simc_revision","official_G_reference_track","official_G","official_F_physical_source",
+                 "official_O_physical_source")), "ADDON_A_GEM_FIXED_INSTALL_SCOPE_DRIFT")
+            j=doc.get("official_J_physical_socket_source")
+            # The original default four-socket layout may not have its own
+            # physical-J override; use only the same already pinned layout.
+            core.need((type(j) is dict and j.get("socket_total")==base.user_socket_total and
+                       j.get("special_gem_id")==gem and j.get("representative_spec") in
+                       (None,base.controls["class"]+"/"+base.controls["spec"]))
+                      or (sha==base.installed_manifest_sha256 and gem==base.user_special_gem_id),
+                      "ADDON_A_GEM_LAYOUT_DRIFT")
+        if potion_tokens is not None:
+            # One verified token registry per J variant, never one lookup per
+            # Cartesian-product candidate.
+            import pathlib
+            from v113_local_web_api import _v680_exact_installed_optional_document
+            from v218_v098_profile_stage_adapter import current_season_approved_optional_choices
+            if gem_variants is None:
+                doc=_v680_exact_installed_optional_document(sessions_root, variant_request,
+                    {"target":{"ilevel":base.controls["ilevel"]}})
+            core.need(doc is not None,"ADDON_A_CONSUMABLE_EXACT_INSTALL_REQUIRED")
+            path=(pathlib.Path(sessions_root)/"_fresh_season_sources"/("wago_"+doc["game_build"])/
+                  "fresh_source"/("v212_installed_"+sha[:20]+".json"))
+            approved=current_season_approved_optional_choices(doc,installed_path=path)["potion"]
+            core.need(all(t=="disabled" or t in approved for t in potion_tokens),
+                      "ADDON_A_POTION_NOT_INSTALLED")
+        for plan in _iter_gear_start_requests(variant_request.model_dump(mode="json"),
+                          trinket_ids,embellishment_candidates,**kwargs):
+            original_potion=(plan["controls"].get("consumable_choices") or {}).get("potion","source_default")
+            for potion in (potion_tokens if potion_tokens is not None else [original_potion]):
+                row=copy.deepcopy(plan);ordinal+=1;row["ordinal"]=ordinal
+                row["consumable_search"]={"gem":gem_variants is not None,"potion":potion_tokens is not None}
+                row["consumable_variant"]={"special_gem_id":gem,"potion":potion}
+                if potion_tokens is not None:
+                    row["controls"].setdefault("consumable_choices",{})["potion"]=potion
+                    if "start_request" in row:
+                        core.user_scenario(row["controls"],allow_inherent_variable=True,default_ordinary_combat=True)
+                        row["start_request"]["controls"]=row["controls"]
+                yield row

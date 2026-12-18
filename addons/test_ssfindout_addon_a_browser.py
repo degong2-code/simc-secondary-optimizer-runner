@@ -286,6 +286,49 @@ def main():
                 };
                 setAddonTrinkets(11,22);
             """,request)
+            # New independent axes: real pointer clicks and actual draft
+            # candidate count, synthetic verified-menu boundary only.
+            driver.execute_script("""
+                window.originalGemCandidates=matchingInstalledGemVariants;
+                window.originalConsumableOptions=state.options;
+                const pot=$('potion');
+                window.originalPotionNodes=[...pot.options];
+                window.originalPotionValue=pot.value;
+                window.originalSocketCount=field('season-target-socket-count');
+                matchingInstalledGemVariants=()=>[
+                  {special_gem_id:null,installed_manifest_sha256:'a'.repeat(64),socket_total:5},
+                  {special_gem_id:123,installed_manifest_sha256:'b'.repeat(64),socket_total:5,official_name_ko:'Fixture Gem'}];
+                state.options={...state.options,current_season_product_choices:{
+                  ...state.options?.current_season_product_choices,potion:['source_default','fixture_potion']}};
+                pot.replaceChildren(option('source_default','Fixture Default'),option('fixture_potion','Fixture Potion'));
+                $('season-target-socket-count').value='5';
+                designSetTask('enhance');
+            """)
+            click(driver.find_element(By.CSS_SELECTOR,"#addon-a-consumables>summary"))
+            click(driver.find_element(By.ID,"addon-a-search-gems"))
+            click(driver.find_element(By.ID,"addon-a-search-potions"))
+            for axis in ["gem","potion"]:
+                candidates=driver.find_elements(By.CSS_SELECTOR,f"#addon-a-{axis}-pool input[type=checkbox]")
+                assert len(candidates)==2,candidates
+                # Each render replaces the inputs; reacquire the second.
+                click(candidates[0])
+                click(driver.find_elements(By.CSS_SELECTOR,f"#addon-a-{axis}-pool input[type=checkbox]")[1])
+            assert driver.execute_script("return $('addon-a-mode').value")=="consumables"
+            assert "최대 4개" in driver.execute_script("return document.querySelector('.lab83-draft').textContent")
+            assert driver.execute_script("return window.addonApiCalls")==[]
+            assert driver.execute_script("return [field('trinket1'),field('trinket2')]")==["11","22"]
+            click(driver.find_element(By.XPATH,"//*[@id='addon-a-consumables']//button[normalize-space()='소모품 후보 초기화']"))
+            click(driver.find_element(By.ID,"addon-a-search-gems"))
+            click(driver.find_element(By.ID,"addon-a-search-potions"))
+            driver.execute_script("""
+                matchingInstalledGemVariants=window.originalGemCandidates;
+                state.options=window.originalConsumableOptions;
+                $('potion').replaceChildren(...window.originalPotionNodes);
+                $('potion').value=window.originalPotionValue;
+                $('season-target-socket-count').value=window.originalSocketCount;
+                designSetTask('character');
+            """)
+            print("ADDON_A_CONSUMABLE_AXES_ACTUAL_CHROME_PASS candidates=4 Native=0",flush=True)
             # Lab90: toggle the real shared gear catalogue, seeded once from
             # the two ordinary slots. Select a third item without changing them.
             click(driver.find_element(By.ID,"lab65-search-trinkets"))

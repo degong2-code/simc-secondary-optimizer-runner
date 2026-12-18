@@ -76,7 +76,7 @@ def create_campaign(folder, base_request, trinket_ids=None,
                     embellishment_candidates=None, *, mode="joint", sessions_root=None,
                     locked_trinket_ids=None, locked_embellishments=None,
                     locked_effect_tokens=None, research_cross_axis=False, research_slices=False,
-                    auto_craft_stats=False):
+                    auto_craft_stats=False, gem_variants=None, potion_tokens=None):
     """Explicit local creation, lazy plan consumption, no preparation/Native.
 
     Cross-axis research is a fresh joint-only campaign, never a migration
@@ -84,13 +84,16 @@ def create_campaign(folder, base_request, trinket_ids=None,
     """
     core.need(type(research_cross_axis) is bool and type(research_slices) is bool and
               not (research_cross_axis and research_slices) and
-              (not (research_cross_axis or research_slices) or mode=="joint"),
+              (not (research_cross_axis or research_slices) or mode=="joint") and
+              (not (research_cross_axis or research_slices) or (gem_variants is None and potion_tokens is None)),
               "ADDON_A_RESEARCH_JOINT_ONLY")
     plans=iter_start_requests(base_request,trinket_ids,
         embellishment_candidates,mode=mode,sessions_root=sessions_root,
         locked_trinket_ids=locked_trinket_ids,
         locked_embellishments=locked_embellishments,
-        locked_effect_tokens=locked_effect_tokens,auto_craft_stats=auto_craft_stats)
+        locked_effect_tokens=locked_effect_tokens,auto_craft_stats=auto_craft_stats,
+        **({"gem_variants":gem_variants} if gem_variants is not None else {}),
+        **({"potion_tokens":potion_tokens} if potion_tokens is not None else {}))
     return _create_campaign(folder,plans,mode=mode,
                             schema=(A_SLICE_SCHEMA if research_slices else
                                     A_RESEARCH_SCHEMA if research_cross_axis else A_SCHEMA))
@@ -98,7 +101,7 @@ def create_campaign(folder, base_request, trinket_ids=None,
 
 def _create_campaign(folder,plans,*,mode,schema):
     """Shared checkpoint storage. A and B keep separate schema/mode contracts."""
-    core.need((schema==A_SCHEMA and mode in ("joint","trinkets","embellishments"))
+    core.need((schema==A_SCHEMA and mode in ("joint","trinkets","embellishments","consumables"))
               or (schema in (A_RESEARCH_SCHEMA,A_SLICE_SCHEMA) and mode=="joint")
               or (schema==B_SCHEMA and mode=="talents"),"ADDON_CAMPAIGN_MODE")
     folder=pathlib.Path(folder)
@@ -214,7 +217,7 @@ def _session(jobs,row):
     return jobs.folder(sid)
 
 
-def _prepared_input(jobs, sid, request):
+def _prepared_input(jobs, sid, request, *, exact_gem=False):
     """Reuse the existing core saved-input reader once after preparation.
 
     Allow only the core's documented effective default resolution. Do not
@@ -259,6 +262,10 @@ def _prepared_input(jobs, sid, request):
                oils==request.selected_oil_item_ids_by_hand),
               "ADDON_A_CORE_PREPARED_OIL_DRIFT")
     variant=saved.get("verified_user_variant")
+    if exact_gem:
+        core.need(type(variant) is dict and variant.get("socket_total")==request.user_socket_total
+                  and "special_gem_id" in variant and variant["special_gem_id"]==request.user_special_gem_id,
+                  "ADDON_A_CORE_PREPARED_VARIANT_DRIFT")
     if type(variant) is dict:
         for field,requested in (("socket_total",request.user_socket_total),
                                 ("special_gem_id",request.user_special_gem_id),
@@ -291,6 +298,8 @@ def _record_prepared(db,row,sid,actual,oils,*,exact_two=None,
             fixed[core.bootstrap.entry.JOINT_FIELD]={"flask":intent["flask"]}
     if mode=="talents":
         del fixed["character"]["talents"]
+    if (plan.get("consumable_search") or {}).get("potion"):
+        fixed.get("consumable_choices",{}).pop("potion",None)
     scope=_json({"user":fixed,"verified_oils":oils})
     prior=db.execute("SELECT value FROM meta WHERE key='effective_fixed_scope'").fetchone()
     core.need(prior is None or prior[0]==scope,"ADDON_A_FIXED_EFFECTIVE_SCOPE_DRIFT")
@@ -395,7 +404,7 @@ def _inspect(jobs,row,request,*,research_slices=False):
 
 
 def _needs_exact_two_source(plan,request):
-    if plan["mode"]=="talents":
+    if plan["mode"] in ("talents","consumables"):
         return False
     check=plan.get("source_check") or {}
     return (len(request.controls.get("embellishments",[]))<2 or
@@ -748,7 +757,7 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                 core.need(not deferred or (defer_worker_validation and schema in A_SCHEMAS),
                           "ADDON_A_UNEXPECTED_DEFERRED_WORKER_VALIDATION")
                 timing.mark("PREPARED_INPUT_CHECK")
-                actual,oils=_prepared_input(jobs,sid,request)
+                actual,oils=_prepared_input(jobs,sid,request, **({"exact_gem":True} if (plan.get("consumable_search") or {}).get("gem") else {}))
                 if sliced:
                     core.need(db.execute("SELECT 1 FROM candidates WHERE session_id=? AND ordinal!=? LIMIT 1",
                                          (sid,row["ordinal"])).fetchone() is None,
@@ -892,7 +901,8 @@ def campaign_current(folder,*,schema=A_SCHEMA):
 def _display_combination(row):
     """Presentation of the stored candidate, not source/admission authority."""
     try:
-        controls=json.loads(row["plan"])["controls"]
+        plan=json.loads(row["plan"])
+        controls=plan["controls"]
         ids=controls.get("trinket_ids",[])
         crafts=controls.get("embellishments",[])
         if (not isinstance(ids,list) or len(ids)!=2 or
@@ -906,7 +916,8 @@ def _display_combination(row):
             if type(item) is not int or item<=0 or type(slot) is not str or (effect is not None and type(effect) is not str):
                 return None
             result.append({"item_id":item,"slot":slot,"effect":effect})
-        return {"trinket_ids":ids,"embellishments":result}
+        return {"trinket_ids":ids,"embellishments":result,
+                **({"consumable_variant":plan["consumable_variant"]} if "consumable_variant" in plan else {})}
     except (KeyError,TypeError,ValueError,AttributeError):
         return None
 
@@ -1383,8 +1394,10 @@ def comparison_report(folder,*,schema=A_SCHEMA):
                    "native_calls_cumulative":result["native_calls_cumulative"],
                    "observed_unique_candidates":u["observed_unique_candidates"],
                    "material_near_rating_alternative_count":len(u["material_near_alternatives"])}
+            plan=json.loads(row["plan"])
+            if "consumable_variant" in plan:
+                entry["consumable_variant"]=plan["consumable_variant"]
             if schema==B_SCHEMA:
-                plan=json.loads(row["plan"])
                 core.need(user["character"]["talents"]==plan["controls"]["talents"],
                           "ADDON_B_RESULT_TALENT_DRIFT")
                 entry.update(talents=user["character"]["talents"],

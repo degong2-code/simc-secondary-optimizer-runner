@@ -87,6 +87,45 @@ def _season_gear_review_needs_replay(review):
                 "INHERENT_VARIABLE_CRAFT_INPUT_SOURCE_PENDING")
 
 
+def _primary_enchant_display_specs(classified):
+    """Advisory only: an exact static-only enchant's explicit primary codes."""
+    import v143_specialization_contracts as specs
+    import v169_source_first_representative_stage as representative
+    if (type(classified) is not dict or classified.get("unknown_components")!=[]
+            or classified.get("spell_effects")!=[]):
+        return None
+    components=classified.get("static_components")
+    if type(components) is not list or any(type(x) is not dict for x in components):
+        return None
+    known=set().union(*representative.PRIMARY_STAT_CODES.values())
+    observed={x.get("item_mod_id") for x in components if
+              type(x.get("item_mod_id")) is int and x["item_mod_id"] in known}
+    if not observed:return None
+    return sorted(k for k,v in specs.CONTRACTS.items()
+                  if observed&representative.PRIMARY_STAT_CODES[v["primary"]])
+
+
+def _annotate_trinket_primary_loot(choices):
+    """Source-designation advisory, NOT mechanical eligibility or DPS."""
+    import v143_specialization_contracts as specs
+    from ssfindout_talent_conversion import ACTORS
+    by_id={row[1]:specs.CONTRACTS["/".join(key)]["primary"]
+           for key,row in ACTORS.items() if "/".join(key) in specs.CONTRACTS}
+    for row in choices:
+        metadata=row.get("loot_spec_metadata") or {}
+        ids=metadata.get("spec_ids")
+        if (metadata.get("source")!="SAME_BUILD_DB2_EXPLICIT_LOOT_SPEC_OVERRIDE"
+            or metadata.get("status") not in ("EXPLICIT_DPS_ROLE_ONLY","EXPLICIT_SHARED_WITH_DPS")
+            or metadata.get("unknown_spec_ids")!=[]
+            or type(ids) is not list or not ids
+            or any(type(i) is not int for i in ids)):
+            continue
+        primary={by_id[i] for i in ids if i in by_id}
+        if not primary:continue
+        metadata["primary_loot_dps_specs"]=sorted(
+            k for k,v in specs.CONTRACTS.items() if v["primary"] in primary)
+
+
 def _project_user_equipment_compatibility(public, source_rows):
     """Reproject only public choice metadata, never the sealed season DB.
 
@@ -5992,6 +6031,29 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                         scroll_ids.update({int(k):v for k,v in additional["registry"]["scroll_item_ids"].items()})
                     scroll_display=(official_ko_env.read_display(jobs.root,game_build,
                                     set(scroll_ids.values())) if scroll_ids else {})
+                    # Read exact original classification for display only. The
+                    # immutable registration, runtime eligibility and E stay untouched.
+                    primary_display={}
+                    for item in source.get("enchant_classification",{}).get("rows",[]):
+                        allowed=_primary_enchant_display_specs(item)
+                        if allowed is not None:primary_display[item["enchant_id"]]=allowed
+                    # Leg kits/thread are supplementary rows. Reuse the authenticated
+                    # v583 compact owner, once per distinct physical source.
+                    if any(r.get("slot")=="legs" for a in additions for r in a["rows"]):
+                        from v996_supplemental_enchant_registration import _physical
+                        checked_refs=set()
+                        for addition in additions:
+                            ref=addition["registry"]["physical_source"]
+                            key=ref["receipt_sha256"]
+                            if key in checked_refs:continue
+                            checked_refs.add(key)
+                            try:
+                                raw=_physical(source_path.parent.parent,ref)
+                                for item in raw.get("supplemental_gear_effects_source_only",{}).get("rows",[]):
+                                    allowed=_primary_enchant_display_specs(item)
+                                    if allowed is not None:primary_display[item["enchant_id"]]=allowed
+                            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                                pass
                     registered={"status":(
                         "INSTALLED_POLICY_A_REGISTRATIONS_RUNTIME_BINDING_PENDING"
                         if confirmed else "NO_VERIFIED_INSTALLED_ENCHANTS"),
@@ -5999,6 +6061,8 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                             "enchant_id":entry["enchant_id"],
                             "slot":entry["slot"],
                             "simc_token":entry["simc_token"],
+                            **({"primary_display_dps_specs":primary_display[entry["enchant_id"]]}
+                               if entry["enchant_id"] in primary_display else {}),
                             "highest_verified_quality_rank":
                                 entry["highest_verified_quality_rank"],
                             **({"physical_scroll_item_id":scroll_ids[entry["enchant_id"]],
@@ -6264,6 +6328,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             role_sources=roles.read_sources(root,build)
             if role_sources is not None:
                 roles.annotate_trinkets(base["choices"]["trinket"],build,role_sources)
+                _annotate_trinket_primary_loot(base["choices"]["trinket"])
         except (OSError,ValueError,TypeError,KeyError):
             pass
         try:
@@ -6665,6 +6730,7 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
             result["trinket_equipment_limits"]={str(r["item_id"]):r.get("equipment_limit")
                 for r in enriched["choices"]["trinket"]}
             if role_review["status"]=="TRINKET_LOOT_SPEC_SOURCE_OBSERVED":
+                _annotate_trinket_primary_loot(enriched["choices"]["trinket"])
                 metadata={str(r["item_id"]):r["loot_spec_metadata"]
                     for r in enriched["choices"]["trinket"] if "loot_spec_metadata" in r}
                 if metadata:result["trinket_loot_spec_metadata"]=metadata
