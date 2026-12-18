@@ -160,6 +160,8 @@ api=async(path,opt)=>{
  throw Error("UNEXPECTED_API "+path);
 };
 await initialize();
+// This fixture does not supply a full SimC revision or CPU capacity.
+node("execution-parallel-workers").value="1";
 assert.deepEqual(reads,[["hunter/survival","334"]]);
 assert.equal(state.seasonGear.installed_manifest_sha256,sha);
 assert.equal(state.seasonGearTargetIlevel,334);

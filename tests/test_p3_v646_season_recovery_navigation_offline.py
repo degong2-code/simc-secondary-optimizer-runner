@@ -71,7 +71,7 @@ for(const id of ['season-build-remedy','season-build-remedy-title',
                  'simc-technical-panel','simc-update-panel','revision','simc-auto-prepare-btn',
                  'season-credentials-panel','source-credentials-status',
                  'source-blizzard-id','season-build-btn',
-                 'season-verified-flask'])
+                 'season-verified-flask','joint-flask-manual'])
   nodes[id]={hidden:true,textContent:'',open:false,focused:false,
     focus(){this.focused=true},scrollIntoView(){this.scrolled=true}};
 const changed=[];
@@ -134,6 +134,7 @@ assert.equal(got.kind,'selection');
 render(got);action();
 assert.deepEqual(changed.slice(-2),['optimizer','task:enhance']);
 assert.equal(nodes['season-verified-flask'].focused,true);
+assert.equal(nodes['joint-flask-manual'].hidden,false);
 got=plan({source_compilation:{missing:[]}});
 assert.equal(got.kind,'unknown');
 assert.equal(plan(null),null);
