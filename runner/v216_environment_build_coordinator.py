@@ -7234,11 +7234,13 @@ def read_sealed_selectable_gear_generation(*,stage_root,build,generation_sha256=
         parent_doc=json.loads((root/parent_rel).read_text("utf8"))
         need(parent_doc.get("schema")==season_join.SCHEMA and
              parent_doc.get("build")==build,"SELECTABLE_REUSE_PARENT_BUILD_DRIFT")
-        # A7 and the effect overlay share most Python dependencies. Reuse
-        # only parsed imports of identical bytes during this one reader call.
-        # Keep all stage receipts, source reads and generation checks separate.
-        from ssfindout_code_fingerprint import module_dependency_fingerprint
-        parsed_imports={}
+        # A7 and effect overlay share parsed imports of exact bytes. Inside
+        # one v098 profile preview the following v218 identity can use those
+        # same imports; standalone readers retain a fresh local memo.
+        # All original source reads, hashes, and generation checks still run.
+        from ssfindout_code_fingerprint import (module_dependency_fingerprint,
+                                               reader_parsed_imports)
+        parsed_imports=reader_parsed_imports()
         def fingerprint(entries):
             return module_dependency_fingerprint(entries,parsed_imports=parsed_imports)
         a7_code=fingerprint([

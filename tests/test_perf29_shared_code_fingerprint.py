@@ -133,6 +133,68 @@ class SharedCodeFingerprint(unittest.TestCase):
             review.write_bytes(original);candidate.write_bytes(candidate.read_bytes()+b' ')
             self.assertIsNone(read(root));self.assertIsNone(read(root,old=True))
 
+    def test_profile_preview_scope_reuses_exact_imports_across_real_readers(self):
+        entries=entry_sets()
+        profile_entries=[pathlib.Path(profile.__file__),pathlib.Path(profile.__file__).with_name('v113_local_web_api.py')]
+        expected=engine.module_dependency_fingerprint(profile_entries)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);fixture(root)
+            original=read(root)
+            with mock.patch.object(fast.ast,'parse',wraps=fast.ast.parse) as parsed:
+                with fast.preparation_import_scope():
+                    self.assertEqual(read(root),original)
+                    count=parsed.call_count
+                    self.assertEqual(fast.reader_parsed_imports(),fast._PREPARATION_IMPORTS.get())
+                    self.assertEqual(profile._profile_module_dependency_fingerprint(profile_entries),expected)
+                    shared=parsed.call_count-count
+                    self.assertGreater(shared,0)
+                    self.assertLess(shared,expected['module_count'])
+                    with mock.patch.object(pathlib.Path,'read_bytes',autospec=True,
+                                           side_effect=pathlib.Path.read_bytes) as reads:
+                        self.assertEqual(profile._profile_module_dependency_fingerprint(profile_entries),expected)
+                        self.assertEqual(reads.call_count,expected['module_count'])
+                    self.assertEqual(parsed.call_count,count+shared)
+                self.assertIsNone(fast._PREPARATION_IMPORTS.get())
+                with fast.preparation_import_scope():
+                    self.assertEqual(read(root),original)
+                    self.assertEqual(parsed.call_count,count+shared+count)
+                self.assertIsNone(fast._PREPARATION_IMPORTS.get())
+
+    def test_preview_scope_exact_bytes_changed_module_and_failure_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);entry=root/'entry.py';dep=root/'dep.py'
+            entry.write_text('import dep\nimport later\n',encoding='utf8')
+            dep.write_text('x=1\n',encoding='utf8')
+            with self.assertRaisesRegex(engine.StageExecutionBlocked,'PARSE_FAILED'):
+                with fast.preparation_import_scope():
+                    first=fast.module_dependency_fingerprint([entry])
+                    (root/'later.py').write_text('pass\n',encoding='utf8')
+                    self.assertIn('later.py',fast.module_dependency_fingerprint([entry])['files'])
+                    dep.write_text('x=2\n',encoding='utf8')
+                    changed=fast.module_dependency_fingerprint([entry])
+                    self.assertNotEqual(first,changed)
+                    self.assertEqual(changed,engine.module_dependency_fingerprint([entry]))
+                    dep.write_text('broken (\n',encoding='utf8')
+                    fast.module_dependency_fingerprint([entry])
+            self.assertIsNone(fast._PREPARATION_IMPORTS.get())
+
+    def test_worker_preview_decorator_scope_does_not_escape_or_share_between_calls(self):
+        import v098_target_user_scenario_bootstrap as bootstrap
+        original=bootstrap.need
+        seen=[]
+        def inspect_scope(ok,reason):
+            memo=fast._PREPARATION_IMPORTS.get()
+            self.assertIsNotNone(memo)
+            seen.append(memo)
+            return original(ok,reason)
+        with mock.patch.object(bootstrap,'need',side_effect=inspect_scope):
+            for _ in range(2):
+                with self.assertRaisesRegex(bootstrap.UserScenarioBlocked,'SEASON_V216_NORMAL_BUILD'):
+                    bootstrap.preview_from_environment_build({},'unused','unused','a'*40,environment_result=None)
+                self.assertIsNone(fast._PREPARATION_IMPORTS.get())
+        self.assertEqual(len(seen),2)
+        self.assertIsNot(seen[0],seen[1])
+
     def test_new_reader_does_not_reuse_previous_parse_memo(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp);fixture(root)

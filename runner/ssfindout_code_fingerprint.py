@@ -1,7 +1,28 @@
 """Optimized reader of the existing v217 dependency fingerprint contract."""
 from __future__ import annotations
 import ast,pathlib
+from contextlib import contextmanager
+from contextvars import ContextVar
 import v217_stage_execution_engine as engine
+
+
+_PREPARATION_IMPORTS=ContextVar("ssfindout_preparation_imports",default=None)
+
+
+@contextmanager
+def preparation_import_scope():
+    """Reuse only parsed imports within one synchronous profile preview."""
+    token=_PREPARATION_IMPORTS.set({})
+    try:
+        yield
+    finally:
+        _PREPARATION_IMPORTS.reset(token)
+
+
+def reader_parsed_imports():
+    """Standalone readers retain their own fresh memo."""
+    memo=_PREPARATION_IMPORTS.get()
+    return {} if memo is None else memo
 
 def _import_statements(tree):
     # Imports are statements, never descendants of expressions/patterns.
@@ -24,6 +45,8 @@ def module_dependency_fingerprint(entry_paths, *, parsed_imports=None):
     Always read and hash every visited source and resolve imports again.
     No receipt, closure, generation, path or code SHA is cached across calls.
     """
+    if parsed_imports is None:
+        parsed_imports=_PREPARATION_IMPORTS.get()
     entries=[pathlib.Path(p).expanduser().resolve() for p in entry_paths]
     engine.need(bool(entries),"STAGE_CODE_ENTRY_REQUIRED")
     root=entries[0].parent

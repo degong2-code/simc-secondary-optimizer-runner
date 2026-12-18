@@ -30,6 +30,7 @@ import v222_season_budget_contract as budget_contract
 import v432_selected_4pc_budget_bridge as selected_budget
 import v294_dk_runeforge_selection as runeforge_mod
 import season_module_inputs as season_modules
+from ssfindout_code_fingerprint import preparation_import_scope
 
 SCHEMA="v098_target_ilevel_user_scenario_v1"
 FIELDS={"schema","character","target","trinkets","special_items",
@@ -3410,6 +3411,7 @@ def _read_final_socket_metadata(*, directory, ids, selected_enchant_consumer,
     return item_source.from_seed(directory=directory,item_ids=ids,allow_missing=True)
 
 
+@preparation_import_scope()
 def preview_from_environment_build(user,folder,binary,revision,*,
                                    environment_result,season_settings=None,
                                    season_controls=None,
