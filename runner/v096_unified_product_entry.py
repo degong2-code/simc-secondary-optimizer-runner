@@ -960,6 +960,11 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
              and type(parsed) is dict,
              "SELECTED_REPLAY_CACHE_SNAPSHOT_DRIFT")
         cache_snapshot.append((sha,parsed))
+    # This original installed v212 document was independently verified above.
+    # Only the transient independent joint-replay consumer may try reusing
+    # its exact representative producer seal; no new stored authority.
+    projection_anchor=(doc.get("official_J_physical_socket_source") or {}).get(
+        "v232_stage_receipt_sha256") if _selected_item_observation_consumer is not None else None
     if _prepare_timing is not None:_prepare_timing("V098_SELECTED_PREVIEW_BEGIN")
     computed=bootstrap.preview_from_environment_build(
         replay["user"],replay_owner,binary,revision,
@@ -973,6 +978,8 @@ def _admitted_selected_fresh_source(*, manifest_path, season, revision,
            if _plan_replay_item_metadata is not None else {}),
         **({"_selected_item_observation_consumer":_selected_item_observation_consumer}
            if _selected_item_observation_consumer is not None else {}),
+        **({"_selected_item_projection_anchor":projection_anchor}
+           if projection_anchor is not None else {}),
         **({"_prepare_timing":_prepare_timing} if _prepare_timing is not None else {}))
     if _prepare_timing is not None:_prepare_timing("V098_SELECTED_PREVIEW_END")
     need(computed.get("status")==

@@ -3296,7 +3296,7 @@ class _RequestSelectedEnchantSourceConsumer:
         self.metadata_factory=metadata_factory
         self.metadata_view=None
 
-    def read_socket_metadata(self,directory,item_ids):
+    def read_socket_metadata(self,directory,item_ids,*,_projected=None):
         """Share one authenticated final physical item scan within this preview.
 
         The socket owner verifies build/revision and source receipts before
@@ -3304,6 +3304,14 @@ class _RequestSelectedEnchantSourceConsumer:
         the same pinned identity. No observation survives this consumer.
         """
         view=self.metadata_factory(item_ids)
+        if _projected is not None:
+            # Internal authenticated projection matches this exact scope.
+            # The original v216 mask consumer still checks each ID/slot.
+            need(view.item_ids==tuple(sorted(set(item_ids))) and
+                 set(r["item_id"] for r in _projected["items"]) |
+                 set(_projected["missing_item_ids"])==set(view.item_ids),
+                 "B8_SELECTED_ITEM_PROJECTION_EXACT_SCOPE_DRIFT")
+            view._by_directory[pathlib.Path(directory).resolve()]=_projected
         observed=view.read(directory,item_ids)
         self.metadata_view=view
         return observed
@@ -3380,6 +3388,28 @@ def _request_selected_enchant_source_consumer(*, user, installed_path,
         else source_owner._SelectedEnchantMetadataView)
 
 
+def _read_final_socket_metadata(*, directory, ids, selected_enchant_consumer,
+        preparation_item_metadata, environment_result, compilation, scope,
+        projection_anchor, build, revision):
+    """Share only authenticated exact final physical IDs in this preview."""
+    import v230_simc_item_metadata as item_source
+    projected=None
+    if projection_anchor is not None:
+        import ssfindout_selected_item_projection as projection
+        projected=projection.try_read(directory=directory,item_ids=ids,
+            environment_result=environment_result,stage_root=compilation["stage_root"],
+            installed_scope=scope,verified_stage_anchor=projection_anchor,
+            build=build,revision=revision)
+    if isinstance(selected_enchant_consumer,_RequestSelectedEnchantSourceConsumer):
+        return selected_enchant_consumer.read_socket_metadata(
+            directory,ids,**({"_projected":projected} if projected is not None else {}))
+    if projected is not None:
+        return projected
+    if preparation_item_metadata is not None:
+        return preparation_item_metadata.read(directory,ids)
+    return item_source.from_seed(directory=directory,item_ids=ids,allow_missing=True)
+
+
 def preview_from_environment_build(user,folder,binary,revision,*,
                                    environment_result,season_settings=None,
                                    season_controls=None,
@@ -3394,7 +3424,8 @@ def preview_from_environment_build(user,folder,binary,revision,*,
                                    _prepare_timing=None,
                                    _preparation_item_metadata=None,
                                    _plan_replay_item_metadata=None,
-                                   _selected_item_observation_consumer=None):
+                                   _selected_item_observation_consumer=None,
+                                   _selected_item_projection_anchor=None):
     """Normal v216 source → v098 preview without manual gear/tier/J/F bundling.
 
     The v216 zero-history Build already compiles v191/v213 gear/tier and
@@ -3451,6 +3482,11 @@ def preview_from_environment_build(user,folder,binary,revision,*,
          not static_special_probe_only and not plain_trinket_probe_only and
          _preparation_item_metadata is None and callable(_selected_cache_consumer)),
          "B8_SELECTED_ITEM_OBSERVATION_SCOPE")
+    need(_selected_item_projection_anchor is None or (
+         _selected_item_observation_consumer is not None and
+         type(_selected_item_projection_anchor) is str and
+         budget_contract.SHA.fullmatch(_selected_item_projection_anchor) is not None),
+         "B8_SELECTED_ITEM_PROJECTION_SCOPE")
     # Internal web plan may leave v435 generation to the actual v106 store.
     # Standalone previews and independent v096 replay keep the default.
     need(type(_defer_selected_session_key) is bool and
@@ -3656,21 +3692,18 @@ def preview_from_environment_build(user,folder,binary,revision,*,
     def final_socket_source(rows,scope):
         # Only reached for a changed exact J owner. Authenticate the same
         # pinned item_data once for all final nontrinket physical IDs.
-        import v230_simc_item_metadata as item_source
         import v216_environment_build_coordinator as owner
         seed=environment_result.get("fresh_lazy_full_pinned_simc_item_source") or {}
         need(bool(seed.get("source_dir")),"FINAL_SOCKET_PINNED_ITEM_SOURCE_REQUIRED")
         ids=sorted({r["item_id"] for s,r in rows.items()
                     if not s.startswith("trinket")})
         try:
-            if isinstance(selected_enchant_consumer,_RequestSelectedEnchantSourceConsumer):
-                observed=selected_enchant_consumer.read_socket_metadata(
-                    seed["source_dir"],ids)
-            elif _preparation_item_metadata is not None:
-                observed=_preparation_item_metadata.read(seed["source_dir"],ids)
-            else:
-                observed=item_source.from_seed(directory=seed["source_dir"],
-                                               item_ids=ids,allow_missing=True)
+            observed=_read_final_socket_metadata(directory=seed["source_dir"],ids=ids,
+                selected_enchant_consumer=selected_enchant_consumer,
+                preparation_item_metadata=_preparation_item_metadata,
+                environment_result=environment_result,compilation=compilation,scope=scope,
+                projection_anchor=_selected_item_projection_anchor,build=calc["game_build"],
+                revision=revision)
         except (OSError,ValueError,KeyError,TypeError) as exc:
             raise UserScenarioBlocked("FINAL_SOCKET_PINNED_ITEM_SOURCE_INVALID") from exc
         need(observed["game_build"]==calc["game_build"] and
