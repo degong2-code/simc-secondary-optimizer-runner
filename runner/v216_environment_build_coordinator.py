@@ -4793,10 +4793,15 @@ def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
             profile=path
             break
     need(profile is not None,"JOINT_F_ORIGINAL_PRECOMBAT_PROFILE_PENDING")
+    # Only the completely read-only Worker replay may share the binary
+    # digest. The original per-candidate Native path remains unchanged.
+    binary_scope=(native_effect_pair.CacheOnlyBinaryScope()
+                  if max_new_native_calls==0 else None)
     def observe(src,cache_only):
         return native_effect_pair.measure(stage_root=root,source_profile_path=profile,
             binary=binary,simc_revision=revision,kind="flask",
-            token=src["simc_input_token"],cache_only=cache_only)
+            token=src["simc_input_token"],cache_only=cache_only,
+            **({"_binary_scope":binary_scope} if binary_scope is not None else {}))
     # The original v278 cache path verifies input, binary, receipt, raw
     # output and recomputes the v269 delta. Do not treat a JSON summary
     # (including the installed document) alone as a new numeric witness.
@@ -4862,6 +4867,8 @@ def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
             pending.append({"physical_item_id":iid,"reason":row["status"],
                 "native_error":row.get("native_error"),"native_log_excerpt":row.get("native_log_excerpt")})
             stopped=True
+    if binary_scope is not None:
+        binary_scope.finish()
     numeric=_zero_history_F_O_native_component_candidates(
         observations=observations,game_build=game_build,simc_revision=revision)
     groups=_zero_history_quality_weapon_candidate_join(

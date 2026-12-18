@@ -55,6 +55,55 @@ def file_sha(path):
     return h.hexdigest()
 
 
+
+class CacheOnlyBinaryScope:
+    """One read-only cohort, never a persistent/stat-only binary cache.
+
+    The first request hashes the actual executable; when reused, assert
+    that the same file identity and metadata remain stable, and rehash its
+    exact bytes before the caller consumes the cohort. No Native execution
+    may use this shared digest. Every case keeps its own receipt validation.
+    """
+
+    def __init__(self):
+        self._path=None
+        self._digest=None
+        self._metadata=None
+        self._uses=0
+        self._closed=False
+
+    @staticmethod
+    def _stamp(path):
+        st=path.stat()
+        return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+
+    def digest(self,path):
+        need(not self._closed,"V278_CACHE_ONLY_BINARY_SCOPE_CLOSED")
+        stamp=self._stamp(path)
+        if self._path is None:
+            digest=file_sha(path)
+            need(self._stamp(path)==stamp,"V278_CACHE_ONLY_BINARY_CHANGED")
+            self._path=path
+            self._metadata=stamp
+            self._digest=digest
+        else:
+            need(path==self._path and stamp==self._metadata,
+                 "V278_CACHE_ONLY_BINARY_CHANGED")
+        self._uses+=1
+        return self._digest
+
+    def finish(self):
+        need(not self._closed,"V278_CACHE_ONLY_BINARY_SCOPE_CLOSED")
+        self._closed=True
+        if self._uses>1:
+            path=self._path
+            need(path.is_file() and not path.is_symlink() and
+                 self._stamp(path)==self._metadata and
+                 file_sha(path)==self._digest and
+                 self._stamp(path)==self._metadata,
+                 "V278_CACHE_ONLY_BINARY_CHANGED")
+
+
 def log_excerpt(folder):
     p=folder/"simc.log"
     if not p.is_file() or p.is_symlink():
@@ -196,7 +245,7 @@ def run_case(*,stage_root,profile,source_identity,binary,binary_sha256,
 
 
 def measure(*,stage_root,source_profile_path,binary,simc_revision,
-            kind,token,timeout_seconds=180,cache_only=False):
+            kind,token,timeout_seconds=180,cache_only=False,_binary_scope=None):
     """Run exact shared-baseline/active profile using original v269 schema.
 
     Caller owns source-quality/selection policy. This method does not
@@ -227,7 +276,11 @@ def measure(*,stage_root,source_profile_path,binary,simc_revision,
         prepared=effect.prepare(profile=profile,kind=kind,token=token)
     except (UnicodeError,effect.SnapshotBlocked) as exc:
         raise NativePairBlocked(str(exc).split(":",1)[0]) from exc
-    binary_sha=file_sha(binfile)
+    need(_binary_scope is None or
+         (cache_only is True and type(_binary_scope) is CacheOnlyBinaryScope),
+         "V278_CACHE_ONLY_BINARY_SCOPE_REQUIRED")
+    binary_sha=(file_sha(binfile) if _binary_scope is None
+                else _binary_scope.digest(binfile))
     calls=0
     cases=[]
     for variant in ("baseline","active"):

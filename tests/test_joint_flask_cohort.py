@@ -99,13 +99,25 @@ class JointFlaskCohort(unittest.TestCase):
         self.assertEqual([r["token"] for r in out["rows"]],["flask_crit_2","flask_haste_2"])
         self.assertEqual(out["new_native_calls"],0)
         self.assertTrue(all(c.kwargs["cache_only"] for c in native.call_args_list))
+        scopes=[c.kwargs["_binary_scope"] for c in native.call_args_list]
+        self.assertTrue(all(s is scopes[0] for s in scopes))
+        self.assertTrue(scopes[0]._closed)
         self.assertIn({"physical_item_id":13,"reason":"UNEQUAL_F_TOTAL"},out["pending"])
         self.assertIn({"physical_item_id":14,"reason":"NATIVE_BUDGET_PENDING"},out["pending"])
         self.assertFalse(out["compatible_group_inferred"])
         self.assertFalse(out["other_installations_required"])
+    def test_read_only_cohort_does_not_publish_if_final_binary_check_fails(self):
+        with mock.patch.object(env.native_effect_pair.CacheOnlyBinaryScope,"finish",
+                 side_effect=env.native_effect_pair.NativePairBlocked("V278_CACHE_ONLY_BINARY_CHANGED")), \
+             mock.patch.object(env,"_zero_history_F_O_native_component_candidates") as numeric:
+            with self.assertRaisesRegex(env.native_effect_pair.NativePairBlocked,"BINARY_CHANGED"):
+                self.run_cohort(0)
+            numeric.assert_not_called()
+
     def test_only_missing_top_option_measured_and_stable_identity(self):
         out,native=self.run_cohort(2)
         self.assertEqual(out["new_native_calls"],1)
+        self.assertTrue(all("_binary_scope" not in c.kwargs for c in native.call_args_list))
         self.assertEqual([c.kwargs["token"] for c in native.call_args_list if not c.kwargs["cache_only"]],
                          ["flask_vers_2"])
         self.missing.clear()

@@ -185,6 +185,91 @@ class TwoNativeOptions(unittest.TestCase):
                 pair.measure(**kw,cache_only=True)
             self.assertEqual(run.call_count,2)
 
+    def test_cache_only_binary_scope_exact_pair_and_hash_count(self):
+        tokens=(FLASK,"flask_other_one","flask_other_two","flask_other_three")
+        kw=dict(stage_root=self.root,source_profile_path=self.profile,
+                binary=self.binary,simc_revision=REV,kind="flask")
+        with mock.patch.object(pair.subprocess,"run",side_effect=self.execute) as run:
+            for token in tokens:
+                pair.measure(**kw,token=token)
+            self.assertEqual(run.call_count,len(tokens)+1)
+            baseline=[pair.measure(**kw,token=token,cache_only=True) for token in tokens]
+            original=pair.file_sha
+            with mock.patch.object(pair,"file_sha",wraps=original) as hashes:
+                scope=pair.CacheOnlyBinaryScope()
+                result=[pair.measure(**kw,token=token,cache_only=True,
+                         _binary_scope=scope) for token in tokens]
+                scope.finish()
+                self.assertEqual(sum(c.args[0]==self.binary for c in hashes.call_args_list),2)
+                self.assertEqual(result,baseline)
+                self.assertTrue(all(r["new_native_calls"]==0 for r in result))
+            with self.assertRaisesRegex(pair.NativePairBlocked,"SCOPE_CLOSED"):
+                pair.measure(**kw,token=FLASK,cache_only=True,_binary_scope=scope)
+            self.assertEqual(run.call_count,len(tokens)+1)
+
+    def test_cache_only_scope_single_hash_and_missing_case_still_blocks(self):
+        kw=dict(stage_root=self.root,source_profile_path=self.profile,
+                binary=self.binary,simc_revision=REV,kind="flask",token=FLASK)
+        with mock.patch.object(pair.subprocess,"run",side_effect=self.execute) as run:
+            scope=pair.CacheOnlyBinaryScope()
+            with self.assertRaisesRegex(pair.NativePairBlocked,"CACHED_NATIVE_REQUIRED"):
+                pair.measure(**kw,cache_only=True,_binary_scope=scope)
+            scope.finish()
+            self.assertEqual(run.call_count,0)
+            pair.measure(**kw)
+            scope=pair.CacheOnlyBinaryScope()
+            with mock.patch.object(pair,"file_sha",wraps=pair.file_sha) as hashes:
+                pair.measure(**kw,cache_only=True,_binary_scope=scope)
+                scope.finish()
+                self.assertEqual(sum(c.args[0]==self.binary for c in hashes.call_args_list),1)
+            self.assertEqual(run.call_count,2)
+
+    def test_cache_only_binary_scope_drift_and_no_execution(self):
+        kw=dict(stage_root=self.root,source_profile_path=self.profile,
+                binary=self.binary,simc_revision=REV,kind="flask",token=FLASK)
+        with mock.patch.object(pair.subprocess,"run",side_effect=self.execute) as run:
+            pair.measure(**kw)
+            scope=pair.CacheOnlyBinaryScope()
+            with self.assertRaisesRegex(pair.NativePairBlocked,"SCOPE_REQUIRED"):
+                pair.measure(**kw,_binary_scope=scope)
+            pair.measure(**kw,cache_only=True,_binary_scope=scope)
+            self.binary.write_bytes(b"changed")
+            with self.assertRaisesRegex(pair.NativePairBlocked,"BINARY_CHANGED"):
+                pair.measure(**kw,cache_only=True,_binary_scope=scope)
+            self.assertEqual(run.call_count,2)
+
+    def test_cache_only_binary_scope_final_exact_hash_even_same_metadata(self):
+        # Simulate a filesystem where metadata cannot detect modification.
+        kw=dict(stage_root=self.root,source_profile_path=self.profile,
+                binary=self.binary,simc_revision=REV,kind="flask",token=FLASK)
+        with mock.patch.object(pair.subprocess,"run",side_effect=self.execute) as run:
+            pair.measure(**kw)
+            scope=pair.CacheOnlyBinaryScope()
+            with mock.patch.object(scope,"_stamp",return_value=(0,0,0,0,0)):
+                for _ in range(2):
+                    pair.measure(**kw,cache_only=True,_binary_scope=scope)
+                raw=self.binary.read_bytes()
+                self.binary.write_bytes(bytes([raw[0]^1])+raw[1:])
+                with self.assertRaisesRegex(pair.NativePairBlocked,"BINARY_CHANGED"):
+                    scope.finish()
+            self.assertEqual(run.call_count,2)
+
+    def test_cache_only_binary_scope_still_checks_active_and_baseline_receipts(self):
+        kw=dict(stage_root=self.root,source_profile_path=self.profile,
+                binary=self.binary,simc_revision=REV,kind="flask",token=FLASK)
+        with mock.patch.object(pair.subprocess,"run",side_effect=self.execute) as run:
+            pair.measure(**kw)
+            scope=pair.CacheOnlyBinaryScope()
+            cached=pair.measure(**kw,cache_only=True,_binary_scope=scope)
+            for rec in cached["native_case_receipts"]:
+                native=pathlib.Path(rec["receipt_path"]).parent/"native.json"
+                raw=native.read_bytes()
+                native.write_bytes(raw+b" ")
+                with self.assertRaisesRegex(pair.NativePairBlocked,"OUTPUT_TAMPERED"):
+                    pair.measure(**kw,cache_only=True,_binary_scope=scope)
+                native.write_bytes(raw)
+            self.assertEqual(run.call_count,2)
+
     def test_selected_F_replays_original_installed_pair_across_profile_change(self):
         season="12.2.0.99999"
         root=self.root/"_fresh_season_sources"/("wago_"+season)
