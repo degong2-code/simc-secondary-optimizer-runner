@@ -59,7 +59,11 @@ for(const [id,value] of Object.entries({spec:"hunter/survival",race:"human",ilev
  augmentation:"source_default",diamond:"0",omnium:"source_default",
  "max-single-stat-percent":"60",targets:"1",duration:"300",
  "season-target-socket-count":"4","season-game-build":build,
- binary:"C:/local/simc.exe",revision:"abcdef0"}))node(id).value=value;
+ binary:"C:/local/simc.exe",revision:"abcdef0",
+ // Explicit legacy mode: this scope fixture has a short revision, and
+ // tests enchant admission independently of the new startup defaults.
+ "execution-report-mode":"legacy","execution-profileset-size":"0",
+ "execution-search-method":"legacy","execution-parallel-workers":"1"}))node(id).value=value;
 oilUseIntent=false;
 runeCompatibility=()=>{};
 syncInstalledOptionalConsumables=()=>{};
