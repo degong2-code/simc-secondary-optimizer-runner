@@ -314,8 +314,7 @@ function visibleEquipmentChoices(group,spec,items){
   // new recommendations. Metadata can be merged into cached rows in place.
   if(group!=="trinket"||!Object.hasOwn(specLabels,spec))return items;
   const selected=new Set([field("trinket1"),field("trinket2")]);
-  const includeOther=$("trinket-show-other-primary")?.checked===true;
-  const outsidePrimary=item=>!includeOther&&
+  const outsidePrimary=item=>
     Array.isArray(item.loot_spec_metadata?.primary_loot_dps_specs)&&
     !item.loot_spec_metadata.primary_loot_dps_specs.includes(spec);
   const addonView=typeof designAddonATrinketView!=="undefined"&&
@@ -1760,6 +1759,7 @@ function syncExecutionReviewControls(){
   choice.value=value;
   $("execution-method-note").textContent=method.value==="cubic24"?"64후보 · 24/16/16/8개씩 평가":Number(group.value)>0?"독립 후보만 묶어 계산":"기존 적응형 탐색";
   syncParallelRevisionAvailability();
+  syncJointFlaskHelp();
 }
 function bindExecutionSettings191(){
   $("execution-method-choice").addEventListener("change",e=>{
@@ -2901,10 +2901,7 @@ function fillDefault(item,{preserveScenario=false}={}) {
     $("duration").value=item.duration_seconds;
     // Fresh user defaults only. Historical or edited combat settings are
     // restored separately; the automatic flask requires lean Cubic64.
-    setCombatExecutionControls(null,20);
-    setExecutionReviewControls({report_options:{report_details:false,collect_action_sequence:false},
-      research_profileset_group_size:64,research_cubic24:true,research_parallel_workers:4});
-    setJointFlaskMode(true);
+    applyNewCalculationDefaults();
     $("raid_buffs").checked=item.raid_buffs;
     $("design-pi-preview").checked=false;
     setSeasonModuleDraft([]);
@@ -4450,10 +4447,27 @@ function syncGearOptionOwnership(row,reset=false) {
   if(craft)refreshCraftIdentityFeedback(row);
   designSyncCraftPresentation(row);
 }
+// The remembered session owns its sealed replay, not the defaults of a
+// new calculation. Explicit history copies still use fillSessionInputs.
+function applyNewCalculationDefaults(){
+  setCombatExecutionControls(null,20);
+  setExecutionReviewControls({report_options:{report_details:false,collect_action_sequence:false},
+    research_profileset_group_size:64,research_cubic24:true,research_parallel_workers:4});
+  setJointFlaskMode(true);
+  for(const row of $("crafted-rows")?.querySelectorAll(".gear-row")||[])
+    jointCraftMode(row,true);
+}
+function syncJointFlaskHelp(){
+  const help=$("joint-flask-help");
+  if(help)help.hidden=$("joint-flask-auto")?.value!=="auto"||
+    ($("execution-report-mode")?.value==="lean"&&$("execution-search-method")?.value==="cubic24"&&
+      Number($("execution-profileset-size")?.value)>=24);
+}
 function setJointFlaskMode(auto){
   const mode=$("joint-flask-auto");
   if(mode)mode.value=auto?"auto":"locked";
   if($("joint-flask-manual"))$("joint-flask-manual").hidden=auto;
+  syncJointFlaskHelp();
 }
 function jointCraftMode(row,auto,{seed=true}={}){
   const mode=row.querySelector(".joint-craft-auto");
@@ -10615,6 +10629,7 @@ async function restore(id) {
   $("filled-result").hidden=true;$("empty-result").hidden=false;
   renderExecutionSnapshot(snapshot);
   setNotice("기존 세션·입력 복원 성공 · "+id+" · 새 Native 계산 0회");
+  return snapshot;
 }
 // A historical result view is neither a draft nor a worker selection.
 function refreshHistoryControls(){
@@ -13007,9 +13022,6 @@ function registerHandlers() {
   $("equipment-diagnostic-copy").addEventListener("click",copyEquipmentDiagnostic);
   $("equipment-prepare-btn")?.addEventListener("click",()=>prepareEquipmentFromStep());
   $("user-guide-action").addEventListener("click",followUserGuide);
-  $("trinket-show-other-primary")?.addEventListener("change",()=>{
-    drawInlineEquipment();window.ssfindoutAddonARefreshAdmission?.();
-  });
   $("equipment-trinket-search").addEventListener("input",()=>drawInlineEquipment("trinket"));
   $("equipment-special-search").addEventListener("input",()=>drawInlineEquipment("special"));
   for(const kind of ["trinket","special"]){
@@ -13475,7 +13487,17 @@ async function initialize() {
     try{previous=localStorage.getItem("simc_secondary_session_id");}catch{}
     if(state.pendingStartId){await recoverPendingStart();}
     else if(previous&&/^[a-f0-9]{20}$/.test(previous)){
-      try{await restore(previous);}catch(err){
+      try{
+        const restored=await restore(previous);
+        // A running worker retains its exact form. On ordinary startup the
+        // previous character/equipment remain, but new calculations use the
+        // approved execution/automatic-allocation defaults. Resume uses the
+        // original sealed inputs on the server, never this editable form.
+        if(!restored.progress?.active){
+          applyNewCalculationDefaults();
+          syncSearchChoices();updateBudgetPreview();buttonState(false,state.runResultReady);
+        }
+      }catch(err){
         if(err.message==="SESSION_NOT_FOUND") {
           try{localStorage.removeItem("simc_secondary_session_id");}catch{}
           setNotice("현재 PC에 이전 세션이 없습니다. 다른 컴퓨터에 저장된 기록일 수 있습니다.",true,"inline");

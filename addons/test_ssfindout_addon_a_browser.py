@@ -156,6 +156,49 @@ def main():
             # The legacy field-absence and details/action fallback are checked
             # below after explicitly selecting those modes.
             assert driver.execute_script("return $('execution-parallel-workers').value")=="4"
+            # The actual startup path must not let the remembered inactive
+            # session overwrite new-calculation defaults. Only the two saved
+            # session GET responses are synthetic; the page reload is real.
+            remembered="a"*20
+            past={"user":{"character":{"class":"warlock","spec":"destruction","race":"dwarf","talents":""},
+                    "target":{"ilevel":334,"final_T":None},"trinkets":[{"item_id":270175},{"item_id":270173}],
+                    "combat":{"targets":1,"duration_seconds":300,"raid_buffs":True,"vary_combat_length_pct":0},
+                    "oil_hands":[],"special_items":[],"embellishments":[]},
+                  "binary":"fixture/old-simc","revision":"1234567","static_cache":"fixture/old.json"}
+            override=driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument",{"source":"""
+                (()=>{const past="""+json.dumps(past)+""",id="""+json.dumps(remembered)+""";
+                  const original=window.fetch;
+                  window.fetch=(url,options)=>{const path=String(url);
+                    const base='/api/v1/sessions/'+id;
+                    if(path===base+'/inputs')return Promise.resolve(new Response(JSON.stringify(past)));
+                    if(path===base+'/longrun/status')return Promise.resolve(new Response(JSON.stringify({
+                      enabled:true,active:false,result_ready:false,progress:{status:'NOT_STARTED'}})));
+                    return original(url,options);
+                  };
+                })();
+            """})["identifier"]
+            driver.execute_script("localStorage.setItem('simc_secondary_session_id',arguments[0])",remembered)
+            driver.refresh()
+            wait.until(lambda d:d.execute_script("return state.session===arguments[0]&&field('execution-report-mode')==='lean'&&field('joint-flask-auto')==='auto'",remembered))
+            assert driver.execute_script("return [field('spec'),field('combat-variation'),field('execution-method-choice'),field('execution-parallel-workers')]")==["warlock/destruction","20","cubic24:64","4"]
+            # Explicit restore is still exact, including the old manual flask.
+            restored=driver.execute_async_script("const done=arguments[arguments.length-1];restore(arguments[0]).then(()=>done(true),e=>done(e.message))",remembered)
+            assert restored is True,restored
+            assert driver.execute_script("return [field('combat-variation'),field('execution-report-mode'),field('joint-flask-auto')]")==["0","legacy","locked"]
+            driver.execute_script("localStorage.removeItem('simc_secondary_session_id')")
+            driver.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument",{"identifier":override})
+            driver.refresh()
+            panel=ready()
+            driver.execute_script("designSetTask('enhance')")
+            assert driver.find_element(By.ID,"addon-a-search-gems").is_displayed()
+            assert driver.find_element(By.ID,"addon-a-search-potions").is_displayed()
+            Select(driver.find_element(By.ID,"joint-flask-auto")).select_by_value("locked")
+            assert driver.find_element(By.ID,"joint-flask-manual").is_displayed()
+            assert driver.execute_script("return $('joint-flask-manual').parentElement === $('joint-flask-auto').closest('.env-grid-cell') && $('joint-flask-manual').getBoundingClientRect().width >= $('joint-flask-auto').getBoundingClientRect().width")
+            Select(driver.find_element(By.ID,"joint-flask-auto")).select_by_value("auto")
+            assert not driver.find_element(By.ID,"joint-flask-manual").is_displayed()
+            driver.execute_script("designSetTask('character')")
+            print("APPROVED_STARTUP_DEFAULTS_AND_CONSUMABLE_CONTROL_LAYOUT_CHROME_PASS")
             # Fresh connection may not have full revision / >=4 CPUs yet.
             # Make only the synthetic capacity boundary available for request readback.
             driver.execute_script("""
@@ -304,7 +347,9 @@ def main():
                 $('season-target-socket-count').value='5';
                 designSetTask('enhance');
             """)
-            click(driver.find_element(By.CSS_SELECTOR,"#addon-a-consumables>summary"))
+            assert driver.find_element(By.ID,"addon-a-search-gems").is_displayed()
+            assert driver.find_element(By.ID,"addon-a-search-potions").is_displayed()
+            assert not driver.find_elements(By.ID,"addon-a-consumables")
             click(driver.find_element(By.ID,"addon-a-search-gems"))
             click(driver.find_element(By.ID,"addon-a-search-potions"))
             for axis in ["gem","potion"]:
@@ -317,7 +362,9 @@ def main():
             assert "최대 4개" in driver.execute_script("return document.querySelector('.lab83-draft').textContent")
             assert driver.execute_script("return window.addonApiCalls")==[]
             assert driver.execute_script("return [field('trinket1'),field('trinket2')]")==["11","22"]
-            click(driver.find_element(By.XPATH,"//*[@id='addon-a-consumables']//button[normalize-space()='소모품 후보 초기화']"))
+            for axis in ["gem","potion"]:
+                for index in range(2):
+                    click(driver.find_elements(By.CSS_SELECTOR,f"#addon-a-{axis}-pool input[type=checkbox]")[index])
             click(driver.find_element(By.ID,"addon-a-search-gems"))
             click(driver.find_element(By.ID,"addon-a-search-potions"))
             driver.execute_script("""
@@ -564,13 +611,15 @@ def main():
                 buildRequest=()=>req;
             """,shared_request)
             click(driver.find_element(By.ID,"lab65-search-crafts"))
-            auto=Select(driver.find_element(By.ID,"addon-a-auto-craft-stats"))
-            assert auto.first_selected_option.get_attribute("value")=="auto"
-            auto.select_by_value("locked")
+            assert not driver.find_element(By.ID,"addon-a-auto-craft-stats").is_displayed()
             for slot,item in [("wrists","101"),("feet","102")]:
                 Select(driver.find_element(By.ID,"addon-a-shared-slot")).select_by_value(slot)
                 click(driver.find_element(By.XPATH,"//*[@id='addon-a-shared-crafts']//button[normalize-space()='부위 추가']"))
                 template=driver.find_element(By.CSS_SELECTOR,f'[data-shared-slot="{slot}"]')
+                if slot=="wrists":
+                    auto=Select(driver.find_element(By.ID,"addon-a-auto-craft-stats"))
+                    assert auto.first_selected_option.get_attribute("value")=="auto"
+                    auto.select_by_value("locked")
                 gear=Select(template.find_element(By.CSS_SELECTOR,'[data-field="item_id"]'))
                 assert gear.first_selected_option.get_attribute("value")=={"wrists":"100","feet":"102"}[slot]
                 # The exact automatic representative can be overridden;

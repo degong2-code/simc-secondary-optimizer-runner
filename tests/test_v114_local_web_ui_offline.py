@@ -201,6 +201,19 @@ assert.equal(field("combat-variation"),"0");
 assert.equal(field("execution-report-mode"),"legacy");
 assert.equal(node("joint-flask-auto").value,"locked");
 assert.equal(node("joint-flask-manual").hidden,false);
+// Startup after inactive remembered history reuses its character/equipment
+// but not its obsolete UI defaults. Explicit import above retains its values.
+const specBefore=field("spec"),trinketBefore=field("trinket1");
+applyNewCalculationDefaults();
+assert.equal(field("spec"),specBefore);
+assert.equal(field("trinket1"),trinketBefore);
+assert.equal(field("combat-variation"),"20");
+assert.equal(field("execution-report-mode"),"lean");
+assert.equal(field("execution-search-method"),"cubic24");
+assert.equal(field("execution-parallel-workers"),"4");
+assert.equal(node("joint-flask-auto").value,"auto");
+assert.equal(node("joint-flask-manual").hidden,true);
+assert.equal(node("joint-flask-help").hidden,true);
 """)
 
     def test_one_click_setup_confirmation_and_exact_source_approval(self):

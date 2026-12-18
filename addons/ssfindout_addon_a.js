@@ -164,10 +164,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   const trinketBox=node("div"),craftBox=node("div");
   const autoCraftLabel=node("label","", "joint-inline-mode");
   const autoCraftStats=node("select");autoCraftStats.id="addon-a-auto-craft-stats";
-  autoCraftStats.setAttribute("aria-label","탐색 장식 제작 스탯 배정");
+  autoCraftStats.setAttribute("aria-label","제작 스탯 배정");
   for(const [value,label] of [["auto","자동 배정"],["locked","수동 입력"]]){const o=node("option",label);o.value=value;autoCraftStats.append(o);}
   autoCraftStats.value="auto";
-  autoCraftLabel.append(document.createTextNode("탐색 장식 제작 스탯"),autoCraftStats);
+  autoCraftLabel.append(document.createTextNode("제작 스탯"),autoCraftStats);
   const trinkets=new Map(),crafts=new Map();
   const sharedSlots=new Map(),sharedEffects=new Set(),sharedEffectLocks=new Set();
   let sharedRows=[],sharedIssue='',sharedSignature='',sharedGear=null;
@@ -386,7 +386,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     for(const b of document.querySelectorAll("#equipment-trinket-grid [data-addon-candidate]")) {const id=Number(b.dataset.itemId);b.disabled=Boolean(stale||busy||running||cancelPending);const pin=trinkets.get(id)?.lock===true;b.dataset.addonLocked=String(pin);b.querySelector(".inline-item-mark").textContent=pin?"고정":trinkets.has(id)?"":"+";} 
     toggleT.disabled=toggleC.disabled=toggleG.disabled=toggleP.disabled=busy||running||cancelPending;
     autoCraftStats.disabled=busy||running||cancelPending||state.busy||state.running;
-    autoCraftLabel.hidden=!isC()||!toggleC.checked;
+    autoCraftLabel.hidden=!isC()||!toggleC.checked||!sharedSlots.size;
     updateRail83(n,pool.size);
   }
   function draw(refreshPools=false){panel.dataset.lab63Search=mode.value;
@@ -422,7 +422,7 @@ document.addEventListener("DOMContentLoaded",()=>{
       if(!ids.length||ids.some(id=>!seasonChoice("trinket",id)))throw Error("현재 시즌 장신구를 선택하세요.");
       for(const id of ids)if(!trinkets.has(id))trinkets.set(id,{value:id,lock:false});
       draw(true);}catch(e){error(e);}}),poolDetails,listT);
-  craftBox.append(node("h3","장식 후보"),autoCraftLabel,
+  craftBox.append(node("h3","장식 후보"),
     button("새 후보 구성",()=>openCraftEditor()),editor,listC);
   trinketBox.className="lab63-pool";craftBox.className="lab63-pool"; const pools=node("div","","lab63-pools");pools.append(trinketBox,craftBox);
   const modeLine=node("div","","lab63-mode-line");const ml=node("label","탐색 범위");ml.htmlFor=mode.id;modeLine.append(ml,mode,poolSummary);panel.append(modeLine,pools);
@@ -689,16 +689,16 @@ document.addEventListener("DOMContentLoaded",()=>{
   const t=buildToggle('.gear-trinkets','최적 장신구 탐색'),c=buildToggle('.gear-embellishments','최적 장식 탐색');
   const toggleT=t.input,toggleC=c.input;
   const gems=new Set(),potions=new Set();
-  const consumableDetails=node('details','','fold lab65-candidates');consumableDetails.id='addon-a-consumables';
-  consumableDetails.append(node('summary','특수보석 · 딜 물약 조합'));
-  function axis(label,id){const box=node('label','','lab65-toggle'),check=node('input');check.type='checkbox';check.id=id;box.append(node('span',label),check);const list=node('div');consumableDetails.append(box,list);return [check,list];}
-  const [toggleG,gemPool]=axis('특수보석 탐색','addon-a-search-gems');
-  const [toggleP,potionPool]=axis('딜 물약 탐색','addon-a-search-potions');
-  const resetConsumables=button('소모품 후보 초기화',()=>{gems.clear();potions.clear();if(!trinkets.size&&!crafts.size&&!sharedSlots.size&&!sharedEffects.size)scope=null;updateCompact();});
-  consumableDetails.append(node('p','특수보석은 같은 소켓 수·영약·기름 조건에서 이미 검증된 구성만 선택할 수 있습니다. 다른 구성은 기존 시즌 환경 준비에서 먼저 검증하세요.','hint'),resetConsumables);
-  gemPool.id='addon-a-gem-pool';potionPool.id='addon-a-potion-pool';
-  const enhanceConsumables=document.querySelector('.enhance-consumables');
-  if(enhanceConsumables)enhanceConsumables.append(consumableDetails);else planActions.before(consumableDetails);
+  function axis(fieldId,label,id,poolId){
+    const cell=document.getElementById(fieldId).closest('.env-grid-cell');
+    const box=node('label','','lab65-toggle addon-a-axis-toggle'),check=node('input');
+    check.type='checkbox';check.id=id;check.setAttribute('role','switch');check.setAttribute('aria-label',label);
+    box.append(node('span',label),check);
+    const list=node('div','','addon-a-axis-pool');list.id=poolId;list.hidden=true;
+    cell.append(box,list);return [check,list];
+  }
+  const [toggleG,gemPool]=axis('season-verified-special-gem','최적 특수보석 탐색','addon-a-search-gems','addon-a-gem-pool');
+  const [toggleP,potionPool]=axis('potion','최적 딜 물약 탐색','addon-a-search-potions','addon-a-potion-pool');
   function addonEnabled(){return toggleT.checked||toggleC.checked||toggleG.checked||toggleP.checked;}
   function gemCandidates(){
     const groups=new Map();
@@ -728,12 +728,12 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(list.dataset.signature===signature)return;list.dataset.signature=signature;list.replaceChildren();
     for(const [key,v] of new Map([...available,...[...selected].filter(k=>!available.has(k)).map(k=>[k,{label:k+' · 재확인 필요'}])])){
       const label=node('label','','lab65-toggle'),input=node('input');input.type='checkbox';input.checked=selected.has(key);input.disabled=busy||running||cancelPending;
-      input.addEventListener('change',()=>{try{if(input.checked){bindScope();selected.add(key);}else selected.delete(key);updateCompact();}catch(e){input.checked=false;error(e);}});
+      input.addEventListener('change',()=>{try{if(input.checked){bindScope();selected.add(key);}else{selected.delete(key);if(!gems.size&&!potions.size&&!trinkets.size&&!crafts.size&&!sharedSlots.size&&!sharedEffects.size)scope=null;}updateCompact();}catch(e){input.checked=false;error(e);}});
       label.append(node('span',v.label),input);list.append(label);
     }
-    if(!available.size)list.append(node('p','현재 조건에서 확인된 후보 없음','hint'));
+    if(!available.size)list.append(node('p',check===toggleG?'현재 조건에서 검증된 특수보석 후보 없음':'현재 조건에서 확인된 후보 없음','hint'));
   }
-  function renderConsumablePools(){renderAxis(gemPool,toggleG,gems,toggleG.checked?gemCandidates():new Map());renderAxis(potionPool,toggleP,potions,toggleP.checked?potionCandidates():new Map());resetConsumables.disabled=busy||running||cancelPending;}
+  function renderConsumablePools(){renderAxis(gemPool,toggleG,gems,toggleG.checked?gemCandidates():new Map());renderAxis(potionPool,toggleP,potions,toggleP.checked?potionCandidates():new Map());}
   toggleG.addEventListener('change',changeMode);toggleP.addEventListener('change',changeMode);
   toggleT.id='lab65-search-trinkets';toggleC.id='lab65-search-crafts';
   const trinketRequirement=t.section.querySelector('.gear-section-heading>span');
@@ -765,7 +765,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   const sharedActions=node('div','','actions lab-shared-actions');sharedActions.append(sharedSlotSelect,sharedAdd);
   const sharedHint=node('p','부위를 추가하면 대표 제작장비를 자동 지정합니다. 장비는 변경할 수 있으며, 레벨·스탯과 비교할 장식 효과를 설정하세요.','hint');
   const sharedSerialization=node('div');sharedSerialization.id='addon-a-shared-serialization';sharedSerialization.hidden=true;
-  sharedRoot.append(sharedTitle,autoCraftLabel,sharedHint,sharedActions,sharedSlotList,sharedSerialization);
+  sharedActions.append(autoCraftLabel);
+  sharedRoot.append(sharedTitle,sharedHint,sharedActions,sharedSlotList,sharedSerialization);
   // The old campaign editor is no longer the visible craft owner.
   // Keep the toggle alongside the actual shared-slot templates.
   autoCraftStats.addEventListener("change",()=>{

@@ -7,7 +7,7 @@ const html = fs.readFileSync(path.join(__dirname,"../runner/webui/index.html"),"
 function fn(name,next){return app.slice(app.indexOf("function "+name+"("),app.indexOf("function "+next+"("));}
 const nodes={};
 const $=id=>nodes[id]??null;
-for(const id of ["spec","dk-runeforge-panel","ordinary-main-enchant-field","ordinary-off-enchant-field","dk-main-enchant-field","dk-off-enchant-field","env-enchant-weapon","env-enchant-offhand","season_enchant_other","dk_rune_main","dk_rune_off","trinket1","trinket2","trinket-show-other-primary","env-enchant-legs"])nodes[id]={value:"",hidden:false,disabled:false,options:[]};
+for(const id of ["spec","dk-runeforge-panel","ordinary-main-enchant-field","ordinary-off-enchant-field","dk-main-enchant-field","dk-off-enchant-field","env-enchant-weapon","env-enchant-offhand","season_enchant_other","dk_rune_main","dk_rune_off","trinket1","trinket2","env-enchant-legs"])nodes[id]={value:"",hidden:false,disabled:false,options:[]};
 let spec="deathknight/frost";
 const context={$,field:id=>$(id)?.value??"",state:{dkRuneIds:new Set([1,2]),seasonGear:{weapon_forms:{"deathknight/frost":"dual_one_hand","deathknight/unholy":"two_hand"}}},searchChoices:new Map(),specLabels:{"mage/fire":"Mage","warrior/arms":"Warrior"},designAddonATrinketView:null};
 vm.createContext(context);
@@ -34,9 +34,10 @@ assert.equal(int.disabled,false);assert.equal(str.disabled,true);assert.equal(un
 nodes.spec.value="warrior/arms";context.refreshPrimaryEnchantChoices();assert.equal(int.disabled,true);assert.equal(str.disabled,false);
 const items=[{item_id:1,loot_spec_metadata:{primary_loot_dps_specs:["mage/fire"]}},{item_id:2}];
 assert.deepEqual(Array.from(context.visibleEquipmentChoices("trinket","warrior/arms",items),x=>x.item_id),[2]);
-nodes["trinket-show-other-primary"].checked=true;
+assert.equal(context.visibleEquipmentChoices("trinket","mage/fire",items),items);
+assert(!html.includes("trinket-show-other-primary"));
+nodes.trinket1.value="1";
 assert.equal(context.visibleEquipmentChoices("trinket","warrior/arms",items),items);
-assert.deepEqual(Array.from(context.visibleEquipmentChoices("trinket","warrior/arms",items),x=>x.item_id),[1,2]);
 assert.equal((html.match(/id="dk_rune_main"/g)||[]).length,1);
 assert.equal((html.match(/id="dk_rune_off"/g)||[]).length,1);
-console.log("DK main/off, spec change, exact primary filter, unknown and opt-out PASS");
+console.log("DK main/off, spec change, exact primary filter, unknown and selected historical PASS");

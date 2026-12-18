@@ -114,6 +114,10 @@ function setupOptimizerRequestFixture() {
   state.oilCatalog={schema:"v113_verified_installed_oil_loadouts_v1",
     game_build:build,target_ilevel:334};
   state.oilLoadouts=[];oilUseIntent=false;
+  // This historical source fixture uses a short revision and exercises
+  // independent legacy request contracts, not the ordinary startup defaults.
+  setFields({"execution-report-mode":"legacy","execution-profileset-size":"0",
+    "execution-search-method":"legacy","execution-parallel-workers":"1"});
   return {build,sha,spec};
 }
 

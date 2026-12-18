@@ -29,7 +29,7 @@ SimC 실행파일, API 키 및 개인 기록은 ZIP에 포함되지 않습니다
 | 방식 | 사용 방법 |
 |---|---|
 | 일반 최적화 | **최적 스탯 찾기**에서 하나의 조건을 지정하고 CHMV 탐색 |
-| Addon A (포함된 경우) | 일반 입력 화면의 **최적 장신구 탐색**, **최적 장식 탐색**, **특수보석 · 딜 물약 조합**에서 필요한 항목을 선택하고 조합별 탐색 |
+| Addon A (포함된 경우) | 일반 입력 화면의 **최적 장신구 탐색**, **최적 장식 탐색**, **최적 특수보석 탐색**, **최적 딜 물약 탐색**에서 필요한 항목을 선택하고 조합별 탐색 |
 | Addon B (포함된 경우) | 좌측 상단 SSfindout 로고 → 시작 화면 → **전문화별 최적 스탯/DPS 측정**에서 대표 특성별 탐색 |
 
 세 방식은 동일한 로컬 앱을 사용합니다. Addon A의 후보 풀과 Addon B의 특성 후보는 일반 입력을 자동으로 대체하지 않습니다. 별도 실행기나 서버가 필요하지 않습니다.
@@ -78,3 +78,5 @@ CPU 작업자(논리 코어 수)는 저장된 실행의 일부이므로 변경�
 이 배포본은 소스 Windows REVIEW입니다. SimC가 효과·APL·DPS를 계산하며 SSfindout은 입력·예산·탐색·통계·저장과 재개를 담당합니다. 과거 실제 Native 및 Windows 검증은 해당 시점·조건의 증거입니다. 모든 전문화·품목 조합·개인 PC의 첫 설치·최신 전체 실행 성능이 검증 완료됐다는 뜻은 아닙니다.
 
 개발 및 과거 영수증은 GitHub의 [CURRENT 개발 기록](https://github.com/degong2-code/simc-secondary-optimizer-runner/blob/probe/chat-cache-v035-20261024/docs/CURRENT_PRODUCT_DEVELOPMENT_STATE.md)에서 관리합니다. 날짜별 과거 사용 안내는 [보존 원본](https://github.com/degong2-code/simc-secondary-optimizer-runner/blob/7a3b8c268e81df149700fc3cfed3061e4f494fb4/WINDOWS_BETA_START_HERE.md)에서 확인할 수 있습니다.
+
+- 새 계산 초기값: 경량 · Cubic64 · CPU 작업자 4개 · 시간 변동 20% · 영약 및 제작 스탯 자동 배정. 시작 시 이전의 비실행 세션은 캐릭터/장비를 복원하되 이 초기값을 적용합니다. 기존 세션 재개와 명시적 기록 복원은 저장된 조건을 유지합니다.
