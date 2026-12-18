@@ -123,10 +123,13 @@ def rows(path, fields, predicate, *, large=False, _expected_raw_sha=None,
         if _first_filter is not None and len(set(names))==len(names):
             column, expected=_first_filter
             pos=names.index(column)
+            # Also support a bounded set of foreign keys for selected F
+            # use/effect rows. Single-value PERF44b callers are unchanged.
+            allowed=expected if isinstance(expected,(set,frozenset)) else (expected,)
             def selected_rows():
                 for n, values in enumerate(v for v in reader.reader if v):
                     need(n < limit, "JOINT_CRAFT_SOURCE_ROW_LIMIT:" + path.name)
-                    if int(values[pos] if pos<len(values) else None)!=expected:
+                    if int(values[pos] if pos<len(values) else None) not in allowed:
                         continue
                     row=dict(zip(names,values))
                     if len(values)>len(names):row[None]=values[len(names):]

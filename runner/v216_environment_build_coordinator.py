@@ -4620,9 +4620,11 @@ def _joint_flask_source_scope(root,relation,loaded,sources,anchor_id):
     eids={v[0] for v in possible.values()};sids={v[1] for v in possible.values()}
     try:
         uses={int(r["ID"]):r for r in rows(up["item_effect"],use_fields,
-                                            lambda r:int(r["ID"]) in eids)}
+                                            lambda r:int(r["ID"]) in eids,
+                                            _first_filter=("ID",eids))}
         effects={}
-        for r in rows(sp["spell_effect"],spell_fields,lambda r:int(r["SpellID"]) in sids,large=True):
+        for r in rows(sp["spell_effect"],spell_fields,lambda r:int(r["SpellID"]) in sids,
+                      large=True,_first_filter=("SpellID",sids)):
             effects.setdefault(int(r["SpellID"]),[]).append(r)
     except ValueError as exc:
         if not str(exc).startswith("JOINT_CRAFT_SOURCE_COLUMNS:"):raise

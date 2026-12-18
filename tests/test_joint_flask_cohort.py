@@ -168,6 +168,15 @@ class JointFlaskCohort(unittest.TestCase):
         relation={"source_stage":spell}
         loaded=(source,items,spell["receipt_sha256"],"c"*64,set())
         proof=env._joint_flask_source_scope(root,relation,loaded,self.source,10)
+        # Compare the entire original sealed scope proof, not merely IDs.
+        import joint_static_recipe_source as recipe
+        original_rows=recipe.rows
+        def without_filter(*args,**kwargs):
+            kwargs.pop("_first_filter",None)
+            return original_rows(*args,**kwargs)
+        with mock.patch.object(recipe,"rows",side_effect=without_filter):
+            baseline=env._joint_flask_source_scope(root,relation,loaded,self.source,10)
+        self.assertEqual(proof,baseline)
         self.assertEqual([r["physical_item_id"] for r in proof["items"]],[10,11,12])
         self.assertEqual(proof["items"][1]["stats"],["haste_rating"])
         # Recovery matches the installed original F identity, not the most

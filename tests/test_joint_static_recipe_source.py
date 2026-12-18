@@ -218,6 +218,40 @@ class JointRecipeSource(unittest.TestCase):
                 src.rows(path,fields,predicate,large=True,
                     _expected_raw_sha=expected,**prefilter)
 
+    def test_flask_membership_prefilter_preserves_raw_rows_and_failures(self):
+        fields=("SpellID","Effect")
+        selected={11,13}
+        predicate=lambda r:int(r["SpellID"]) in selected
+        header="ID,SpellID,Effect"
+        fixtures=[
+            [header,"1,7,0","2,11,6","3,13,6","4,99,0"],
+            [header,"1,7","2,11",""],
+            [header,"1"],[header,"1,wrong"],
+            ["ID,SpellID,SpellID,Effect","1,99,11,6"],
+            [header,"1,13,6,extra"],
+            [header,"1,11,6","1,13,6"],
+            [header,"0,99,6","-2,11,6"],
+            [header+",Extra",'1,13,6,"a\nb,c"'],
+            ["ID,Effect","1,6"],
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            path=pathlib.Path(d)/"SpellEffect.csv"
+            def outcome(**kw):
+                try:return ("OK",src.rows(path,fields,predicate,large=True,**kw))
+                except (ValueError,TypeError) as exc:return (type(exc).__name__,str(exc))
+            for lines in fixtures:
+                with self.subTest(lines=lines):
+                    path.write_bytes(("\n".join(lines)+"\n").encode("utf-8-sig"))
+                    self.assertEqual(outcome(),outcome(_first_filter=("SpellID",selected)))
+            path.write_text(header+"\n1,7,6\n",encoding="utf8")
+            expected=stages.digest(path.read_bytes())
+            self.assertEqual(src.rows(path,fields,predicate,large=True,
+                _expected_raw_sha=expected,_first_filter=("SpellID",selected)),[])
+            path.write_text(header+"\n1,8,6\n",encoding="utf8")
+            with self.assertRaisesRegex(ValueError,"JOINT_CRAFT_PARSED_SOURCE_BYTES_DRIFT"):
+                src.rows(path,fields,predicate,large=True,
+                    _expected_raw_sha=expected,_first_filter=("SpellID",selected))
+
     def test_spell_effect_prefilter_preserves_complete_projection(self):
         with tempfile.TemporaryDirectory() as d:
             paths,data,write=fixture(pathlib.Path(d))
