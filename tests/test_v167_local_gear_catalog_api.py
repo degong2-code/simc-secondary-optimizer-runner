@@ -102,6 +102,8 @@ assert.deepEqual(Array.from(special.options,o=>o.value),["","100"]);
 for(const name of ["slot","bonus_id","redirected_base_stats"])
  assert.equal(g.fieldOf(row,name).parentNode.hidden,true);
 const craft=g.rows("crafted-rows")[0],exact=g.fieldOf(craft,"item_id");
+// This legacy scenario explicitly requests fixed crafting stats and no Cubic64.
+jointCraftMode(craft,false,{seed:false});setJointFlaskMode(false);
 assert.equal(exact.tagName,"INPUT");assert.equal(exact.type,"number");
 g.assign(row,{item_id:"100"});
 g.assign(craft,{item_id:"202",slot:"head",embellishment:"arcanoweave_lining",stat_a:"crit",stat_b:"haste"});

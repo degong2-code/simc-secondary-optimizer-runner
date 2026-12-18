@@ -600,8 +600,8 @@ def main():
             for p in valid_joint:
                 assert p["controls"]["joint_static_intent"]=={"flask":"locked","crafted":{
                     r["slot"]:"auto" for r in p["controls"]["embellishments"]}}
-            click(auto)
-            assert not auto.is_selected()
+            auto.select_by_value("locked")
+            assert auto.first_selected_option.get_attribute("value")=="locked"
             print("JOINT_ADDON_A_AUTO_CRAFT_ACTUAL_CHROME_PASS physical_assignments=4 Native=0",flush=True)
             # Distinct-slot preview counts include possible 0/1 rows only as
             # an upper bound. With A pinned here: 4 pairs + 2 single rows.
