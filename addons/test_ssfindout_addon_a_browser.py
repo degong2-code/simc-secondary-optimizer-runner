@@ -341,32 +341,73 @@ def main():
                 matchingInstalledGemVariants=()=>[
                   {special_gem_id:null,installed_manifest_sha256:'a'.repeat(64),socket_total:5},
                   {special_gem_id:123,installed_manifest_sha256:'b'.repeat(64),socket_total:5,official_name_ko:'Fixture Gem'}];
+                const tokens=['source_default','fixture_potion',...Array.from({length:10},(_,i)=>'fixture_potion_'+i)];
                 state.options={...state.options,current_season_product_choices:{
-                  ...state.options?.current_season_product_choices,potion:['source_default','fixture_potion']}};
-                pot.replaceChildren(option('source_default','Fixture Default'),option('fixture_potion','Fixture Potion'));
+                  ...state.options?.current_season_product_choices,potion:tokens}};
+                pot.replaceChildren(...tokens.map((token,i)=>option(token,'Fixture Potion '+i)));
                 $('season-target-socket-count').value='5';
                 designSetTask('enhance');
             """)
             assert driver.find_element(By.ID,"addon-a-search-gems").is_displayed()
             assert driver.find_element(By.ID,"addon-a-search-potions").is_displayed()
             assert not driver.find_elements(By.ID,"addon-a-consumables")
+            # Both modes use the same native/source control and the same
+            # already-visible searchable input. Opening menus must not move
+            # the bottom of the consumable grid, even with many candidates.
+            before=driver.execute_script("return [field('season-verified-special-gem'),field('potion')]")
+            bounds=lambda:driver.execute_script("""
+                const pane=document.querySelector('#design-task-enhance .env-input-grid');
+                const row=$('choice-potion');
+                return {grid:pane.getBoundingClientRect().height,
+                  field:row.getBoundingClientRect().width};
+            """)
+            closed_layout=bounds()
             click(driver.find_element(By.ID,"addon-a-search-gems"))
             click(driver.find_element(By.ID,"addon-a-search-potions"))
-            for axis in ["gem","potion"]:
-                candidates=driver.find_elements(By.CSS_SELECTOR,f"#addon-a-{axis}-pool input[type=checkbox]")
-                assert len(candidates)==2,candidates
-                # Each render replaces the inputs; reacquire the second.
+            active_layout=bounds()
+            assert active_layout["grid"]<=closed_layout["grid"]+2,(closed_layout,active_layout)
+            assert active_layout["field"]==closed_layout["field"],(closed_layout,active_layout)
+            for field_id in ["season-verified-special-gem","potion"]:
+                input_id="choice-"+field_id
+                menu_id=input_id+"-results"
+                menu=driver.find_element(By.ID,menu_id)
+                assert menu.get_attribute("aria-multiselectable")=="true"
+                assert not menu.is_displayed()
+                # Actual pointer click on the original search field.
+                click(driver.find_element(By.ID,input_id))
+                assert menu.is_displayed()
+                assert bounds()["grid"]==active_layout["grid"],"dropdown expanded grid"
+                candidates=driver.find_elements(By.CSS_SELECTOR,f"#{menu_id} .choice-result")
+                assert len(candidates)==(12 if field_id=="potion" else 2),candidates
+                if field_id=="potion":
+                    assert driver.execute_script("const m=arguments[0];return m.scrollHeight>m.clientHeight&&m.getBoundingClientRect().height<=247",menu)
                 click(candidates[0])
-                click(driver.find_elements(By.CSS_SELECTOR,f"#addon-a-{axis}-pool input[type=checkbox]")[1])
+                assert menu.is_displayed(),"multi-selection closed on first click"
+                assert driver.find_elements(By.CSS_SELECTOR,f"#{menu_id} .choice-result")[0].get_attribute("aria-selected")=="true"
+                click(driver.find_elements(By.CSS_SELECTOR,f"#{menu_id} .choice-result")[1])
+                assert menu.is_displayed()
+                assert len(driver.find_elements(By.CSS_SELECTOR,f'#{menu_id} [aria-selected="true"]'))==2
+                driver.find_element(By.ID,input_id).send_keys("\ue00c") # Escape closes the overlay
+                assert not menu.is_displayed()
+                assert driver.find_element(By.ID,input_id).get_attribute("value")=="2개 선택"
             assert driver.execute_script("return $('addon-a-mode').value")=="consumables"
             assert "최대 4개" in driver.execute_script("return document.querySelector('.lab83-draft').textContent")
             assert driver.execute_script("return window.addonApiCalls")==[]
             assert driver.execute_script("return [field('trinket1'),field('trinket2')]")==["11","22"]
-            for axis in ["gem","potion"]:
+            assert driver.execute_script("return [field('season-verified-special-gem'),field('potion')]")==before
+            for field_id in ["season-verified-special-gem","potion"]:
+                input_id="choice-"+field_id
+                menu_id=input_id+"-results"
+                click(driver.find_element(By.ID,input_id))
                 for index in range(2):
-                    click(driver.find_elements(By.CSS_SELECTOR,f"#addon-a-{axis}-pool input[type=checkbox]")[index])
+                    click(driver.find_elements(By.CSS_SELECTOR,f"#{menu_id} .choice-result")[index])
+                driver.find_element(By.ID,input_id).send_keys("\ue00c")
             click(driver.find_element(By.ID,"addon-a-search-gems"))
             click(driver.find_element(By.ID,"addon-a-search-potions"))
+            assert driver.execute_script("return [field('season-verified-special-gem'),field('potion')]")==before
+            for field_id in ["season-verified-special-gem","potion"]:
+                assert driver.find_element(By.ID,"choice-"+field_id+"-results").get_attribute("aria-multiselectable") is None
+            assert bounds()["grid"]==closed_layout["grid"],(bounds(),closed_layout)
             driver.execute_script("""
                 matchingInstalledGemVariants=window.originalGemCandidates;
                 state.options=window.originalConsumableOptions;

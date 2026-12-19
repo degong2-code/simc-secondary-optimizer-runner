@@ -2684,6 +2684,34 @@ state.equipmentIconUrls.set(270002,url);b.dataset.choiceItemId="270002";
 syncSearchChoices();
 assert.equal(selectedIcon.src,url);
 assert.equal(selectedIcon.hidden,false);
+// Multi mode uses the very same picker, retains exact ordinary token,
+// keeps the menu open across picks and restores normal mode.
+const pool=new Set();
+const picker=searchChoices.get(select);
+const multi={options:[a,b],selected:pool,disabled:()=>false,emptyText:"없음",
+  toggle:key=>{if(pool.has(key))pool.delete(key);else pool.add(key);picker.setMulti(multi);}};
+picker.setMulti(multi);
+assert.equal(select.picker.dataset.multi,"true");
+assert.equal(menu.getAttribute("aria-multiselectable"),"true");
+assert.equal(input.placeholder,"후보 선택");
+input.listeners.focus.slice(-1)[0]();
+menu.children[0].listeners.click[0]();
+assert.equal(menu.hidden,false);
+assert.equal(menu.children[0].getAttribute("aria-selected"),"true");
+menu.children[1].listeners.click[0]();
+assert.equal(menu.children[1].getAttribute("aria-selected"),"true");
+assert.equal(pool.size,2);
+assert.equal(select.value,"token_2");
+assert.equal(selected,1);
+input.listeners.keydown[0]({key:"Escape",preventDefault(){}});
+assert.equal(input.value,"2개 선택");
+assert.equal(menu.hidden,true);
+picker.setMulti(null);
+assert.equal(select.picker.dataset.multi,"false");
+assert.equal(menu.getAttribute("aria-multiselectable"),null);
+assert.equal(input.value,"아이콘 미확인");
+assert.equal(select.value,"token_2");
+assert.equal(selected,1);
 const cls=document.createElement("select");cls.id="class-choice";
 cls.replaceChildren(option("mage","마법사"));cls.value="mage";
 enhanceSelect(cls);

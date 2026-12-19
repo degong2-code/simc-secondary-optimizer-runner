@@ -689,16 +689,16 @@ document.addEventListener("DOMContentLoaded",()=>{
   const t=buildToggle('.gear-trinkets','최적 장신구 탐색'),c=buildToggle('.gear-embellishments','최적 장식 탐색');
   const toggleT=t.input,toggleC=c.input;
   const gems=new Set(),potions=new Set();
-  function axis(fieldId,label,id,poolId){
-    const cell=document.getElementById(fieldId).closest('.env-grid-cell');
+  function axis(fieldId,label,id){
+    const select=document.getElementById(fieldId),cell=select.closest('.env-grid-cell');
     const box=node('label','','lab65-toggle addon-a-axis-toggle'),check=node('input');
     check.type='checkbox';check.id=id;check.setAttribute('role','switch');check.setAttribute('aria-label',label);
     box.append(node('span',label),check);
-    const list=node('div','','addon-a-axis-pool');list.id=poolId;list.hidden=true;
-    cell.append(box,list);return [check,list];
+    cell.append(box);return {check,select};
   }
-  const [toggleG,gemPool]=axis('season-verified-special-gem','최적 특수보석 탐색','addon-a-search-gems','addon-a-gem-pool');
-  const [toggleP,potionPool]=axis('potion','최적 딜 물약 탐색','addon-a-search-potions','addon-a-potion-pool');
+  const gemAxis=axis('season-verified-special-gem','최적 특수보석 탐색','addon-a-search-gems');
+  const potionAxis=axis('potion','최적 딜 물약 탐색','addon-a-search-potions');
+  const toggleG=gemAxis.check,toggleP=potionAxis.check;
   function addonEnabled(){return toggleT.checked||toggleC.checked||toggleG.checked||toggleP.checked;}
   function gemCandidates(){
     const groups=new Map();
@@ -722,18 +722,27 @@ document.addEventListener("DOMContentLoaded",()=>{
   }
   function potionCandidates(){const allowed=state.options?.current_season_product_choices?.potion||[];
     return new Map(Array.from(document.getElementById('potion')?.options||[]).filter(o=>!o.disabled&&allowed.includes(o.value)).map(o=>[o.value,{label:o.textContent}]));}
-  function renderAxis(list,check,selected,available){
-    list.hidden=!check.checked;if(!check.checked)return;
-    const signature=JSON.stringify([[...available].map(([k,v])=>[k,v.label]),[...selected],busy||running||cancelPending]);
-    if(list.dataset.signature===signature)return;list.dataset.signature=signature;list.replaceChildren();
-    for(const [key,v] of new Map([...available,...[...selected].filter(k=>!available.has(k)).map(k=>[k,{label:k+' · 재확인 필요'}])])){
-      const label=node('label','','lab65-toggle'),input=node('input');input.type='checkbox';input.checked=selected.has(key);input.disabled=busy||running||cancelPending;
-      input.addEventListener('change',()=>{try{if(input.checked){bindScope();selected.add(key);}else{selected.delete(key);if(!gems.size&&!potions.size&&!trinkets.size&&!crafts.size&&!sharedSlots.size&&!sharedEffects.size)scope=null;}updateCompact();}catch(e){input.checked=false;error(e);}});
-      label.append(node('span',v.label),input);list.append(label);
-    }
-    if(!available.size)list.append(node('p',check===toggleG?'현재 조건에서 검증된 특수보석 후보 없음':'현재 조건에서 확인된 후보 없음','hint'));
+  function renderAxis(axis,selected,available){
+    const {check,select}=axis,picker=searchChoices.get(select);
+    if(!picker)return;
+    if(!check.checked){picker.setMulti(null);return;}
+    // Copy presentation metadata (icons/tooltips) from the ordinary menu.
+    // The single-select value is retained and never used as the pool owner.
+    const native=new Map(Array.from(select.options).map(o=>[o.value,o]));
+    const items=new Map([...available,...[...selected].filter(k=>!available.has(k)).map(k=>[k,{label:k+' · 재확인 필요'}])]);
+    const options=[...items].map(([key,v])=>{
+      const prior=native.get(check===toggleG&&key!=='none'?'gem:'+key:key);
+      return {value:key,textContent:v.label,dataset:prior?.dataset||{},disabled:false};
+    });
+    picker.setMulti({options,selected,disabled:()=>busy||running||cancelPending||state.busy||state.running,
+      emptyText:check===toggleG?'현재 조건에서 검증된 특수보석 후보 없음':'현재 조건에서 확인된 후보 없음',
+      toggle:key=>{try{
+        if(selected.has(key)){selected.delete(key);if(!gems.size&&!potions.size&&!trinkets.size&&!crafts.size&&!sharedSlots.size&&!sharedEffects.size)scope=null;}
+        else{if(!available.has(key))return;bindScope();selected.add(key);}
+        updateCompact();
+      }catch(e){error(e);}}});
   }
-  function renderConsumablePools(){renderAxis(gemPool,toggleG,gems,toggleG.checked?gemCandidates():new Map());renderAxis(potionPool,toggleP,potions,toggleP.checked?potionCandidates():new Map());}
+  function renderConsumablePools(){renderAxis(gemAxis,gems,toggleG.checked?gemCandidates():new Map());renderAxis(potionAxis,potions,toggleP.checked?potionCandidates():new Map());}
   toggleG.addEventListener('change',changeMode);toggleP.addEventListener('change',changeMode);
   toggleT.id='lab65-search-trinkets';toggleC.id='lab65-search-crafts';
   const trinketRequirement=t.section.querySelector('.gear-section-heading>span');
@@ -1099,7 +1108,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   designAddonATrinketView.refreshCraft=()=>{if(!toggleC.checked)renderCraftCatalog();else updateCompact();};
   // Read-only restore index is loaded on explicit history expansion, never on refresh.
   panel.addEventListener('toggle',()=>{if(panel.open&&currentView==='history'&&state.token&&!busy&&!running)void action(list);});
-  window.ssfindoutAddonARefreshAdmission=()=>refreshAAdmission();
+  window.ssfindoutAddonARefreshAdmission=()=>{if(toggleG.checked||toggleP.checked)renderConsumablePools();refreshAAdmission();};
   // No automatic candidate import, no automatic POST or execution on check.
   draw(true);
 });

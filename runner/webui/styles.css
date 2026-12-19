@@ -1081,5 +1081,11 @@ body[data-lab194-has-run="false"] #view-results #lab62-run-card{display:none}
 @container (min-width:761px){.history-card-head{grid-template-columns:minmax(125px,1fr) minmax(0,2.45fr) minmax(116px,1fr) minmax(0,1fr);gap:8px}.history-card-head>.history-card-status{grid-column:4;grid-row:1}.history-card-head>.history-icons{justify-self:start}}
 @media(max-width:680px){.history-inline-detail #design-history-detail{grid-template-columns:minmax(0,1fr)}.history-inline-detail #design-history-detail>.btn{justify-self:stretch}}
 
-/* Consumable search belongs to its own input cell, not a separate fold. */
-.addon-a-axis-toggle{display:flex;justify-content:flex-end;margin:4px 0 0}.addon-a-axis-pool{display:grid;gap:4px;margin-top:4px;min-width:0}.addon-a-axis-pool .lab65-toggle{justify-content:space-between;margin:0;white-space:normal}.addon-a-axis-pool .lab65-toggle span{min-width:0;overflow-wrap:anywhere}#joint-flask-manual{margin-top:6px;min-width:0}
+/* Addon A keeps the existing searchable field and overlays its menu.
+   Multi selection never adds a list to the enhancement grid. */
+.addon-a-axis-toggle{display:flex;justify-content:flex-end;margin:4px 0 0}
+.choice-picker[data-multi="true"] .choice-result{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.choice-picker[data-multi="true"] .choice-result::after{content:"";flex:0 0 15px;width:15px;height:15px;box-sizing:border-box;border:1px solid var(--muted);border-radius:3px;margin-left:auto}
+.choice-picker[data-multi="true"] .choice-result[aria-selected=true]::after{content:"✓";color:var(--bg);font-weight:700;line-height:13px;text-align:center;border-color:var(--accent);background:var(--accent)}
+#design-task-enhance .field:has(>.choice-picker[data-multi="true"])>.env-compact-status{display:none}
+#joint-flask-manual{margin-top:6px;min-width:0}

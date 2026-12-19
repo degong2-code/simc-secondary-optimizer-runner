@@ -1421,7 +1421,12 @@ function enhanceSelect(select){
   }else select.after(box);
   select.classList.add("choice-native-select");
   select.setAttribute("aria-hidden","true");select.tabIndex=-1;
-  let shown=false,index=0,selectedSrc="";
+  let shown=false,index=0,selectedSrc="",multi=null,multiSignature="",shownQuery="";
+  // Optional Addon A presentation adapter. The original single SELECT
+  // remains the sole common-form/season input owner, including while multi
+  // candidates are being edited. Never dispatch a native change for a pool.
+  const isSelected=opt=>multi?multi.selected.has(opt.value):opt.value===select.value;
+  const isDisabled=()=>multi?multi.disabled():select.disabled;
   const norm=s=>String(s).normalize("NFKC").toLocaleLowerCase("ko-KR").trim();
   const kind=select.id==="class-choice"?"class":select.id==="spec"?"spec":select.id==="race"?"race":null;
   const itemIdFor=opt=>{
@@ -1440,7 +1445,7 @@ function enhanceSelect(select){
   };
   const sync=()=>{
     syncChoiceDisplayNames(select);
-    const selected=select.selectedOptions?.[0],src=iconFor(selected)||"";
+    const selected=select.selectedOptions?.[0],src=multi?"":iconFor(selected)||"";
     if(src!==selectedSrc){
       selectedSrc=src;
       selectedIcon.hidden=!src;
@@ -1448,11 +1453,19 @@ function enhanceSelect(select){
       if(src)selectedIcon.src=src;else selectedIcon.removeAttribute("src");
     }
     if(!shown){
-      input.value=selected?.value?selected.textContent:"";
-      input.placeholder=selected?.textContent||"이름으로 검색";
-      // Details belong to the original option, not the editable text.
-      input.removeAttribute("title");}
-    input.disabled=select.disabled;
+      if(multi){
+        const labels=multi.options.filter(o=>multi.selected.has(o.value)).map(o=>o.textContent);
+        input.value=labels.length===1?labels[0]:labels.length?labels.length+"개 선택":"";
+        input.placeholder="후보 선택";
+        if(labels.length)input.title=labels.join(", ");else input.removeAttribute("title");
+      }else{
+        input.value=selected?.value?selected.textContent:"";
+        input.placeholder=selected?.textContent||"이름으로 검색";
+        // Details belong to the original option, not the editable text.
+        input.removeAttribute("title");
+      }
+    }
+    input.disabled=isDisabled();
     // Styling only: existing selected option and actual selectability are authoritative.
     if(select.closest("#env-enchant-panel")){
       const text=selected?.textContent?.trim();
@@ -1470,6 +1483,7 @@ function enhanceSelect(select){
     input.setAttribute("aria-expanded","false");sync();
   }
   function choose(opt){
+    if(multi){if(!isDisabled())multi.toggle(opt.value);return;}
     select.value=opt.value;select.dispatchEvent(new Event("change",{bubbles:true}));
     input.focus();close();
   }
@@ -1489,13 +1503,15 @@ function enhanceSelect(select){
   function draw(query,preferSelected=false){
     if(equipmentPreviewActive?.card&&menu.contains(equipmentPreviewActive.card))
       closeEquipmentPreview(equipmentPreviewActive.card);
+    const rememberedScroll=multi&&shownQuery===query?menu.scrollTop:0;
     menu.replaceChildren();
+    shownQuery=query;
     const q=norm(query);
-    const matches=Array.from(select.options).filter(opt=>
+    const matches=(multi?multi.options:Array.from(select.options)).filter(opt=>
       !opt.disabled&&(!q||norm(opt.textContent).includes(q)||(kind!=="race"&&norm(opt.value).includes(q))));
     matches.sort((a,b)=>Number(b.dataset?.choiceDefault==="true")-Number(a.dataset?.choiceDefault==="true"));
     const visible=matches.slice(0,50);
-    const selectedIndex=preferSelected?visible.findIndex(opt=>opt.value===select.value):-1;
+    const selectedIndex=preferSelected?visible.findIndex(isSelected):-1;
     index=selectedIndex>=0?selectedIndex:Math.min(index,Math.max(0,visible.length-1));
     input.removeAttribute("aria-activedescendant");
     for(const [i,opt] of visible.entries()){
@@ -1512,26 +1528,27 @@ function enhanceSelect(select){
       }
       if(!kind)attachChoiceDetails(b,()=>detailsFor(opt));
       b.setAttribute("role","option");
-      b.setAttribute("aria-selected",String(opt.value===select.value));
+      b.setAttribute("aria-selected",String(isSelected(opt)));
       if(i===index){b.classList.add("choice-active");input.setAttribute("aria-activedescendant",b.id);}
       b.addEventListener("mousedown",e=>e.preventDefault());
       b.addEventListener("click",()=>choose(opt));menu.appendChild(b);
     }
     if(!matches.length||matches.length>visible.length){
       const p=document.createElement("p");p.className="choice-empty";
-      p.textContent=!matches.length?"검색 결과가 없습니다.":
+      p.textContent=!matches.length?(multi&&!q?multi.emptyText:"검색 결과가 없습니다."):
         matches.length+"개 중 50개 표시 · 더 구체적으로 검색해 주세요.";
       menu.appendChild(p);
     }
     positionMenu();
+    if(multi)menu.scrollTop=rememberedScroll;
   }
   const open=(query="")=>{
-    if(select.disabled)return;
+    if(isDisabled())return;
     shown=true;menu.hidden=false;index=0;
     input.setAttribute("aria-expanded","true");draw(query,!query);
   };
   if(!kind)attachChoiceDetails(input,()=>{
-    if(shown)return null;
+    if(shown||multi)return null;
     return detailsFor(select.selectedOptions?.[0]);
   });
   input.addEventListener("focus",()=>{closeEquipmentPreview(input);input.select();open();});
@@ -1557,14 +1574,28 @@ function enhanceSelect(select){
   input.addEventListener("blur",()=>setTimeout(()=>{
     if(!box.contains(document.activeElement))close();
   },0));
-  document.addEventListener("click",e=>{if(shown&&!box.contains(e.target))close();});
+  // A multi pick redraws its menu during the row's click. Its original
+  // event path remains inside the picker even if that row was replaced.
+  document.addEventListener("click",e=>{if(shown&&!box.contains(e.target)&&!(e.composedPath?.()||[]).includes(box))close();});
   select.addEventListener("change",close);
   select.addEventListener("invalid",()=>{
     input.setAttribute("aria-invalid","true");input.focus();
   });
-  new MutationObserver(()=>{if(shown)draw(input.value);else sync();}).observe(
+  new MutationObserver(()=>{if(shown)draw(multi?shownQuery:input.value);else sync();}).observe(
     select,{subtree:true,childList:true,attributes:true,attributeFilter:["disabled"]});
-  searchChoices.set(select,{sync});sync();
+  function setMulti(next){
+    if(!next&&!multi)return;
+    const modeChanged=Boolean(next)!==Boolean(multi);
+    const signature=next?JSON.stringify([next.options.map(o=>[o.value,o.textContent]),[...next.selected],next.disabled()]):"";
+    const changed=signature!==multiSignature;
+    multi=next;multiSignature=signature;
+    box.dataset.multi=String(Boolean(multi));
+    if(multi)menu.setAttribute("aria-multiselectable","true");else menu.removeAttribute("aria-multiselectable");
+    if(modeChanged||isDisabled()&&shown)close();
+    else if(changed&&shown)draw(shownQuery);
+    sync();
+  }
+  searchChoices.set(select,{sync,setMulti});sync();
 }
 function initializeSearchChoices(){
   for(const id of ["class-choice","spec","race","trinket1","trinket2","food","potion",
