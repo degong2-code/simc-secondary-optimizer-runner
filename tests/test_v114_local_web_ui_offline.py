@@ -167,6 +167,7 @@ const baseline={class:"hunter",spec:"survival",race:"human",trinket_ids:[270175,
   ilevel:334,targets:1,duration_seconds:300,raid_buffs:true,vary_combat_length_pct:0};
 state.defaults=[baseline];
 fillDefault(baseline);
+assert.deepEqual([field("trinket1"),field("trinket2")],["",""]);
 assert.equal(field("combat-variation"),"20");
 assert.equal(field("combat-fixed-time"),"1");
 assert.equal(field("execution-report-mode"),"lean");
@@ -182,7 +183,14 @@ assert.equal(readExecutionReviewControls().research_cubic24,true);
 assert.equal(readExecutionReviewControls().research_parallel_workers,4);
 // Fixture has no verified oil loadout; explicitly choose no oil.
 oilUseIntent=false;state.oilSelectionTouched=true;
+// A fresh user must explicitly pick two trinkets for ordinary optimization;
+// the outer trinket search still intentionally supplies its own candidates.
+assert.throws(()=>buildRequest(),e=>e.localInputCode==="USER_TRINKETS_REQUIRED");
+assert.deepEqual(JSON.parse(JSON.stringify(buildRequest({searchTrinkets:true}).controls.trinket_ids)),[]);
+setTrinketSelection("trinket1",270175);
+setTrinketSelection("trinket2",270173);
 const request=buildRequest().controls;
+assert.deepEqual(JSON.parse(JSON.stringify(request.trinket_ids)),[270175,270173]);
 assert.equal(request.vary_combat_length_pct,20);
 assert.equal(request.research_cubic24,true);
 assert.equal(request.research_parallel_workers,4);
@@ -190,6 +198,7 @@ assert.equal(request.joint_static_intent.flask,"auto");
 setJointFlaskMode(false);
 node("combat-variation").value="12.5";
 fillDefault(baseline,{preserveScenario:true});
+assert.deepEqual([field("trinket1"),field("trinket2")],["270175","270173"]);
 assert.equal(field("combat-variation"),"12.5");
 assert.equal(node("joint-flask-auto").value,"locked");
 assert.equal(node("joint-flask-manual").hidden,false);
@@ -197,6 +206,7 @@ assert.equal(jointIntentForControls({embellishments:[]}),null);
 h.input.user.oil_hands=[];h.input.verified_oil_item_ids_by_hand={};
 h.input.user.combat.vary_combat_length_pct=0;
 fillSessionInputs(h.input);
+assert.deepEqual([field("trinket1"),field("trinket2")],["270175","270173"]);
 assert.equal(field("combat-variation"),"0");
 assert.equal(field("execution-report-mode"),"legacy");
 assert.equal(node("joint-flask-auto").value,"locked");
@@ -1933,6 +1943,8 @@ assert.equal(node("oil_main").checked,false);assert.equal(node("oil_off").checke
 assert.equal(field("optimizer-oil-main-id"),"");assert.equal(field("optimizer-oil-off-id"),"");
 assert.equal(field("season-oil-main-id"),"");assert.equal(field("season-oil-off-id"),"");
 node("execution-parallel-workers").value="1"; // isolate the oil contract in this historical fixture
+setTrinketSelection("trinket1",270175);
+setTrinketSelection("trinket2",270173);
 assert.throws(()=>buildRequest(),/기름/);
 h.input.user.oil_hands=[];h.input.verified_oil_item_ids_by_hand={};
 fillSessionInputs(h.input);

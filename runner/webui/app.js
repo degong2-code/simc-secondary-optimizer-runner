@@ -2916,8 +2916,9 @@ function fillDefault(item,{preserveScenario=false}={}) {
   // Keep explicit IDs (including currently unapproved IDs) and empty slots.
   // The same seasonChoice/buildRequest and slot rules still own admission.
   if(!preserveScenario){
-    setTrinketSelection("trinket1",item.trinket_ids[0]);
-    setTrinketSelection("trinket2",item.trinket_ids[1]);
+    // Source reference trinkets are not a user's selection.
+    setTrinketSelection("trinket1","");
+    setTrinketSelection("trinket2","");
   }
   syncTrinketSelectionOrder(!preserveScenario);
   // A specialization change never reverts a verified new-season target to
