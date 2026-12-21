@@ -4249,9 +4249,9 @@ async function chooseVerifiedGem(){
   updateSeasonSocketBreakdown();
   updateBudgetPreview();
   // Socket count belongs to the user. Never silently increase it.
-  if(selectedSocketInputIssue()){
+  if(field("season-existing-special-gem-id")&&valueInt("season-target-socket-count")<4){
     state.seasonGearTargetIlevel=null;
-    setNotice(selectedSocketInputIssue().message);
+    setNotice("전체 소켓 수는 4~64개여야 합니다.");
     renderVerifiedGemChoices();
     return;
   }

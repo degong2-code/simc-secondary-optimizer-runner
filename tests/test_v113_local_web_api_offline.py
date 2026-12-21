@@ -3438,7 +3438,7 @@ class LocalWebAPIOffline(unittest.TestCase):
             ({"user_socket_total":4,"selected_flask_item_id":241326},
              "WEB_USER_VARIANT_REQUIRES_VERIFIED_SEASON_INSTALL"),
             ({"user_socket_total":4,"user_special_gem_id":240983},
-             "WEB_USER_TOTAL_SOCKETS_INCLUDE_SPECIAL_INVALID"),
+             "WEB_USER_VARIANT_REQUIRES_VERIFIED_SEASON_INSTALL"),
         )
         with mock.patch.object(web.subprocess,"Popen",
                                side_effect=AssertionError("NATIVE_FORBIDDEN")):
@@ -4677,7 +4677,7 @@ class LocalWebAPIOffline(unittest.TestCase):
         stub={"status":"J_SIMC_DECLARED_FULL_GEM_PROFILE_SOURCE_ONLY",
               "environment_ready":False,"environment_installed":False,
               "native_calls":0}
-        for n in (5,7,8,64):
+        for n in (4,5,7,8,64):
             with self.subTest(n=n), mock.patch.object(
                     web.environment_build,"build_environment",
                     return_value=stub) as build:
@@ -4702,7 +4702,7 @@ class LocalWebAPIOffline(unittest.TestCase):
             self.assertEqual(default.status_code,200,default.text)
             self.assertEqual(build.call_args.kwargs["fresh_collection_inputs"][
                 "source_target_socket_count"],5)
-        for bad in (0,4,65,-1,True,"bad"):
+        for bad in (0,3,65,-1,True,"bad"):
             with self.subTest(bad=bad), mock.patch.object(
                     web.environment_build,"build_environment",
                     side_effect=AssertionError("MUST_NOT_COLLECT")) as build:

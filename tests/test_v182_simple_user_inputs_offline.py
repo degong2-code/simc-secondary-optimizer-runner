@@ -448,7 +448,7 @@ node("season-verified-special-gem").value="gem:240983";
 node("season-target-socket-count").value="4";
 await chooseVerifiedGem();assert.equal(valueInt("season-target-socket-count"),4);
 node("season-verified-special-gem").value="gem:240967";
-await chooseVerifiedGem();assert.equal(calls,1);
+await chooseVerifiedGem();assert.equal(calls,2);
 assert.equal(field("season-existing-special-gem-id"),"240983");
 """)
 
@@ -607,7 +607,7 @@ const entries=()=>selector.options.map(o=>o.value);
  // Explicit internal SHA values are not accepted as user input.
  selector.value="exact:"+B;await run.chooseVerifiedGem();
  assert.deepStrictEqual(calls,[A,D]);
- // Choosing a gem at an insufficient socket count does not change count or bind.
+ // Selecting four sockets needs a matching installed four-socket special layout; do not reuse a five-socket receipt.
  $("season-target-socket-count").value="4";
  selector.value="gem:240983";await run.chooseVerifiedGem();
  assert.equal(field("season-target-socket-count"),"4");assert.equal(state.seasonGearTargetIlevel,null);
