@@ -143,6 +143,109 @@ class GearStatOwner(unittest.TestCase):
             self.assertIn("NO_POSITIVE_STATIC_O",got["reason"])
             self.assertIsNone(got["static_CHMV_vector_unadmitted"])
 
+    def test_offhand_native_literal_and_immutable_cache_reuse(self):
+        # Exercise real v278 input hashing, immutable receipt validation,
+        # cache-only behavior and v297 log parsing. Only the process itself
+        # is simulated; no actual Native or player data.
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            source=("rogue=source_actor\nspec=subtlety\n"
+                    "main_hand=weapon,id=9010,ilevel=334,source=local\n"
+                    "off_hand=weapon,id=9011,ilevel=334,source=local\n")
+            profile=root/"original.simc"
+            profile.write_bytes(source.encode("utf8"))
+            binary=root/"simc"
+            binary.write_bytes(b"test binary")
+            revision="c"*40
+            parent=simc.native_pair
+            main="main_hand:example_oil_2"
+            legacy="main_hand:disabled/off_hand:example_oil_2"
+            corrected="off_hand:example_oil_2"
+            calls=[]
+            def fake_run(argv,*,cwd,stdout,stderr,check,timeout):
+                inp=pathlib.Path(argv[1]).read_text()
+                token=next(line.split("=",1)[1] for line in inp.splitlines()
+                           if line.startswith("temporary_enchant="))
+                calls.append(token)
+                log=OFF if token=="disabled" else ON
+                if token==legacy or token=="off_hand:warn_oil_2":
+                    log+="\ninvalid temporary enchant"
+                stdout.write((log+"\n").encode())
+                (pathlib.Path(cwd)/"native.json").write_text("{}")
+                return SimpleNamespace(returncode=0)
+            args=dict(stage_root=root,source_profile_path=profile,binary=binary,
+                      simc_revision=revision,game_build="12.1.5.70783",
+                      target_ilevel=334,enchant_id=8052)
+            options=source.rstrip()+"\n"+"".join(
+                n+"=disabled\n" for n in ("flask","food","potion","augmentation"))
+            with mock.patch.object(parent.subprocess,"run",side_effect=fake_run):
+                # Seed exactly the old failed active receipt; its parsed
+                # stats are positive, but a warning cannot certify O.
+                old=parent.run_case(stage_root=root,
+                    profile=options+"temporary_enchant="+legacy+"\ndebug=1\n",
+                    source_identity=simc.digest(source.encode()),
+                    binary=binary,binary_sha256=parent.file_sha(binary),
+                    revision=revision,variant="active",timeout_seconds=180)
+                prior_main=simc.measure(**args,oil_token=main,expected_weapon_id=9010)
+                self.assertEqual(prior_main["new_native_calls"],2)
+                originals={p:p.read_bytes() for p in (root/"source").rglob("receipt.json")}
+                self.assertEqual(calls,[legacy,"disabled",main])
+                with self.assertRaisesRegex(parent.NativePairBlocked,"REQUIRED_NO_EXECUTION"):
+                    simc.measure(**args,oil_token=legacy,expected_weapon_id=9011,
+                                 cache_only=True)
+                self.assertEqual(len(calls),3)
+                got=simc.measure(**args,oil_token=legacy,expected_weapon_id=9011)
+                self.assertEqual(calls,[legacy,"disabled",main,corrected])
+                self.assertEqual(got["new_native_calls"],1)
+                self.assertEqual(got["selected_hand"],"off_hand")
+                self.assertEqual(got["simc_input_token"],legacy)
+                self.assertEqual(got["representative_weapon_id"],9011)
+                self.assertEqual(got["static_CHMV_vector_unadmitted"],
+                                 prior_main["static_CHMV_vector_unadmitted"])
+                self.assertEqual(got["status"],
+                    "SIMC_PRECOMBAT_TOTAL_GEAR_STATIC_NUMBER_SOURCE_ONLY")
+                self.assertEqual(got["native_case_receipt_sha256"][0],
+                                 prior_main["native_case_receipt_sha256"][0])
+                self.assertNotEqual(got["native_case_receipt_sha256"][1],
+                                    parent.file_sha(old["folder"]/"receipt.json"))
+                self.assertTrue(all(p.read_bytes()==raw for p,raw in originals.items()))
+                replay=simc.measure(**args,oil_token=legacy,expected_weapon_id=9011,
+                                    cache_only=True)
+                self.assertEqual(replay,{**got,"new_native_calls":0})
+                self.assertEqual(simc.measure(**args,oil_token=main,
+                                 expected_weapon_id=9010,cache_only=True),
+                                 {**prior_main,"new_native_calls":0})
+                self.assertEqual(len(calls),4)
+                with self.assertRaisesRegex(simc.OilGearBlocked,"MASK_ID_DRIFT"):
+                    simc.measure(**args,oil_token=legacy,expected_weapon_id=9010)
+                self.assertEqual(len(calls),4)
+                rejected=simc.measure(**args,
+                    oil_token="main_hand:disabled/off_hand:warn_oil_2",
+                    expected_weapon_id=9011)
+                self.assertEqual(rejected["reason"],"V297_SIMC_OIL_TOKEN_IGNORED")
+                self.assertIsNone(rejected["static_CHMV_vector_unadmitted"])
+                self.assertEqual(rejected["new_native_calls"],1)
+                # Final selected weapon replay follows the same serializer,
+                # while preserving its separate physical-profile identity.
+                import v098_target_user_scenario_bootstrap as bootstrap
+                req={"stage_root":root,"profile":source+"temporary_enchant="+main+"\n",
+                     "game_build":args["game_build"],"hands":{"off_hand":{
+                         "weapon":{"slot":"off_hand","item_id":9011,"ilevel":334,"options":{}},
+                         "oil":{"physical_item_id":101,"simc_input_token":legacy}}}}
+                result,count=bootstrap.resolve_selected_oil_measurements(
+                    req,binary,revision,cache_only=False)
+                self.assertEqual(count,2)
+                self.assertEqual(calls[-2:],["disabled",corrected])
+                self.assertEqual(result["off_hand"]["simc_input_token"],legacy)
+                self.assertEqual(result["off_hand"]["physical_oil_item_id"],101)
+                self.assertEqual(result["off_hand"]["static_CHMV_vector_unadmitted"],
+                                 got["static_CHMV_vector_unadmitted"])
+                self.assertEqual(bootstrap.resolve_selected_oil_measurements(
+                    req,binary,revision,cache_only=True),(result,0))
+
     def test_v216_original_oil_mask_accepts_only_numeric_source_candidate(self):
         import v216_environment_build_coordinator as build
         vector={"crit_rating":16,"haste_rating":16,
@@ -336,6 +439,27 @@ class GearStatOwner(unittest.TestCase):
         manual=budget.preprofile_budget(**common,manual_final_T=1300)
         self.assertEqual((manual["base_B"],manual["final_T"]),
                          (1292,1300))
+        # Same physical oil in two hands: exact source/mask result and
+        # each independent observation are counted once, not twice per hand.
+        off_token="main_hand:disabled/off_hand:sample_engine_oil_3"
+        off_row={**row,"selected_hand":"off_hand","simc_input_token":off_token,
+                 "simc_native_receipt_sha256":["1"*64,"4"*64]}
+        off_match={**match,"hand":"off_hand",
+                   "selected_representative_weapon_id_unadmitted":419}
+        off_measurement={**measurement,"selected_hand":"off_hand",
+                         "simc_input_token":off_token,"representative_weapon_id":419}
+        dual=build._fresh_source_owner_selected_O_component(**{
+            **call,
+            "selected":{**selected,"oil_item_ids_by_hand":{"main_hand":209,"off_hand":209}},
+            "numeric":{"oil":[row,off_row]},
+            "choices":{**masks,"oil_representative_weapon_matches_unadmitted":[match,off_match]},
+            "scaled_native_gear":[*call["scaled_native_gear"],{
+                "physical_item_id":209,"selected_hand":"off_hand",
+                "measurement":off_measurement}]})
+        self.assertEqual(dual["rating"],{k:2*v for k,v in vec.items()})
+        dual_budget=budget.preprofile_budget(**{**common,"evidence":{
+            **evidence,"components":{**evidence["components"],"O":dual}}})
+        self.assertEqual((dual_budget["base_B"],dual_budget["final_T"]),(1200,1216))
         # Wrong actual representative weapon or missing source must not
         # turn a source-only mask into a verified product selection.
         with self.assertRaisesRegex(build.EnvironmentBuildBlocked,

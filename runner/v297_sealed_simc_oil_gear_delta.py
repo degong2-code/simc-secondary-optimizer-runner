@@ -162,9 +162,16 @@ def measure(*,stage_root,source_profile_path,binary,simc_revision,
     options=source.rstrip()+"\n"+"".join(
         name+"=disabled\n" for name in
         ("flask","food","potion","augmentation"))
+    # v281/v212 retain the historical hand-qualified source identity.
+    # SimC's parse_temporary_enchants treats "disabled" as a WHOLE option,
+    # not an enchant name within a slot. An explicit off-hand-only option
+    # suppresses the default without the invalid main-hand placeholder.
+    # Only the active off-hand profile key changes; v278 reuses the exact
+    # baseline/main-hand receipts and never edits the old attempted case.
+    native_oil_token=oil_token.removeprefix("main_hand:disabled/")
     inputs={
         "baseline":options+"temporary_enchant=disabled\ndebug=1\n",
-        "active":options+"temporary_enchant="+oil_token+"\ndebug=1\n"}
+        "active":options+"temporary_enchant="+native_oil_token+"\ndebug=1\n"}
     outcomes=[]
     new_calls=0
     for variant in ("baseline","active"):
