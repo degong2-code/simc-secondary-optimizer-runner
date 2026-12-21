@@ -333,14 +333,15 @@ def main():
             # candidate count, synthetic verified-menu boundary only.
             driver.execute_script("""
                 window.originalGemCandidates=matchingInstalledGemVariants;
+                window.originalGemIntentNames=gemIntentNames;
                 window.originalConsumableOptions=state.options;
                 const pot=$('potion');
                 window.originalPotionNodes=[...pot.options];
                 window.originalPotionValue=pot.value;
                 window.originalSocketCount=field('season-target-socket-count');
                 matchingInstalledGemVariants=()=>[
-                  {special_gem_id:null,installed_manifest_sha256:'a'.repeat(64),socket_total:5},
-                  {special_gem_id:123,installed_manifest_sha256:'b'.repeat(64),socket_total:5,official_name_ko:'Fixture Gem'}];
+                  {special_gem_id:null,installed_manifest_sha256:'a'.repeat(64),socket_total:5}];
+                gemIntentNames=()=>new Map([[123,{name:'Fixture Source-only Gem'}]]);
                 const tokens=['source_default','fixture_potion',...Array.from({length:10},(_,i)=>'fixture_potion_'+i)];
                 state.options={...state.options,current_season_product_choices:{
                   ...state.options?.current_season_product_choices,potion:tokens}};
@@ -410,6 +411,7 @@ def main():
             assert bounds()["grid"]==closed_layout["grid"],(bounds(),closed_layout)
             driver.execute_script("""
                 matchingInstalledGemVariants=window.originalGemCandidates;
+                gemIntentNames=window.originalGemIntentNames;
                 state.options=window.originalConsumableOptions;
                 $('potion').replaceChildren(...window.originalPotionNodes);
                 $('potion').value=window.originalPotionValue;

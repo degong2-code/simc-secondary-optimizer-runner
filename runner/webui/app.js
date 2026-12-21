@@ -4139,12 +4139,8 @@ function gemPreparationScopeMatches(data){
     data.game_build===state.flaskPreparationBuildFromThisPage&&
     Number(data.target_ilevel)===Number(field("ilevel"));
 }
-// User chooses a physical gem, never an installation, revision or budget.
-function renderVerifiedGemChoices(){
-  if(typeof document!=="object"||typeof document.getElementById!=="function")return;
-  const selector=document.getElementById("season-verified-special-gem");
-  if(!selector||typeof selector.replaceChildren!=="function")return;
-  const special=field("season-existing-special-gem-id");
+// Both ordinary and Addon A select physical intent, not an installed SHA.
+function gemIntentNames(){
   const names=new Map();
   const data=state.oilCatalog;
   // Named current-source choices can be selected independently of sockets.
@@ -4163,6 +4159,15 @@ function renderVerifiedGemChoices(){
       names.set(id,{name,effect:row.official_effect_ko||names.get(id)?.effect||"",
         fallback:row.source_effect_display||names.get(id)?.fallback||""});
   }
+  return names;
+}
+// User chooses a physical gem, never an installation, revision or budget.
+function renderVerifiedGemChoices(){
+  if(typeof document!=="object"||typeof document.getElementById!=="function")return;
+  const selector=document.getElementById("season-verified-special-gem");
+  if(!selector||typeof selector.replaceChildren!=="function")return;
+  const special=field("season-existing-special-gem-id");
+  const names=gemIntentNames();
   selector.replaceChildren(option("none","특수보석 미사용"));
   for(const [id,row] of [...names].sort((a,b)=>a[1].name.localeCompare(b[1].name,"ko-KR")||a[0]-b[0])){
     const opt=option("gem:"+id,row.name);
@@ -5518,7 +5523,7 @@ async function prepareCommonOptimizerRequest(options={}, {markPhase=()=>{},onOpt
 }
 // Addons use the existing core busy/diagnostic owner, not another Build or
 // solver. A null result means preparation stopped for explicit user review.
-async function prepareAddonOptimizerRequest(options={}, {onStage=()=>{}}={}) {
+async function prepareAddonOptimizerRequest(options={}, {onStage=()=>{},afterRequest=null}={}) {
   if(state.busy||state.running||state.pendingStartId||state.executionStatusUncertain)
     throw Error("기존 실행 상태를 먼저 확인하세요.");
   const origin=currentView;
@@ -5526,9 +5531,110 @@ async function prepareAddonOptimizerRequest(options={}, {onStage=()=>{}}={}) {
     markPhase("INITIAL_INPUT");onStage("공통 입력 확인");validateOptimizerPreparationInput(options);
     markPhase("ENVIRONMENT_PREPARATION");
     const request=await prepareCommonOptimizerRequest(options,{markPhase,onStage});
+    if(request&&afterRequest)await afterRequest(request);
     if(request&&origin==="addon-b"&&currentView==="optimizer")switchView("addon-b");
     return request;
   },"optimizer",{propagate:true});
+}
+// Prepare only missing selected J variants against the already validated
+// common request. The original selected-layout Build owns source reuse,
+// Native static evidence, and installation. Never temporarily edit the
+// ordinary gem selector or bind a different candidate's equipment catalog.
+async function prepareAddonGemLayouts(request,intents,{onStage=()=>{},stillMatches=()=>true}={}){
+  const guard=()=>{
+    if(!stillMatches())throw Error("특수보석 준비 중 계산 조건이 변경되었습니다. 다시 선택하세요.");
+  };
+  guard();
+  const sockets=request.user_socket_total,build=request.installed_season_game_build;
+  const level=request.controls.ilevel,spec=request.controls.class+"/"+request.controls.spec;
+  const shaPattern=/^[a-f0-9]{64}$/;
+  const sameOils=(a,b)=>Object.keys(a||{}).length===Object.keys(b||{}).length&&
+    Object.entries(a||{}).every(([hand,id])=>(b||{})[hand]===id);
+  if(!Array.isArray(intents)||!intents.length||intents.length>64||
+     new Set(intents.map(x=>x.special_gem_id)).size!==intents.length||
+     !Number.isSafeInteger(sockets)||sockets<4||sockets>64)
+    throw Error("특수보석 후보 또는 소켓 수를 다시 확인하세요.");
+  const rows=matchingInstalledGemVariants().filter(v=>v.socket_total===sockets);
+  const base=rows.find(v=>v.installed_manifest_sha256===request.installed_manifest_sha256&&
+    v.special_gem_id===request.user_special_gem_id);
+  const matches=(v,gem,sha)=>v.special_gem_id===gem&&v.installed_manifest_sha256===sha&&
+    v.socket_total===sockets;
+  // Cached-only campaigns retain the original SHA-only path with no new
+  // source reads or Build calls. For an actual miss the physical F/O
+  // anchor must be the exact common installation, not a menu default.
+  for(const x of intents){
+    if(x.special_gem_id!==null&&(!Number.isSafeInteger(x.special_gem_id)||x.special_gem_id<=0))
+      throw Error("특수보석 후보를 다시 선택하세요.");
+    if(x.installed_manifest_sha256!==null&&
+       (!shaPattern.test(x.installed_manifest_sha256)||
+        !rows.some(v=>matches(v,x.special_gem_id,x.installed_manifest_sha256))))
+      throw Error("설치된 특수보석 후보의 조건이 변경되었습니다.");
+  }
+  const missing=intents.filter(x=>x.installed_manifest_sha256===null);
+  if(!missing.length)return intents;
+  const oils=request.selected_oil_item_ids_by_hand||{};
+  if(!base||!Number.isSafeInteger(base.flask_item_id)||base.flask_item_id<=0||
+     !["general","fury_dual_2h"].includes(base.reference_G_track)||
+     !sameOils(base.selected_oil_item_ids_by_hand,oils)||
+     (request.selected_flask_item_id!==null&&request.selected_flask_item_id!==base.flask_item_id)||
+     !installedConsumableScopeMatches(state.oilCatalog)||
+     state.oilCatalog.game_build!==build||Number(state.oilCatalog.target_ilevel)!==level)
+    throw Error("특수보석 비교의 공통 영약·기름 설치 조건을 다시 확인하세요.");
+  // Source-only choices are intent, not trusted numeric J. Conflicting
+  // already-installed layouts may not be treated as a cache miss.
+  for(const x of missing){
+    if(rows.some(v=>v.special_gem_id===x.special_gem_id)||
+       (x.special_gem_id!==null&&!specialGemIntentAvailable(x.special_gem_id)))
+      throw Error("특수보석 후보의 원본 또는 검증 설치본을 다시 확인하세요.");
+    if(spec==="warrior/fury"&&(sockets>4||x.special_gem_id!==null)&&
+       base.reference_G_track!=="fury_dual_2h")
+      throw Error("분노 전사의 보석 비교에는 동일한 양손 무기 G 환경이 필요합니다.");
+  }
+  const prepared=new Map();
+  for(const [i,x] of missing.entries()){
+    guard();
+    const gem=x.special_gem_id;
+    onStage("특수보석 환경 준비 "+(i+1)+"/"+missing.length);
+    const observed=selectedObservedSimcBuild();
+    // Same parameters as the ordinary selected-user environment Build,
+    // with the exact common F and O pinned, and cache-first G/F/O reuse.
+    const payload={game_build:build,target_ilevel:level,reference_G_track:base.reference_G_track,
+      native_G_binary:request.binary,consumable_native_binary:request.binary,
+      auto_native_F_requested:true,auto_native_O_requested:Object.keys(oils).length>0,
+      selected_flask_item_id:base.flask_item_id,selected_oil_item_ids_by_hand:oils,
+      prefer_installed_variant:true,existing_special_gem_id:gem,source_target_socket_count:sockets,
+      ...(sockets>4||gem!==null?{socket_profile_spec:spec}:{}),
+      ...(observed?{observed_simc_build:observed}:{}),simc_revision_hint:request.revision};
+    const report=await api("/api/v1/environment/season-build",{method:"POST",payload});
+    guard();
+    const scope=report?.web_environment_scope;
+    const sha=report?.installed_manifest_sha256||
+      report?.source_compilation?.verified_environment_install?.manifest_sha256||
+      report?.zero_history_build?.versioned_environment_installed?.manifest_sha256;
+    if(scope?.environment_ready!==true||scope.environment_installed!==true||
+       scope.dps_optimization_started!==false||scope.game_build!==build||
+       scope.target_ilevel!==level||scope.reference_G_track_requested!==base.reference_G_track||
+       scope.selected_flask_item_id!==base.flask_item_id||
+       !sameOils(scope.selected_oil_item_ids_by_hand,oils)||
+       scope.existing_special_gem_id!==gem||scope.source_target_socket_count!==sockets||
+       (payload.socket_profile_spec&&(scope.socket_profile_spec!==spec))||
+       !shaPattern.test(sha||""))
+      throw Error("선택 특수보석 환경 준비 미완료 · "+(gem===null?"미사용":"ItemID "+gem));
+    prepared.set(gem,sha);
+  }
+  // Read the exact installed catalogue once for all newly prepared variants;
+  // preserve the user's original single selection and common bound SHA.
+  onStage("특수보석 검증 설치본 확인");
+  await refreshInstalledOilLoadouts({stillMatches,preserveRequestIntent:true});
+  guard();
+  const verified=matchingInstalledGemVariants();
+  const exact=intents.map(x=>({special_gem_id:x.special_gem_id,
+    installed_manifest_sha256:x.installed_manifest_sha256||prepared.get(x.special_gem_id)}));
+  if(exact.some(x=>!verified.some(v=>matches(v,x.special_gem_id,x.installed_manifest_sha256)&&
+       v.reference_G_track===base.reference_G_track&&v.flask_item_id===base.flask_item_id&&
+       sameOils(v.selected_oil_item_ids_by_hand,oils))))
+    throw Error("특수보석별 정확한 검증 설치본을 확인할 수 없습니다.");
+  return exact;
 }
 // Optional data modules are separate from the core environment and budget.
 let seasonModuleCatalog=null,seasonModuleReadSequence=0;

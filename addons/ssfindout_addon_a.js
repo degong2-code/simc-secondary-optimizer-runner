@@ -194,11 +194,14 @@ document.addEventListener("DOMContentLoaded",()=>{
   const dpsFmt=new Intl.NumberFormat("ko-KR",{maximumFractionDigits:1});
   const isT=()=>["trinkets","joint"].includes(mode.value);
   const isC=()=>["embellishments","joint"].includes(mode.value);
-  const currentScope=()=>JSON.stringify([field("spec"),field("ilevel"),state.seasonGear?.season_build]);
-  function bindScope(){
+  const candidateBuild=()=>state.seasonGear?.season_build||
+    (gemPreparationScopeMatches(state.oilCatalog)?state.oilCatalog.game_build:null);
+  const currentScope=()=>JSON.stringify([field("spec"),field("ilevel"),candidateBuild()]);
+  function bindScope({allowGemSource=false}={}){
     const now=currentScope();
     if(scope!==null&&scope!==now)throw Error("전문화·목표 레벨·시즌이 바뀌었습니다. 후보 초기화 후 다시 선택하세요.");
-    if(!state.seasonGear?.season_build)throw Error("현재 시즌 장비 목록이 필요합니다.");
+    if(!state.seasonGear?.season_build&&!(allowGemSource&&candidateBuild()))
+      throw Error("현재 시즌 장비 목록이 필요합니다.");
     scope=now;
   }
   function error(e){status.textContent="중단 · "+e.message;actionError83=status.textContent;updateRail83();}
@@ -487,11 +490,25 @@ document.addEventListener("DOMContentLoaded",()=>{
     timer=setInterval(updatePreparationNotice83,1000);
     if(running||state.running||state.pendingStartId||state.executionStatusUncertain)
       throw Error("기존 실행 상태를 먼저 확인하세요.");
-    bindScope();
+    bindScope({allowGemSource:toggleG.checked});
     if(!addonEnabled())throw Error("탐색할 항목을 선택하세요.");
     if(isC()&&pendingDrafts.size)throw Error('미완성 장식 후보를 구성하거나 해제하세요.');
     if(isT()&&trinkets.size<2)throw Error("장신구 후보를 두 개 이상 추가하세요.");
-    const request=await prepareAddonOptimizerRequest({searchTrinkets:isT(),searchCrafts:isC()},{onStage:stage});
+    if(toggleG.checked&&(!gems.size||[...gems].some(id=>!gemCandidates().has(id))))
+      throw Error("현재 시즌 특수보석 후보를 다시 선택하세요.");
+    const searchOptions={searchTrinkets:isT(),searchCrafts:isC()};
+    let chosenGems=null;
+    const request=await prepareAddonOptimizerRequest(searchOptions,{onStage:stage,
+      afterRequest:toggleG.checked?async request=>{
+        bindScope();
+        const input=JSON.stringify(request),selection=JSON.stringify([...gems]);
+        const stillMatches=()=>{
+          try{return scope===currentScope()&&toggleG.checked&&selection===JSON.stringify([...gems])&&
+            input===JSON.stringify(buildRequest(searchOptions));}catch(_){return false;}
+        };
+        chosenGems=await prepareAddonGemLayouts(request,exactGemCandidates(request),
+          {onStage:stage,stillMatches});
+      }:null});
     if(!request){
       preparationNotice83="환경 준비 단계에서 멈췄습니다. 현재 선택과 환경 안내를 확인한 뒤 다시 실행하세요. 계산은 시작하지 않았습니다.";
       status.textContent=preparationNotice83;setNotice(preparationNotice83,false,"inline");return;
@@ -502,7 +519,6 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(isC()){refreshSharedRows(true);if(sharedIssue)throw Error(sharedIssue);}
     if(isC()&&(autoCraftStats.value==="auto")&&request.controls.research_cubic24!==true)
       throw Error("제작 스탯 자동 배정은 Cubic64 방식에서 이용할 수 있습니다.");
-    const chosenGems=toggleG.checked?exactGemCandidates(request):null;
     const chosenPotions=toggleP.checked?[...potions]:null;
     if(chosenPotions&&(!chosenPotions.length||chosenPotions.some(t=>!potionCandidates().has(t))))
       throw Error('현재 시즌 딜 물약 후보를 다시 확인하세요.');
@@ -711,14 +727,23 @@ document.addEventListener("DOMContentLoaded",()=>{
       const equivalent=rows.length>1&&rows[0].automatic_reuse_group&&rows.every(v=>v.automatic_reuse_group===rows[0].automatic_reuse_group);
       const v=rows.length===1?rows[0]:equivalent?(active||rows.find(v=>v.installed_manifest_sha256===rows[0].automatic_reuse_group)):null;
       if(v)out.set(key,{label:key==='none'?'특수보석 미사용':v.official_name_ko||'ItemID '+key,variant:v});
-    }return out;
+    }
+    // Source-only candidates are selectable intent exactly as in the
+    // ordinary picker. A conflicting installed group is not a miss.
+    if(gemPreparationScopeMatches(state.oilCatalog)&&!groups.has('none'))
+      out.set('none',{label:'특수보석 미사용',variant:null});
+    for(const [id,row] of gemIntentNames()){
+      const key=String(id);
+      if(!groups.has(key))out.set(key,{label:row.name,variant:null});
+    }
+    return out;
   }
   function exactGemCandidates(request){
     const available=gemCandidates();
-    if(!gems.size||[...gems].some(id=>!available.has(id)))throw Error('같은 조건으로 검증된 특수보석 후보를 다시 선택하세요.');
+    if(!gems.size||[...gems].some(id=>!available.has(id)))throw Error('현재 시즌 특수보석 후보를 다시 선택하세요.');
     return [...gems].map(id=>{const v=available.get(id).variant;
-      if(v.socket_total!==request.user_socket_total)throw Error('특수보석 후보의 소켓 수가 다릅니다.');
-      return {special_gem_id:v.special_gem_id,installed_manifest_sha256:v.installed_manifest_sha256};});
+      if(v&&v.socket_total!==request.user_socket_total)throw Error('특수보석 후보의 소켓 수가 다릅니다.');
+      return {special_gem_id:id==='none'?null:Number(id),installed_manifest_sha256:v?.installed_manifest_sha256||null};});
   }
   function potionCandidates(){const allowed=state.options?.current_season_product_choices?.potion||[];
     return new Map(Array.from(document.getElementById('potion')?.options||[]).filter(o=>!o.disabled&&allowed.includes(o.value)).map(o=>[o.value,{label:o.textContent}]));}
@@ -735,10 +760,10 @@ document.addEventListener("DOMContentLoaded",()=>{
       return {value:key,textContent:v.label,dataset:prior?.dataset||{},disabled:false};
     });
     picker.setMulti({options,selected,disabled:()=>busy||running||cancelPending||state.busy||state.running,
-      emptyText:check===toggleG?'현재 조건에서 검증된 특수보석 후보 없음':'현재 조건에서 확인된 후보 없음',
+      emptyText:check===toggleG?'현재 시즌 특수보석 원본 없음':'현재 조건에서 확인된 후보 없음',
       toggle:key=>{try{
         if(selected.has(key)){selected.delete(key);if(!gems.size&&!potions.size&&!trinkets.size&&!crafts.size&&!sharedSlots.size&&!sharedEffects.size)scope=null;}
-        else{if(!available.has(key))return;bindScope();selected.add(key);}
+        else{if(!available.has(key))return;bindScope({allowGemSource:check===toggleG});selected.add(key);}
         updateCompact();
       }catch(e){error(e);}}});
   }

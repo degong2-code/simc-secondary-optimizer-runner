@@ -44,6 +44,79 @@ class ConsumableAxes(unittest.TestCase):
              patch.object(planner,"_observed_sources",return_value=None):
             return list(planner.iter_start_requests(base,mode="consumables",sessions_root="unused",**kwargs))
 
+    def test_source_only_gem_preparation_reuses_exact_install_and_preserves_draft(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self, r"""
+const f=setupOptimizerRequestFixture();
+const a='a'.repeat(64),b='b'.repeat(64),c='c'.repeat(64);
+const build=f.build;
+setFields({"season-game-build":build,"ilevel":"334","spec":"mage/fire",
+ "season-target-socket-count":"7","season-existing-special-gem-id":"",
+ "season-selected-flask-id":"241324","season-verified-special-gem":"none"});
+oilUseIntent=false;
+state.seasonGear={...state.seasonGear,season_build:build,installed_manifest_sha256:a};
+const base={installed_manifest_sha256:a,special_gem_id:null,socket_total:7,
+ flask_item_id:241324,reference_G_track:"general",socket_profile_spec:"mage/fire",
+ selected_oil_item_ids_by_hand:{}};
+const source=id=>({physical_item_id:id,source_name:"Gem "+id,
+ status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",user_selectable:false});
+state.oilCatalog={schema:"v113_verified_installed_oil_loadouts_v1",game_build:build,
+ target_ilevel:334,verified_gem_installs:[base],
+ gem_preparation_source:{status:"SOURCE_IDENTIFIED_PREPARATION_ONLY",items:[source(123),source(124)]}};
+const request={controls:{class:"mage",spec:"fire",ilevel:334,final_T:null},
+ binary:"simc",revision:"abcdef0",user_socket_total:7,user_special_gem_id:null,
+ installed_season_game_build:build,installed_manifest_sha256:a,selected_flask_item_id:241324};
+const none={special_gem_id:null,installed_manifest_sha256:a},
+ first={special_gem_id:123,installed_manifest_sha256:null},second={special_gem_id:124,installed_manifest_sha256:null};
+assert.deepEqual([...gemIntentNames().keys()],[123,124]);
+assert.equal(specialGemIntentAvailable(123),true);
+assert.equal(matchingInstalledGemVariants().length,1);
+let calls=[],reads=0,changed=false,mode="success",pending=[];
+api=async(path,{method,payload})=>{
+ assert.equal(path,"/api/v1/environment/season-build");assert.equal(method,"POST");
+ assert.equal(payload.game_build,build);assert.equal(payload.target_ilevel,334);
+ assert.equal(payload.source_target_socket_count,7);assert.equal(payload.socket_profile_spec,"mage/fire");
+ assert.equal(payload.selected_flask_item_id,241324);assert.deepEqual(payload.selected_oil_item_ids_by_hand,{});
+ assert.equal(payload.prefer_installed_variant,true);
+ const id=payload.existing_special_gem_id,sha=id===123?b:c;
+ calls.push(id);pending.push({...base,special_gem_id:id,installed_manifest_sha256:sha});
+ if(mode==="stale")changed=true;
+ return {installed_manifest_sha256:sha,web_environment_scope:{
+  environment_ready:mode!=="pending",environment_installed:true,dps_optimization_started:false,
+  game_build:build,target_ilevel:334,reference_G_track_requested:"general",
+  selected_flask_item_id:241324,selected_oil_item_ids_by_hand:{},
+  existing_special_gem_id:mode==="wrong"?999:id,source_target_socket_count:7,socket_profile_spec:"mage/fire"}};
+};
+refreshInstalledOilLoadouts=async({stillMatches,preserveRequestIntent})=>{
+ assert.equal(preserveRequestIntent,true);assert(stillMatches());reads++;
+ if(mode!=="not_verified")state.oilCatalog.verified_gem_installs.push(...pending);
+ pending=[];
+};
+const guard=()=>!changed;
+assert.deepEqual(await prepareAddonGemLayouts(request,[none],{stillMatches:guard}),[none]);
+assert.deepEqual(calls,[]);assert.equal(reads,0);
+const result=await prepareAddonGemLayouts(request,[none,first,second],{stillMatches:guard});
+assert.deepEqual(result,[none,{special_gem_id:123,installed_manifest_sha256:b},
+ {special_gem_id:124,installed_manifest_sha256:c}]);
+assert.deepEqual(calls,[123,124]);assert.equal(reads,1);
+assert.equal(field("season-existing-special-gem-id"),"");
+assert.equal(field("season-verified-special-gem"),"none");
+assert.equal(state.seasonGear.installed_manifest_sha256,a);
+calls=[];reads=0;
+assert.deepEqual(await prepareAddonGemLayouts(request,result,{stillMatches:guard}),result);
+assert.deepEqual(calls,[]);assert.equal(reads,0);
+await assert.rejects(()=>prepareAddonGemLayouts(request,[first]),/원본 또는 검증 설치본/);
+await assert.rejects(()=>prepareAddonGemLayouts(request,[{special_gem_id:999,installed_manifest_sha256:null}]),/원본 또는 검증 설치본/);
+assert.equal(calls.length,0);
+for(const failure of ["pending","wrong","stale","not_verified"]){
+ state.oilCatalog.verified_gem_installs=[base];pending=[];calls=[];reads=0;changed=false;mode=failure;
+ await assert.rejects(()=>prepareAddonGemLayouts(request,[first,second],{stillMatches:guard}),
+  /미완료|조건이 변경|검증 설치본/);
+ assert.equal(calls.length,failure==="not_verified"?2:1);
+ assert.equal(reads,failure==="not_verified"?1:0);
+}
+""")
+
     def test_cartesian_exact_requests(self):
         rows=self.axes(gem_variants=[{"special_gem_id":None,"installed_manifest_sha256":A},
                                     {"special_gem_id":123,"installed_manifest_sha256":B}],

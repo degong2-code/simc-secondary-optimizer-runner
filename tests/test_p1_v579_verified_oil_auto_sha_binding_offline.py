@@ -198,6 +198,8 @@ assert.equal(optimizerNeedsSeasonPreparation(),false);
 assert.equal(field("optimizer-oil-main-id"),"");
 for(const id of ["food","potion","augmentation","omnium"])node(id).value="source_default";
 node("diamond").value="0";
+setTrinketSelection("trinket1","270175");
+setTrinketSelection("trinket2","270173");
 assert.throws(buildRequest,/무기 기름 사용이 선택되어 있지만/);
 assert(calls.every(([,method])=>method==="GET"));
 assert.equal(calls.filter(([p])=>p.startsWith("/api/v1/season-gear?")).length,1);
