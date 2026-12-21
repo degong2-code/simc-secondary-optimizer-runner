@@ -4802,15 +4802,18 @@ def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
             profile=path
             break
     need(profile is not None,"JOINT_F_ORIGINAL_PRECOMBAT_PROFILE_PENDING")
-    # Only the completely read-only Worker replay may share the binary
-    # digest. The original per-candidate Native path remains unchanged.
-    binary_scope=(native_effect_pair.CacheOnlyBinaryScope()
-                  if max_new_native_calls==0 else None)
+    # Start and Worker both begin with read-only exact-cache probes.
+    # Reuse the existing bounded digest scope even when Start allows
+    # Native, but close and verify it BEFORE the first actual execution.
+    # After a miss requiring Native, all remaining probes use the original
+    # independent hash path; a borrowed digest never authorizes execution.
+    binary_scope=native_effect_pair.CacheOnlyBinaryScope()
     def observe(src,cache_only):
         return native_effect_pair.measure(stage_root=root,source_profile_path=profile,
             binary=binary,simc_revision=revision,kind="flask",
             token=src["simc_input_token"],cache_only=cache_only,
-            **({"_binary_scope":binary_scope} if binary_scope is not None else {}))
+            **({"_binary_scope":binary_scope}
+               if cache_only and binary_scope is not None else {}))
     # The original v278 cache path verifies input, binary, receipt, raw
     # output and recomputes the v269 delta. Do not treat a JSON summary
     # (including the installed document) alone as a new numeric witness.
@@ -4866,6 +4869,9 @@ def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,
                 pending.append({"physical_item_id":iid,"reason":
                     "LOWER_SOURCE_PRIORITY_PENDING" if iid not in top else "NATIVE_BUDGET_PENDING"})
                 continue
+            if binary_scope is not None:
+                binary_scope.finish()
+                binary_scope=None
             row=observe(src,False)
             count=row.get("new_native_calls")
             need(type(count) is int and 0<=count<=2 and new_calls+count<=max_new_native_calls,

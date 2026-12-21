@@ -117,13 +117,43 @@ class JointFlaskCohort(unittest.TestCase):
     def test_only_missing_top_option_measured_and_stable_identity(self):
         out,native=self.run_cohort(2)
         self.assertEqual(out["new_native_calls"],1)
-        self.assertTrue(all("_binary_scope" not in c.kwargs for c in native.call_args_list))
-        self.assertEqual([c.kwargs["token"] for c in native.call_args_list if not c.kwargs["cache_only"]],
+        seen=native.call_args_list
+        first_native=next(i for i,c in enumerate(seen) if not c.kwargs["cache_only"])
+        shared=seen[0].kwargs["_binary_scope"]
+        self.assertTrue(all(c.kwargs.get("_binary_scope") is shared
+                            for c in seen[:first_native]))
+        self.assertTrue(shared._closed)
+        self.assertTrue(all("_binary_scope" not in c.kwargs for c in seen[first_native:]))
+        self.assertEqual([c.kwargs["token"] for c in seen if not c.kwargs["cache_only"]],
                          ["flask_vers_2"])
         self.missing.clear()
         replay,_=self.run_cohort(0)
         self.assertEqual(out["source_identity_sha256"],replay["source_identity_sha256"])
         self.assertEqual(replay["new_native_calls"],0)
+
+    def test_start_all_cached_shares_read_only_scope_and_matches_worker(self):
+        self.missing.clear()
+        start,calls=self.run_cohort(8)
+        replay,_=self.run_cohort(0)
+        self.assertEqual(start,replay)
+        self.assertTrue(all(c.kwargs["cache_only"] for c in calls.call_args_list))
+        scope=calls.call_args_list[0].kwargs["_binary_scope"]
+        self.assertTrue(scope._closed)
+        self.assertTrue(all(c.kwargs["_binary_scope"] is scope
+                            for c in calls.call_args_list))
+
+    def test_start_cache_miss_verifies_scope_before_native(self):
+        original=self.observation
+        def forbid_native(iid,cache_only=True):
+            self.assertTrue(cache_only,"Native must not execute after binary drift")
+            return original(iid,cache_only)
+        self.observation=forbid_native
+        with mock.patch.object(env.native_effect_pair.CacheOnlyBinaryScope,"finish",
+                 side_effect=env.native_effect_pair.NativePairBlocked("V278_CACHE_ONLY_BINARY_CHANGED")), \
+             mock.patch.object(env,"_zero_history_F_O_native_component_candidates") as numeric:
+            with self.assertRaisesRegex(env.native_effect_pair.NativePairBlocked,"BINARY_CHANGED"):
+                self.run_cohort(8)
+            numeric.assert_not_called()
 
     def test_source_owned_scope_before_measurement_and_direction(self):
         scope={"status":"JOINT_F_DIRECT_SOURCE_SCOPE_PROJECTED","items":[
