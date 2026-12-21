@@ -2100,7 +2100,8 @@ def build(user,folder,binary,revision,static_cache_path=None,
         {slot:rows[slot]["item_id"] for slot,n in
          season_socket_plan["socket_counts"].items() if n>0}
         if season_socket_plan is not None and
-        sum(season_socket_plan["socket_counts"].values())>4
+        (sum(season_socket_plan["socket_counts"].values())>4 or
+         season_socket_plan["special_gem_id"] is not None)
         else None)
     original_selected_baseline_rows=(copy.deepcopy(rows)
         if (season_selected_static_cache_path is not None or

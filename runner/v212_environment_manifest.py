@@ -890,7 +890,7 @@ def verify_exact_J_socket_source(scope,*,game_build,simc_revision,target_ilevel,
                  and row["item_id"]==ids[s] and type(row["bonus_id"]) is int
                  and row["bonus_id"]>0 and type(row["added_socket_count"]) is int
                  and 1<=row["added_socket_count"]<=counts[s] for s,row in bonuses.items())
-         and type(ordinary) is list and len(ordinary)>=4
+         and type(ordinary) is list and len(ordinary)>=4-int(special is not None)
          and all(type(i) is int and i>0 and i!=special for i in ordinary)
          and (special is None and where is None or
               type(special) is int and special>0 and where in counts)

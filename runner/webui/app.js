@@ -4121,7 +4121,7 @@ function matchingInstalledGemVariants({allowPendingOil=false}={}) {
       v.flask_item_id===flask && (v.reference_G_track===exactTrack||activeManualFury) &&
       Number.isSafeInteger(v.socket_total)&&v.socket_total>=4&&v.socket_total<=64 &&
       (v.special_gem_id===null ||
-       Number.isSafeInteger(v.special_gem_id)&&v.special_gem_id>0&&v.socket_total>=5) &&
+       Number.isSafeInteger(v.special_gem_id)&&v.special_gem_id>0&&v.socket_total>=4) &&
       Object.keys(ids).length===Object.keys(oils).length &&
       Object.entries(ids).every(([hand,id])=>oils[hand]===id);
   });
@@ -4249,9 +4249,9 @@ async function chooseVerifiedGem(){
   updateSeasonSocketBreakdown();
   updateBudgetPreview();
   // Socket count belongs to the user. Never silently increase it.
-  if(field("season-existing-special-gem-id")&&valueInt("season-target-socket-count")<5){
+  if(selectedSocketInputIssue()){
     state.seasonGearTargetIlevel=null;
-    setNotice("특수보석을 사용하려면 전체 소켓 수를 5개 이상으로 입력하세요.");
+    setNotice(selectedSocketInputIssue().message);
     renderVerifiedGemChoices();
     return;
   }
@@ -6855,7 +6855,7 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     USER_OIL_HAND_UNSELECTED:["무기 기름","기름 ID를 지정한 무기 손이 선택되지 않았습니다."],
     USER_OIL_HAND_IDS_INCOMPLETE:["무기 기름","선택한 모든 무기 손의 기름 ID가 필요합니다."],
     USER_SPECIAL_GEM_ID_INVALID:["특수보석","특수보석 ItemID가 양의 정수가 아닙니다."],
-    USER_SOCKET_TOTAL_INVALID:["보석 소켓","일반보석은 최소 4개, 특수보석 포함 시 총 5개 이상이어야 합니다."],
+    USER_SOCKET_TOTAL_INVALID:["보석 소켓","전체 소켓 수는 특수보석 포함 4~64개여야 합니다."],
     USER_FLASK_ID_INVALID:["영약","검증된 양의 정수 영약 ID가 필요합니다."],
     USER_FLASK_ID_RANGE_INVALID:["영약","영약 ID 범위를 확인하세요."],
     USER_INSTALL_BUILD_INVALID:["시즌 환경","설치 시즌 게임 빌드 형식을 확인하세요."],
@@ -6896,7 +6896,7 @@ function describeUserBlocker(err,context,optimizerPhase=null) {
     if(Object.hasOwn(slotNames,err?.localInputSlot))step+=" · "+slotNames[err.localInputSlot];
     next="해당 항목의 환경을 재확인하거나 승인된 선택(미사용 포함)으로 변경하세요. 새 계산은 시작하지 않았습니다.";
     if(code==="USER_SOCKET_TOTAL_INVALID"||code==="USER_SPECIAL_GEM_ID_INVALID")
-      next="강화 및 소모품 → 전체 소켓 수·특수보석을 확인하세요. 일반보석 4개를 유지하려면 특수보석 포함 5개 이상이 필요합니다. 시즌 재구축은 필요하지 않습니다.";
+      next="강화 및 소모품 → 전체 소켓 수·특수보석을 확인하세요. 특수보석을 사용하면 전체 소켓 중 1개를 우선 배정합니다. 시즌 재구축은 필요하지 않습니다.";
     if(["USER_CRAFT_ITEM_NOT_IN_SOURCE","USER_CRAFT_ITEM_ID_INVALID"].includes(code))
       next="강화 및 소모품 → 해당 장식의 제작장비 ItemID만 비우면 현재 후보에서 자동 선택합니다. 정확한 ID를 직접 입력할 수도 있습니다. 부위·장식·스탯은 유지하세요. 시즌 재구축은 필요하지 않습니다.";
     if(["USER_DUPLICATE_SELECTED_GEAR_SLOT","V106_DUPLICATE_SELECTED_GEAR_SLOT",
@@ -7648,7 +7648,7 @@ async function withBusy(fn,context=null,{propagate=false}={}) {
         "WEB_USER_VARIANT_REQUIRES_VERIFIED_SEASON_INSTALL":
           "선택한 소켓·특수보석·영약·기름 구성과 정확히 일치하는 검증 설치본이 없습니다. ‘변경한 소켓·영약·기름 구성 검증·준비’를 먼저 실행하세요. 기존 4소켓 구성의 J/F/O를 대신 적용하지 않습니다.",
         "WEB_USER_TOTAL_SOCKETS_INCLUDE_SPECIAL_INVALID":
-          "전체 소켓 수는 일반보석 4개에 특수보석을 더한 수입니다. 특수보석을 넣으면 총 5개 이상이어야 합니다.",
+          "전체 소켓 수는 특수보석을 포함한 4~64개입니다.",
         "WEB_USER_VARIANT_NOT_INSTALLED_OR_AMBIGUOUS":
           "현재 최적화 조건에 맞는 검증 설치본이 없거나 둘 이상입니다. 선택한 품목과 시즌·ilvl을 확인하고 해당 구성만 검증·준비하세요.",
         "WEB_PRIMARY_VERIFIED_SEASON_INSTALL_REQUIRED":
@@ -8417,9 +8417,6 @@ function selectedSocketInputIssue(){
   if(!/^[0-9]+$/.test(raw)||!Number.isSafeInteger(total)||total<4||total>64)
     return {code:"USER_SOCKET_TOTAL_INVALID",field:"season-target-socket-count",
       message:"전체 소켓 수는 4~64개여야 합니다."};
-  if(gem&&total<5)
-    return {code:"USER_SOCKET_TOTAL_INVALID",field:"season-target-socket-count",
-      message:"특수보석 사용 시 전체 소켓 수를 5개 이상으로 입력하거나 특수보석을 미사용으로 변경하세요."};
   return null;
 }
 function requireSelectedSocketInput(){
@@ -9005,7 +9002,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false,
   const existing_special_gem_id=existingSpecial?Number(existingSpecial):null;
   const requested_sockets=forUserVariant?valueInt("season-target-socket-count"):4;
   const source_target_socket_count=requested_sockets;
-  const socket_profile_spec=forUserVariant&&requested_sockets>4?field("spec"):null;
+  const socket_profile_spec=forUserVariant&&(requested_sockets>4||existing_special_gem_id!==null)?field("spec"):null;
   if(socket_profile_spec==="warrior/fury")reference_G_track="fury_dual_2h";
   if(auto_select_observed_F_no_oil&&(!auto_native_F_requested||auto_native_O_requested))
     throw Error("영약 자동 선택은 F Native 측정을 켜고 기름 O 측정을 끈 상태에서만 사용할 수 있습니다.");
@@ -11088,8 +11085,6 @@ function planSelectiveDraft(inputs,groups,currentSpec){
         integer(Number(field("season-target-socket-count")),4,64,"현재 전체 소켓 수");
       const special=has(copy,"special_gem_id")?copy.special_gem_id:
         field("season-existing-special-gem-id");
-      if(special&&sockets<5)
-        throw Error("특수보석 사용 시 전체 소켓은 5개 이상이어야 합니다. 현재 입력을 유지합니다.");
       plan.gems=copy;
     }
   }

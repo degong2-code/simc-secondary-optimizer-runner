@@ -1297,7 +1297,7 @@ def _fresh_match_pinned_dbc_ordinary_j(*, preview, layout, ratings,
          type(ratings) is dict and ratings==four
          and preview.get("rating_by_id")==four
          and preview.get("J_candidate_unadmitted")==
-             sum(four[str(item)] for item in ids[:4])
+             sum(four.values())
          and link.get("selected_item_ids")==sorted(set(ids)|
              ({special} if special is not None else set())),
          "V216_PINNED_DBC_J_SELECTED_IDS_OR_RATINGS_DRIFT")
@@ -1344,7 +1344,7 @@ def _fresh_match_simc_native_ordinary_j(*, preview, layout, ratings,
              ({special} if special is not None else set()))
          and ratings==mapping and preview["rating_by_id"]==mapping
          and preview["J_candidate_unadmitted"]==
-             sum(mapping[str(i)] for i in ids[:4]),
+             sum(mapping.values()),
          "V216_NATIVE_J_IDS_RATING_VECTOR_DRIFT")
     observed=preview.get("native_observations_unadmitted")
     by_id={row["ordinary_gem_id"]:row for row in (observed or [])
@@ -1366,7 +1366,7 @@ def _fresh_match_simc_native_ordinary_j(*, preview, layout, ratings,
          and (special is None or
               (special not in preview["source_selected_tier_candidate_ids"]
                and special not in measured and str(special) not in samples))
-         and set(proofs)==set(str(i) for i in set(ids))
+         and set(proofs)==set(mapping)
          and all(type(item) is dict for item in proofs.values()),
          "V216_NATIVE_J_SOURCE_SAMPLE_AND_SELECTED_PROOFS_DRIFT")
     root=None
@@ -3530,8 +3530,17 @@ def preflight_new_season_source(*, source_catalog_path, expected_game_build,
             raw_gem_ratings=dict(gem_enchant[
                 "selected_gem_raw_points_by_id_unadmitted"])
         if gem_rating_by_id is not None and not one_stat_or_ambiguous_J:
+            # The four-type source retains all four verified item ratings;
+            # only the occupied ordinary sockets contribute to J.
+            selected_ratings=gem_rating_by_id
+            if (gem_layout_receipt["socket_total"]==4 and
+                    gem_layout_receipt["special_gem_id"] is not None and
+                    (nominal_gem_source is not None or pinned_dbc_gem_source is not None
+                     or native_gear_gem_source is not None)):
+                selected_ratings={str(i):gem_rating_by_id[str(i)]
+                                  for i in gem_layout_receipt["ordinary_gem_ids"]}
             gem_J=physical_gems.reconcile_observed_J(
-                gem_layout_receipt,gem_rating_by_id,need)
+                gem_layout_receipt,selected_ratings,need)
         elif raw_gem_ratings is not None:
             gem_J=physical_gems.reconcile_observed_J(
                 gem_layout_receipt,raw_gem_ratings,need)
@@ -11949,7 +11958,8 @@ def _fresh_attach_existing_v280_socket_preview(*, collected,
     This does not alter the original v232 socket counts, authoritatively
     grant bonus sockets, or promote a v280 candidate into J/Policy A.
     """
-    if (selected_roles is None or socket_total<=4 or
+    if (selected_roles is None or
+            (socket_total<=4 and selected_roles["special_gem_id"] is None) or
             compilation.get("status")!=
                 "FRESH_V191_V211_V213_COMPILED_UNADMITTED"):
         return None
@@ -12042,8 +12052,7 @@ def _fresh_default_intrinsic_gem_layout_from_source(*, collected,
     if simc_declared_socket_counts is not None:
         need(type(proposed) is dict and set(proposed)==set(ids) and
              all(type(n) is int and 0<=n<=3 for n in proposed.values()) and
-             sum(proposed.values())>=(
-                 4 if special is None else 5),
+             sum(proposed.values())>=4,
              "V216_SIMC_DECLARED_FULL_SOCKET_PLAN_INVALID")
     if candidate_socket_counts is not None:
         # Never mutate the original v232 source: these are only prospective
@@ -15135,7 +15144,7 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
         target_sockets=fresh_collection_inputs.get(
             "source_target_socket_count",default_sockets)
         need(type(target_sockets) is int and
-             default_sockets<=target_sockets<=64 and
+             (4 if source_selected_gem_roles is not None else default_sockets)<=target_sockets<=64 and
              (source_selected_gem_roles is not None or
               "source_target_socket_count" not in fresh_collection_inputs),
              "V216_DECLARED_FULL_SOCKET_COUNT_REQUIRED")

@@ -687,7 +687,7 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
         core.need(type(variant) is dict and set(variant)=={"special_gem_id","installed_manifest_sha256"},
                   "ADDON_A_GEM_VARIANT_INVALID")
         gem,sha=variant["special_gem_id"],variant["installed_manifest_sha256"]
-        core.need((gem is None or type(gem) is int and 0<gem<=999999999 and (base.user_socket_total or 0)>=5)
+        core.need((gem is None or type(gem) is int and 0<gem<=999999999 and (base.user_socket_total or 0)>=4)
                   and type(sha) is str and re.fullmatch(r"[a-f0-9]{64}",sha) and gem not in seen,
                   "ADDON_A_GEM_VARIANT_INVALID")
         seen.add(gem)

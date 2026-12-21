@@ -320,8 +320,9 @@ def _verified_snapshot_gem_layout_matches(result, *, special_gem_id,
             "PHYSICAL_GEMS_STAGED_SOURCE_AND_SOCKET_PROOFS_PENDING"
         and layout.get("special_gem_id")==special_gem_id
         and layout.get("socket_total")==socket_total
-        and type(ordinary) is list and len(ordinary)>=4
-        and len(set(ordinary[:4]))==4
+        and type(ordinary) is list and socket_total>=4
+        and len(ordinary)>=4-int(special_gem_id is not None)
+        and len(set(ordinary[:4]))==min(4,len(ordinary))
         and len(ordinary)+int(special_gem_id is not None)==socket_total)
 
 
@@ -2584,8 +2585,7 @@ class LocalJobs:
                 "SEASON_REFRESH_REASON_INVALID")
         if (source_target_socket_count is not None and
                 (type(source_target_socket_count) is not int or
-                 not (5 if existing_special_gem_id is not None else 4)
-                     <=source_target_socket_count<=64)):
+                 not 4<=source_target_socket_count<=64)):
             raise environment_manifest.EnvironmentBlocked(
                 "SEASON_DECLARED_SOCKET_COUNT_INVALID")
         reference_key=("warrior","fury") if reference_G_track=="fury_dual_2h" else (
@@ -4241,7 +4241,7 @@ class LocalJobs:
             special=params.user_special_gem_id
             flask_id=params.selected_flask_item_id
             if ((special is not None and
-                    (sockets is None or sockets<5)) or
+                    (sockets is None or sockets<4)) or
                     (sockets is not None and not 4<=sockets<=64)):
                 raise environment_manifest.EnvironmentBlocked(
                     "WEB_USER_TOTAL_SOCKETS_INCLUDE_SPECIAL_INVALID")
@@ -4268,7 +4268,7 @@ class LocalJobs:
             # Legacy sessions and non-334 plans keep the original route.
             ch=user["character"]
             key=(ch["class"],ch["spec"])
-            if gem_choice is not None and sockets>4:
+            if gem_choice is not None and (sockets>4 or special is not None):
                 gem_choice["representative_spec"]="/".join(key)
             current_season=params.current_season_product
             pinned_build=params.installed_season_game_build
@@ -4628,10 +4628,10 @@ class LocalJobs:
             "special_gem_id":params.user_special_gem_id,
             **({"representative_spec":user["character"]["class"]+"/"+
                    user["character"]["spec"]}
-               if params.user_socket_total>4 else {})})
+               if (params.user_socket_total>4 or params.user_special_gem_id is not None) else {})})
         if (params.user_special_gem_id is not None and
                 (params.user_socket_total is None or
-                 params.user_socket_total<5)):
+                 params.user_socket_total<4)):
             raise environment_manifest.EnvironmentBlocked(
                 "WEB_USER_TOTAL_SOCKETS_INCLUDE_SPECIAL_INVALID")
         verified=self.load_fresh_profile_for_user(

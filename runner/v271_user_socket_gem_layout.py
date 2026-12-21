@@ -31,7 +31,7 @@ ORDINARY_FOUR_STATS = (
 
 def ordinary_four_stat_default(*, observed_by_stat, socket_total,
                                special_gem_id, need):
-    """Select 1 of each ordinary CHMV type from a sealed same-build join.
+    """Select ordinary CHMV types in fixed order after reserving a special socket.
 
     v268 projects these nominal source-only candidates from v221/v266.
     SimC owns runtime effects; no special gem classification happens here.
@@ -40,10 +40,8 @@ def ordinary_four_stat_default(*, observed_by_stat, socket_total,
     # is optional and remains entirely SimC-owned.
     with_special=special_gem_id is not None
     need(type(socket_total) is int and
-         (5 if with_special else 4)<=socket_total<=64,
-         ("SOCKET_FOUR_ORDINARY_TYPES_NEED_FIVE_PHYSICAL_SOCKETS"
-          if with_special else
-          "SOCKET_FOUR_ORDINARY_TYPES_SOCKET_COUNT_REQUIRED"))
+         4<=socket_total<=64,
+         "SOCKET_FOUR_ORDINARY_TYPES_SOCKET_COUNT_REQUIRED")
     need(not with_special or
          (type(special_gem_id) is int and special_gem_id>0),
          "SOCKET_EXISTING_SPECIAL_ID_REQUIRED")

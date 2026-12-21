@@ -33,7 +33,7 @@ def install(root,request,user):
             "game_build":request.installed_season_game_build,
             "simc_revision":"deadbee","official_G":100,
             "official_F_physical_source":{"physical_item_id":999},
-            "official_J_physical_socket_source":{"socket_total":5,
+            "official_J_physical_socket_source":{"socket_total":request.user_socket_total,
               "special_gem_id":None if request.installed_manifest_sha256==A else 123,
               "representative_spec":"mage/fire"}}
 
@@ -60,6 +60,15 @@ class ConsumableAxes(unittest.TestCase):
             self.assertEqual(r["controls"],expected)
             self.assertEqual(r["start_request"]["user_socket_total"],5)
             self.assertEqual(r["start_request"]["controls"]["final_T"],1000)
+
+    def test_four_socket_special_gem_axes(self):
+        rows=self.axes(base={**BASE,"user_socket_total":4},
+                       gem_variants=[{"special_gem_id":None,"installed_manifest_sha256":A},
+                                     {"special_gem_id":123,"installed_manifest_sha256":B}],
+                       potion_tokens=["disabled","test_potion"])
+        self.assertEqual(len(rows),4)
+        self.assertEqual([r["start_request"]["user_special_gem_id"] for r in rows],[None,None,123,123])
+        self.assertTrue(all(r["start_request"]["user_socket_total"]==4 for r in rows))
 
     def test_invalid_candidates(self):
         with self.assertRaisesRegex(ValueError,"GEM_LAYOUT_DRIFT"):
