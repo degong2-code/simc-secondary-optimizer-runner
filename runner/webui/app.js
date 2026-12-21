@@ -7806,6 +7806,29 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
   const sha=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x)?x:null;
   const integer=x=>Number.isSafeInteger(x)&&x>=0?x:null;
   const seenBoolean=x=>typeof x==="boolean"?x:null;
+  // Retain the existing per-hand numeric/mask outcome, not raw Native logs
+  // or local paths. Null means the upstream stage did not report that fact.
+  const oilStage=progress.automatic_O_native_measurements_unadmitted||
+    source.automatic_O_native_measurements_unadmitted;
+  const oilScope=oilStage?.selected_oil_scope_pending_by_hand;
+  const oilEvidence=oilStage?{
+    status:cleanCode(oilStage.status),
+    per_item:Array.isArray(oilStage.per_item)?oilStage.per_item.slice(0,8)
+      .filter(row=>["main_hand","off_hand"].includes(row?.hand)).map(row=>({
+        physical_item_id:integer(row.physical_item_id),hand:row.hand,
+        status:cleanCode(row.status),reason:cleanCode(row.reason),
+        new_native_calls:integer(row.new_native_calls)
+      })):null,
+    selected_oil_scope_pending_by_hand:oilScope?
+      Object.fromEntries(["main_hand","off_hand"].filter(hand=>Object.hasOwn(oilScope,hand))
+        .map(hand=>[hand,cleanCode(oilScope[hand])])):null,
+    // Existing progress codes contain the exact source exception after a
+    // colon. Export only the known V278/V297 code, never arbitrary suffixes.
+    source_errors:Array.isArray(progress.requires)?progress.requires.slice(0,100)
+      .map(code=>typeof code==="string"?
+        /^SELECTED_OIL_(MAIN_HAND|OFF_HAND)_SIMC_GEAR_SOURCE_PENDING:(V(?:278|297)_[A-Z0-9_]{1,100})$/.exec(code):null)
+      .filter(Boolean).map(match=>({hand:match[1].toLowerCase(),reason:match[2]})):null
+  }:null;
   const missingOwners=source.compiler_input_impact?.catalog_input_missing;
   const compilerMissingOwners=Array.isArray(missingOwners)?
     missingOwners.slice(0,30).map(row=>({
@@ -7886,6 +7909,7 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
     core_numeric_owner_missing:codes(
       owner?.original_source_owner_missing_for_selected_request),
     oil_selection_status:cleanCode(owner?.oil_selection_status),
+    oil_measurement_diagnostic:oilEvidence,
     explicit_no_oil_awaits_v222:
       typeof owner?.explicit_no_oil_awaits_v222==="boolean"?
       owner.explicit_no_oil_awaits_v222:null,
@@ -9385,7 +9409,30 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false,
           "다른 시즌 패키지 목록을 대신 사용하지 않습니다.";
       }
     }else{
-      installSeasonGearHints(null,{preserveSelection:true});
+      // A selected F/J/O failure does not invalidate an already verified
+      // current-season gear choice catalogue. Keep it for editing only.
+      // The failed layout cannot inherit the former SHA/level budget bind.
+      const prior=state.seasonGear,priorMenu=state.oilCatalog;
+      const sameLevel=state.seasonGearTargetIlevel===installedLevel||
+        (priorMenu?.game_build===installedBuild&&
+         priorMenu.target_ilevel===installedLevel&&
+         (priorMenu.verified_gem_installs||[]).some(row=>
+           row.installed_manifest_sha256===prior?.installed_manifest_sha256));
+      const keepBrowsing=forUserVariant&&selectedScopeReady&&
+        installedScope.environment_ready===false&&
+        installedScope.environment_installed===false&&
+        installedBuild===verifiedBuild&&installedLevel===target_ilevel&&sameLevel&&
+        prior?.season_build===installedBuild&&
+        prior.status==="CURRENT_SEASON_CANDIDATE_SELECTION_ONLY"&&
+        prior.source_scope==="VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES"&&
+        /^[a-f0-9]{64}$/.test(prior.installed_manifest_sha256||"")&&
+        !selectedSimcBuildMismatch(installedBuild);
+      if(keepBrowsing){
+        state.verifiedExistingBudget=null;
+        state.seasonGearTargetIlevel=null;
+        $("season-gear-note").textContent=
+          "기존 같은 시즌 장비 선택 목록 유지 · 선택 구성의 예산 검증 완료 후 계산할 수 있습니다.";
+      }else installSeasonGearHints(null,{preserveSelection:true});
     }
     if(forUserVariant) $("user-variant-status").textContent=(
       report.web_environment_scope?.environment_ready===true?

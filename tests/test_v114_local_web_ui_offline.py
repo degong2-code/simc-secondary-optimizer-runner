@@ -3872,6 +3872,59 @@ assert.equal(receipt.native_call_breakdown.automatic_flask,0);
 assert.equal(receipt.native_call_breakdown.permanent_enchant_repair,null);
 """)
 
+    def test_pending_selected_oil_keeps_same_scope_gear_browsing_without_run_authority(self):
+        from tests.webui_behavior import run_web_behavior
+        run_web_behavior(self,r"""
+const f=setupSeasonBuildFixture();
+state.seasonGear=f.gear;state.seasonGearTargetIlevel=null;
+state.verifiedInstalledBuildFromThisPage=f.build;
+state.oilCatalog={schema:"v113_verified_installed_oil_loadouts_v1",
+ game_build:f.build,target_ilevel:334,verified_gem_installs:[
+ {installed_manifest_sha256:f.sha,flask_item_id:241320,socket_total:4,special_gem_id:null}]};
+setFields({"season-target-socket-count":"7","season-selected-flask-id":"241320",
+ spec:"rogue/subtlety","season-oil-main-id":"243734","season-oil-off-id":"243734",
+ "optimizer-oil-main-id":"243734","optimizer-oil-off-id":"243734"});
+node("oil_main").checked=true;node("oil_off").checked=true;oilUseIntent=true;
+f.report={...f.pending,zero_history_build:{
+ requires:["SELECTED_OIL_OFF_HAND_SIMC_GEAR_SOURCE_PENDING:V297_SELECTED_WEAPON_SOURCE_MASK_ID_DRIFT",
+ "SELECTED_OIL_MAIN_HAND_SIMC_GEAR_SOURCE_PENDING:PRIVATE/PATH"],
+ automatic_O_native_measurements_unadmitted:{
+ status:"O_SIMC_PRECOMBAT_GEAR_SOURCE_REUSED",
+ per_item:[{physical_item_id:243734,hand:"main_hand",
+ status:"SIMC_PRECOMBAT_TOTAL_GEAR_STATIC_NUMBER_SOURCE_ONLY",new_native_calls:0},
+ {physical_item_id:243734,hand:"off_hand",status:"SIMC_PRECOMBAT_GEAR_NUMERIC_PENDING",
+ reason:"V297_SIMC_NO_POSITIVE_STATIC_O",new_native_calls:0,
+ native_log_excerpt:"private secret"},
+ {physical_item_id:1,hand:"invalid",reason:"PRIVATE_PATH"}],
+ selected_oil_scope_pending_by_hand:{off_hand:"PRIVATE/PATH"}}}};
+assert.equal(await buildSeasonEnvironment(true,true),f.report);
+assert.equal(f.calls.filter(c=>c.path==="/api/v1/environment/season-build").length,1);
+assert.equal(state.seasonGear,f.gear);
+assert.equal(f.gearInstalls.length,0);
+assert.equal(state.seasonGearTargetIlevel,null);
+assert.equal(state.verifiedExistingBudget,null);
+assert.equal(state.verifiedInstalledBuildFromThisPage,null);
+assert.equal(verifiedInstalledGearScopeMatchesRun(f.build,334),false);
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+assert.equal(field("optimizer-oil-off-id"),"243734");
+assert.equal(node("oil_off").checked,true);
+const d=JSON.parse(lastSeasonDiagnosticReceipt);
+assert.equal(d.environment_ready,false);
+assert.equal(d.verified_budget,null);
+assert.equal(d.oil_measurement_diagnostic.per_item.length,2);
+assert.equal(d.oil_measurement_diagnostic.per_item[1].reason,"V297_SIMC_NO_POSITIVE_STATIC_O");
+assert.equal(d.oil_measurement_diagnostic.selected_oil_scope_pending_by_hand.off_hand,null);
+assert.deepEqual(d.oil_measurement_diagnostic.source_errors,
+ [{hand:"off_hand",reason:"V297_SELECTED_WEAPON_SOURCE_MASK_ID_DRIFT"}]);
+assert(!lastSeasonDiagnosticReceipt.includes("private secret"));
+assert(!lastSeasonDiagnosticReceipt.includes("PRIVATE/PATH"));
+// Different build remains revoked even when an old catalogue exists.
+state.seasonGear={...f.gear,season_build:f.oldBuild};
+await buildSeasonEnvironment(true,true);
+assert.equal(state.seasonGear,null);
+assert.equal(optimizerNeedsSeasonPreparation(),true);
+""")
+
     def test_v1071_selected_build_uses_changed_target_with_common_source(self):
         from tests.webui_behavior import run_web_behavior
         run_web_behavior(self,r"""
