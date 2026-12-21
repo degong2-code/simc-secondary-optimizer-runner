@@ -4433,7 +4433,7 @@ const recover=eval("("+raw.slice(start,end).trim()+")");
         self.assertIn("checked",parser.attrs["season-auto-core"][1])
         sockets=parser.attrs["season-target-socket-count"][1]
         self.assertEqual({k:sockets.get(k) for k in ("type","min","max","step","value")},
-                         {"type":"number","min":"4","max":"64","step":"1","value":"4"})
+                         {"type":"number","min":"4","max":"64","step":"1","value":"7"})
         self.assertNotIn("season-optimizer-submit",parser.attrs)
         self.assertIn("모든 효과 계산은 SimC",page)
         from tests.webui_behavior import run_web_behavior

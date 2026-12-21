@@ -12796,8 +12796,9 @@ def _fresh_source_owner_packaged_nominal_J(*, preflight, layout, link, j):
         "special_gem_item_id":special,
         "ordinary_gem_item_ids":list(ids),
         "per_item_nominal_rating":dict(matched["rating_by_id"]),
-        "observed_quality_rank_by_id":dict(
-            stored["observed_quality_rank_by_id"])}
+        "observed_quality_rank_by_id":{
+            str(i):stored["observed_quality_rank_by_id"][str(i)]
+            for i in sorted(set(ids))}}
     return {
         "rating":matched["J_candidate_unadmitted"],
         "source_identity_sha256":digest(canonical(original).encode("utf8")),
