@@ -192,8 +192,11 @@ class SocketLayoutTests(unittest.TestCase):
         self.assertEqual(source,before)
         self.assertEqual(len(set(ids[:4])),4)
         self.assertNotIn(311200,ids)
+        self.assertEqual(sockets.ordinary_four_stat_default(
+            observed_by_stat=source,socket_total=4,special_gem_id=311200,
+            need=self.need),[311100,311101,311102])
         for wrong in (
-            {"socket_total":4},
+            {"socket_total":3},
             {"observed_by_stat":{k:v for k,v in source.items()
                                  if k!="crit_rating"}},
             {"observed_by_stat":{**source,
@@ -215,7 +218,7 @@ class SocketLayoutTests(unittest.TestCase):
                     stat:{"item_id":311100+i,"rating":23}
                     for i,stat in enumerate(sockets.ORDINARY_FOUR_STATS)}}
         before=copy.deepcopy(source)
-        for sockets_n,total in ((5,92),(7,138)):
+        for sockets_n,total in ((4,69),(5,92),(7,138)):
             selection=sockets.nominal_four_stat_from_season_source(
                 source=source,game_build="12.1.5.70783",
                 socket_total=sockets_n,special_gem_id=311200,

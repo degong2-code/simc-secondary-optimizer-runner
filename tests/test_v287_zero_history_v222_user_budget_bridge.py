@@ -1858,16 +1858,19 @@ class ZeroHistoryPreprofileUserBudget(unittest.TestCase):
             fn(collected=collected,selected_roles=roles,target_ilevel=334)
 
     def test_p3_fm_auto_four_stat_requires_existing_special_and_real_sockets(self):
-        # The source-only adapter will refuse any invented 5th socket.
+        # A selected special reserves one of the minimum four total sockets.
         selected={
             stat:{"item_id":311100+i,"raw_nominal_points":35+i}
             for i,stat in enumerate(build.physical_gems.ORDINARY_FOUR_STATS)}
         with self.assertRaisesRegex(
                 build.EnvironmentBuildBlocked,
-                "SOCKET_FOUR_ORDINARY_TYPES_NEED_FIVE_PHYSICAL_SOCKETS"):
+                "SOCKET_FOUR_ORDINARY_TYPES_SOCKET_COUNT_REQUIRED"):
             build.physical_gems.ordinary_four_stat_default(
                 observed_by_stat=selected,socket_total=3,
                 special_gem_id=311200,need=build.need)
+        self.assertEqual(len(build.physical_gems.ordinary_four_stat_default(
+            observed_by_stat=selected,socket_total=4,
+            special_gem_id=311200,need=build.need)),3)
         self.assertEqual(len(build.physical_gems.ordinary_four_stat_default(
             observed_by_stat=selected,socket_total=5,
             special_gem_id=311200,need=build.need)),4)
