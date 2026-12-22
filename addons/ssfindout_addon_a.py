@@ -11,6 +11,7 @@ import copy
 import itertools
 
 import v106_user_session_controller as core
+from ssfindout_code_fingerprint import preparation_import_scope
 
 
 MODES=("trinkets","embellishments","joint","consumables")
@@ -230,6 +231,7 @@ def _installed_original_gear(root,catalog,build):
     return None
 
 
+@preparation_import_scope()
 def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exact_user=None,
                       pinned_refresh=None, inspect_added_crafts=False):
     """Positive planning evidence, not full admission.
@@ -268,6 +270,18 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
     fixed=request.controls.get("special_items",[])
     binding=None
     fixed_pending=False
+    imports_primed=False
+
+    def prime_imports():
+        # Same release-owned, exact-byte import observations as v098.
+        # Share only parsing within this call; both readers still verify
+        # current files, receipts and source generation independently.
+        nonlocal imports_primed
+        if not imports_primed:
+            from v218_v098_profile_stage_adapter import _profile_import_memo
+            _profile_import_memo(pathlib.Path(bootstrap.__file__).resolve().parent)
+            imports_primed=True
+
     if (fixed or exact_user is not None and exact_user["embellishments"]) and gear is not None:
         # The actual v098 selected-source binder checks exact fixed options,
         # eligibility and season scope. Do not merge the entire A7 catalogue.
@@ -276,6 +290,7 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
                                   "embellishments":[]},allow_inherent_variable=True,
                                   default_ordinary_combat=True))
         try:
+            prime_imports()
             refreshed,binding=bootstrap._selected_refresh_special_source(
                 user=user,gear=gear,stage_root=root,
                 **({"pinned":pinned_refresh} if pinned_refresh is not None else {}))
@@ -302,6 +317,7 @@ def _observed_sources(sessions_root, request, trinket_ids, *, craft_ids=(), exac
     # One read for the selected craft pool plus newly selected trinkets.
     # Never reopen a sealed generation for each Cartesian-product candidate.
     if (ids-set(known) or craft_ids) and gear is not None:
+        prime_imports()
         refreshed=owner.read_sealed_selectable_gear_generation(stage_root=root,build=build,
             **({"generation_sha256":pinned_refresh["source_generation_sha256"]}
                if pinned_refresh is not None else {}))

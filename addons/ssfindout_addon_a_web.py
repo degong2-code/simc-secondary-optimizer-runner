@@ -23,7 +23,8 @@ from pydantic import BaseModel, ConfigDict, StrictInt, StrictBool
 import v113_local_web_api as web
 from ssfindout_addon_a_execution import (
     create_campaign, advance, cancel, campaign_status, campaign_current, comparison_report,
-    read_completed_result, read_excluded_candidate, DB, _CampaignItemMetadataOwner)
+    read_completed_result, read_excluded_candidate, DB, _CampaignItemMetadataOwner,
+    _AdvanceTiming)
 
 script_path="/assets/addon-a.js"
 PREFIX="/api/v1/addon-a"
@@ -121,12 +122,13 @@ def mount(app,jobs):
             root=_root(jobs,create=True)
             key=secrets.token_hex(16)
             folder=root/key
+            timing=_AdvanceTiming(folder,True)
             # Only this server-generated fresh directory is eligible for
             # cleanup on a failed creation; no existing campaign is replaced.
             try:
                 count=create_campaign(folder,request.base_request.model_dump(mode="json"),
                     request.trinket_ids,request.embellishment_candidates,
-                    mode=request.mode,sessions_root=jobs.root,
+                    mode=request.mode,sessions_root=jobs.root,_timing=timing,
                     locked_trinket_ids=request.locked_trinket_ids,
                     locked_embellishments=request.locked_embellishments,
                     locked_effect_tokens=request.locked_effect_tokens,
@@ -137,8 +139,13 @@ def mount(app,jobs):
             except Exception:
                 if folder.is_dir() and not folder.is_symlink():shutil.rmtree(folder)
                 raise
-            return {"campaign_id":key,"planned_count":count,
+            result={"campaign_id":key,"planned_count":count,
                     "status":_safe_view(campaign_status(folder))}
+            timing.mark("CREATE_STATUS_READY")
+            # Ordinal zero is campaign-level, not a candidate or readiness
+            # signal. Only append after a successfully committed plan/status.
+            timing.record(0,"CAMPAIGN_CREATED",planned_count=count)
+            return result
         return _call(perform)
 
     @app.get(PREFIX+"/campaigns/{key}")

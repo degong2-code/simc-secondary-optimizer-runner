@@ -14,6 +14,7 @@ import math
 import pathlib
 import re
 import sqlite3
+import sys
 import time
 import threading
 
@@ -76,7 +77,8 @@ def create_campaign(folder, base_request, trinket_ids=None,
                     embellishment_candidates=None, *, mode="joint", sessions_root=None,
                     locked_trinket_ids=None, locked_embellishments=None,
                     locked_effect_tokens=None, research_cross_axis=False, research_slices=False,
-                    auto_craft_stats=False, gem_variants=None, potion_tokens=None):
+                    auto_craft_stats=False, gem_variants=None, potion_tokens=None,
+                    _timing=None):
     """Explicit local creation, lazy plan consumption, no preparation/Native.
 
     Cross-axis research is a fresh joint-only campaign, never a migration
@@ -94,12 +96,12 @@ def create_campaign(folder, base_request, trinket_ids=None,
         locked_effect_tokens=locked_effect_tokens,auto_craft_stats=auto_craft_stats,
         **({"gem_variants":gem_variants} if gem_variants is not None else {}),
         **({"potion_tokens":potion_tokens} if potion_tokens is not None else {}))
-    return _create_campaign(folder,plans,mode=mode,
+    return _create_campaign(folder,plans,mode=mode,_timing=_timing,
                             schema=(A_SLICE_SCHEMA if research_slices else
                                     A_RESEARCH_SCHEMA if research_cross_axis else A_SCHEMA))
 
 
-def _create_campaign(folder,plans,*,mode,schema):
+def _create_campaign(folder,plans,*,mode,schema,_timing=None):
     """Shared checkpoint storage. A and B keep separate schema/mode contracts."""
     core.need((schema==A_SCHEMA and mode in ("joint","trinkets","embellishments","consumables"))
               or (schema in (A_RESEARCH_SCHEMA,A_SLICE_SCHEMA) and mode=="joint")
@@ -109,6 +111,7 @@ def _create_campaign(folder,plans,*,mode,schema):
     with core.worker_lock(folder):
         db=sqlite3.connect(folder/DB)
         try:
+            if _timing is not None:_timing.mark("PLAN_DB_OPEN")
             db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
             db.execute("""CREATE TABLE candidates (
                 ordinal INTEGER PRIMARY KEY, plan TEXT NOT NULL,
@@ -116,7 +119,9 @@ def _create_campaign(folder,plans,*,mode,schema):
                 effective_user TEXT)""")
             n=0
             locks=None
+            if _timing is not None:_timing.mark("PLAN_ITERATION_BEGIN")
             for plan in plans:
+                if n==0 and _timing is not None:_timing.mark("PLAN_FIRST_CANDIDATE")
                 n+=1
                 core.need(plan["ordinal"]==n,"ADDON_A_PLAN_ORDINAL_DRIFT")
                 if locks is None:
@@ -129,6 +134,7 @@ def _create_campaign(folder,plans,*,mode,schema):
                               "ADDON_A_SLICE_RESEARCH_REQUIRES_64")
                 db.execute("INSERT INTO candidates VALUES (?,?,?,NULL,NULL,NULL,NULL)",
                            (n,_json(plan),state))
+            if _timing is not None:_timing.mark("PLAN_ITERATION_END")
             core.need(n>0,"ADDON_A_EMPTY_CAMPAIGN")
             db.executemany("INSERT INTO meta VALUES (?,?)",[
                 ("schema",schema),("mode",mode),
@@ -151,6 +157,7 @@ def _create_campaign(folder,plans,*,mode,schema):
                 db.execute("CREATE INDEX slice_schedule_idx ON candidates(state,slice_attempts,slice_score,research_rank)")
                 db.executemany("INSERT INTO meta VALUES (?,?)", [("slice_active","0"),("slice_sequence","0")])
             db.commit()
+            if _timing is not None:_timing.mark("PLAN_COMMITTED")
         finally:
             db.close()
     return n
@@ -501,7 +508,9 @@ class _AdvanceTiming:
             value={"schema":"addon_a_phase_timing_v1","ordinal":ordinal,
                    "phase":phase,"utc_epoch":time.time(),
                    "elapsed_seconds":round(time.perf_counter()-self.started,6),
-                   "marks":self.marks,**facts}
+                   "marks":self.marks,
+                   "python_implementation":sys.implementation.name,
+                   "python_version":list(sys.version_info[:3]),**facts}
             with self.path.open("a",encoding="utf8") as stream:
                 stream.write(json.dumps(value,separators=(",",":"))+"\n")
         except (OSError,ValueError,TypeError):

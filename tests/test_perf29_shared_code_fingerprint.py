@@ -253,6 +253,70 @@ class SharedCodeFingerprint(unittest.TestCase):
                         season_settings={"default_consumables":{"gem_budget_J":92,"flask_budget_F":165}})
             self.assertIsNone(fast._PREPARATION_IMPORTS.get())
 
+    def test_addon_actual_selected_source_shared_import_scope(self):
+        from types import SimpleNamespace
+        import ssfindout_addon_a as addon
+        import v106_user_session_controller as core
+        eligible=(sys.implementation.name=="cpython" and
+                  tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5)))
+        with tempfile.TemporaryDirectory() as tmp:
+            sessions=pathlib.Path(tmp)
+            root=sessions/"_fresh_season_sources"/("wago_"+BUILD)
+            root.mkdir(parents=True)
+            base,overlay,review,candidate=fixture(root)
+            gear=json.loads(candidate.read_bytes())
+            req=SimpleNamespace(installed_season_game_build=BUILD,
+                installed_manifest_sha256="a"*64,
+                controls={"ilevel":334,"special_items":[{"item_id":111,"options":{}}]})
+            user={"special_items":[{"item_id":111,"options":{}}],"embellishments":[]}
+            with (mock.patch.object(owner,'find_verified_installed_season_environment',return_value=({},{})),
+                  mock.patch.object(addon,'_installed_original_gear',return_value=gear),
+                  mock.patch.object(owner,'read_trinket_equipment_limits',return_value={}),
+                  mock.patch.object(owner,'read_sealed_selectable_gear_generation',
+                      wraps=owner.read_sealed_selectable_gear_generation) as reads,
+                  mock.patch.object(profile,'_profile_import_memo',wraps=profile._profile_import_memo) as seed,
+                  mock.patch.object(fast.ast,'parse',wraps=fast.ast.parse) as parses):
+                expected=None
+                for ids,count in (([],1),([11,22],2)):
+                    reads.reset_mock();seed.reset_mock();parses.reset_mock()
+                    actual=addon._observed_sources(sessions,req,ids,exact_user=user)
+                    self.assertEqual(reads.call_count,count)
+                    seed.assert_called_once()
+                    if eligible:self.assertEqual(parses.call_count,0)
+                    else:self.assertGreater(parses.call_count,0)
+                    self.assertEqual(actual['fixed_refresh_binding']['source_generation_sha256'],overlay)
+                    self.assertEqual(actual['indexed'][111]['required_options'],{'bonus_id':'123'})
+                    self.assertIsNone(fast._PREPARATION_IMPORTS.get())
+                    # Force normal parsing via the original graph, independent
+                    # of the release index and preparation-scope observations.
+                    with mock.patch.object(fast,'module_dependency_fingerprint',
+                         side_effect=lambda entries,**kw:engine.module_dependency_fingerprint(entries)):
+                        self.assertEqual(actual,addon._observed_sources(sessions,req,ids,exact_user=user))
+                    self.assertIsNone(fast._PREPARATION_IMPORTS.get())
+                    expected=actual
+                # Unsupported versions share only actual parsed imports.
+                reads.reset_mock();seed.reset_mock();parses.reset_mock()
+                with mock.patch.object(profile.sys,'version_info',(3,99,0)):
+                    self.assertEqual(expected,addon._observed_sources(sessions,req,[11,22],exact_user=user))
+                self.assertEqual(reads.call_count,2);seed.assert_called_once()
+                self.assertEqual(parses.call_count,len(set().union(*(
+                    set(engine.module_dependency_fingerprint(entries)['files'])
+                    for entries in entry_sets()))))
+                # No A7 requested: do not prime or read an unrelated source.
+                req.controls["special_items"]=[]
+                reads.reset_mock();seed.reset_mock()
+                addon._observed_sources(sessions,req,[],exact_user={"special_items":[],"embellishments":[]})
+                reads.assert_not_called();seed.assert_not_called()
+                self.assertIsNone(fast._PREPARATION_IMPORTS.get())
+                req.controls["special_items"]=user["special_items"]
+                # A later request cannot inherit admission or an earlier
+                # valid receipt, even when the source code matches the index.
+                review.write_bytes(review.read_bytes()+b" ")
+                with self.assertRaisesRegex(core.SessionBlocked,"SELECTED_REFRESH_PINNED_SOURCE_UNAVAILABLE"):
+                    addon._observed_sources(sessions,req,[11,22],exact_user=user,
+                        pinned_refresh=expected['fixed_refresh_binding'])
+                self.assertIsNone(fast._PREPARATION_IMPORTS.get())
+
     def test_new_reader_does_not_reuse_previous_parse_memo(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp);fixture(root)

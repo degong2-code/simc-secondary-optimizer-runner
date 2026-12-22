@@ -15,6 +15,60 @@ import v113_local_web_api as web
 
 
 class FreshLaunchMetadata(unittest.TestCase):
+    def test_web_creation_timing_preserves_plan_and_is_diagnostic_only(self):
+        import sys
+        from fastapi.testclient import TestClient
+        import ssfindout_addon_a_web as extension
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            controls=web.sessions.standard_controls(('mage','frost'))
+            controls.update(talents='fixture',trinket_ids=[11,22],embellishments=[
+                {'slot':'wrists','item_id':9001,'ilevel':334,'options':{'crafted_stats':'49/36','embellishment':'test_effect'}},
+                {'slot':'feet','item_id':9002,'ilevel':334,'options':{'crafted_stats':'49/36','embellishment':'test_effect'}}])
+            req=web.LongRunStartRequest(controls=controls,binary='fixture',revision='b'*40,
+                installed_season_game_build='1.2.3.4',installed_manifest_sha256='a'*64)
+            payload={'base_request':req.model_dump(mode='json'),'trinket_ids':[11,22,33],'mode':'trinkets'}
+            expected_folder=root/'untimed'
+            count=campaign.create_campaign(expected_folder,payload['base_request'],[11,22,33],mode='trinkets',sessions_root=root/'sessions')
+            expected=campaign.campaign_status(expected_folder)
+            self.assertFalse((expected_folder/"V_ADDON_A_PHASE_TIMINGS.jsonl").exists())
+            app=web.create_app(root=root/'sessions',token='test-timing',optional_web_extension=extension)
+            headers={'x-simc-local-token':'test-timing'}
+            with TestClient(app,base_url="http://127.0.0.1:8765",headers=headers) as client:
+                with (mock.patch.object(app.state.jobs,'longrun_prepare',side_effect=AssertionError("PREPARE_FORBIDDEN")),
+                      mock.patch.object(app.state.jobs,'longrun_launch',side_effect=AssertionError("NATIVE_FORBIDDEN"))):
+                    response=client.post(extension.PREFIX+"/campaigns",json=payload)
+                    self.assertEqual(response.status_code,200,response.text)
+                    doc=response.json();folder=app.state.jobs.root/'_addon_a_campaigns'/doc['campaign_id']
+                    self.assertEqual(doc['planned_count'],count)
+                    self.assertEqual(doc['status'],extension._safe_view(expected))
+                    rows=[json.loads(line) for line in (folder/"V_ADDON_A_PHASE_TIMINGS.jsonl").read_text().splitlines()]
+                    self.assertEqual(len(rows),1)
+                    row=rows[0]
+                    self.assertEqual((row['ordinal'],row['phase'],row['planned_count']),(0,"CAMPAIGN_CREATED",count))
+                    self.assertEqual(row['python_implementation'],sys.implementation.name)
+                    self.assertEqual(row['python_version'],list(sys.version_info[:3]))
+                    self.assertEqual([r['stage'] for r in row['marks']],[
+                        'PLAN_DB_OPEN','PLAN_ITERATION_BEGIN','PLAN_FIRST_CANDIDATE','PLAN_ITERATION_END',
+                        'PLAN_COMMITTED','CREATE_STATUS_READY'])
+                    offsets=[r['offset_seconds'] for r in row['marks']]
+                    self.assertEqual(offsets,sorted(offsets))
+                    self.assertLessEqual(offsets[-1],row['elapsed_seconds'])
+                    # A diagnostic file open failure cannot prevent plan
+                    # publication; normal create failure leaves no new folder.
+                    original_open=pathlib.Path.open
+                    def failed_open(path,*args,**kwargs):
+                        if path.name=="V_ADDON_A_PHASE_TIMINGS.jsonl":raise OSError("diagnostic unavailable")
+                        return original_open(path,*args,**kwargs)
+                    with mock.patch.object(pathlib.Path,'open',failed_open):
+                        response=client.post(extension.PREFIX+"/campaigns",json=payload)
+                    self.assertEqual(response.status_code,200,response.text)
+                    self.assertEqual(response.json()['status'],doc['status'])
+                    dirs=set((app.state.jobs.root/'_addon_a_campaigns').iterdir())
+                    response=client.post(extension.PREFIX+"/campaigns",json={**payload,'trinket_ids':[11]})
+                    self.assertNotEqual(response.status_code,200)
+                    self.assertEqual(dirs,set((app.state.jobs.root/'_addon_a_campaigns').iterdir()))
+
     def test_existing_only_owner_no_allocation_or_scope_switch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp);owner=campaign._CampaignItemMetadataOwner()
