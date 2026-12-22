@@ -133,6 +133,26 @@ class JointRecipeSource(unittest.TestCase):
                 self.assertEqual(parse.call_count,1)
                 src.read_existing(root,BUILD,[777001,777002])
                 self.assertEqual(parse.call_count,2)
+            # Both paths own the same sealed SpellEffect bytes. A cold
+            # recipe projection can use the shared rows, but not skip its
+            # original receipt verification or change the result digest.
+            raw_path=root/"source/v284_SpellEffect.csv"
+            raw_sha=stages.digest(raw_path.read_bytes())
+            scope={}
+            with patch.object(src,"_RECIPE_PROJECTIONS",src._ProjectionMemo()), \
+                 src.shared_spell_effect_scan(scope):
+                src.rows(raw_path,("SpellID",),lambda r:int(r["SpellID"])==501,
+                    large=True,_expected_raw_sha=raw_sha,_first_filter=("SpellID",{501}))
+                with patch.object(src,"_csv_source",wraps=src._csv_source) as scans, \
+                     patch.object(src,"_subset",wraps=src._subset) as auth:
+                    observed=src.read_existing(root,BUILD,[777001])
+                    self.assertEqual(observed,result)
+                    self.assertNotIn(raw_path,[c.args[0] for c in scans.call_args_list])
+                    self.assertEqual(auth.call_count,9)
+                raw=raw_path.read_bytes();raw_path.write_bytes(raw+b"\n")
+                with self.assertRaisesRegex(ValueError,"ORIGINAL_STAGE_BYTES"):
+                    src.read_existing(root,BUILD,[777001])
+                raw_path.write_bytes(raw)
             self.assertEqual(set(result["sources"]),set(src.TABLES))
             self.assertFalse(result["numeric_admission"])
             self.assertEqual(before,{p.relative_to(root).as_posix():stages.digest(p.read_bytes()) for p in root.rglob("*") if p.is_file()})
@@ -269,6 +289,67 @@ class JointRecipeSource(unittest.TestCase):
                 baseline=src.project(paths,[777001,777002],_expected_raw_shas=shas)
             self.assertEqual(optimized,baseline)
             self.assertEqual(optimized[0]["options"][0]["bonus_id"],1000)
+
+    def test_shared_spell_effect_scan_exact_sources_and_fallback(self):
+        # Raw parsing contract: no database/network or Native.
+        effect=src.recipes.CRAFT_EFFECT
+        fields=("Effect","EffectMiscValue_0","DifficultyID","SpellID")
+        head="ID,Effect,EffectMiscValue_0,DifficultyID,SpellID"
+        fixtures=[
+            [head,"1,6,0,0,11",f"2,{effect},321,0,12",f"3,{effect},322,0,12"],
+            [head,"1,6,0,0,11",f"2,0{effect},321,0,12,extra"],
+            [head+",Extra",'1,6,0,0,11,"a,b"',f'2,{effect},321,0,12,"a\nb"'],
+            [head,"1,bad,0,0,11",f"2,{effect},321,0,12"],
+            [head,"1,6,0,0,11",f"2,{effect},321,0,12",f"2,{effect},322,0,12"],
+            ["ID,Effect,Effect,EffectMiscValue_0,DifficultyID,SpellID",
+                f"1,6,{effect},321,0,11"],
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            path=pathlib.Path(d)/"SpellEffect.csv"
+            def flask(sha):
+                return src.rows(path,("SpellID",),lambda r:int(r["SpellID"])==11,
+                    large=True,_expected_raw_sha=sha,_first_filter=("SpellID",{11}))
+            def craft(sha):
+                return src.rows(path,fields,lambda r:int(r["Effect"])==effect and
+                    int(r["EffectMiscValue_0"]) in (321,322) and int(r["DifficultyID"])==0,
+                    large=True,_expected_raw_sha=sha,_first_filter=("Effect",effect))
+            def outcome(fn):
+                try:return ("OK",fn())
+                except (ValueError,TypeError) as exc:return (type(exc).__name__,str(exc))
+            for n,lines in enumerate(fixtures):
+                with self.subTest(n=n):
+                    path.write_bytes(("\n".join(lines)+"\n").encode("utf-8-sig"))
+                    sha=stages.digest(path.read_bytes())
+                    baseline=(outcome(lambda:flask(sha)),outcome(lambda:craft(sha)))
+                    scope={}
+                    with src.shared_spell_effect_scan(scope), \
+                         patch.object(src,"_csv_source",wraps=src._csv_source) as scans:
+                        candidate=(outcome(lambda:flask(sha)),outcome(lambda:craft(sha)))
+                    self.assertEqual(candidate,baseline)
+                    self.assertIsNone(src._SPELL_EFFECT_SHARE.get())
+                    if n<3:self.assertEqual(scans.call_count,1)
+                    if n in (3,5):self.assertEqual(scans.call_count,2)
+            path.write_text(head+"\n1,6,0,0,11\n"+f"2,{effect},321,0,12\n")
+            sha=stages.digest(path.read_bytes());saved=path.read_bytes()
+            with src.shared_spell_effect_scan({}):
+                flask(sha)
+                path.write_bytes(saved.replace(b"321",b"323"))
+                with self.assertRaisesRegex(ValueError,"PARSED_SOURCE_BYTES_DRIFT"):
+                    craft(sha)
+                # Different valid source SHA cannot use the old projection.
+                changed=stages.digest(path.read_bytes())
+                with patch.object(src,"_csv_source",wraps=src._csv_source) as scans:
+                    self.assertEqual(craft(changed),[])
+                    self.assertEqual(scans.call_count,1)
+            path.write_bytes(saved)
+            with src.shared_spell_effect_scan({}),patch.object(src,"_MAX_SHARED_EFFECT_ROWS",0), \
+                 patch.object(src,"_csv_source",wraps=src._csv_source) as scans:
+                flask(sha);self.assertEqual(craft(sha)[0]["ID"],"2")
+                self.assertEqual(scans.call_count,2)
+            with self.assertRaisesRegex(ValueError,"fixture"):
+                with src.shared_spell_effect_scan({}):
+                    raise ValueError("fixture")
+            self.assertIsNone(src._SPELL_EFFECT_SHARE.get())
 
     def test_geometry_git_blob_hash_matches_original_seed_identity(self):
         import v229_simc_only_source_seed as seed

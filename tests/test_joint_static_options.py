@@ -158,10 +158,16 @@ class JointOptions(unittest.TestCase):
             "rows":[{"token":"flask_a","rating":vec(0,0,0,90),"evidence_sha256":"c"*64},
                     {"token":"flask_b","rating":vec(0,90,0,0),"evidence_sha256":"d"*64}],
             "pending":[],"new_native_calls":0,"compatible_group_inferred":False}
+        scopes=[]
+        def f_owner(**kw):
+            scopes.append(recipe._SPELL_EFFECT_SHARE.get())
+            return cohort
+        def recipe_owner(**kw):
+            self.assertIs(scopes[-1],recipe._SPELL_EFFECT_SHARE.get())
+            return {"items":[source],"source_projection_sha256":"a"*64}
         with mock.patch.object(bootstrap,"_selected_season_profile_budget_preflight",side_effect=old_prepare), \
-             mock.patch.object(environment,"prepare_joint_flask_cohort",return_value=cohort) as fowner, \
-             mock.patch.object(environment,"read_selected_crafted_stat_sources",return_value={
-                  "items":[source],"source_projection_sha256":"a"*64}), \
+             mock.patch.object(environment,"prepare_joint_flask_cohort",side_effect=f_owner) as fowner, \
+             mock.patch.object(environment,"read_selected_crafted_stat_sources",side_effect=recipe_owner), \
              mock.patch.object(recipe,"read_selected_geometry",side_effect=ValueError("GEOMETRY_PENDING")):
             auto_args=dict(intent={"flask":"auto","crafted":{"wrists":"auto"}},
                 sessions_root=pathlib.Path("test"),stage_root=pathlib.Path("wago_"+build),
@@ -172,6 +178,8 @@ class JointOptions(unittest.TestCase):
             self.assertEqual(fowner.call_args.kwargs["max_new_native_calls"],0)
             replay=bootstrap.prepare_joint_selected_profile_source_only(**auto_args)
             self.assertEqual(auto["domain"].identity,replay["domain"].identity)
+            self.assertIsNotNone(scopes[0]);self.assertIsNot(scopes[0],scopes[1])
+            self.assertIsNone(recipe._SPELL_EFFECT_SHARE.get())
             marks=[]
             traced=options.prepare_from_selected(selected=selected,checked_cache=c,
                 _prepare_timing=marks.append,**auto_args)

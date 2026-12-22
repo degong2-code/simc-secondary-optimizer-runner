@@ -395,11 +395,16 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
         need(flask_manifest_shas in (None,[anchor],(anchor,)),
              "JOINT_SOURCE_OWNED_SINGLE_F_ENVIRONMENT")
 
+    # The F and craft readers independently authenticate their stage files.
+    # Share only a bounded, same-byte SpellEffect projection within this
+    # synchronous preparation; fixed/legacy and plain-F routes are unchanged.
+    spell_share={} if variable and intent["flask"]=="auto" and allowed_tokens is None else None
     if _prepare_timing is not None:_prepare_timing("JOINT_F_SOURCE_BEGIN")
     if allowed_tokens is None:
-        fsource=source_owned_flasks(sessions_root=sessions_root,proof=proof,intent=intent,
-            binary=joint_flask_binary,environment_result=joint_environment_result,
-            native_budget=joint_flask_native_budget)
+        with recipe.shared_spell_effect_scan(spell_share):
+            fsource=source_owned_flasks(sessions_root=sessions_root,proof=proof,intent=intent,
+                binary=joint_flask_binary,environment_result=joint_environment_result,
+                native_budget=joint_flask_native_budget)
     elif intent["flask"]=="auto" and joint_environment_result is not None:
         need(flask_manifest_shas in (None,[anchor],(anchor,)),
              "JOINT_SINGLE_ENVIRONMENT_F_SCOPE")
@@ -446,8 +451,9 @@ def prepare_from_selected(*,selected,checked_cache,stage_root,sessions_root,
     if variable:
         ids=[r["item_id"] for r in variable.values()]
         if _prepare_timing is not None:_prepare_timing("JOINT_RECIPE_SOURCE_BEGIN")
-        source=environment.read_selected_crafted_stat_sources(stage_root=root,
-                   game_build=proof["game_build"],item_ids=ids)
+        with recipe.shared_spell_effect_scan(spell_share):
+            source=environment.read_selected_crafted_stat_sources(stage_root=root,
+                       game_build=proof["game_build"],item_ids=ids)
         if _prepare_timing is not None:_prepare_timing("JOINT_RECIPE_SOURCE_END")
         # Only request geometry if at least one auto craft has missing exact
         # alternatives. First project from cached observations.

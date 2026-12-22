@@ -13,6 +13,7 @@ import json
 import re
 from collections import OrderedDict, defaultdict
 from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import Lock
 from pathlib import Path
 from urllib.parse import urlencode
@@ -103,6 +104,31 @@ def _csv_source(path, expected_sha):
                  "JOINT_CRAFT_PARSED_SOURCE_BYTES_DRIFT:" + path.name)
 
 
+# One selected F/craft preparation only. Retain the small raw craft-effect
+# subset, never the whole DB2 table or any proof of budget/admission.
+_SPELL_EFFECT_SHARE = ContextVar("joint_selected_spell_effect_share", default=None)
+_MAX_SHARED_EFFECT_ROWS = 8192
+_MAX_SHARED_EFFECT_STORAGE = 8_000_000
+
+
+@contextmanager
+def shared_spell_effect_scan(scope):
+    token = _SPELL_EFFECT_SHARE.set(scope)
+    try:
+        yield
+    finally:
+        _SPELL_EFFECT_SHARE.reset(token)
+
+
+def _row_dict(names, values):
+    row = dict(zip(names, values))
+    if len(values) > len(names):
+        row[None] = list(values[len(names):])
+    elif len(values) < len(names):
+        row.update((k, None) for k in names[len(values):])
+    return row
+
+
 def rows(path, fields, predicate, *, large=False, _expected_raw_sha=None,
          _first_filter=None):
     """Read one table once; retain only the selected foreign-key closure."""
@@ -110,36 +136,12 @@ def rows(path, fields, predicate, *, large=False, _expected_raw_sha=None,
     need(path.is_file() and not path.is_symlink() and
          0 < path.stat().st_size <= 210_000_000, "JOINT_CRAFT_SOURCE_FILE")
     limit = 2_500_000 if large else recipes.MAX_ROWS
+    share = _SPELL_EFFECT_SHARE.get() if large and _expected_raw_sha else None
+    key = (path.resolve(), _expected_raw_sha) if share is not None else None
+    snapshot = share.get(key) if share is not None else None
     found = []
     seen = set()
-    with _csv_source(path, _expected_raw_sha) as stream:
-        reader = csv.DictReader(stream)
-        need(set(fields) | {"ID"} <= set(reader.fieldnames or ()),
-             "JOINT_CRAFT_SOURCE_COLUMNS:" + path.name)
-        # The large SpellEffect scan rejects most rows on Effect alone.
-        # Retain DictReader semantics for duplicate headers, short/long rows,
-        # blank rows and every selected row. Count even rejected rows toward
-        # the existing limit; consume/authenticate the entire original file.
-        names=reader.fieldnames
-        if _first_filter is not None and len(set(names))==len(names):
-            column, expected=_first_filter
-            pos=names.index(column)
-            # Also support a bounded set of foreign keys for selected F
-            # use/effect rows. Single-value PERF44b callers are unchanged.
-            allowed=expected if isinstance(expected,(set,frozenset)) else (expected,)
-            def selected_rows():
-                for n, values in enumerate(v for v in reader.reader if v):
-                    need(n < limit, "JOINT_CRAFT_SOURCE_ROW_LIMIT:" + path.name)
-                    if int(values[pos] if pos<len(values) else None) not in allowed:
-                        continue
-                    row=dict(zip(names,values))
-                    if len(values)>len(names):row[None]=values[len(names):]
-                    elif len(values)<len(names):
-                        row.update((k,None) for k in names[len(values):])
-                    yield row
-            source=selected_rows()
-        else:
-            source=reader
+    def collect(source):
         for n, row in enumerate(source):
             need(n < limit, "JOINT_CRAFT_SOURCE_ROW_LIMIT:" + path.name)
             if not predicate(row):
@@ -148,6 +150,65 @@ def rows(path, fields, predicate, *, large=False, _expected_raw_sha=None,
             need(ident > 0 and ident not in seen, "JOINT_CRAFT_SOURCE_DUPLICATE:" + path.name)
             seen.add(ident)
             found.append(row)
+    if snapshot is not None and _first_filter == ("Effect", recipes.CRAFT_EFFECT):
+        names, values = snapshot
+        need(set(fields) | {"ID"} <= set(names), "JOINT_CRAFT_SOURCE_COLUMNS:" + path.name)
+        # Retain the exact per-read raw-byte check. The recipe caller has
+        # independently verified its original stage receipt as well.
+        actual, _ = stages._snapshot({"source": (path.name, path)})
+        need(actual["source"]["sha256"] == _expected_raw_sha,
+             "JOINT_CRAFT_PARSED_SOURCE_BYTES_DRIFT:" + path.name)
+        collect(_row_dict(names, row) for row in values)
+        return found
+
+    captured = None
+    with _csv_source(path, _expected_raw_sha) as stream:
+        reader = csv.DictReader(stream)
+        need(set(fields) | {"ID"} <= set(reader.fieldnames or ()),
+             "JOINT_CRAFT_SOURCE_COLUMNS:" + path.name)
+        # Retain DictReader semantics for duplicate headers, short/long
+        # rows, blank rows and selected rows; consume the complete file.
+        names = reader.fieldnames
+        if _first_filter is not None and len(set(names)) == len(names):
+            column, expected = _first_filter
+            pos = names.index(column)
+            allowed = expected if isinstance(expected, (set, frozenset)) else (expected,)
+            # While F scans by spell ID, collect only recipe Effect=288
+            # rows for a possible later craft projection. An invalid Effect
+            # column or excess retention disables sharing, not the F scan;
+            # the original independent recipe reader then owns the error.
+            effect_pos = (names.index("Effect") if share is not None and
+                          column == "SpellID" and "Effect" in names else None)
+            if effect_pos is not None:
+                captured = []
+            def selected_rows():
+                nonlocal captured
+                storage = 0
+                for n, values in enumerate(v for v in reader.reader if v):
+                    need(n < limit, "JOINT_CRAFT_SOURCE_ROW_LIMIT:" + path.name)
+                    if captured is not None:
+                        try:
+                            is_craft = int(values[effect_pos]) == recipes.CRAFT_EFFECT
+                        except (ValueError, IndexError):
+                            captured = None
+                        else:
+                            if is_craft:
+                                # Conservative allowance for strings and per-cell pointers.
+                                storage += sum(64 + 4*len(v) for v in values)
+                                if len(captured) >= _MAX_SHARED_EFFECT_ROWS or storage > _MAX_SHARED_EFFECT_STORAGE:
+                                    captured = None
+                                else:
+                                    captured.append(tuple(values))
+                    if int(values[pos] if pos < len(values) else None) in allowed:
+                        yield _row_dict(names, values)
+            source = selected_rows()
+        else:
+            source = reader
+        collect(source)
+    # Publish only after the parser-consumed bytes match their exact SHA.
+    if captured is not None:
+        share.clear()
+        share[key] = (tuple(names), tuple(captured))
     return found
 
 
