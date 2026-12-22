@@ -3655,6 +3655,12 @@ def preview_from_environment_build(user,folder,binary,revision,*,
            if _preparation_item_metadata is not None else {}))
     refresh_rows,refresh_binding=([],None)
     if installed_path is not None and (user.get("special_items") or user.get("embellishments")):
+        # The same scoped exact-byte import observations are useful BEFORE
+        # A7 computes its source-code closure, not only at final v218 identity.
+        # All current source bytes, local import resolution and receipts are
+        # still checked; unsupported interpreters retain the original memo.
+        from v218_v098_profile_stage_adapter import _profile_import_memo
+        _profile_import_memo(pathlib.Path(__file__).resolve().parent)
         refresh_rows,refresh_binding=_selected_refresh_special_source(
             user=user,gear=docs["gear"],
             stage_root=pathlib.Path(originals["catalog"]).resolve().parent.parent,

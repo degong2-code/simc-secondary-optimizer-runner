@@ -195,6 +195,64 @@ class SharedCodeFingerprint(unittest.TestCase):
         self.assertEqual(len(seen),2)
         self.assertIsNot(seen[0],seen[1])
 
+    def test_profile_preview_primes_before_actual_sealed_gear_read(self):
+        import v098_target_user_scenario_bootstrap as bootstrap
+        runner=pathlib.Path(profile.__file__).resolve().parent
+        eligible=(sys.implementation.name=="cpython" and
+                  tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5)))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);base,overlay,review,candidate=fixture(root)
+            expected=read(root)
+            gear=root/'gear.json';tier=root/'tier.json';spec=root/'spec.json'
+            gear.write_text(json.dumps({"season_build":BUILD}),encoding="utf8")
+            tier.write_text(json.dumps({"retail_build":BUILD}),encoding="utf8")
+            spec.write_text("{}",encoding="utf8")
+            inputs={"schema":"v098_internal_season_profile_inputs_v1",
+                    "v216_numeric_preview":{"schema":"v216_zero_history_selected_v222_numeric_preview_v1",
+                    "status":"SELECTED_GJFO_V222_ARITHMETIC_PREVIEW_UNADMITTED",
+                    "numeric_preview_only":True,"environment_ready":False,
+                    "calculation":{"numeric_preview_only":True,"game_build":BUILD,
+                                   "simc_revision":"a"*40,"target_ilevel":334,"J":92,"F":165}}}
+            compilation={"status":"FRESH_V191_V211_V213_COMPILED_UNADMITTED",
+                         "source_catalog_path":str(root/"catalog.json"),
+                         "v191_original_gear_tier_source_paths":{"catalog":str(root/"catalog.json"),
+                             "gear":str(gear),"tier":str(tier)},
+                         "v098_source_only_profile_inputs_unadmitted":inputs,
+                         "simc_revision":"a"*40,"stage_root":str(root),
+                         "verified_environment_install":{"environment_ready":True,
+                            "environment_installed":True,
+                            "status":"FRESH_SEASON_VERIFIED_ENVIRONMENT_INSTALLED_READY",
+                            "stage_output_path":str(root/"install.json")}}
+            env={"normal_build_entry":True,"zero_history_build":{"environment_ready":True},
+                 "source_compilation":compilation,
+                 "fresh_one_spec_simc_representative":{"candidate_path":str(spec)}}
+            user={"target":{"ilevel":334,"final_T":None},"special_items":[{"item_id":123}]}
+            def observe(**kwargs):
+                memo=fast.reader_parsed_imports()
+                if eligible:self.assertIn(runner/"v217_stage_execution_engine.py",memo)
+                else:self.assertEqual(memo,{})
+                with mock.patch.object(fast.ast,'parse',wraps=fast.ast.parse) as parsed:
+                    self.assertEqual(read(root),expected)
+                    if eligible:self.assertEqual(parsed.call_count,0)
+                    else:self.assertGreater(parsed.call_count,0)
+                # Drift must still reject the old overlay despite the seeded code memo.
+                raw=review.read_bytes();review.write_bytes(raw+b' ')
+                try:
+                    self.assertIsNone(read(root,pin=overlay))
+                    self.assertEqual(read(root)['source_generation_sha256'],base)
+                finally:review.write_bytes(raw)
+                raise RuntimeError("STOP_AFTER_SEALED_READ")
+            with (mock.patch.object(bootstrap,'_retarget_fresh_user_inputs',return_value=inputs),
+                  mock.patch.object(bootstrap,'_choose_user_specific_fresh_G_source',return_value=({},False)),
+                  mock.patch.object(bootstrap,'_request_selected_enchant_source_consumer',return_value=None),
+                  mock.patch.object(bootstrap,'_selected_refresh_special_source',side_effect=observe)):
+                with self.assertRaisesRegex(RuntimeError,"STOP_AFTER_SEALED_READ"):
+                    bootstrap.preview_from_environment_build(
+                        user,root/'session','unused','a'*40,environment_result=env,
+                        selected_static_cache_path='unused',
+                        season_settings={"default_consumables":{"gem_budget_J":92,"flask_budget_F":165}})
+            self.assertIsNone(fast._PREPARATION_IMPORTS.get())
+
     def test_new_reader_does_not_reuse_previous_parse_memo(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp);fixture(root)
