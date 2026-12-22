@@ -204,6 +204,93 @@ class SharedCodeFingerprint(unittest.TestCase):
                 self.assertEqual(parsed.call_count,2*count)
 
 
+    def test_release_owned_profile_observations_match_original_ast(self):
+        # Check the actual embedded records, not a reconstructed helper memo.
+        # Future changed code is deliberately a miss; all still-exact rows
+        # must independently reproduce under the actual test interpreter.
+        import ast,base64,hashlib,zlib
+        raw=zlib.decompress(base64.b64decode(profile._PROFILE_IMPORT_INDEX,validate=True))
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),profile._PROFILE_IMPORT_INDEX_SHA256)
+        index=json.loads(raw)
+        root=pathlib.Path(profile.__file__).resolve().parent
+        matched=0
+        for relative,(sha,names) in index.items():
+            path=root/relative
+            self.assertTrue(path.is_relative_to(root))
+            if not path.is_file():continue
+            source=path.read_bytes()
+            if engine.digest(source)!=sha:continue
+            tree=ast.parse(source.decode("utf8"),filename=str(path))
+            actual=set()
+            for node in ast.walk(tree):
+                if isinstance(node,ast.Import):
+                    actual.update(alias.name for alias in node.names)
+                elif isinstance(node,ast.ImportFrom) and node.level==0 and node.module:
+                    actual.add(node.module)
+                    actual.update(node.module+"."+alias.name for alias in node.names
+                                  if alias.name!="*")
+            self.assertEqual(names,sorted(actual),relative)
+            matched+=1
+        self.assertGreater(matched,0)
+
+    def test_release_owned_profile_contract_full_graph_and_byte_reads(self):
+        root=pathlib.Path(profile.__file__).resolve().parent
+        entries=[root/'v218_v098_profile_stage_adapter.py',root/'v113_local_web_api.py']
+        expected=engine.module_dependency_fingerprint(entries)
+        profile._code_contract.cache_clear()
+        try:
+            with mock.patch.object(fast.ast,'parse',wraps=fast.ast.parse) as parsed, \
+                 mock.patch.object(pathlib.Path,'read_bytes',autospec=True,
+                    side_effect=pathlib.Path.read_bytes) as reads:
+                actual=profile._code_contract()
+                self.assertEqual(actual,expected)
+                self.assertEqual(reads.call_count,expected['module_count'])
+                if (sys.implementation.name=="cpython" and
+                    tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5))):
+                    self.assertLess(parsed.call_count,expected['module_count'])
+        finally:profile._code_contract.cache_clear()
+
+    def test_release_owned_index_forgery_unknown_interpreter_and_source_drift(self):
+        import base64,zlib
+        source_root=pathlib.Path(profile.__file__).resolve().parent
+        index=json.loads(zlib.decompress(base64.b64decode(profile._PROFILE_IMPORT_INDEX)))
+        # A real byte-identical file with an import that did not initially
+        # exist in this isolated local module namespace.
+        name='v217_stage_execution_engine.py'
+        raw=(source_root/name).read_bytes()
+        self.assertEqual(engine.digest(raw),index[name][0])
+        self.assertIn('tempfile',index[name][1])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);entry=root/name;entry.write_bytes(raw)
+            with mock.patch.object(profile.sys,'version_info',(3,13,5)):
+                memo=profile._profile_import_memo(root)
+                self.assertIn(entry,memo)
+                first=fast.module_dependency_fingerprint([entry],parsed_imports=memo)
+                late=root/'tempfile.py';late.write_text('pass\n',encoding='utf8')
+                second=fast.module_dependency_fingerprint([entry],parsed_imports=memo)
+                self.assertIn('tempfile.py',second['files'])
+                self.assertEqual(second,engine.module_dependency_fingerprint([entry]))
+                self.assertNotEqual(first,second)
+                # Same counterexample as Phase B's untrusted transport:
+                # omit "tempfile" but keep genuine per-file SHA, recompress.
+                # The separately pinned shipped digest forbids this.
+                index[name][1].remove('tempfile')
+                forged=base64.b64encode(zlib.compress(json.dumps(index).encode())).decode()
+                with mock.patch.object(profile,'_PROFILE_IMPORT_INDEX',forged):
+                    self.assertEqual(profile._profile_import_memo(root),{})
+                with mock.patch.object(profile,'_PROFILE_IMPORT_INDEX','not base64'):
+                    self.assertEqual(profile._profile_import_memo(root),{})
+                entry.write_bytes(raw+b"\nimport later\n")
+                (root/'later.py').write_text('pass\n',encoding='utf8')
+                self.assertEqual(fast.module_dependency_fingerprint([entry],parsed_imports=memo),
+                                 engine.module_dependency_fingerprint([entry]))
+                entry.write_bytes(raw+b"\nbroken (\n")
+                with self.assertRaisesRegex(engine.StageExecutionBlocked,'PARSE_FAILED'):
+                    fast.module_dependency_fingerprint([entry],parsed_imports=memo)
+            with mock.patch.object(profile.sys,'version_info',(3,99,0)):
+                self.assertEqual(profile._profile_import_memo(root),{})
+
+
 def benchmark():
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp);fixture(root);expected=read(root,old=True);assert expected is not None
