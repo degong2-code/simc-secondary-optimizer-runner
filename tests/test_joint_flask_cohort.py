@@ -209,16 +209,41 @@ class JointFlaskCohort(unittest.TestCase):
             execute=spell_rows)
         relation={"source_stage":spell}
         loaded=(source,items,spell["receipt_sha256"],"c"*64,set())
-        proof=env._joint_flask_source_scope(root,relation,loaded,self.source,10)
-        # Compare the entire original sealed scope proof, not merely IDs.
+        # Full authenticated raw fixture: compare with unfiltered original
+        # projection, then count actual authenticated reads vs parsed scans.
         import joint_static_recipe_source as recipe
         original_rows=recipe.rows
         def without_filter(*args,**kwargs):
             kwargs.pop("_first_filter",None)
             return original_rows(*args,**kwargs)
-        with mock.patch.object(recipe,"rows",side_effect=without_filter):
+        with mock.patch.object(recipe,"_FLASK_SCOPE_PROJECTIONS",recipe._ProjectionMemo()), \
+             mock.patch.object(recipe,"rows",side_effect=without_filter):
             baseline=env._joint_flask_source_scope(root,relation,loaded,self.source,10)
-        self.assertEqual(proof,baseline)
+        with mock.patch.object(recipe,"_FLASK_SCOPE_PROJECTIONS",recipe._ProjectionMemo()), \
+             mock.patch.object(recipe,"rows",wraps=original_rows) as scans, \
+             mock.patch.object(recipe,"_subset",wraps=recipe._subset) as checks:
+            proof=env._joint_flask_source_scope(root,relation,loaded,self.source,10)
+            repeated=env._joint_flask_source_scope(root,relation,loaded,self.source,10)
+            self.assertEqual(proof,baseline)
+            self.assertEqual(repeated,baseline)
+            self.assertEqual(scans.call_count,2)
+            self.assertEqual(checks.call_count,4)
+            self.assertTrue(all(c.kwargs["_expected_raw_sha"] for c in scans.call_args_list))
+            repeated["items"][0]["stats"].clear()
+            self.assertEqual(env._joint_flask_source_scope(
+                root,relation,loaded,self.source,10),baseline)
+            # A different anchor/selection cannot borrow the original proof.
+            other=env._joint_flask_source_scope(root,relation,loaded,self.source,13)
+            self.assertEqual([r["physical_item_id"] for r in other["items"]],[13])
+            selected={i:r for i,r in self.source.items() if i!=11}
+            self.assertNotIn(11,[r["physical_item_id"] for r in env._joint_flask_source_scope(
+                root,relation,loaded,selected,10)["items"]])
+            self.assertEqual(scans.call_count,6)
+            raw=(root/spell_rel).read_bytes()
+            (root/spell_rel).write_bytes(raw+b"\n")
+            with self.assertRaisesRegex(ValueError,"JOINT_CRAFT_ORIGINAL_STAGE_BYTES"):
+                env._joint_flask_source_scope(root,relation,loaded,self.source,10)
+            (root/spell_rel).write_bytes(raw)
         self.assertEqual([r["physical_item_id"] for r in proof["items"]],[10,11,12])
         self.assertEqual(proof["items"][1]["stats"],["haste_rating"])
         # Recovery matches the installed original F identity, not the most
@@ -232,6 +257,18 @@ class JointFlaskCohort(unittest.TestCase):
         recovered=env._recover_joint_F_relation(root,self.doc)
         self.assertEqual(recovered["candidate_path"],str(root/candidate_rel))
         self.assertEqual(recovered["source_stage"]["receipt_sha256"],spell["receipt_sha256"])
+        # Change raw bytes after _subset authentication but before the
+        # first parse. The result must never be retained under the old key.
+        raw=(root/spell_rel).read_bytes()
+        def drift_on_second_table(*args,**kwargs):
+            if kwargs.get("large"):
+                (root/spell_rel).write_bytes(raw+b"\n")
+            return original_rows(*args,**kwargs)
+        with mock.patch.object(recipe,"_FLASK_SCOPE_PROJECTIONS",recipe._ProjectionMemo()), \
+             mock.patch.object(recipe,"rows",side_effect=drift_on_second_table):
+            with self.assertRaisesRegex(ValueError,"JOINT_CRAFT_PARSED_SOURCE_BYTES_DRIFT"):
+                env._joint_flask_source_scope(root,relation,loaded,self.source,10)
+        (root/spell_rel).write_bytes(raw)
         (root/use_rel).write_text("changed",encoding="utf8")
         with self.assertRaisesRegex(ValueError,"JOINT_CRAFT_ORIGINAL_STAGE_BYTES"):
             env._joint_flask_source_scope(root,relation,loaded,self.source,10)

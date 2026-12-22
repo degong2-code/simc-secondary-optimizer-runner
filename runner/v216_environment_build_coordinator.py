@@ -4576,7 +4576,7 @@ def _joint_flask_source_scope(root,relation,loaded,sources,anchor_id):
     on-use IDs remain distinct options. Read the sealed raw owners only
     once for this cohort, never for a DPS candidate.
     """
-    from joint_static_recipe_source import _subset, rows
+    from joint_static_recipe_source import _subset, rows, _FLASK_SCOPE_PROJECTIONS
     source,items,relation_sha,_,_=loaded
     possible={}
     anchor_scope=sources[anchor_id]["flask_use_source_scope"]
@@ -4626,54 +4626,64 @@ def _joint_flask_source_scope(root,relation,loaded,sources,anchor_id):
                 "SpellCategoryID","ChrSpecializationID","PlayerConditionID","LegacySlotIndex")
     spell_fields=("SpellID","DifficultyID","EffectIndex","Effect","EffectAura","EffectAuraPeriod",
                   "EffectMiscValue_0","EffectMiscValue_1","ImplicitTarget_0","ImplicitTarget_1")
-    eids={v[0] for v in possible.values()};sids={v[1] for v in possible.values()}
-    try:
-        uses={int(r["ID"]):r for r in rows(up["item_effect"],use_fields,
-                                            lambda r:int(r["ID"]) in eids,
-                                            _first_filter=("ID",eids))}
-        effects={}
-        for r in rows(sp["spell_effect"],spell_fields,lambda r:int(r["SpellID"]) in sids,
-                      large=True,_first_filter=("SpellID",sids)):
-            effects.setdefault(int(r["SpellID"]),[]).append(r)
-    except ValueError as exc:
-        if not str(exc).startswith("JOINT_CRAFT_SOURCE_COLUMNS:"):raise
-        return result("JOINT_F_RAW_SCOPE_COLUMNS_PENDING")
-    def project(iid):
-        eid,sid=possible[iid];use=uses.get(eid);direct=effects.get(sid,[])
-        if (not use or int(use["SpellID"])!=sid or int(use["TriggerType"])!=0 or
-                any(type(v) is not str or v=="" for v in use.values()) or
-                ("ParentItemID" in use and int(use["ParentItemID"]) not in (0,iid)) or
-                not direct or len({r["EffectIndex"] for r in direct})!=len(direct)):
-            return None
-        stats=set();shape=set()
-        mask_all=optional_source_join._QUALITY_RATING_MASK
-        for row in direct:
-            mask=int(row["EffectMiscValue_0"])
-            if (any(type(v) is not str or v=="" for v in row.values()) or
-                    tuple(int(row[k]) for k in ("DifficultyID","Effect","EffectAura","EffectAuraPeriod",
-                                                "EffectMiscValue_1"))!=(0,6,189,0,0) or
-                    int(row["ImplicitTarget_0"]) not in (0,1) or int(row["ImplicitTarget_1"])!=0 or
-                    not 0<mask or mask&~mask_all or
-                    any(int(v)!=0 for k,v in row.items() if k.startswith("EffectSpellClassMask"))):
+    # Like the recipe/geometry projections, reuse only pure selected rows
+    # after authenticating the actual raw files and receipts on every call.
+    # No installed, Native, quality or budget authority is memoized.
+    key=(str(root.resolve()),ur["receipt_sha256"],relation_sha,
+         us["item_effect"]["sha256"],ss["spell_effect"]["sha256"],
+         anchor_id,tuple(sorted(sources)),tuple(sorted(possible.items())))
+    def project_scope():
+        eids={v[0] for v in possible.values()};sids={v[1] for v in possible.values()}
+        try:
+            uses={int(r["ID"]):r for r in rows(up["item_effect"],use_fields,
+                                                lambda r:int(r["ID"]) in eids,
+                                                _expected_raw_sha=us["item_effect"]["sha256"],
+                                                _first_filter=("ID",eids))}
+            effects={}
+            for r in rows(sp["spell_effect"],spell_fields,lambda r:int(r["SpellID"]) in sids,
+                          large=True,_expected_raw_sha=ss["spell_effect"]["sha256"],
+                          _first_filter=("SpellID",sids)):
+                effects.setdefault(int(r["SpellID"]),[]).append(r)
+        except ValueError as exc:
+            if not str(exc).startswith("JOINT_CRAFT_SOURCE_COLUMNS:"):raise
+            return result("JOINT_F_RAW_SCOPE_COLUMNS_PENDING")
+        def project(iid):
+            eid,sid=possible[iid];use=uses.get(eid);direct=effects.get(sid,[])
+            if (not use or int(use["SpellID"])!=sid or int(use["TriggerType"])!=0 or
+                    any(type(v) is not str or v=="" for v in use.values()) or
+                    ("ParentItemID" in use and int(use["ParentItemID"]) not in (0,iid)) or
+                    not direct or len({r["EffectIndex"] for r in direct})!=len(direct)):
                 return None
-            stats.update(k for k,v in _JOINT_F_RATING_MASKS.items() if mask&v)
-            shape.add((row["ImplicitTarget_0"],row["ImplicitTarget_1"],row.get("EffectAttributes")))
-        signature={k:v for k,v in use.items() if k not in ("ID","SpellID","ParentItemID")}
-        return {"signature":signature,"shape":sorted(shape,key=str),"stats":sorted(stats),
-                "effect_ids":sorted(int(r["ID"]) for r in direct)}
-    anchor=project(anchor_id)
-    if anchor is None:return result("JOINT_F_ANCHOR_DIRECT_SCOPE_PENDING")
-    accepted=[]
-    for iid in sorted(possible):
-        p=project(iid)
-        if p is None or p["signature"]!=anchor["signature"] or p["shape"]!=anchor["shape"]:continue
-        proof={"physical_item_id":iid,"on_use_spell_id":possible[iid][1],
-               "item_effect_id":possible[iid][0],"stats":p["stats"],
-               "spell_effect_ids":p["effect_ids"],"use_signature_sha256":digest(canonical(p["signature"]).encode("utf8")),
-               "v280_receipt_sha256":ur["receipt_sha256"],"v281_receipt_sha256":relation_sha,
-               "spell_effect_sha256":ss["spell_effect"]["sha256"]}
-        accepted.append({**proof,"source_scope_sha256":digest(canonical(proof).encode("utf8"))})
-    return result("JOINT_F_DIRECT_SOURCE_SCOPE_PROJECTED",accepted)
+            stats=set();shape=set()
+            mask_all=optional_source_join._QUALITY_RATING_MASK
+            for row in direct:
+                mask=int(row["EffectMiscValue_0"])
+                if (any(type(v) is not str or v=="" for v in row.values()) or
+                        tuple(int(row[k]) for k in ("DifficultyID","Effect","EffectAura","EffectAuraPeriod",
+                                                    "EffectMiscValue_1"))!=(0,6,189,0,0) or
+                        int(row["ImplicitTarget_0"]) not in (0,1) or int(row["ImplicitTarget_1"])!=0 or
+                        not 0<mask or mask&~mask_all or
+                        any(int(v)!=0 for k,v in row.items() if k.startswith("EffectSpellClassMask"))):
+                    return None
+                stats.update(k for k,v in _JOINT_F_RATING_MASKS.items() if mask&v)
+                shape.add((row["ImplicitTarget_0"],row["ImplicitTarget_1"],row.get("EffectAttributes")))
+            signature={k:v for k,v in use.items() if k not in ("ID","SpellID","ParentItemID")}
+            return {"signature":signature,"shape":sorted(shape,key=str),"stats":sorted(stats),
+                    "effect_ids":sorted(int(r["ID"]) for r in direct)}
+        anchor=project(anchor_id)
+        if anchor is None:return result("JOINT_F_ANCHOR_DIRECT_SCOPE_PENDING")
+        accepted=[]
+        for iid in sorted(possible):
+            p=project(iid)
+            if p is None or p["signature"]!=anchor["signature"] or p["shape"]!=anchor["shape"]:continue
+            proof={"physical_item_id":iid,"on_use_spell_id":possible[iid][1],
+                   "item_effect_id":possible[iid][0],"stats":p["stats"],
+                   "spell_effect_ids":p["effect_ids"],"use_signature_sha256":digest(canonical(p["signature"]).encode("utf8")),
+                   "v280_receipt_sha256":ur["receipt_sha256"],"v281_receipt_sha256":relation_sha,
+                   "spell_effect_sha256":ss["spell_effect"]["sha256"]}
+            accepted.append({**proof,"source_scope_sha256":digest(canonical(proof).encode("utf8"))})
+        return result("JOINT_F_DIRECT_SOURCE_SCOPE_PROJECTED",accepted)
+    return _FLASK_SCOPE_PROJECTIONS.get_or_compute(key,project_scope)
 
 
 def prepare_joint_flask_cohort(*,sessions_root,game_build,target_ilevel,

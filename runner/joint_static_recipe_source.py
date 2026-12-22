@@ -69,6 +69,7 @@ class _ProjectionMemo:
 
 _RECIPE_PROJECTIONS = _ProjectionMemo()
 _GEOMETRY_PROJECTIONS = _ProjectionMemo()
+_FLASK_SCOPE_PROJECTIONS = _ProjectionMemo()
 
 
 class _HashingReader(io.RawIOBase):
