@@ -209,8 +209,13 @@ class SeasonOilStaticSource(unittest.TestCase):
 
 
     def test_measured_scope_only_verified_owner_and_same_binary_level(self):
+        self._measured_scope_owner_contract("801e4fd38167bb1e9c0c476e6441c6d6d33f9b4e")
+
+    def test_perf56_71586_same_verified_owner_contract(self):
+        self._measured_scope_owner_contract("75d9aed5cea43212684dc3a05ee7f008ae2c40b7")
+
+    def _measured_scope_owner_contract(self, revision):
         import v212_environment_manifest as manifest
-        revision="801e4fd38167bb1e9c0c476e6441c6d6d33f9b4e"
         # Different synthetic item and values: no oil-ID or rating whitelist.
         raw=FIXTURE.replace("8052","9001").replace("12.1.5.70783","12.9.0.99999").replace(
             "{ 9001, 0, 0, 0, 0, 0, 0, 0, 0,",

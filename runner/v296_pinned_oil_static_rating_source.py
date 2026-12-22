@@ -270,6 +270,11 @@ def research_player_scaled_scope(*,source,enchant_id,effective_player_level,
 AUDITED_PLAYER_SCALING_REVISIONS=frozenset((
     "ad4ae62e518c48fa2f7306c58f968a4d9bbb2eec",
     "801e4fd38167bb1e9c0c476e6441c6d6d33f9b4e",
+    # PERF56: 75d9aed audited against 801e4fd (32 commits). Pure
+    # player-level STAT path and precombat item sum unchanged; class/APL/
+    # buff/pet changes do not alter that calculation. Same-build source
+    # row and original measured level/binary/hand proof still required.
+    "75d9aed5cea43212684dc3a05ee7f008ae2c40b7",
 ))
 REUSABLE_SCOPE_SCHEMA="v296_measured_player_scaled_CHMV_scope_v1"
 
