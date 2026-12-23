@@ -617,7 +617,8 @@ def prepare_joint_selected_profile_source_only(*, intent, sessions_root, stage_r
 
 
 def _verified_one_spec_G_profile_scope(*, source_bundle, candidate,
-                                      selected_key, target_ilevel, source_revision):
+                                      selected_key, target_ilevel, source_revision,
+                                      selected_weapon_form=None):
     """Build the selected v139 physical profile from ORIGINAL v232 G items.
 
     The actual v216/v217/v212 READY path is required by the calling
@@ -637,6 +638,15 @@ def _verified_one_spec_G_profile_scope(*, source_bundle, candidate,
          "FRESH_V232_ORIGINAL_G_PROFILE_SOURCE_RECEIPT_INVALID")
     cls,spec=selected_key
     key=cls+"/"+spec
+    form=source_first.contracts.resolve_weapon_contract(
+        cls,spec,selected_weapon_form)
+    default=source_first.contracts.lookup(cls,spec)
+    need(form is not None and
+         candidate.get("character",{}).get("weapon_form",default["weapon_form"])
+             ==form["weapon_form"] and
+         set(candidate.get("selected_weapons",{}))==set(
+             source_first.contracts.WEAPON_FORMS[form["weapon_form"]]),
+         "FRESH_V232_SELECTED_G_WEAPON_FORM_DRIFT")
     gear=source_bundle["gear"]
     tier=source_bundle["tier"]
     need(candidate.get("game_build")==gear["season_build"]==

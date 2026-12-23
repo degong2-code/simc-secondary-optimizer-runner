@@ -8703,8 +8703,9 @@ def _one_spec_ordinary_simc_stage(*, stage_root, build, fresh_gear,
         return {"status":"FRESH_ONE_SPEC_REPRESENTATIVE_NOT_REQUESTED",
                 "network_calls_by_stage":0,"native_calls":0,
                 "environment_ready":False}
-    need(type(request) is dict and set(request)=={
-        "class","spec","target_ilevel"} and
+    base_fields={"class","spec","target_ilevel"}
+    need(type(request) is dict and set(request) in (
+        base_fields,base_fields|{"weapon_form"}) and
         type(request["class"]) is str and
         type(request["spec"]) is str and
         type(request["target_ilevel"]) is int and
@@ -8712,6 +8713,15 @@ def _one_spec_ordinary_simc_stage(*, stage_root, build, fresh_gear,
         simc_representative.chooser.contracts.lookup(
             request["class"],request["spec"]) is not None,
         "V216_ONE_SPEC_26_DPS_REQUEST_REQUIRED")
+    contracts=simc_representative.chooser.contracts
+    default=contracts.lookup(request["class"],request["spec"])
+    need("weapon_form" not in request or type(request["weapon_form"]) is str,
+         "V216_ONE_SPEC_WEAPON_FORM_INVALID")
+    effective=contracts.resolve_weapon_contract(
+        request["class"],request["spec"],request.get("weapon_form"))
+    need(effective is not None,"V216_ONE_SPEC_WEAPON_FORM_INVALID")
+    if request.get("weapon_form")==default["weapon_form"]:
+        request={k:v for k,v in request.items() if k!="weapon_form"}
     if not (fresh_gear.get("candidate_path") and
             tier_bridge.get("candidate_path")):
         return {"status":"FRESH_ONE_SPEC_GEAR_OR_TIER_SOURCE_PENDING",
@@ -8772,7 +8782,9 @@ def _one_spec_ordinary_simc_stage(*, stage_root, build, fresh_gear,
             seed_directory=seed_dir,
             tier_candidate=source_tier["v231_candidate"],
             target_ilevel=request["target_ilevel"],
-            season_gear_db=gear)
+            season_gear_db=gear,
+            **({"weapon_form":request["weapon_form"]}
+                if "weapon_form" in request else {}))
         need(result["game_build"]==build and
              result["G"] is None and
              result["environment_ready"] is False,
@@ -8788,6 +8800,7 @@ def _one_spec_ordinary_simc_stage(*, stage_root, build, fresh_gear,
                 and row.get("game_build")==build and
                 row.get("character",{}).get("class")==request["class"] and
                 row.get("character",{}).get("spec")==request["spec"] and
+                row.get("character",{}).get("weapon_form")==effective["weapon_form"] and
                 row.get("target_ilevel")==request["target_ilevel"] and
                 row.get("season_candidate_provider")==
                     "EXPLICIT_SAME_BUILD_WAGO_DB2_V167_CANDIDATES" and
@@ -8987,6 +9000,14 @@ def _one_spec_source_G_probe_stage(*, stage_root, build, one_spec,
             request={"class":rep["character"]["class"],
                      "spec":rep["character"]["spec"],
                      "target_ilevel":rep["target_ilevel"]}
+            contracts=simc_representative.chooser.contracts
+            default=contracts.lookup(request["class"],request["spec"])
+            form=rep["character"].get("weapon_form")
+            need(default is not None and form in contracts.weapon_forms_for_spec(
+                request["class"],request["spec"]),
+                "V216_G_PROBE_UPSTREAM_WEAPON_FORM_INVALID")
+            if form!=default["weapon_form"]:
+                request["weapon_form"]=form
             source_contract=_one_spec_representative_stage_contract(
                 root=root,build=build,request=request,gear_bytes=gear_raw,
                 tier_bytes=tier_raw,source_receipt_bytes=receipt_raw,

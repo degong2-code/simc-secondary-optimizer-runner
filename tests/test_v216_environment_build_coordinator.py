@@ -1351,6 +1351,131 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
             self.assertEqual(after[0],baseline[0])
             self.assertNotEqual(after[1],baseline[1])
 
+    def test_frost_form_owns_separate_sealed_stage_and_probe(self):
+        import copy
+        import v098_target_user_scenario_bootstrap as bootstrap
+        import v139_pure_target_profile_composer as pure
+        import v294_dk_runeforge_selection as runes
+        from tests.test_v232_simc_only_ordinary_representative import make_frost_fixture
+        from tests.test_v229_simc_only_source_seed import BUILD,OLD,REVISION
+        from runner import v167_product_season_gear_adapter as provider
+        coordinator=v216
+        folder=self.root/"frost_source"
+        folder.mkdir()
+        files=make_frost_fixture()
+        for name,raw in files.items():
+            (folder/name).write_bytes(raw)
+        receipt=coordinator.simc_source.inventory(
+            files,simc_revision=REVISION,expected_build=BUILD,
+            previous_game_build=OLD,expected_git_blob={
+                k:coordinator.simc_source.git_blob(v) for k,v in files.items()})
+        (folder/coordinator.simc_source.RECEIPT).write_text(json.dumps(receipt),"utf8")
+        tier_candidate=coordinator.tier_simc_bridge.simc_tier.select(
+            seed_directory=folder,cls="deathknight",spec="frost",
+            set_option="season_token_test")
+        slots={9020:(5,4,4),9011:(9,4,4),9021:(6,4,4),
+               9022:(8,4,4),9023:(2,4,0),9024:(16,4,0),
+               9012:(11,4,0),9025:(11,4,0),9010:(17,2,8),
+               9033:(13,2,7),9034:(13,2,0),9035:(17,2,10)}
+        catalog={"schema":provider.SCHEMA,"season_build":BUILD,
+                 "status":"CURRENT_SEASON_CANDIDATE_SELECTION_ONLY",
+                 "no_old_catalog_seed":True,"item_count":len(slots),
+                 "role_counts":{"plain_representative_candidate":len(slots)},
+                 "not_certified":{"tier_four_set":True,"simc_item_effects":True},
+                 "new_native_calls":0,"new_api_calls":0,
+                 "items":[{"item_id":iid,"name":f"season_{iid}",
+                     "category":"plain_representative_candidate",
+                     "inventory_type":inv,"class_id":cls,"subclass_id":sub,
+                     "allowed_class_mask":32,"item_set_id":0,
+                     "source_kinds":["raid_journal"]}
+                     for iid,(inv,cls,sub) in sorted(slots.items())]}
+        gear=folder/"gear.json"
+        gear.write_text(json.dumps(catalog),encoding="utf8")
+        bridge=folder/"bridge.json"
+        bridge.write_text(json.dumps({"schema":coordinator.tier_simc_bridge.SCHEMA,
+             "game_build":BUILD,"season_membership_verified":False,
+             "environment_ready":False}),encoding="utf8")
+        root=folder/"stages"
+        root.mkdir()
+        args={"stage_root":root,"build":BUILD,
+              "seed_directory":folder,
+              "fresh_gear":{"candidate_path":str(gear)},
+              "tier_bridge":{"candidate_path":str(bridge)}}
+        request={"class":"deathknight","spec":"frost","target_ilevel":335}
+        def produce(form=None):
+            return coordinator._one_spec_ordinary_simc_stage(
+                **args,request={**request,**({"weapon_form":form} if form else {})})
+        with mock.patch.object(coordinator.tier_simc_bridge,"select_for_simc",
+                           return_value={"v231_candidate":tier_candidate}) as tier:
+            dual=produce()
+            default=produce("dual_one_hand")
+            two=produce("single_two_hand")
+            reused=produce("single_two_hand")
+            self.assertEqual(tier.call_count,2,(dual,default,two,reused))
+        self.assertEqual(dual["status"],
+                         "FRESH_ONE_SPEC_SIMC_G_SOURCE_CANDIDATE_PENDING_NATIVE",dual)
+        self.assertEqual(two["status"],dual["status"],two)
+        self.assertEqual(default["candidate_path"],dual["candidate_path"])
+        self.assertEqual(default["source_stage"]["status"],"REUSED_VERIFIED")
+        self.assertNotEqual(two["candidate_path"],dual["candidate_path"])
+        self.assertEqual(reused["candidate_path"],two["candidate_path"])
+        self.assertEqual(reused["source_stage"]["status"],"REUSED_VERIFIED")
+        self.assertEqual(two["selected_slot_count"],13)
+        self.assertEqual(dual["selected_slot_count"],14)
+        def probe(rep):
+            return coordinator._one_spec_source_G_probe_stage(
+                **args,one_spec=rep,character={"race":"human"})
+        p2=probe(two)
+        p1=probe(dual)
+        self.assertEqual(p2["status"],
+                 "FRESH_ONE_SPEC_PHYSICAL_G_PROFILE_PREPARED_NATIVE_PENDING",p2)
+        self.assertEqual(p1["status"],p2["status"],p1)
+        self.assertNotEqual(p1["profile_path"],p2["profile_path"])
+        self.assertNotIn("off_hand=",pathlib.Path(p2["profile_path"]).read_text("utf8"))
+        self.assertIn("off_hand=",pathlib.Path(p1["profile_path"]).read_text("utf8"))
+        self.assertEqual(probe(two)["source_stage"]["status"],"REUSED_VERIFIED")
+        for row in (dual,two,p1,p2):
+            self.assertFalse(row["environment_ready"])
+            self.assertEqual(row["native_calls"],0)
+            self.assertEqual(row["network_calls_by_stage"],0)
+        dual=json.loads(pathlib.Path(dual["candidate_path"]).read_text("utf8"))
+        two=json.loads(pathlib.Path(two["candidate_path"]).read_text("utf8"))
+        # Legacy/default candidate cannot stand in for the alternate profile.
+        settings=copy.deepcopy(pure.catalog())
+        settings["target_ilevel"]=335
+        bundle={"gear":{"season_build":BUILD},
+            "tier":{"retail_build":BUILD,"classes":{"deathknight":{
+                "pieces":tier_candidate["tier_piece_ids"]}}},"settings":settings}
+        def scope(candidate,form):
+            return bootstrap._verified_one_spec_G_profile_scope(
+                source_bundle=bundle,candidate=candidate,
+                selected_key=("deathknight","frost"),target_ilevel=335,
+                source_revision=REVISION,selected_weapon_form=form)
+        with self.assertRaisesRegex(ValueError,"WEAPON_FORM_DRIFT"):
+            scope(dual,"single_two_hand")
+        with self.assertRaisesRegex(ValueError,"WEAPON_FORM_DRIFT"):
+            scope(two,None)
+        chosen=scope(two,"single_two_hand")
+        char={"class":"deathknight","spec":"frost","race":"human","talents":"AAAA"}
+        trinkets=[{"slot":"trinket1","item_id":9040,"options":{}},
+                  {"slot":"trinket2","item_id":9041,"options":{}}]
+        profile,cfg,rows,groups,layout,F,tier,fifth=pure.v098_inputs(
+            char,trinkets,target_ilevel=335,season_override=chosen,
+            source_only_season_consumables=True,weapon_form="single_two_hand")
+        self.assertEqual(layout,"single_two_hand")
+        self.assertEqual(len(rows),15)
+        self.assertEqual(rows["main_hand"]["item_id"],9010)
+        self.assertNotIn("off_hand",rows)
+        self.assertNotIn("off_hand=",profile)
+        def require(ok,message):
+            if not ok:raise ValueError(message)
+        runes.apply(rows=rows,selection={"main_hand":3368},class_name="deathknight",
+                    weapon_form=layout,need=require)
+        self.assertEqual(rows["main_hand"]["options"]["enchant_id"],"3368")
+        with self.assertRaisesRegex(ValueError,"OFFHAND_REQUIRES_DUAL"):
+            runes.apply(rows=rows,selection={"off_hand":3370},
+                        class_name="deathknight",weapon_form=layout,need=require)
+
     def test_v233_G_probe_is_staged_reused_and_tamper_rejected_without_native(self):
         # Exercise actual v229 + v231 + v232 + v233 replay, not a new
         # equipment calculator. Only the existing v251 roster bridge is

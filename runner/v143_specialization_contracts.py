@@ -207,6 +207,45 @@ def lookup(class_name,specialization):
     """Return a stable contract, or None for a not-yet-migrated spec."""
     return CONTRACTS.get(class_name+"/"+specialization)
 
+# Additional normal DPS weapon layouts, separate from the historical default.
+# Values are source-selection subclass preferences for the alternate form,
+# not an exhaustive proficiency/loot table or a Native admission. In
+# particular do not infer mixed Titan's Grip/one-hand layouts from equipability.
+ALTERNATE_WEAPON_FORMS={
+    "deathknight/frost":{"single_two_hand":(8,1,5,6)},
+    "monk/windwalker":{"dual_one_hand":(13,7,4,0)},
+    "druid/balance":{"single_two_hand":(10,5,6)},
+    "evoker/devastation":{"single_two_hand":(10,8,5,1)},
+    "mage/arcane":{"single_two_hand":(10,)},
+    "mage/fire":{"single_two_hand":(10,)},
+    "mage/frost":{"single_two_hand":(10,)},
+    "priest/shadow":{"single_two_hand":(10,)},
+    "shaman/elemental":{"single_two_hand":(10,5,1)},
+    "warlock/affliction":{"single_two_hand":(10,)},
+    "warlock/demonology":{"single_two_hand":(10,)},
+    "warlock/destruction":{"single_two_hand":(10,)},
+}
+
+def weapon_forms_for_spec(class_name,specialization):
+    """Default first; other source-supported topology candidates next."""
+    base=lookup(class_name,specialization)
+    if base is None:return ()
+    return (base["weapon_form"],*ALTERNATE_WEAPON_FORMS.get(
+        class_name+"/"+specialization,{}))
+
+def resolve_weapon_contract(class_name,specialization,weapon_form=None):
+    """Explicit nondefault form never mutates the default contract.
+
+    This is a source/profile construction capability, not permission to skip
+    the installed layout, exact numeric ownership or Native requirements.
+    """
+    base=lookup(class_name,specialization)
+    if base is None:return None
+    if weapon_form is None or weapon_form==base["weapon_form"]:return base
+    if type(weapon_form) is not str or weapon_form not in weapon_forms_for_spec(
+            class_name,specialization):return None
+    return {**base,"weapon_form":weapon_form}
+
 def validate_contracts():
     """Cheap offline invariant, without season records or external sources."""
     assert set(SELECTED_WEAPON_INVENTORY)==set(WEAPON_FORMS)
@@ -221,4 +260,9 @@ def validate_contracts():
         assert info["primary"] in ("intellect","strength","agility")
         assert info["role"] in ("spell","attack","tank","heal")
         assert info["weapon_form"] in WEAPON_FORMS
+    assert set(ALTERNATE_WEAPON_FORMS)<=set(CONTRACTS)
+    for key,alternates in ALTERNATE_WEAPON_FORMS.items():
+        assert CONTRACTS[key]["weapon_form"] not in alternates
+        assert set(alternates)<=set(WEAPON_FORMS)
+        assert all(p and len(p)==len(set(p)) for p in alternates.values())
     return True

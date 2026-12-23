@@ -61,7 +61,8 @@ def build(*, source_directory, tier_candidate, representative_candidate,
             tier_candidate=tier_candidate,
             target_ilevel=representative_candidate["target_ilevel"],
             max_source_distance=window["distance"],
-            season_gear_db=season_gear_db)
+            season_gear_db=season_gear_db,
+            weapon_form=representative_candidate["character"].get("weapon_form"))
     except (ordinary.SourceRepresentativeBlocked,ValueError,KeyError,
             TypeError,OSError) as exc:
         raise ProbeBlocked("V233_REGENERATED_SIMC_SOURCE_REJECTED") from exc
@@ -75,7 +76,8 @@ def _render_verified_candidate(rebuilt,*,race,level=None,talents=None):
     character=rebuilt["character"]
     class_name=character["class"]
     spec_name=character["spec"]
-    contract=contracts.lookup(class_name,spec_name)
+    contract=contracts.resolve_weapon_contract(
+        class_name,spec_name,character.get("weapon_form"))
     need(contract is not None and len(contracts.CONTRACTS)==26,
          "V233_26_DPS_CONTRACT_REQUIRED")
     need(type(race) is str and RACE.fullmatch(race) is not None and
@@ -93,7 +95,9 @@ def _render_verified_candidate(rebuilt,*,race,level=None,talents=None):
          all(type(i) is int and i>0 for i in slots.values()) and
          len(slots)==len(set(slots.values())) and
          set(slots)<=set(contracts.SLOT_ORDER) and
-         not set(slots)&{"trinket1","trinket2"},
+         not set(slots)&{"trinket1","trinket2"} and
+         set(slots)&contracts.WEAPON_SLOTS==set(
+             contracts.WEAPON_FORMS[contract["weapon_form"]]),
          "V233_REPRESENTATIVE_G_SLOTS_INVALID")
     ilvl=rebuilt["target_ilevel"]
     lines=["# v233 generated, SimC-only physical G measurement candidate",

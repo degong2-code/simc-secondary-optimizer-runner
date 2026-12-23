@@ -109,7 +109,8 @@ def _source_scope_diagnostic(provider, display_season_id):
 
 
 def find_candidate(*, seed_directory, tier_candidate, target_ilevel,
-                   max_source_distance=MAX_DISTANCE, season_gear_db=None):
+                   max_source_distance=MAX_DISTANCE, season_gear_db=None,
+                   weapon_form=None):
     """Source-only deterministic G-work precursor, Native0 and cache0.
 
     The distance of ordinary item's *unscaled source level* from the tier's
@@ -134,7 +135,7 @@ def find_candidate(*, seed_directory, tier_candidate, target_ilevel,
          "V232_UNPROMOTED_V231_SOURCE_TIER_REQUIRED")
     cl=tier_candidate["class"]
     sp=tier_candidate["spec"]
-    contract=chooser.contracts.lookup(cl,sp)
+    contract=chooser.contracts.resolve_weapon_contract(cl,sp,weapon_form)
     need(contract is not None, "V232_DPS_SPEC_REQUIRED")
     receipt,groups=tier_join.read_receipt(seed_directory)
     need(receipt["receipt_sha256"]==tier_candidate[

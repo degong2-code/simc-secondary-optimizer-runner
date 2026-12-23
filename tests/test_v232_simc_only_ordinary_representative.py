@@ -67,6 +67,21 @@ def make_fixture(*,omit=None,wrong_weapon=False,quality_error=False,
     return src
 
 
+def make_frost_fixture():
+    files=make_fixture()
+    files["item_set_bonus.inc"]=raw_fixture(set_class=6)["item_set_bonus.inc"]
+    raw=files["item_data.inc"].decode().replace("0x2,","0x20,")
+    # Two valid 1H, one existing valid 2H sword, and an invalid DK staff.
+    extra=(item_row(9033,13,2,7,mask="0x20")+
+           item_row(9034,13,2,0,mask="0x20")+
+           item_row(9035,17,2,10,mask="0x20"))
+    raw=raw.replace("dbc_item_data_t, 18>","dbc_item_data_t, 21>").replace(
+        "} };\nstatic const std::array<util::span",
+        extra+"} };\nstatic const std::array<util::span")
+    files["item_data.inc"]=raw.encode()
+    return files
+
+
 class SourceOnlyRepresentativeTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
@@ -119,6 +134,83 @@ class SourceOnlyRepresentativeTests(unittest.TestCase):
         self.assertFalse(row["environment_ready"])
         self.assertEqual(row["native_calls"],0)
         self.assertEqual(row["cache_mutations"],0)
+
+    def test_frost_alternate_form_replays_and_serializes_the_exact_topology(self):
+        from runner import v233_source_only_G_probe_profile as probe
+        files=make_frost_fixture()
+        self.seed_files(files,cls="deathknight",spec="frost")
+        def plan(form=None):
+            return builder.find_candidate(seed_directory=self.folder,
+                tier_candidate=self.tier,target_ilevel=335,weapon_form=form)
+        dual=plan()
+        self.assertEqual(dual,plan("dual_one_hand"))
+        self.assertEqual(dual["selected_weapons"],{"main_hand":9033,"off_hand":9034})
+        two=plan("single_two_hand")
+        self.assertEqual(two["selected_weapons"],{"main_hand":9010})
+        self.assertEqual(len(two["selected_G_slot_ids"]),13)
+        self.assertEqual(len(dual["selected_G_slot_ids"]),14)
+        self.assertEqual({k:v for k,v in two["selected_G_slot_ids"].items()
+                          if k!="main_hand"},
+                         {k:v for k,v in dual["selected_G_slot_ids"].items()
+                          if k not in ("main_hand","off_hand")})
+        self.assertNotEqual(dual["receipt_sha256"],two["receipt_sha256"])
+        self.assertIsNone(two["G"])
+        self.assertFalse(two["environment_ready"])
+        self.assertEqual(two["native_calls"],0)
+        text,proof=probe.build(source_directory=self.folder,
+            tier_candidate=self.tier,representative_candidate=two,race="human")
+        self.assertIn("main_hand=simc_source_9010,id=9010",text)
+        self.assertNotIn("off_hand=",text)
+        self.assertEqual(proof["selected_G_slot_ids"],two["selected_G_slot_ids"])
+        with self.assertRaisesRegex(ValueError,"DPS_SPEC_REQUIRED"):
+            plan("ranged")
+        # Even if an attacker re-hashes a cross-form candidate, the replay
+        # must reproduce the exact selected physical slots, not accept it.
+        forged=copy.deepcopy(two)
+        forged["character"]["weapon_form"]="dual_one_hand"
+        forged["receipt_sha256"]=seed.digest(seed.canonical(
+            {k:v for k,v in forged.items() if k!="receipt_sha256"}).encode())
+        with self.assertRaisesRegex(ValueError,"REPLAY_DRIFT"):
+            probe.build(source_directory=self.folder,tier_candidate=self.tier,
+                        representative_candidate=forged,race="human")
+
+    def test_alternate_form_contract_preserves_defaults_and_validates_subclasses(self):
+        chooser=builder.chooser
+        contracts=chooser.contracts
+        self.assertTrue(contracts.validate_contracts())
+        self.assertEqual(len(contracts.CONTRACTS),26)
+        for key,base in contracts.CONTRACTS.items():
+            cls,spec=key.split("/")
+            forms=contracts.weapon_forms_for_spec(cls,spec)
+            self.assertEqual(forms[0],base["weapon_form"])
+            self.assertIs(contracts.resolve_weapon_contract(cls,spec),base)
+            self.assertIs(contracts.resolve_weapon_contract(cls,spec,forms[0]),base)
+            for form in forms[1:]:
+                self.assertEqual(contracts.resolve_weapon_contract(cls,spec,form),
+                                 {**base,"weapon_form":form})
+                self.assertEqual(base["weapon_form"],forms[0])
+        def weapon(i,inv,sub,primary):
+            return {"item_id":i,"category":"plain_representative_candidate",
+                    "inventory_type":inv,"class_id":2,"subclass_id":sub,
+                    "stat_modifier_codes":[primary],"allowed_class_mask":1}
+        # Different forms/primary stats share the original chooser; a staff
+        # is not a valid Frost DK 2H, nor a sword a mage 2H.
+        db={"items":[weapon(1,17,10,4),weapon(2,17,8,4),
+                     weapon(3,13,7,3),weapon(4,13,13,3),
+                     weapon(5,17,10,5),weapon(6,17,8,5)]}
+        self.assertEqual(chooser.shape_weapons(db,"single_two_hand",1,
+            spec_key="deathknight/frost"),{"main_hand":2})
+        self.assertEqual(chooser.shape_weapons(db,"dual_one_hand",1,
+            spec_key="monk/windwalker"),{"main_hand":4,"off_hand":3})
+        for spec in ("mage/frost","shaman/elemental","warlock/demonology",
+                     "druid/balance","evoker/devastation","priest/shadow"):
+            self.assertEqual(chooser.shape_weapons(db,"single_two_hand",1,
+                spec_key=spec),{"main_hand":5})
+        for spec,form in (("rogue/assassination","single_two_hand"),
+                          ("warrior/fury","dual_one_hand"),
+                          ("deathknight/unholy","dual_one_hand")):
+            with self.assertRaisesRegex(ValueError,"WEAPON_SPEC_CONTRACT_MISMATCH"):
+                chooser.shape_weapons(db,form,1,spec_key=spec)
 
     def test_alternate_fifth_flows_to_G_and_user_profile(self):
         from runner import v233_source_only_G_probe_profile as probe

@@ -153,8 +153,8 @@ def shape_weapons(db,weapon_form,class_mask,*,spec_key,
     need(type(class_mask) is int and class_mask>0 and
          class_mask&(class_mask-1)==0,"WEAPON_CLASS_MASK_INVALID")
     cls,spec=spec_key.split("/")
-    contract=contracts.lookup(cls,spec)
-    need(contract is not None and contract["weapon_form"]==weapon_form,
+    contract=contracts.resolve_weapon_contract(cls,spec,weapon_form)
+    need(contract is not None,
          "WEAPON_SPEC_CONTRACT_MISMATCH")
     primary=PRIMARY_STAT_CODES[contract["primary"]]
     def allowed(x):
@@ -183,8 +183,9 @@ def shape_weapons(db,weapon_form,class_mask,*,spec_key,
         if x["category"]=="plain_representative_candidate"
         and x["class_id"]==4 and x["inventory_type"]==23
         and x["subclass_id"]==0]
-    prefs=SPEC_SUBCLASS_PREFS.get(
-        spec_key,FORM_SUBCLASS_PREFS[weapon_form])
+    prefs=contracts.ALTERNATE_WEAPON_FORMS.get(spec_key,{}).get(weapon_form)
+    if prefs is None:
+        prefs=SPEC_SUBCLASS_PREFS.get(spec_key,FORM_SUBCLASS_PREFS[weapon_form])
     def candidates(rows,preferred=prefs):
         valid=[x for x in rows if x["subclass_id"] in preferred
                and weapon_subclass_compatible(spec_key,x)
@@ -229,11 +230,11 @@ def shape_weapons(db,weapon_form,class_mask,*,spec_key,
         weapon["off_hand"]=values[0]
     return weapon
 
-def select_class_spec(db,tier,cls,spec):
+def select_class_spec(db,tier,cls,spec,*,weapon_form=None):
     db=gear.validate(db)
     need(tier.get("retail_build")==db["season_build"],
          "GEAR_AND_TIER_BUILD_MISMATCH")
-    contract=contracts.lookup(cls,spec)
+    contract=contracts.resolve_weapon_contract(cls,spec,weapon_form)
     need(contract is not None,"26_DPS_SPEC_CONTRACT_REQUIRED")
     info=tier["classes"].get(cls)
     need(type(info) is dict,"TIER_CLASS_MISSING")
