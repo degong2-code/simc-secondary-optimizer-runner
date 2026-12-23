@@ -199,7 +199,7 @@ class SharedCodeFingerprint(unittest.TestCase):
         import v098_target_user_scenario_bootstrap as bootstrap
         runner=pathlib.Path(profile.__file__).resolve().parent
         eligible=(sys.implementation.name=="cpython" and
-                  tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5)))
+                  tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5),(3,13,2)))
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp);base,overlay,review,candidate=fixture(root)
             expected=read(root)
@@ -258,7 +258,7 @@ class SharedCodeFingerprint(unittest.TestCase):
         import ssfindout_addon_a as addon
         import v106_user_session_controller as core
         eligible=(sys.implementation.name=="cpython" and
-                  tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5)))
+                  tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5),(3,13,2)))
         with tempfile.TemporaryDirectory() as tmp:
             sessions=pathlib.Path(tmp)
             root=sessions/"_fresh_season_sources"/("wago_"+BUILD)
@@ -326,6 +326,58 @@ class SharedCodeFingerprint(unittest.TestCase):
                 self.assertEqual(parsed.call_count,2*count)
 
 
+    def test_physical_read_contract_exact_seal_drift_and_formula_fallback(self):
+        import ssfindout_selected_item_projection as projection
+        # Produce the existing contract/receipt with unmodified producer and
+        # verify it through the exact new read-only consumer.
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);data=root/"item_data.inc"
+            data.write_bytes(b"synthetic item data\n"*1024)
+            kw=dict(root=root,build=BUILD,
+                    request={"class":"mage","spec":"frost","target_ilevel":334},
+                    gear_bytes=b"gear",tier_bytes=b"tier",source_receipt_bytes=b"seed",item_data=data)
+            original=owner._one_spec_representative_stage_contract(**kw)
+            def execute():
+                out=root/original["outputs"]["candidate"]
+                out.parent.mkdir(parents=True,exist_ok=True);out.write_bytes(b"{}")
+            receipt=engine.execute_stage(**original,root=root,execute=execute)
+            with mock.patch.object(fast.ast,"parse",wraps=fast.ast.parse) as parsed:
+                actual=projection._physical_read_contract(**kw)
+                self.assertEqual(actual,original)
+                self.assertEqual(engine.verify_stage(root=root,**actual)["receipt_sha256"],
+                                 receipt["receipt_sha256"])
+                if (sys.implementation.name=="cpython" and
+                        tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5),(3,13,2))):
+                    # CPython 3.12 inspect.getsource(class) itself parses the
+                    # owner module; the 57 dependency observations do not.
+                    self.assertLessEqual(parsed.call_count,1)
+            # A mismatched formula, even with unchanged raw data, routes to
+            # the original producer. The pinned formula is not an admission.
+            with mock.patch.object(projection,"_PHYSICAL_CONTRACT_FORMULAS",
+                    (("_physical_G_stage_code_sha256","0"*64),)), \
+                 mock.patch.object(fast,"module_dependency_fingerprint",
+                    side_effect=AssertionError("guard must use original producer")):
+                self.assertEqual(projection._physical_read_contract(**kw),original)
+            for field,value in (("gear_bytes",b"other"),("tier_bytes",b"other"),
+                                ("source_receipt_bytes",b"other")):
+                changed={**kw,field:value}
+                actual=projection._physical_read_contract(**changed)
+                self.assertEqual(actual,owner._one_spec_representative_stage_contract(**changed))
+                self.assertNotEqual(actual,original)
+                with self.assertRaises(engine.StageExecutionBlocked):
+                    engine.verify_stage(root=root,**actual)
+            data.write_bytes(b"changed")
+            actual=projection._physical_read_contract(**kw)
+            self.assertEqual(actual,owner._one_spec_representative_stage_contract(**kw))
+            self.assertNotEqual(actual,original)
+            with self.assertRaises(engine.StageExecutionBlocked):
+                engine.verify_stage(root=root,**actual)
+            # Unrecognized interpreter still computes exact current imports.
+            with mock.patch.object(profile.sys,"version_info",(3,99,0)), \
+                 mock.patch.object(fast.ast,"parse",wraps=fast.ast.parse) as parsed:
+                self.assertEqual(projection._physical_read_contract(**kw),actual)
+                self.assertGreater(parsed.call_count,0)
+
     def test_release_owned_profile_observations_match_original_ast(self):
         # Check the actual embedded records, not a reconstructed helper memo.
         # Future changed code is deliberately a miss; all still-exact rows
@@ -368,7 +420,7 @@ class SharedCodeFingerprint(unittest.TestCase):
                 self.assertEqual(actual,expected)
                 self.assertEqual(reads.call_count,expected['module_count'])
                 if (sys.implementation.name=="cpython" and
-                    tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5))):
+                    tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5),(3,13,2))):
                     self.assertLess(parsed.call_count,expected['module_count'])
         finally:profile._code_contract.cache_clear()
 

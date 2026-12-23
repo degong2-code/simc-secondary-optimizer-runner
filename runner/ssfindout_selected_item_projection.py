@@ -87,6 +87,72 @@ def _project(raw, build, ids, raw_sha):
             "full_generated_item_rows_scanned": total}
 
 
+# These two producer formulas are themselves inputs of the installed v232
+# receipt. Never edit them merely to optimize this read-only replay.
+# A changed formula must use its current original producer, not this mirror.
+_PHYSICAL_CONTRACT_FORMULAS = (
+    ("_physical_G_stage_code_sha256",
+     "1e0e71aa349b5d835a27ae2fb3be2277a8e73f6fe3839fc45ae21ac77a816f4c"),
+    ("_one_spec_representative_stage_contract",
+     "8eb906f4a491b465c1989d3608f4ffdc94f7ead11d4777fde46696bdeb1d5dbc"),
+)
+
+
+def _physical_read_contract(*, root, build, request, gear_bytes,
+                            tier_bytes, source_receipt_bytes, item_data):
+    """Read-only v232 contract replay: exact current inputs and import graph."""
+    import hashlib
+    import inspect
+    from ssfindout_code_fingerprint import module_dependency_fingerprint
+    from v218_v098_profile_stage_adapter import _profile_import_memo
+
+    def original():
+        return owner._one_spec_representative_stage_contract(
+            root=root, build=build, request=request, gear_bytes=gear_bytes,
+            tier_bytes=tier_bytes, source_receipt_bytes=source_receipt_bytes,
+            item_data=item_data)
+
+    try:
+        if any(owner.digest(inspect.getsource(getattr(owner, name)).encode("utf8")) != sha
+               for name, sha in _PHYSICAL_CONTRACT_FORMULAS):
+            return original()
+    except (OSError, TypeError, AttributeError):
+        return original()
+
+    # Keep the original independent read of the item data. In particular,
+    # never substitute the caller's already observed raw SHA or receipt input.
+    owner.need(item_data.is_file() and not item_data.is_symlink(),
+               "V216_ONE_SPEC_ITEM_DATA_MISSING_OR_UNSAFE")
+    with item_data.open("rb") as stream:
+        item_sha = hashlib.file_digest(stream, "sha256").hexdigest()
+    key = owner.digest(owner.canonical({"game_build": build,
+        "request": request}).encode("utf8"))[:16]
+    modules = [owner.tier_simc_bridge, owner.tier_simc_bridge.simc_tier,
+        owner.simc_source, owner.simc_representative, owner.simc_representative.metadata,
+        owner.simc_representative.chooser, owner.product_gear_db, owner.stage_engine,
+        owner.season_budget_contract]
+    owners = [owner.EnvironmentBuildBlocked, owner.need, owner.canonical, owner.digest,
+        owner._immutable_G_derived_stage_contract, owner._physical_G_stage_code_sha256,
+        owner._one_spec_representative_stage_contract, owner._one_spec_ordinary_simc_stage]
+    imported = module_dependency_fingerprint(
+        [pathlib.Path(module.__file__) for module in modules],
+        parsed_imports=_profile_import_memo(pathlib.Path(owner.__file__).resolve().parent))
+    code_sha = owner.digest(owner.canonical({
+        "schema": "physical_G_stage_code_identity_v1",
+        "owner_functions": {fn.__name__: owner.digest(inspect.getsource(fn).encode("utf8"))
+                            for fn in owners},
+        "imported_modules_sha256": imported["sha256"]}).encode("utf8"))
+    return owner._immutable_G_derived_stage_contract(root, {
+        "stage_id": "fresh-one-spec-generic-G-representative-" + key,
+        "stage_version": "v251-v232-generic-G-physical-v1",
+        "inputs": {"game_build": build, "request": request,
+                   "gear_sha256": owner.digest(gear_bytes),
+                   "tier_sha256": owner.digest(tier_bytes),
+                   "seed_receipt_sha256": owner.digest(source_receipt_bytes),
+                   "simc_item_data_sha256": item_sha, "code_sha256": code_sha},
+        "outputs": {"candidate": "source/v265_one_spec_generic_G_representative_" + key + ".json"}})
+
+
 def try_read(*, directory, item_ids, environment_result, stage_root,
              installed_scope, verified_stage_anchor, build, revision):
     """Return None on ineligibility. Caller owns authoritative fallback.
@@ -141,7 +207,7 @@ def try_read(*, directory, item_ids, environment_result, stage_root,
                seed.git_blob(raw) == meta["git_blob_sha1"])
         req = {"class":rep["character"]["class"], "spec":rep["character"]["spec"],
                "target_ilevel":rep["target_ilevel"]}
-        contract = owner._one_spec_representative_stage_contract(
+        contract = _physical_read_contract(
             root=root, build=build, request=req, gear_bytes=seed.bounded_read(gear, 12_000_000),
             tier_bytes=seed.bounded_read(tier, 12_000_000), source_receipt_bytes=receipt_raw,
             item_data=directory/"item_data.inc")

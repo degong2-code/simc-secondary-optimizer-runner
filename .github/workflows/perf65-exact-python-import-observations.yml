@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
@@ -23,7 +23,7 @@ jobs:
       - name: Exact original AST observations and full dependency graphs
         shell: bash
         env:
-          PYTHONPATH: runner
+          PYTHONPATH: ${{ runner.os == 'Windows' && 'runner;addons' || 'runner:addons' }}
         run: |
           python - <<'PY'
           import ast, base64, hashlib, json, pathlib, sys, zlib
@@ -53,7 +53,7 @@ jobs:
               memo[path]=(sha,tuple(names))
           assert len(index)==184,len(index)
           graphs={
-              "profile":[profile,owner], # replaced below with real v218/v113 entries
+              "profile":[profile], # real v218/v113 entries selected below
               "a7":[owner.a7_source_contract,owner.source_gear_pool,owner.product_gear_db,engine],
               "effect":[owner.bonus_effect_review,owner.product_gear_db,owner.source_gear_pool,engine],
               "physical_G":[owner.tier_simc_bridge,owner.tier_simc_bridge.simc_tier,owner.simc_source,owner.simc_representative,owner.simc_representative.metadata,owner.simc_representative.chooser,owner.product_gear_db,engine,owner.season_budget_contract],
@@ -71,5 +71,5 @@ jobs:
       - name: Existing focused graph and fallback regressions
         shell: bash
         env:
-          PYTHONPATH: runner
+          PYTHONPATH: ${{ runner.os == 'Windows' && 'runner;addons' || 'runner:addons' }}
         run: python -m unittest discover -s tests -p test_perf29_shared_code_fingerprint.py -v
