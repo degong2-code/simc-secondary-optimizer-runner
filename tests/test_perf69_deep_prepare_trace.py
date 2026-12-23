@@ -127,29 +127,19 @@ class DeepPrepare(unittest.TestCase):
         Connected.setUpClass()
         try:
             c=Connected()
-            # Diagnose an unexpected fallback before instrumenting the same scope.
-            # Capture only synthetic fixture exception sites in the existing projection.
-            misses=[]
-            def observer(frame,event,arg):
-                if frame.f_globals.get("__name__") == item_projection.__name__:
-                    if event=="exception":
-                        typ,exc,_=arg
-                        misses.append((frame.f_code.co_name,frame.f_lineno,typ.__name__,str(exc)[:180]))
-                    return observer
-                return None
-            def read_projection():
-                return item_projection.try_read(directory=c.d,item_ids=c.ids,
+            # Confirm the exact real producer path works without instrumentation.
+            self.assertEqual(c.d,c.d.resolve(strict=True))
+            def read_projection(directory):
+                return item_projection.try_read(directory=directory,item_ids=c.ids,
                     environment_result=c.env,stage_root=c.root,installed_scope=c.scope,
                     verified_stage_anchor=c.anchor,build=c.scope["game_build"],revision=c.scope["simc_revision"])
-            raw=read_projection()
-            if raw is None:
-                prior=sys.gettrace()
-                try:
-                    sys.settrace(observer)
-                    read_projection()
-                finally:
-                    sys.settrace(prior)
-            self.assertIsNotNone(raw,("UNINSTRUMENTED_PROJECTION_FALLBACK",misses))
+            raw=read_projection(c.d)
+            self.assertIsNotNone(raw,"UNINSTRUMENTED_CANONICAL_PROJECTION_FALLBACK")
+            # An alternate lexical route remains ineligible, even if it resolves
+            # to the same fixture directory. Do not weaken the original guard.
+            alternate=c.d.parent/".."/"source"/c.d.name
+            self.assertEqual(alternate.resolve(strict=True),c.d)
+            self.assertIsNone(read_projection(alternate))
             baseline=c.read(c.anchor)
             self.assertEqual(raw,baseline)
             with trace.capture() as t:

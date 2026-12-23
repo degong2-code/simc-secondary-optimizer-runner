@@ -19,7 +19,9 @@ class Connected(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp=tempfile.TemporaryDirectory()
-        cls.root=pathlib.Path(cls.tmp.name)/("wago_"+BUILD)
+        # Production v216 emits canonical paths; Windows TEMP can contain an
+        # 8.3 alias or other noncanonical spelling. Keep the source guard strict.
+        cls.root=pathlib.Path(cls.tmp.name).resolve(strict=True)/("wago_"+BUILD)
         cls.root.mkdir()
         cls.d=cls.root/"source"/"v256_full_pinned_simc"
         source=make_fixture()

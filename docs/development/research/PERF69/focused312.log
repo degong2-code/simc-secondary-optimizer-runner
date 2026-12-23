@@ -7,8 +7,15 @@ test_real_selected_projection_exact_output_and_raw_drift (tests.test_perf69_deep
 test_real_source_cohort_equal_and_failure_observed (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_real_source_cohort_equal_and_failure_observed) ... ok
 test_reserved_tool_conflict_and_unsupported_skip (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_reserved_tool_conflict_and_unsupported_skip) ... ok
 test_worker_failure_and_lock_contention_still_same_contract (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_worker_failure_and_lock_contention_still_same_contract) ... ok
+test_bad_stage_output_has_cheap_fallback (tests.test_joint_static_projection.Connected.test_bad_stage_output_has_cheap_fallback) ... ok
+test_connected_exact_result_and_geometry (tests.test_joint_static_projection.Connected.test_connected_exact_result_and_geometry) ... ok
+test_historical_input_mismatch_fallback (tests.test_joint_static_projection.Connected.test_historical_input_mismatch_fallback) ... ok
+test_no_anchor_and_wrong_anchor_skip_fingerprint (tests.test_joint_static_projection.Connected.test_no_anchor_and_wrong_anchor_skip_fingerprint) ... ok
+test_projection_scope_guard (tests.test_joint_static_projection.Connected.test_projection_scope_guard) ... ok
+test_raw_tamper_does_not_bypass_original_failure (tests.test_joint_static_projection.Connected.test_raw_tamper_does_not_bypass_original_failure) ... ok
+test_without_enchant_consumer_and_all_missing (tests.test_joint_static_projection.Connected.test_without_enchant_consumer_and_all_missing) ... ok
 
 ----------------------------------------------------------------------
-Ran 9 tests in 2.277s
+Ran 16 tests in 4.955s
 
 OK
