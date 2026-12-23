@@ -1074,6 +1074,7 @@ body[data-lab194-has-run="false"] #view-results #lab62-run-card{display:none}
 .history-inline-detail #design-history-detail>.btn{justify-self:end}.history-inline-detail #design-history-detail>.hint{grid-column:1/-1}
 .history-icons{flex-wrap:wrap;min-width:0;gap:3px}
 .history-craft-pair{display:inline-flex;align-items:center;gap:2px;white-space:nowrap;margin-left:4px}
+.history-special-items{display:inline-flex;align-items:center;flex-wrap:wrap;gap:3px;min-width:0;max-width:100%;padding-inline-start:5px;margin-inline-start:3px;border-inline-start:1px solid var(--edge)}
 .history-stat-tile{color:var(--history-stat-color);font-size:12px;font-weight:650;background:color-mix(in srgb,var(--history-stat-color) 12%,var(--input));border-color:color-mix(in srgb,var(--history-stat-color) 45%,var(--softedge))}
 .history-craft-pair .history-stat-tile{color:var(--ink);background:var(--input);border-color:var(--softedge)}
 .history-stat-tile:focus-visible,.history-icon:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

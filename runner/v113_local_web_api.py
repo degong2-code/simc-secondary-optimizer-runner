@@ -3851,6 +3851,8 @@ class LocalJobs:
                   if type(trinkets) is list and len(trinkets)<=2 else [])
             result[slot]=item(rows[0].get("item_id")) if len(rows)==1 else missing()
         crafted=user.get("embellishments")
+        gear_slots={"head","neck","shoulders","back","chest","wrists","hands",
+                    "waist","legs","feet","finger1","finger2","main_hand","off_hand"}
         # These slots describe explicit crafted rows only. Inherent effects
         # on other selected equipment cannot be inferred from user intent.
         for i in range(2):
@@ -3863,9 +3865,28 @@ class LocalJobs:
                     opts=crafted[i].get("options")
                     if type(opts) is dict:
                         result[key]=token(opts.get("embellishment"))
-        return {"source":"SEALED_USER_INTENT",
-                "embellishment_scope":"EXPLICIT_CRAFTED_ROWS_ONLY",
-                "choices":result}
+                        slot=crafted[i].get("slot")
+                        if type(slot) is str and slot in gear_slots:
+                            result[key]["slot"]=slot
+        preview={"source":"SEALED_USER_INTENT",
+                 "embellishment_scope":"EXPLICIT_CRAFTED_ROWS_ONLY",
+                 "choices":result}
+        # Project only sealed slot/ID pairs, not the full gear options.
+        # Missing or malformed historical lists are not evidence of no gear.
+        special=user.get("special_items")
+        if type(special) is list and len(special)<=len(gear_slots):
+            selected=[];seen=set()
+            for row in special:
+                if type(row) is not dict:
+                    break
+                slot=row.get("slot");item_id=row.get("item_id")
+                if (type(slot) is not str or slot not in gear_slots or slot in seen
+                        or type(item_id) is not int or not 0<item_id<=999999999):
+                    break
+                seen.add(slot);selected.append({"slot":slot,"item_id":item_id})
+            else:
+                preview["special_items"]=selected
+        return preview
 
     @staticmethod
     def history_allocation_preview(first, ratings):
@@ -6928,6 +6949,17 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 for i,roles in official_ko_env.preparation_display_roles(
                     loadouts,game_build,target_ilevel).items():
                     for role in roles:add_choice(i,role)
+                # Exact source-identified optional choices already shown in the
+                # menus also need their media, even before installed admission.
+                optional_source=loadouts.get("optional_preparation_source") or {}
+                if (preparation_scope_observed
+                        and optional_source.get("schema")=="v113_common_optional_preparation_v1"
+                        and optional_source.get("game_build")==game_build
+                        and optional_source.get("status")=="SOURCE_IDENTIFIED_PREPARATION_ONLY"
+                        and optional_source.get("user_selectable") is False):
+                    for row in optional_source.get("items",[]):
+                        if row.get("kind") in ("food","potion"):
+                            add_choice(row.get("item_id"),row["kind"])
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 pass
             for row in (gear.get("embellishments") or {}).values():

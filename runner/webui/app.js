@@ -2175,6 +2175,7 @@ async function refreshOfficialEquipmentIcons(gear,{completeWorklist=false}={}){
     if(namesChanged)equipmentChoicesByCatalog.delete(state.seasonGear);
     syncSearchChoices();
     drawInlineEquipment();
+    if(currentView==="history"&&designUi.ready&&designUi.hydrated)designRenderHistory();
     showMenuPresentationCoverage(scopedCoverage,"표시 자료 확인 범위 미보고");
     return scopedCoverage;
   }catch{
@@ -14089,7 +14090,7 @@ function designChoice(row,key){
   // No explicit crafted row does not prove an absent inherent embellishment.
   if(x.state==="NO_REQUESTED_CRAFTED_ROW")return {value:"제작 행 없음 · 고유 장식 미확인",state:"unknown",known:false};
   if(Number.isSafeInteger(x.item_id)&&x.item_id>0)return {value:"ItemID "+x.item_id,state:"id",id:x.item_id,known:true};
-  if(typeof x.token==="string"&&/^[A-Za-z0-9_]{1,90}$/.test(x.token))return {value:x.token,state:"id",known:true};
+  if(typeof x.token==="string"&&/^[A-Za-z0-9_]{1,90}$/.test(x.token))return {value:x.token,token:x.token,slot:x.slot,state:"id",known:true};
   return null;
 }
 // Lab212: saved observed options take precedence over the requested flask tile.
@@ -14099,19 +14100,57 @@ function historyStatTile(index,rating,title){
   tile.style.setProperty("--history-stat-color",color);tile.dataset.stat=key;
   tile.title=title||label+" +"+number(rating);tile.setAttribute("aria-label",tile.title);tile.tabIndex=0;return tile;
 }
+// Presentation only: exact saved token -> same-season physical item. Do not
+// derive a flask from its stat, a potion from today's default, or a material
+// from the selected character. No additional history reads or Native calls.
+function designHistoryTokenItem(row,key,token){
+  if(typeof token!=="string"||!row?.game_build||["disabled","source_default"].includes(token))return null;
+  const build=row.game_build,c=state.oilCatalog,gear=state.seasonGear;
+  let ids=[];
+  if(key==="flask"&&c?.schema==="v113_verified_installed_oil_loadouts_v1"&&c.game_build===build){
+    const source=c.flask_preparation_source;
+    const prep=source?.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"?
+      (source.items||[]).filter(x=>x.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&x.user_selectable===false):[];
+    ids=[...(c.verified_flasks||[]),...prep].filter(x=>x.simc_input_token===token&&
+      !(c.conflicting_flask_item_ids||[]).includes(x.physical_item_id)).map(x=>x.physical_item_id);
+  }else if(key==="potion"){
+    const opt=state.options?.current_season_product_choices,scope=state.seasonOptionCatalogScope;
+    const source=c?.optional_preparation_source;
+    const installed=scope?.build===build&&opt?.schema==="v113_current_season_optional_consumables_v1"&&
+      opt.installed_manifest_sha256===scope.sha&&/^[a-f0-9]{64}$/.test(scope.sha||"")?opt.items||[]:[];
+    const prep=c?.schema==="v113_verified_installed_oil_loadouts_v1"&&c.game_build===build&&
+      source?.schema==="v113_common_optional_preparation_v1"&&source.game_build===build&&
+      source.status==="SOURCE_IDENTIFIED_PREPARATION_ONLY"&&source.user_selectable===false?source.items||[]:[];
+    ids=[...installed,...prep].filter(x=>x.kind==="potion"&&x.simc_token===token).map(x=>x.item_id);
+  }else if(key.startsWith("embellishment")&&gear?.season_build===build){
+    if(Object.hasOwn(gear.embellishments||{},token))ids=[gear.embellishments[token]?.material_item_id];
+  }
+  ids=[...new Set(ids.filter(i=>Number.isSafeInteger(i)&&i>0&&i<=999999999))];
+  return ids.length===1?ids[0]:null;
+}
+function designHistoryImage(e,row,id){
+  const url=id&&row.game_build&&row.game_build===state.equipmentDisplayBuild?state.equipmentIconUrls.get(id):null;
+  if(typeof url!=="string"||!/^https:\/\/render\.worldofwarcraft\.com\/[a-z]{2}\/icons\/(?:18|36|56|64|128)\/[a-z0-9_/-]+\.(?:jpg|png|webp)$/.test(url))return;
+  const fallback=e.textContent,img=designNode("img");img.src=url;img.alt="";img.loading="lazy";img.referrerPolicy="no-referrer";
+  img.addEventListener("error",()=>e.replaceChildren(fallback),{once:true});e.replaceChildren(img);
+}
+function designHistoryItemName(row,id){
+  if(!id||row.game_build!==state.equipmentDisplayBuild)return null;
+  const name=state.choiceItemNames.get(id);
+  if(name)return name;
+  const gear=state.seasonGear;
+  if(gear?.season_build!==row.game_build)return null;
+  return [...(gear.choices?.trinket||[]),...(gear.choices?.special_effect_gear_candidate||[])].find(x=>x.item_id===id)?.name_ko||null;
+}
 function designHistoryObservedFlask(row,opt){
-  const title="영약 · "+opt.stats+" · 저장 관측 배정";
+  const id=designHistoryTokenItem(row,"flask",opt.token);
+  const name=designHistoryItemName(row,id)||opt.token;
+  const title="영약 · "+(name&&!opt.disabled?name+" · ":"")+opt.stats+" · 저장 관측 배정";
   const active=opt.rating.map((n,i)=>n>0?i:-1).filter(i=>i>=0);
   const e=active.length===1?historyStatTile(active[0],opt.rating[active[0]],title):designNode("span","history-icon",opt.disabled?"–":"?");
   e.title=title;e.setAttribute("aria-label",title);e.tabIndex=0;e.dataset.observedOwner="flask";
   if(opt.disabled)e.dataset.state="off";
-  const c=state.oilCatalog;
-  const matches=opt.token&&c?.game_build===row.game_build&&String(c.target_ilevel)===String(row.target_ilevel)?(c.verified_flasks||[]).filter(x=>x.simc_input_token===opt.token&&Number.isSafeInteger(x.physical_item_id)):[];
-  const ids=[...new Set(matches.map(x=>x.physical_item_id))];
-  const url=ids.length===1&&state.equipmentDisplayBuild===row.game_build?state.equipmentIconUrls.get(ids[0]):null;
-  if(typeof url==="string"&&/^https:\/\/render\.worldofwarcraft\.com\/[a-z]{2}\/icons\/(?:18|36|56|64|128)\/[a-z0-9_/-]+\.(?:jpg|png|webp)$/.test(url)){
-    const fallback=e.textContent,img=designNode("img");img.src=url;img.alt="";img.loading="lazy";img.referrerPolicy="no-referrer";img.addEventListener("error",()=>e.replaceChildren(fallback),{once:true});e.replaceChildren(img);
-  }
+  else designHistoryImage(e,row,id);
   return e;
 }
 function designHistoryIcons(row){
@@ -14119,13 +14158,12 @@ function designHistoryIcons(row){
   const icons=designNode("div","history-icons");icons.setAttribute("aria-label",allocation.length?"저장 요청 아이콘 및 저장 관측 배정":"저장 요청 선택 · 적용 결과 미확인");
   for(const [key,label,glyph] of designSlotOrder){
     if(key==="flask"&&flask){icons.append(designHistoryObservedFlask(row,flask));continue;}
-    const v=designChoice(row,key),e=designNode("span","history-icon",v?.state==="off"?"–":v?.state==="id"?glyph:"?");
-    e.dataset.state=v?.state||"unknown";e.title=label+" · "+(v?v.value:"미제공")+" · 저장 요청 기준";e.setAttribute("aria-label",e.title);
-    const url=v?.id&&row.game_build&&row.game_build===state.equipmentDisplayBuild?state.equipmentIconUrls.get(v.id):null;
-    if(typeof url==="string"&&/^https:\/\/render\.worldofwarcraft\.com\/[a-z]{2}\/icons\/(?:18|36|56|64|128)\/[a-z0-9_/-]+\.(?:jpg|png|webp)$/.test(url)){
-      const img=designNode("img");img.src=url;img.alt="";img.loading="lazy";img.referrerPolicy="no-referrer";img.addEventListener("error",()=>e.replaceChildren(glyph),{once:true});e.replaceChildren(img);
-    }
-    icons.append(e);
+    const v=designChoice(row,key),id=v?.id||designHistoryTokenItem(row,key,v?.token);
+    const e=designNode("span","history-icon",v?.state==="off"?"–":v?.state==="id"?glyph:"?");
+    const slot=v?.slot&&Object.hasOwn(slotNames,v.slot)?" · "+slotNames[v.slot]:"";
+    const name=designHistoryItemName(row,id);
+    e.dataset.state=v?.state||"unknown";e.title=label+slot+" · "+(name||v?.value||"미제공")+" · 저장 요청 기준";e.setAttribute("aria-label",e.title);e.tabIndex=0;
+    designHistoryImage(e,row,id);icons.append(e);
   }
   for(const opt of allocation.filter(o=>o.owner!=="flask")){
     const group=designNode("span","history-craft-pair");group.dataset.owner=opt.owner;
@@ -14134,6 +14172,20 @@ function designHistoryIcons(row){
     opt.rating.forEach((n,i)=>{if(n>0)group.append(historyStatTile(i,n,title));});
     if(!opt.rating.some(n=>n>0)){const tile=designNode("span","history-icon","–");tile.title=title;group.append(tile);}
     icons.append(group);
+  }
+  const p=row?.selection_preview;
+  if(p?.source==="SEALED_USER_INTENT"&&Array.isArray(p.special_items)&&p.special_items.length<=Object.keys(slotNames).length){
+    const group=designNode("span","history-special-items"),seen=new Set();
+    group.setAttribute("aria-label","특수효과 장비 · 저장 요청 기준");
+    for(const item of p.special_items){
+      if(!item||!Object.hasOwn(slotNames,item.slot)||seen.has(item.slot)||
+         !Number.isSafeInteger(item.item_id)||item.item_id<=0||item.item_id>999999999)continue;
+      seen.add(item.slot);
+      const e=designNode("span","history-icon","◆");
+      e.dataset.state="id";e.title="특수효과 장비 · "+slotNames[item.slot]+" · "+(designHistoryItemName(row,item.item_id)||"ItemID "+item.item_id)+" · 저장 요청 기준";
+      e.setAttribute("aria-label",e.title);e.tabIndex=0;designHistoryImage(e,row,item.item_id);group.append(e);
+    }
+    if(seen.size)icons.append(group);
   }
   return icons;
 }
