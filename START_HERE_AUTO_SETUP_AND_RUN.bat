@@ -34,6 +34,44 @@ echo  and starts the LOCAL app on 127.0.0.1.
 echo  No SimC calculation or season update is run.
 echo.
 
+rem PERF67: prefer the verified, app-owned runtime without changing PATH.
+set "SSFO_MANAGED_VERSION=3.15.3"
+set "SSFO_MANAGED_ROOT=%LOCALAPPDATA%\SIMC_Secondary_Optimizer\managed-python\%SSFO_MANAGED_VERSION%-amd64"
+set "SSFO_MANAGED_BASE=%SSFO_MANAGED_ROOT%\runtime"
+set "MANAGED_PY=%SSFO_MANAGED_ROOT%\venv\Scripts\python.exe"
+if exist "%SSFO_MANAGED_ROOT%\ready.sha256" if exist "%MANAGED_PY%" (
+  "%MANAGED_PY%" -I -c "import sys,sysconfig,os,pathlib,fastapi,uvicorn,py7zr; root=pathlib.Path(os.environ['SSFO_MANAGED_ROOT']); assert sys.implementation.name=='cpython' and sys.version.split()[0]==os.environ['SSFO_MANAGED_VERSION'] and sysconfig.get_platform()=='win-amd64' and not sysconfig.get_config_var('Py_GIL_DISABLED'); assert pathlib.Path(sys.base_prefix).resolve()==pathlib.Path(os.environ['SSFO_MANAGED_BASE']).resolve() and sys.prefix!=sys.base_prefix; assert (root/'ready.sha256').read_text().strip()==(root/'runtime'/'.ssfindout-runtime-sha256').read_text().strip()" >nul 2>&1
+  if not errorlevel 1 goto :managed_start
+)
+rem Existing --check is non-interactive when the old working runtime is present.
+if /I "%~1"=="--check" goto :legacy_runtime
+if /I "%~2"=="--check" goto :legacy_runtime
+if not exist "SETUP_SSfindout_PYTHON.ps1" goto :legacy_runtime
+if /I "%PROCESSOR_ARCHITECTURE%"=="AMD64" goto :managed_setup
+if /I "%PROCESSOR_ARCHITEW6432%"=="AMD64" goto :managed_setup
+goto :legacy_runtime
+
+:managed_setup
+echo [SETUP] Recommended SSfindout Python %SSFO_MANAGED_VERSION% has not been set up.
+echo         The official runtime and web libraries go into an app-only folder.
+echo         Your other Python installations, PATH, SimC, results and caches stay unchanged.
+choice /C YN /N /M "Set up recommended Python now? [Y/N]: "
+if errorlevel 2 goto :legacy_runtime
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0SETUP_SSfindout_PYTHON.ps1"
+if errorlevel 1 goto :legacy_runtime
+
+:managed_start
+set "VENV_PY=%MANAGED_PY%"
+rem Do not inherit an unrelated Python installation's import environment.
+set "PYTHONHOME="
+set "PYTHONPATH="
+set "PYTHONNOUSERSITE=1"
+echo [READY] SSfindout managed Python %SSFO_MANAGED_VERSION%.
+goto :start_app
+
+:legacy_runtime
+echo [COMPAT] Using the existing compatible Python path, not the recommended runtime.
+
 rem v859: an existing working user runtime is sufficient even if a
 rem newer shell cannot discover the system Python used to create it.
 rem Check it before PATH, winget or any dependency repair prompt.

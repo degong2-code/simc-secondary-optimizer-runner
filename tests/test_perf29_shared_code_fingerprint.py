@@ -9,6 +9,18 @@ import v218_v098_profile_stage_adapter as profile
 
 BUILD='13.0.0.88888'
 
+def expected_release_index():
+    # Expected supported matrix, not a call back into product eligibility.
+    import sysconfig
+    version=tuple(sys.version_info[:3])
+    return sys.implementation.name=="cpython" and (
+        version in ((3,12,16),(3,13,5),(3,13,2)) or
+        (version==(3,15,3) and sys.platform=="win32" and
+         sys.version_info.releaselevel=="final" and
+         sysconfig.get_platform()=="win-amd64" and
+         not sysconfig.get_config_var("Py_GIL_DISABLED")))
+
+
 def entry_sets():
     return [[pathlib.Path(m.__file__) for m in modules] for modules in (
         (owner.a7_source_contract,owner.source_gear_pool,owner.product_gear_db,engine),
@@ -198,8 +210,7 @@ class SharedCodeFingerprint(unittest.TestCase):
     def test_profile_preview_primes_before_actual_sealed_gear_read(self):
         import v098_target_user_scenario_bootstrap as bootstrap
         runner=pathlib.Path(profile.__file__).resolve().parent
-        eligible=(sys.implementation.name=="cpython" and
-                  tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5),(3,13,2)))
+        eligible=expected_release_index()
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp);base,overlay,review,candidate=fixture(root)
             expected=read(root)
@@ -257,8 +268,7 @@ class SharedCodeFingerprint(unittest.TestCase):
         from types import SimpleNamespace
         import ssfindout_addon_a as addon
         import v106_user_session_controller as core
-        eligible=(sys.implementation.name=="cpython" and
-                  tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5),(3,13,2)))
+        eligible=expected_release_index()
         with tempfile.TemporaryDirectory() as tmp:
             sessions=pathlib.Path(tmp)
             root=sessions/"_fresh_season_sources"/("wago_"+BUILD)
@@ -346,8 +356,7 @@ class SharedCodeFingerprint(unittest.TestCase):
                 self.assertEqual(actual,original)
                 self.assertEqual(engine.verify_stage(root=root,**actual)["receipt_sha256"],
                                  receipt["receipt_sha256"])
-                if (sys.implementation.name=="cpython" and
-                        tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5),(3,13,2))):
+                if expected_release_index():
                     # CPython 3.12 inspect.getsource(class) itself parses the
                     # owner module; the 57 dependency observations do not.
                     self.assertLessEqual(parsed.call_count,1)
@@ -419,10 +428,30 @@ class SharedCodeFingerprint(unittest.TestCase):
                 actual=profile._code_contract()
                 self.assertEqual(actual,expected)
                 self.assertEqual(reads.call_count,expected['module_count'])
-                if (sys.implementation.name=="cpython" and
-                    tuple(sys.version_info[:3]) in ((3,12,16),(3,13,5),(3,13,2))):
+                if expected_release_index():
                     self.assertLess(parsed.call_count,expected['module_count'])
         finally:profile._code_contract.cache_clear()
+
+    def test_managed_version_rejects_other_abis_platforms_and_patches(self):
+        import sysconfig
+        from collections import namedtuple
+        version=namedtuple("Version","major minor micro releaselevel serial")
+        root=pathlib.Path(profile.__file__).resolve().parent
+        for tag,platform,abi,gil,expected in (
+                (version(3,15,3,"final",0),"win32","win-amd64",0,True),
+                (version(3,15,3,"final",0),"win32","win-amd64",1,False),
+                (version(3,15,3,"final",0),"win32","win-arm64",0,False),
+                (version(3,15,3,"final",0),"linux","linux-x86_64",0,False),
+                (version(3,15,4,"final",0),"win32","win-amd64",0,False),
+                (version(3,15,3,"candidate",1),"win32","win-amd64",0,False)):
+            with (self.subTest(tag=tag,platform=platform,abi=abi,gil=gil),
+                  mock.patch.object(profile.sys,"version_info",tag),
+                  mock.patch.object(profile.sys,"platform",platform),
+                  mock.patch.object(sysconfig,"get_platform",return_value=abi),
+                  mock.patch.object(sysconfig,"get_config_var",return_value=gil)):
+                memo=profile._profile_import_memo(root)
+                if expected:self.assertEqual(len(memo),184)
+                else:self.assertEqual(memo,{})
 
     def test_release_owned_index_forgery_unknown_interpreter_and_source_drift(self):
         import base64,zlib

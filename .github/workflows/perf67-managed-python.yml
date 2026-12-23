@@ -48,3 +48,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Production observation eligibility failed' }
           & $py -m unittest discover -s tests -p test_perf29_shared_code_fingerprint.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Real source packager and actual extracted entry point, without system Python discovery.
+          & $py integration_probes/perf67_managed_runtime_packaged.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

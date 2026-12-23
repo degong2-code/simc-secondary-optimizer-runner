@@ -148,8 +148,25 @@ class WindowsBetaPackageOffline(unittest.TestCase):
                       batch)
         self.assertIn('if /I "%~1"=="--check" (',batch)
 
+    def test_managed_runtime_is_packaged_and_precedes_legacy_discovery(self):
+        batch=(ROOT/"START_HERE_AUTO_SETUP_AND_RUN.bat").read_text("utf8")
+        managed,legacy=batch.split("\n:legacy_runtime\n",1)
+        self.assertIn("SETUP_SSfindout_PYTHON.ps1",pack.select())
+        self.assertIn('set "SSFO_MANAGED_VERSION=3.15.3"',managed)
+        self.assertLess(managed.index('if not errorlevel 1 goto :managed_start'),
+                        managed.index('goto :managed_setup'))
+        self.assertLess(managed.index('if /I "%~1"=="--check" goto :legacy_runtime'),
+                        managed.index('choice /C YN /N /M "Set up recommended Python'))
+        self.assertLess(managed.index('choice /C YN /N /M "Set up recommended Python'),
+                        managed.index('-File "%~dp0SETUP_SSfindout_PYTHON.ps1"'))
+        self.assertIn('if errorlevel 1 goto :legacy_runtime',managed)
+        self.assertIn('set "VENV_PY=%MANAGED_PY%"',managed)
+        self.assertIn('goto :start_app',managed)
+
     def test_existing_user_runtime_precedes_python_discovery_and_install_consent(self):
         batch=(ROOT/"START_HERE_AUTO_SETUP_AND_RUN.bat").read_text("utf8")
+        # The legacy path itself still checks the existing venv first.
+        batch=batch.split("\n:legacy_runtime\n",1)[1]
         ready=batch.index('if not errorlevel 1 goto :start_app')
         self.assertLess(batch.index('set "VENV_DIR=%LOCALAPPDATA%'),ready)
         self.assertLess(ready,batch.index(':check_python'))

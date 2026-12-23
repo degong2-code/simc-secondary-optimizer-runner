@@ -21,6 +21,7 @@ PREFIX="SIMC_SECONDARY_OPTIMIZER_WINDOWS_BETA"
 SCHEMA="v181_windows_local_web_beta_source_package_v1"
 BASE_FILES=(
     "START_HERE_AUTO_SETUP_AND_RUN.bat",
+    "SETUP_SSfindout_PYTHON.ps1",
     "START_SIMC_OPTIMIZER_WEB_WINDOWS.cmd",
     "requirements-web.txt",
     "WINDOWS_BETA_START_HERE.md",

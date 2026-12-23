@@ -8,13 +8,14 @@
 
 1. 기존 계산이 실행 중이면 화면의 **계산 중단**을 사용하고 중단 상태를 확인한 뒤 기존 서버 CMD를 닫습니다.
 2. 새 ZIP은 기존 폴더와 별도로 전부 압축 해제합니다. `START_HERE_AUTO_SETUP_AND_RUN.bat` 하나를 실행합니다.
-3. 기존 Python 3.12+ 사용자 환경이 정상이라면 재사용합니다. 설치·복구가 필요하면 동의를 요청합니다. 거절하면 설치하지 않습니다.
+3. Windows x64에서는 권장 Python 3.15.3을 SSfindout 전용 폴더에 처음 한 번 동의받아 구축합니다. 정상 구축 후에는 재다운로드나 설치 동의 없이 같은 버전을 사용합니다. 기존 사용자 Python, PATH, SimC 및 데이터에는 변경하지 않습니다. 권장 환경 구축을 거절하거나 실패하면 기존 Python 3.12+ 호환 경로를 사용할 수 있습니다. 기존 `START_SIMC_OPTIMIZER_WEB_WINDOWS.cmd`는 설치하지 않는 호환 실행기입니다.
 4. 브라우저에 로컬 앱(`http://127.0.0.1:8765/`)이 열립니다. 자동으로 열리지 않으면 주소를 직접 입력합니다. 실행 중인 CMD는 유지합니다.
 
 SimC 실행파일, API 키 및 개인 기록은 ZIP에 포함되지 않습니다. 동일 Windows 계정에서 기존 데이터를 보존하려면 아래 폴더를 삭제·복사·병합하거나 초기화하지 마세요.
 
 - `%USERPROFILE%\SIMC_Secondary_Optimizer` — 로컬 작업공간, 관리형 SimC, 설치 환경, 기록 및 캐시.
-- `%LOCALAPPDATA%\SIMC_Secondary_Optimizer\web-python` — 사용자 Python 웹 실행 환경.
+- `%LOCALAPPDATA%\SIMC_Secondary_Optimizer\managed-python\3.15.3-amd64` — 권장 Python 및 전용 웹 가상환경.
+- `%LOCALAPPDATA%\SIMC_Secondary_Optimizer\web-python` — 기존 호환 Python 웹 실행 환경(보존).
 
 구버전 ZIP은 별도 폴더에서 보관할 수 있습니다. 새 버전에서 생성한 기록의 구버전 재개까지 보장하는 것은 아닙니다.
 
