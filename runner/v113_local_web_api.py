@@ -26,6 +26,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+import v143_specialization_contracts as weapon_contracts
 import v106_user_session_controller as sessions
 import v970_local_workspace as local_workspace
 import v958_simc_default_talents as default_talents
@@ -314,8 +315,8 @@ def _verified_snapshot_gem_layout_matches(result, *, special_gem_id,
     ordinary=layout.get("ordinary_gem_ids")
     installed_spec=result.get("verified_socket_profile_spec")
     return (
-        (representative_spec is None or installed_spec is None or
-         installed_spec==representative_spec)
+        weapon_contracts.representative_scope_matches(
+            representative_spec,installed_spec)
         and layout.get("status")==
             "PHYSICAL_GEMS_STAGED_SOURCE_AND_SOCKET_PROOFS_PENDING"
         and layout.get("special_gem_id")==special_gem_id
@@ -1025,8 +1026,8 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
                             (gem is None or (type(gem) is int and gem>0)) and
                             (spec is None or type(spec) is str) and
                             (count!=sockets or gem!=special_gem_id or
-                             (representative_spec is not None and spec is not None
-                              and spec!=representative_spec))):
+                             not weapon_contracts.representative_scope_matches(
+                                 representative_spec,spec))):
                         continue
             matched=environment_build.find_verified_installed_season_environment(
                 root,level,expected_game_build=build,
@@ -1053,9 +1054,8 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
             if (type(physical_J) is dict and
                     (physical_J.get("socket_total")!=sockets or
                      physical_J.get("special_gem_id")!=special_gem_id or
-                     (representative_spec is not None and
-                      physical_J.get("representative_spec") not in
-                          (None,representative_spec)))):
+                     not weapon_contracts.representative_scope_matches(
+                         representative_spec,physical_J.get("representative_spec")))):
                 continue
             snapshot=docs/("v113_profile_"+key[:20]+".json")
             profile=_verified_saved_profile_snapshot(docs,doc,snapshot)
@@ -1067,7 +1067,8 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
             if (type(layout) is not dict or
                     not _verified_snapshot_gem_layout_matches(runtime,
                         special_gem_id=layout.get("special_gem_id"),
-                        socket_total=layout.get("socket_total"))):
+                        socket_total=layout.get("socket_total"),
+                        representative_spec=runtime.get("verified_socket_profile_spec"))):
                 return unresolved("INSTALLED_LAYOUT_PROOF_UNAVAILABLE")
             if not _verified_snapshot_gem_layout_matches(runtime,
                     special_gem_id=special_gem_id,socket_total=sockets,
@@ -1390,7 +1391,7 @@ class SeasonEnvironmentBuildRequest(BaseModel):
     # Only a selected expanded socket profile needs its actual representative.
     # This is class/spec syntax, not an item list or user-supplied proof.
     socket_profile_spec: str | None = Field(
-        default=None,pattern=r"^[a-z_]+/[a-z_]+$",max_length=64)
+        default=None,pattern=r"^[a-z_]+/[a-z_]+(?:/[a-z_]+)?$",max_length=96)
     simc_revision_hint: str | None = Field(
         default=None,pattern=r"^(?:[a-f0-9]{7,12}|[a-f0-9]{40})$")
     refresh_reason: str | None = Field(
@@ -2089,6 +2090,10 @@ class LocalJobs:
             if _candidate_snapshot is not None else {}),
             **({"_reuse_proof":_reuse_proof} if _reuse_proof is not None else {}))
         if original is None:return None
+        if required_gem_layout is None and not weapon_contracts.representative_scope_matches(
+                None,(doc.get("official_J_physical_socket_source") or {}).get(
+                    "representative_spec")):
+            return None
         if required_gem_layout is not None:
             if (type(required_gem_layout) is not dict or
                     set(required_gem_layout) not in (
@@ -2217,6 +2222,11 @@ class LocalJobs:
                                     and installed.get(
                                         "official_G_reference_track","general")
                                         !=required_reference_G_track)):
+                            continue
+                        if not weapon_contracts.representative_scope_matches(
+                                (required_gem_layout or {}).get("representative_spec"),
+                                (installed.get("official_J_physical_socket_source") or {}).get(
+                                    "representative_spec")):
                             continue
                         oils=installed.get("official_O_physical_source")
                         actual_oils=(oils.get("selected_oil_item_ids_by_hand")
@@ -2591,8 +2601,14 @@ class LocalJobs:
         reference_key=("warrior","fury") if reference_G_track=="fury_dual_2h" else (
             "paladin","retribution")
         probe_race="dwarf"
+        selected_weapon_form=None
         if socket_profile_spec is not None:
-            key=tuple(socket_profile_spec.split("/")) if type(socket_profile_spec) is str else ()
+            try:
+                cls,spec,selected_weapon_form=weapon_contracts.parse_representative_scope_key(
+                    socket_profile_spec)
+                key=(cls,spec)
+            except ValueError:
+                key=()
             if (key not in sessions.SUPPORTED
                     or (existing_special_gem_id is None and
                         (source_target_socket_count is None or source_target_socket_count<=4))
@@ -2903,7 +2919,9 @@ class LocalJobs:
                     "expected_game_build":game_build,
                     "representative_request":{
                         "class":reference_key[0],"spec":reference_key[1],
-                        "target_ilevel":target_ilevel},
+                        "target_ilevel":target_ilevel,
+                        **({"weapon_form":selected_weapon_form}
+                           if selected_weapon_form is not None else {})},
                     "g_probe_character":{"race":probe_race},
                     "simc_revision_hint":simc_revision_hint,
                     **({"credentials":source_credentials}
@@ -3029,7 +3047,8 @@ class LocalJobs:
         user=sessions.user_scenario(controls)
         character=user["character"]
         requested={"class":character["class"],"spec":character["spec"],
-                   "target_ilevel":user["target"]["ilevel"]}
+                   "target_ilevel":user["target"]["ilevel"],
+                   **({"weapon_form":user["weapon_form"]} if "weapon_form" in user else {})}
         if measure_fury_G_source_only:
             # One *explicit* existing v277/v236 measurement for the
             # different dual-twohand G track, never F/O or user DPS.
@@ -3262,7 +3281,8 @@ class LocalJobs:
                             for g in ordinary) and
                         _verified_snapshot_gem_layout_matches(
                             runtime,special_gem_id=special,
-                            socket_total=sockets)):
+                            socket_total=sockets,
+                            representative_spec=runtime.get("verified_socket_profile_spec"))):
                         verified_layout_inputs[key]=(doc,snapshot)
                         result["verified_gem_installs"].append({
                             "installed_manifest_sha256":doc["manifest_sha256"],
@@ -4159,6 +4179,13 @@ class LocalJobs:
             allow_inherent_variable=params.current_season_product,
             default_ordinary_combat=(params.current_season_product and
                                      params.installed_manifest_sha256 is not None))
+        if "weapon_form" in user:
+            sessions.need(params.current_season_product and
+                params.installed_manifest_sha256 is not None and
+                params.installed_season_game_build is not None and
+                (params.user_socket_total is not None and
+                 (params.user_socket_total>4 or params.user_special_gem_id is not None)),
+                "ALTERNATE_WEAPON_FORM_REQUIRES_EXACT_INSTALLED_SOCKET_SCOPE")
         if bootstrap.entry.JOINT_FIELD in user:
             sessions.need(params.current_season_product and
                 params.installed_manifest_sha256 is not None and
@@ -4289,8 +4316,13 @@ class LocalJobs:
             # Legacy sessions and non-334 plans keep the original route.
             ch=user["character"]
             key=(ch["class"],ch["spec"])
+            if "weapon_form" in user and (not params.current_season_product or
+                    gem_choice is None or (sockets<=4 and special is None)):
+                raise environment_manifest.EnvironmentBlocked(
+                    "WEB_ALTERNATE_WEAPON_FORM_EXACT_SOCKET_SCOPE_REQUIRED")
             if gem_choice is not None and (sockets>4 or special is not None):
-                gem_choice["representative_spec"]="/".join(key)
+                gem_choice["representative_spec"]=weapon_contracts.representative_scope_key(
+                    *key,user.get("weapon_form"))
             current_season=params.current_season_product
             pinned_build=params.installed_season_game_build
             if pinned_build is not None and not current_season:
@@ -4329,9 +4361,10 @@ class LocalJobs:
                 "fury_dual_2h" if key==("warrior","fury") and
                 user["target"]["final_T"] is None else
                 None if key==("warrior","fury") else "general")
-            gem_matches=(gem_choice is None or
-                         _verified_snapshot_gem_layout_matches(
-                             fresh,**gem_choice))
+            gem_matches=(weapon_contracts.representative_scope_matches(
+                              None,(fresh or {}).get("verified_socket_profile_spec"))
+                         if gem_choice is None else
+                         _verified_snapshot_gem_layout_matches(fresh,**gem_choice))
             flask_matches=True
             # An explicitly pinned season always resolves its own exact
             # v212 SHA/F/J/O via load_fresh_profile_for_user below. Do not
@@ -4647,8 +4680,8 @@ class LocalJobs:
         gems=(None if params.user_socket_total is None else {
             "socket_total":params.user_socket_total,
             "special_gem_id":params.user_special_gem_id,
-            **({"representative_spec":user["character"]["class"]+"/"+
-                   user["character"]["spec"]}
+            **({"representative_spec":weapon_contracts.representative_scope_key(
+                   user["character"]["class"],user["character"]["spec"],user.get("weapon_form"))}
                if (params.user_socket_total>4 or params.user_special_gem_id is not None) else {})})
         if (params.user_special_gem_id is not None and
                 (params.user_socket_total is None or

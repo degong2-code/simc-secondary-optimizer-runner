@@ -53,6 +53,50 @@ def source_catalog():
 
 
 class HandSpecificSpecialWeapon(unittest.TestCase):
+    def test_form_scoped_J_proof_and_snapshot_never_cross_reuse(self):
+        import v212_environment_manifest as env
+        pair="deathknight/frost"
+        two=contracts.representative_scope_key("deathknight","frost","single_two_hand")
+        self.assertEqual(two,pair+"/single_two_hand")
+        self.assertEqual(contracts.representative_scope_key(
+            "deathknight","frost","dual_one_hand"),pair)
+        self.assertTrue(contracts.representative_scope_matches(pair,None))
+        for a,b in ((two,pair),(pair,two),(two,None),(None,two)):
+            self.assertFalse(contracts.representative_scope_matches(a,b))
+        self.assertTrue(contracts.representative_scope_matches(two,two))
+        scope={"schema":"v830_exact_representative_socket_J_source_v1",
+               "game_build":BUILD,"simc_revision":"a"*40,"target_ilevel":334,
+               "J":123,"game_socket_legal_verified":False,
+               "intrinsic_socket_source_only":True,"representative_spec":two,
+               "socket_counts":{"head":1,"neck":1,"main_hand":2},
+               "physical_item_ids_by_slot":{"head":10,"neck":11,"main_hand":12},
+               "source_socket_bonus_by_slot":{},"ordinary_gem_ids":[1,2,3],
+               "special_gem_id":99,"special_slot":"head","socket_total":4}
+        for field in ("v232_stage_receipt_sha256","original_G_native_sha256",
+                      "active_native_sha256","native_binary_sha256"):
+            scope[field]="a"*64
+        args={"game_build":BUILD,"simc_revision":"a"*40,"target_ilevel":334,"J":123}
+        self.assertTrue(env.verify_exact_J_socket_source(scope,**args))
+        with self.assertRaisesRegex(env.EnvironmentBlocked,"WEAPON_FORM_SLOT_DRIFT"):
+            env.verify_exact_J_socket_source(dict(scope,socket_counts={
+                "head":1,"neck":1,"off_hand":2}),**args)
+        with self.assertRaisesRegex(env.EnvironmentBlocked,"REPRESENTATIVE_SPEC_INVALID"):
+            env.verify_exact_J_socket_source(dict(scope,representative_spec=
+                pair+"/dual_one_hand"),**args)
+        layout={**scope,"schema":"v271_user_socket_gem_layout_stage_v1",
+                "status":"PHYSICAL_GEMS_STAGED_SOURCE_AND_SOCKET_PROOFS_PENDING"}
+        def matches(requested,installed):
+            return api._verified_snapshot_gem_layout_matches({
+                "verified_socket_profile_spec":installed,
+                "source_compilation":{"physical_gem_layout_unadmitted":layout}},
+                special_gem_id=99,socket_total=4,representative_spec=requested)
+        self.assertTrue(matches(two,two))
+        self.assertTrue(matches(pair,None))
+        self.assertFalse(matches(pair,two))
+        self.assertFalse(matches(two,pair))
+        self.assertFalse(matches(two,None))
+        self.assertFalse(matches(None,two))
+
     def test_physical_slot_contract(self):
         f=contracts.public_selected_slot_inventory()
         for form in ("one_hand_frill","one_hand_shield","dual_one_hand","single_one_hand"):

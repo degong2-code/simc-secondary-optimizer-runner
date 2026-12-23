@@ -1440,6 +1440,14 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
             self.assertEqual(row["network_calls_by_stage"],0)
         dual=json.loads(pathlib.Path(dual["candidate_path"]).read_text("utf8"))
         two=json.loads(pathlib.Path(two["candidate_path"]).read_text("utf8"))
+        calculation={"game_build":BUILD,"simc_revision":REVISION,"target_ilevel":335}
+        default_user={"character":{"class":"deathknight","spec":"frost"}}
+        alternate_user={**default_user,"weapon_form":"single_two_hand"}
+        for candidate,user,expected in (
+                (dual,default_user,(dual,False)),(two,alternate_user,(two,False)),
+                (dual,alternate_user,(None,True)),(two,default_user,(None,True))):
+            self.assertEqual(bootstrap._choose_user_specific_fresh_G_source(
+                candidate,user=user,calculation=calculation),expected)
         # Legacy/default candidate cannot stand in for the alternate profile.
         settings=copy.deepcopy(pure.catalog())
         settings["target_ilevel"]=335

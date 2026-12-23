@@ -61,6 +61,36 @@ class UserSessionControls(unittest.TestCase):
             self.mock_folder_open=patch.start()
             self.addCleanup(patch.stop)
 
+    def test_nondefault_weapon_form_normalization_and_legacy_boundary(self):
+        controls=ux.standard_controls(("deathknight","frost"))
+        default=ux.user_scenario(controls)
+        self.assertEqual(default,ux.user_scenario(
+            dict(controls,weapon_form="dual_one_hand")))
+        two=dict(controls,weapon_form="single_two_hand",oil_hands=["main_hand"],
+                 runeforge_by_hand={"main_hand":3368})
+        user=ux.user_scenario(two)
+        self.assertEqual(user["character"],default["character"])
+        self.assertEqual(user["weapon_form"],"single_two_hand")
+        self.assertEqual(user["runeforge_by_hand"],{"main_hand":3368})
+        for extra,reason in (
+                ({"weapon_form":None},"USER_WEAPON_FORM_INVALID"),
+                ({"weapon_form":"ranged"},"USER_WEAPON_FORM_INVALID"),
+                ({"oil_hands":["off_hand"]},"OIL_HANDS_INCOMPATIBLE"),
+                ({"runeforge_by_hand":{"off_hand":3370}},"OFFHAND_REQUIRES_DUAL"),
+                ({"enchant_choices":{"off_hand":89999}},"ENCHANT_OFFHAND"),
+                ({"special_items":[{"slot":"off_hand","item_id":9,
+                                    "options":{}}]},"SELECTED_GEAR_INCOMPATIBLE")):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ux.SessionBlocked,reason):
+                ux.user_scenario(dict(two,**extra))
+        root,binary,_=self.fixture()
+        self.assertEqual(ux.session_key(default,binary,"7bc10711b5"),
+                         ux.session_key(ux.user_scenario(dict(
+                             controls,weapon_form="dual_one_hand")),binary,"7bc10711b5"))
+        with self.assertRaisesRegex(ux.SessionBlocked,"ALTERNATE_WEAPON_FORM_REQUIRES"):
+            ux.session_key(user,binary,"7bc10711b5")
+        with self.assertRaisesRegex(ValueError,"ALTERNATE_WEAPON_FORM_REQUIRES"):
+            ux.bootstrap.build(user,root,binary,"7bc10711b5")
+
     def test_ordinary_combat_defaults_are_explicit_and_user_choices_win(self):
         controls=ux.standard_controls()
         old=ux.user_scenario(controls)

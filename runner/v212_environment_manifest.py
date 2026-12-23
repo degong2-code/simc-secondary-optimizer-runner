@@ -869,10 +869,16 @@ def verify_exact_J_socket_source(scope,*,game_build,simc_revision,target_ilevel,
                   and valid_sha(scope.get("source_review_sha256")))),
          "FRESH_J_SOCKET_SOURCE_IDENTITY_DRIFT")
     representative=scope.get("representative_spec")
-    need(representative is None or
-         (type(representative) is str and representative in specs.CONTRACTS),
-         "FRESH_J_SOCKET_REPRESENTATIVE_SPEC_INVALID")
+    try:
+        physical_scope=(None if representative is None else
+                        specs.parse_representative_scope_key(representative))
+    except ValueError:
+        need(False,"FRESH_J_SOCKET_REPRESENTATIVE_SPEC_INVALID")
     counts=scope.get("socket_counts")
+    if physical_scope is not None and physical_scope[2] is not None:
+        need(type(counts) is dict and
+             (set(counts)&specs.WEAPON_SLOTS)<=set(specs.WEAPON_FORMS[physical_scope[2]]),
+             "FRESH_J_SOCKET_WEAPON_FORM_SLOT_DRIFT")
     ids=scope.get("physical_item_ids_by_slot")
     bonuses=scope.get("source_socket_bonus_by_slot")
     ordinary=scope.get("ordinary_gem_ids")

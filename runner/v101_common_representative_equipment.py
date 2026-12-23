@@ -655,7 +655,7 @@ def validate_current_season_selected_slots(key,user,tier_map,need,*,
         # slot validation sees these rows; tier/G selection uses original db.
         indexed.update({r["item_id"]:r for r in selected_refresh_rows})
     validate_combined_inherent_embellishments(user,indexed,need)
-    spec=contracts.lookup(*key)
+    spec=contracts.resolve_weapon_contract(*key,user.get("weapon_form"))
     need(spec is not None,"CURRENT_SEASON_EQUIPMENT_SPEC_REQUIRED")
     armor_type=product_gear.ARMOR_SUBCLASS[spec["family"]]
     form=spec["weapon_form"]

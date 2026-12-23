@@ -29,7 +29,7 @@ PURE_TRINKET_IDS=(250215,281215)
 
 # Extended UI selected equipment is a pass-through to v098's exact
 # source-backed item/tier/native-L checks, not a second selector.
-OPTIONAL_CONTROLS=frozenset(("special_items","embellishments",
+OPTIONAL_CONTROLS=frozenset(("special_items","embellishments","weapon_form",
                              "consumable_choices","enchant_choices",
                              "runeforge_by_hand","max_single_stat_percent","power_infusion",
                              "vary_combat_length_pct","fixed_time","report_options","research_profileset_group_size","research_cubic24","research_parallel_workers",season_modules.FIELD,"joint_static_intent"))
@@ -266,7 +266,13 @@ def user_scenario(controls,*,allow_inherent_variable=False,
          "TWO_REAL_TRINKET_IDS_REQUIRED")
     # Input validation is source-free for all 26 contracts. Execution of an
     # unpromoted legacy spec STILL uses its old source-backed route.
-    weapons=bootstrap.pure.contracts.lookup(*key)["weapon_form"]
+    requested_form=controls.get("weapon_form")
+    need("weapon_form" not in controls or type(requested_form) is str,
+         "USER_WEAPON_FORM_INVALID")
+    effective_form=bootstrap.pure.contracts.resolve_weapon_contract(*key,requested_form)
+    need(effective_form is not None,"USER_WEAPON_FORM_INVALID")
+    weapons=effective_form["weapon_form"]
+    alternate=(weapons!=contract["weapon_form"])
     hands=controls["oil_hands"]
     need(type(hands) is list and len(hands)==len(set(hands))
          and set(hands)<={"main_hand","off_hand"} and
@@ -304,6 +310,14 @@ def user_scenario(controls,*,allow_inherent_variable=False,
              type(choice["omnium_talents"]) is str,
              "CONSUMABLE_CHOICES_TYPES")
     occupied=[r["slot"] for r in specials+crafted]
+    if alternate:
+        valid=bootstrap.pure.contracts.selected_slot_inventory(weapons)
+        need(all(slot in valid for slot in occupied),
+             "SELECTED_GEAR_INCOMPATIBLE_WITH_WEAPON_FORM")
+        enchant=controls.get("enchant_choices")
+        need(not isinstance(enchant,dict) or "off_hand" not in enchant or
+             "off_hand" in bootstrap.pure.contracts.WEAPON_FORMS[weapons],
+             "ENCHANT_OFFHAND_INCOMPATIBLE_WITH_WEAPON_FORM")
     need(len(occupied)==len(set(occupied)),
          "SELECTED_SPECIAL_AND_CRAFTED_SLOT_CONFLICT")
     output={"schema":bootstrap.SCHEMA,
@@ -316,6 +330,8 @@ def user_scenario(controls,*,allow_inherent_variable=False,
             "oil_hands":list(hands),
             "combat":{"targets":targets,"duration_seconds":duration,
                       "raid_buffs":controls["raid_buffs"],**combat_options}}
+    # Omitted and explicit default form have identical scenario bytes.
+    if alternate:output["weapon_form"]=weapons
     # Historical product sessions have no external PI setting. Canonical
     # OFF is absence, so a new unchecked control does not rekey them.
     if controls.get("power_infusion",False):
@@ -432,6 +448,13 @@ def session_key(user,binary,revision,static_cache=None,*,ordinary_variant=None,
          "SPECIAL_EQUIPMENT_REQUIRES_EXACT_STATIC_CACHE")
     need(type(current_season_product) is bool,
          "CURRENT_SEASON_PRODUCT_MODE_BOOL_REQUIRED")
+    if "weapon_form" in user:
+        ch=user.get("character") or {}
+        key=(ch.get("class"),ch.get("spec"))
+        need(key in SUPPORTED and type(user["weapon_form"]) is str and
+             user["weapon_form"] in bootstrap.pure.contracts.weapon_forms_for_spec(*key)[1:]
+             and current_season_product and fresh_installed_manifest_sha256 is not None,
+             "ALTERNATE_WEAPON_FORM_REQUIRES_EXACT_INSTALLED_PROFILE")
     if bootstrap.entry.JOINT_FIELD in user:
         import joint_static_options as joint
         intent=user[bootstrap.entry.JOINT_FIELD]

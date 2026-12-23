@@ -246,6 +246,42 @@ def resolve_weapon_contract(class_name,specialization,weapon_form=None):
             class_name,specialization):return None
     return {**base,"weapon_form":weapon_form}
 
+def representative_scope_key(class_name,specialization,weapon_form=None):
+    """Canonical physical-layout selector, legacy pair for the default.
+
+    Alternate layouts need an exact scope; absence of an older layout
+    receipt must not establish compatibility with a different topology.
+    """
+    effective=resolve_weapon_contract(class_name,specialization,weapon_form)
+    if effective is None:raise ValueError("WEAPON_FORM_SPEC_MISMATCH")
+    base=lookup(class_name,specialization)
+    key=class_name+"/"+specialization
+    return (key if effective["weapon_form"]==base["weapon_form"] else
+            key+"/"+effective["weapon_form"])
+
+def parse_representative_scope_key(scope):
+    """(class, spec, nondefault form or None); reject noncanonical inputs."""
+    if type(scope) is not str:raise ValueError("REPRESENTATIVE_SCOPE_INVALID")
+    parts=scope.split("/")
+    if len(parts) not in (2,3):raise ValueError("REPRESENTATIVE_SCOPE_INVALID")
+    cl,sp=parts[:2]
+    form=parts[2] if len(parts)==3 else None
+    if representative_scope_key(cl,sp,form)!=scope:
+        raise ValueError("REPRESENTATIVE_SCOPE_NONCANONICAL")
+    return cl,sp,form
+
+def representative_scope_matches(requested,installed):
+    """Old unscoped J is reusable only under legacy/default semantics."""
+    try:
+        req_alt=(requested is not None and
+                 parse_representative_scope_key(requested)[2] is not None)
+        inst_alt=(installed is not None and
+                  parse_representative_scope_key(installed)[2] is not None)
+    except ValueError:
+        return False
+    if req_alt or inst_alt:return requested==installed
+    return requested is None or installed is None or requested==installed
+
 def validate_contracts():
     """Cheap offline invariant, without season records or external sources."""
     assert set(SELECTED_WEAPON_INVENTORY)==set(WEAPON_FORMS)

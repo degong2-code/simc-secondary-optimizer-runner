@@ -9292,14 +9292,19 @@ def collect_wago_new_season_source(*, sessions_root, expected_game_build,
     # Validate a requested specialization before collecting expensive DB2.
     if representative_request is not None:
         need(type(representative_request) is dict and
-             set(representative_request)=={"class","spec","target_ilevel"} and
+             set(representative_request) in (
+                 {"class","spec","target_ilevel"},
+                 {"class","spec","target_ilevel","weapon_form"}) and
              type(representative_request["class"]) is str and
              type(representative_request["spec"]) is str and
              type(representative_request["target_ilevel"]) is int and
              1<=representative_request["target_ilevel"]<=1000 and
-             simc_representative.chooser.contracts.lookup(
+             ("weapon_form" not in representative_request or
+              type(representative_request["weapon_form"]) is str) and
+             simc_representative.chooser.contracts.resolve_weapon_contract(
                 representative_request["class"],
-                representative_request["spec"]) is not None,
+                representative_request["spec"],
+                representative_request.get("weapon_form")) is not None,
              "V216_ONE_SPEC_26_DPS_REQUEST_REQUIRED")
     if g_probe_character is not None:
         need(representative_request is not None and
@@ -12245,7 +12250,8 @@ def _fresh_socket_bonus_source_projection(*,collected,compilation,final_rows=Non
             selected={s:r["item_id"] for s,r in final_rows.items()
                       if not s.startswith("trinket")}
         character=original["character"]
-        representative_spec=character["class"]+"/"+character["spec"]
+        representative_spec=simc_representative.chooser.contracts.representative_scope_key(
+            character["class"],character["spec"],character.get("weapon_form"))
         need(simc_representative.chooser.contracts.lookup(
             character["class"],character["spec"]) is not None,
             "V831_SOCKET_REPRESENTATIVE_SPEC_UNSUPPORTED")
@@ -12727,7 +12733,9 @@ def _fresh_native_socket_bonus_application(*,collected,compilation,
                  and all(s in ids and 0<n<=counts.get(s,0)
                          for s,n in layout["socket_counts"].items()),
                  "V834_INTRINSIC_REPRESENTATIVE_PROFILE_DRIFT")
-            representative=rep["character"]["class"]+"/"+rep["character"]["spec"]
+            representative=simc_representative.chooser.contracts.representative_scope_key(
+                rep["character"]["class"],rep["character"]["spec"],
+                rep["character"].get("weapon_form"))
             need(simc_representative.chooser.contracts.lookup(
                 rep["character"]["class"],rep["character"]["spec"]) is not None,
                 "V834_INTRINSIC_REPRESENTATIVE_SPEC_UNSUPPORTED")
@@ -16580,7 +16588,19 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                     "original_selected_O_verified_component_not_full_environment"]=owner_O
                 progress["original_selected_O_source_owner_status"]=(
                     "SELECTED_PHYSICAL_O_SAME_BUILD_SOURCE_VERIFIED")
-            if _fresh_compiled_core_inputs_available(source_compilation):
+            requested_rep=fresh_collection_inputs["representative_request"] or {}
+            requested_scope=None
+            if requested_rep.get("weapon_form") is not None:
+                scope=simc_representative.chooser.contracts.representative_scope_key(
+                    requested_rep["class"],requested_rep["spec"],requested_rep["weapon_form"])
+                if simc_representative.chooser.contracts.parse_representative_scope_key(scope)[2]:
+                    requested_scope=scope
+            exact_J_scope=(owner_J_F.get("J",{}).get(
+                "exact_representative_socket_source") or {}).get("representative_spec")
+            scoped_install_ready=(requested_scope is None or exact_J_scope==requested_scope)
+            if not scoped_install_ready:
+                progress["requires"].append("ALTERNATE_WEAPON_FORM_EXACT_SOCKET_SCOPE_PENDING")
+            if _fresh_compiled_core_inputs_available(source_compilation) and scoped_install_ready:
                 # Default web Build can directly consume the ORIGINAL
                 # four source-owned budget components without a Python
                 # callback; the optional independent provider still wins.

@@ -1676,6 +1676,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
     accepted=accepted+tuple(x|{entry.JOINT_FIELD} for x in accepted)
     accepted=accepted+tuple(x|{entry.JOINT_SOURCE_FIELD} for x in accepted
                             if entry.JOINT_FIELD in x)
+    accepted=accepted+tuple(x|{"weapon_form"} for x in accepted)
     need(type(user) is dict and set(user) in accepted
          and user.get("schema")==SCHEMA,"USER_SCENARIO_FIELDS")
     joint_mode=entry.JOINT_FIELD in user
@@ -1704,6 +1705,22 @@ def build(user,folder,binary,revision,static_cache_path=None,
     need(type(ch) is dict and set(ch)=={"class","spec","race","talents"},
          "USER_CHARACTER_FIELDS")
     key=(ch["class"],ch["spec"])
+    selected_weapon_form=user.get("weapon_form")
+    if "weapon_form" in user:
+        forms=pure.contracts.weapon_forms_for_spec(*key)
+        need(type(selected_weapon_form) is str and selected_weapon_form in forms[1:]
+             and current_season_product and not using_import
+             and season_physical_one_spec_candidate is not None
+             and fresh_installed_environment_path is not None,
+             "ALTERNATE_WEAPON_FORM_REQUIRES_EXACT_INSTALLED_PROFILE")
+        # Never let the older default-layout physical J proof fund an explicitly
+        # different layout. This is the original v212 installed proof, not a UI flag.
+        doc,_=installed_manifest.read_json(pathlib.Path(fresh_installed_environment_path))
+        installed_manifest.verify_fresh_installed_environment(doc)
+        scope=doc.get("official_J_physical_socket_source") or {}
+        need(scope.get("representative_spec")==pure.contracts.representative_scope_key(
+            *key,selected_weapon_form),
+             "ALTERNATE_WEAPON_FORM_REQUIRES_EXACT_INSTALLED_SOCKET_SCOPE")
     tgt=user["target"]
     need(type(tgt) is dict and set(tgt)=={"ilevel","final_T"},
          "USER_TARGET_FIELDS")
@@ -1994,7 +2011,9 @@ def build(user,folder,binary,revision,static_cache_path=None,
                     candidate=season_physical_one_spec_candidate,
                     selected_key=key,target_ilevel=ilvl,
                     source_revision=season_profile_inputs[
-                        "v216_numeric_preview"]["calculation"]["simc_revision"])
+                        "v216_numeric_preview"]["calculation"]["simc_revision"],
+                    **({"selected_weapon_form":selected_weapon_form}
+                       if selected_weapon_form is not None else {}))
                 if season_physical_one_spec_candidate is not None else
                 source_first.season_scope(
                     db=season_source_bundle["gear"],
@@ -2046,7 +2065,9 @@ def build(user,folder,binary,revision,static_cache_path=None,
                              season_override=season_override,
                              source_only_season_consumables=(
                                  season_profile_inputs is not None),
-                             socket_plan=season_socket_plan))
+                             socket_plan=season_socket_plan,
+                             **({"weapon_form":selected_weapon_form}
+                                if selected_weapon_form is not None else {})))
     elif ordinary_variant is None:
         # Preserve the historical exact call shape and all default receipts.
         base_profile,cfg,rows,groups,weapon_layout,F=common.source_backed_gear(
@@ -2968,7 +2989,15 @@ def _choose_user_specific_fresh_G_source(candidate, *, user, calculation):
               user["character"].get("spec"))
     need(selected in set(ARCHETYPES)|PURE_PRODUCT_SPECS,
          "FRESH_V232_USER_SPEC_UNSUPPORTED")
-    if measured==selected:
+    selected_form=pure.contracts.resolve_weapon_contract(
+        *selected,user.get("weapon_form"))
+    default=pure.contracts.lookup(*measured) if all(type(v) is str for v in measured) else None
+    need(selected_form is not None and default is not None,
+         "FRESH_V232_USER_WEAPON_FORM_UNSUPPORTED")
+    measured_form=candidate["character"].get("weapon_form",default["weapon_form"])
+    need(measured_form in pure.contracts.weapon_forms_for_spec(*measured),
+         "FRESH_V232_REFERENCE_WEAPON_FORM_INVALID")
+    if measured==selected and measured_form==selected_form["weapon_form"]:
         return candidate,False
     return None,True
 
@@ -3008,7 +3037,8 @@ def _select_v216_source_only_user_spec(candidate, *, user,
          "FRESH_SELECTED_SPEC_SOURCE_OUTSIDE_PINNED_STAGE")
     request={"class":user["character"]["class"],
              "spec":user["character"]["spec"],
-             "target_ilevel":calculation["target_ilevel"]}
+             "target_ilevel":calculation["target_ilevel"],
+             **({"weapon_form":user["weapon_form"]} if "weapon_form" in user else {})}
     result=builder._one_spec_ordinary_simc_stage(
         stage_root=root,build=calculation["game_build"],
         fresh_gear=gear,tier_bridge=tier,seed_directory=seed,
@@ -3034,7 +3064,10 @@ def _select_v216_source_only_user_spec(candidate, *, user,
          chosen.get("target_ilevel")==calculation["target_ilevel"] and
          (chosen.get("character",{}).get("class"),
           chosen.get("character",{}).get("spec"))==
-         (request["class"],request["spec"]),
+         (request["class"],request["spec"]) and
+         chosen.get("character",{}).get("weapon_form")==
+             pure.contracts.resolve_weapon_contract(
+                 request["class"],request["spec"],request.get("weapon_form"))["weapon_form"],
          "FRESH_SELECTED_SPEC_NEW_SOURCE_IDENTITY_DRIFT")
     return chosen
 
