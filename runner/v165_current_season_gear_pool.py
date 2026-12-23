@@ -15,7 +15,7 @@ from pathlib import Path
 SCHEMA="v165_current_season_gear_pool_v1"
 TRINKET=12
 # Same physical inventory types supported by the selected-special runtime.
-SPECIAL_INVENTORY_TYPES=frozenset((1,2,3,5,6,7,8,9,10,11,13,14,15,16,17,20,23,26))
+SPECIAL_INVENTORY_TYPES=frozenset((1,2,3,5,6,7,8,9,10,11,13,14,15,16,17,20,21,22,23,26))
 # Exactly the inventory types of class tier pieces (v168).
 TIER_INVENTORY_TYPES=frozenset((1,3,5,20,10,7))
 MAX_SOURCE_BYTES=5_000_000

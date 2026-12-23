@@ -37,12 +37,15 @@ SELECTED_CORE_INVENTORY={
     "waist":(6,), "feet":(8,), "neck":(2,), "back":(16,),
     "finger1":(11,), "finger2":(11,),
 }
+# Retail InventoryType 13 is either-hand, 21 is main-hand only and 22
+# off-hand only. Preserve the existing weapon-form/primary/subclass checks;
+# restricted one-hand items must never be assigned to the opposite hand.
 SELECTED_WEAPON_INVENTORY={
-    "one_hand_frill":{"main_hand":(13,),"off_hand":(23,)},
-    "one_hand_shield":{"main_hand":(13,),"off_hand":(14,)},
-    "dual_one_hand":{"main_hand":(13,),"off_hand":(13,)},
+    "one_hand_frill":{"main_hand":(13,21),"off_hand":(23,)},
+    "one_hand_shield":{"main_hand":(13,21),"off_hand":(14,)},
+    "dual_one_hand":{"main_hand":(13,21),"off_hand":(13,22)},
     "dual_two_hand":{"main_hand":(17,),"off_hand":(17,)},
-    "single_one_hand":{"main_hand":(13,)},
+    "single_one_hand":{"main_hand":(13,21)},
     "single_two_hand":{"main_hand":(17,)},
     "ranged":{"main_hand":(15,26)},
 }

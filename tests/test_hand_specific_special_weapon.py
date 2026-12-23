@@ -1,0 +1,112 @@
+"""Hand-specific Retail weapon inventory types, through actual product owners."""
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/"runner"))
+import v143_specialization_contracts as contracts
+import v165_current_season_gear_pool as pool
+import v166_compact_product_gear_db as compact
+import v167_product_season_gear_adapter as adapter
+import v101_common_representative_equipment as common
+import v098_target_user_scenario_bootstrap as bootstrap
+import v113_local_web_api as api
+from tests.webui_behavior import run_web_behavior
+
+BUILD="12.1.7.71586"
+# Pinned SimC 75d9aed5 item_data.inc line 182082 and item_effect.inc:
+# 268209: inventory 21, class 2, axe subclass 0, set 2070, direct Venomfang.
+# The offhand example is deliberately synthetic, not a new season item.
+RAID={"source":"raid_journal","display_season_id":7,
+      "season_evidence":"DB2_DISPLAY_SEASON_MATCH",
+      "journal_encounter_id":1,"journal_instance_id":2}
+ROTATION={"source":"mplus_journal","display_season_id":0,
+          "season_evidence":pool.ROTATION_SPECIAL_EVIDENCE,
+          "active_rotation_display_season_id":7,"challenge_mode_id":1,
+          "journal_encounter_id":3,"journal_instance_id":4}
+
+def need(ok,reason):
+    if not ok:raise ValueError(reason)
+
+def source_catalog():
+    rows=[
+        (268209,"Aman'muso, Warlord's Vengeance",21,2070,RAID,True),
+        (900001,"Synthetic restricted off-hand",22,0,ROTATION,True),
+        (900002,"Synthetic plain restricted weapon",21,0,RAID,False),
+        (900003,"Synthetic ordinary one-hand",13,0,RAID,True)]
+    src={"schema":"v163_zero_seed_db2_join_v1",
+         "source_provider":"WAGO_TOOLS_PINNED_DB2_WCL_LIVE",
+         "build":BUILD,"db2_expansion_id":11,"db2_display_season_id":7,
+         "items":[{"item_id":i,"name":name,"slot":typ,"acquisition_sources":[origin]}
+                   for i,name,typ,setid,origin,direct in rows]}
+    sparse={i:{"ID":str(i),"Display_lang":name,"InventoryType":str(typ),
+              "ExpansionID":"11","ItemSet":str(setid),"OverallQualityID":"4",
+              "AllowableClass":"65535","StatModifier_bonusStat_0":"72"}
+            for i,name,typ,setid,origin,direct in rows}
+    items={i:{"ID":str(i),"InventoryType":str(typ),"ClassID":"2","SubclassID":"0"}
+           for i,name,typ,setid,origin,direct in rows}
+    p=pool.compile_pool(src,None,None,budget_source=None,sparse_rows=sparse,
+                         effect_observation=({i for i,_,_,_,_,d in rows if d},"a"*64))
+    db=adapter.from_v166(compact.build(p,None,None,sparse_rows=sparse,item_rows=items))
+    return db
+
+
+class HandSpecificSpecialWeapon(unittest.TestCase):
+    def test_physical_slot_contract(self):
+        f=contracts.public_selected_slot_inventory()
+        for form in ("one_hand_frill","one_hand_shield","dual_one_hand","single_one_hand"):
+            self.assertIn(21,f[form]["main_hand"])
+            self.assertNotIn(22,f[form]["main_hand"])
+        self.assertIn(22,f["dual_one_hand"]["off_hand"])
+        self.assertNotIn(21,f["dual_one_hand"]["off_hand"])
+        for form in ("one_hand_frill","one_hand_shield","dual_two_hand","single_two_hand","ranged"):
+            self.assertNotIn(21,f[form].get("off_hand",[]))
+            self.assertNotIn(22,f[form].get("off_hand",[]))
+
+    def test_current_source_public_and_selected_validation(self):
+        db=source_catalog()
+        view=api._project_user_equipment_compatibility(adapter.public_options(db),db["items"])
+        choices={r["item_id"]:r for r in view["choices"]["special_effect_gear_candidate"]}
+        for i in (268209,900001,900003):
+            self.assertIn(i,choices)
+            self.assertIn("deathknight/frost",choices[i]["compatible_dps_specs"])
+        self.assertNotIn(900002,choices)
+        self.assertNotIn("deathknight/unholy",choices[268209]["compatible_dps_specs"])
+        self.assertNotIn("rogue/assassination",choices[268209]["compatible_dps_specs"])
+        self.assertNotIn("mage/frost",choices[268209]["compatible_dps_specs"])
+        for i in (268209,900001):
+            row=next(r for r in db["items"] if r["item_id"]==i)
+            self.assertTrue(bootstrap.refreshed_special_source_eligible(row,7))
+        tier={"classes":{"deathknight":{"allowed_class_mask":32}}}
+        def select(i,slot):
+            user={"special_items":[{"slot":slot,"item_id":i,"options":{}}],
+                  "embellishments":[]}
+            return common.validate_current_season_selected_slots(
+                ("deathknight","frost"),user,{},need,_resolved_sources=(db,tier))
+        self.assertEqual(select(268209,"main_hand"),{})
+        self.assertEqual(select(900001,"off_hand"),{})
+        self.assertEqual(select(900003,"main_hand"),{})
+        self.assertEqual(select(900003,"off_hand"),{})
+        for i,slot in ((268209,"off_hand"),(900001,"main_hand")):
+            with self.assertRaisesRegex(ValueError,"WRONG_PHYSICAL_SLOT"):
+                select(i,slot)
+        with self.assertRaisesRegex(ValueError,"NOT_IN_APPROVED_ROLE"):
+            select(900002,"main_hand")
+
+    def test_browser_shared_slot_rules(self):
+        import json
+        view=api._project_user_equipment_compatibility(adapter.public_options(source_catalog()),
+                                                        source_catalog()["items"])
+        run_web_behavior(self,"state.seasonGear="+json.dumps(view)+";\n"+r"""
+const rows=state.seasonGear.choices.special_effect_gear_candidate;
+const main=rows.find(r=>r.item_id===268209),off=rows.find(r=>r.item_id===900001);
+assert(equipmentSpecCompatible(main,"special_effect_gear_candidate","deathknight/frost"));
+assert.deepEqual(Array.from(specialAllowedSlots(main,"deathknight/frost")),["main_hand"]);
+assert.deepEqual(Array.from(specialAllowedSlots(off,"deathknight/frost")),["off_hand"]);
+assert(!equipmentSpecCompatible(main,"special_effect_gear_candidate","mage/frost"));
+assert(!equipmentSpecCompatible(main,"special_effect_gear_candidate","deathknight/unholy"));
+assert(!equipmentSpecCompatible(main,"special_effect_gear_candidate","rogue/assassination"));
+""")
+
+if __name__=="__main__":
+    unittest.main()
