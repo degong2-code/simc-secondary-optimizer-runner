@@ -9,6 +9,6 @@ test_reserved_tool_conflict_and_unsupported_skip (tests.test_perf69_deep_prepare
 test_worker_failure_and_lock_contention_still_same_contract (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_worker_failure_and_lock_contention_still_same_contract) ... ok
 
 ----------------------------------------------------------------------
-Ran 9 tests in 0.740s
+Ran 9 tests in 1.200s
 
 OK

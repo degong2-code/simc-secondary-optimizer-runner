@@ -17,3 +17,6 @@ Pre-final trace variant synthetic connected projection + F cohort warm ABBAAB (3
 
 ## Next
 Run matched user case with existing cache and environment preserved, new managed Python, opt-in trace. Collect existing session bundle; compare actual timing per combination / cache state / observed spans and recurring source scope/hash identity work. Then apply only proven material safe candidates (catalog reuse first if supported). Do not combine overlapping spans or synthetic percentages with measured total. No Design Lab transfer, main merge, source policy change, new computational gate or official release.
+
+## Windows validation follow-up
+First exact Windows run 51261316523 / job 158343886421 verified official runtime SHA/install and exact 3.15.3. Test import failed before execution because local Connected helper lived outside Main GitHub. Replaced the test dependency with a small synthetic connected fixture using verified Main's v232 helper; benchmark script references same fixture. Refreshed existing GitHub fixture files locally; 9/9 pass in both local versions again. No runtime or packaged files changed. Follow-up Windows run pending.

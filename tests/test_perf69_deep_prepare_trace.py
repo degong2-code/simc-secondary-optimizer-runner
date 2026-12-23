@@ -18,7 +18,79 @@ import ssfindout_addon_a_execution as addon
 import v293_local_longrun_session as worker
 import v098_target_user_scenario_bootstrap as profile
 from tests.test_joint_flask_cohort import JointFlaskCohort
-from tests.test_study04_connected import Connected
+import v098_target_user_scenario_bootstrap as bootstrap
+import v216_environment_build_coordinator as owner
+import v229_simc_only_source_seed as seed
+import v230_simc_item_metadata as metadata
+import v231_simc_tier_item_join as tier
+from tests.test_v232_simc_only_ordinary_representative import make_fixture
+from tests.test_v229_simc_only_source_seed import BUILD,OLD,REVISION
+
+# Small synthetic connected fixture using existing v232 source fixture; no research branch dependency.
+class Connected:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory()
+        cls.root=pathlib.Path(cls.tmp.name)/("wago_"+BUILD)
+        cls.root.mkdir()
+        cls.d=cls.root/"source"/"v256_full_pinned_simc"
+        source=make_fixture()
+        stamp=seed.inventory(source,simc_revision=REVISION,expected_build=BUILD,
+            previous_game_build=OLD,expected_git_blob={k:seed.git_blob(v) for k,v in source.items()})
+        source[seed.RECEIPT]=seed.canonical(stamp).encode("utf8")
+        outputs={k:"source/v256_full_pinned_simc/"+k for k in source}
+        def execute():
+            for k,v in source.items():owner.stage_engine._atomic_write(cls.root/outputs[k],v)
+        owner.stage_engine.execute_stage(root=cls.root,stage_id="fresh-v229-full-item-data-for-one-spec",
+            stage_version="v229-reuse-three-download-one-v1",inputs={},outputs=outputs,execute=execute)
+        t=tier.select(seed_directory=cls.d,cls="paladin",spec="retribution",set_option="season_token_test")
+        rows=[{"item_id":iid,"name":f"season_{iid}","category":"plain_representative_candidate",
+            "inventory_type":inv,"class_id":kind,"subclass_id":sub,"allowed_class_mask":2,
+            "source_kinds":["raid_journal"],"item_set_id":0} for iid,inv,kind,sub in (
+            (9020,5,4,4),(9021,6,4,4),(9022,8,4,4),(9011,9,4,4),(9024,16,4,0),
+            (9012,11,4,0),(9025,11,4,0),(9010,17,2,8),(9023,2,4,0))]
+        gear={"schema":owner.product_gear_db.SCHEMA,"status":"CURRENT_SEASON_CANDIDATE_SELECTION_ONLY",
+            "no_old_catalog_seed":True,"season_build":BUILD,"item_count":len(rows),
+            "role_counts":{"plain_representative_candidate":len(rows)},"items":rows,
+            "not_certified":{"tier_four_set":True,"simc_item_effects":True},"new_native_calls":0,"new_api_calls":0}
+        bridge={"schema":owner.tier_simc_bridge.SCHEMA,"status":"OBSERVED_CURRENT_RAID_CORRELATED_65_PIECE_TIER_CANDIDATE",
+            "game_build":BUILD,"class_count":13,"piece_count":65,"season_membership_verified":False,
+            "production_profile_promoted":False,"environment_ready":False,
+            "classes":{"paladin":{"tier_piece_ids":t["tier_piece_ids"],"item_set_id":t["set_id"]}}}
+        gp=cls.root/"gear.json";tp=cls.root/"tier.json"
+        gp.write_text(json.dumps(gear),encoding="utf8");tp.write_text(json.dumps(bridge),encoding="utf8")
+        cls.gp=gp
+        gd={"candidate_path":str(gp)};td={"candidate_path":str(tp)}
+        ref=owner._one_spec_ordinary_simc_stage(stage_root=cls.root,build=BUILD,
+            fresh_gear=gd,tier_bridge=td,seed_directory=cls.d,
+            request={"class":"paladin","spec":"retribution","target_ilevel":335})
+        cls.ref=ref;cls.anchor=ref["source_stage"]["receipt_sha256"]
+        cls.scope={"v232_stage_receipt_sha256":cls.anchor,"game_build":BUILD,"simc_revision":REVISION}
+        cls.env={"fresh_one_spec_simc_representative":ref,
+                 "fresh_ordinary_gear":gd,"fresh_tier_simc_candidate_bridge":td}
+        cls.ids=[9001,9002,9012,9020,999999]
+        cls.expected=metadata.from_seed(directory=cls.d,item_ids=cls.ids,allow_missing=True)
+        cls.before=cls.inventory()
+    @classmethod
+    def tearDownClass(cls):cls.tmp.cleanup()
+    @classmethod
+    def inventory(cls):
+        return {str(p.relative_to(cls.root)):seed.digest(p.read_bytes())
+                for p in cls.root.rglob("*") if p.is_file()}
+    def read(self,anchor=None,consumer=None,ids=None,**kw):
+        return bootstrap._read_final_socket_metadata(directory=self.d,ids=self.ids if ids is None else ids,
+            selected_enchant_consumer=consumer,preparation_item_metadata=None,
+            environment_result=kw.get("env",self.env),compilation={"stage_root":str(self.root)},
+            scope=kw.get("scope",self.scope),projection_anchor=anchor,build=BUILD,revision=REVISION)
+    def assert_raw_tamper_does_not_bypass_original_failure(self,test):
+        p=self.d/"item_data.inc";raw=p.read_bytes()
+        try:
+            changed=raw.replace(b"simc_item_9001",b"Simc_item_9001",1)
+            test.assertNotEqual(changed,raw);p.write_bytes(changed)
+            with test.assertRaisesRegex(metadata.ItemMetadataBlocked,"BYTES_NOT_IN_PINNED_SEED"):
+                self.read(self.anchor)
+        finally:p.write_bytes(raw)
+
 
 # Section timing and recursive child accounting use real Python code events.
 def child(n):
@@ -142,7 +214,7 @@ class DeepPrepare(unittest.TestCase):
             self.assertEqual(c.inventory(),c.before)
             self.assertTrue(any(r["path"][-1]=="ITEM_FULL_PARSE" for r in t.report()["rows"]))
             with trace.capture() as t:
-                c.test_raw_tamper_does_not_bypass_original_failure()
+                c.assert_raw_tamper_does_not_bypass_original_failure(self)
             self.assertEqual(c.inventory(),c.before)
             self.assertTrue(any(r["unwound"] for r in t.report()["rows"]))
         finally:

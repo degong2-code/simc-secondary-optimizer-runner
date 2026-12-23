@@ -1,7 +1,7 @@
 """Opt-in trace overhead; existing authenticated synthetic projection/F fixtures."""
 import json, statistics, time, sys
 from contextlib import nullcontext
-from tests.test_study04_connected import Connected
+from tests.test_perf69_deep_prepare_trace import Connected
 from tests.test_joint_flask_cohort import JointFlaskCohort
 from ssfindout_deep_prepare_trace import capture
 from unittest.mock import patch
