@@ -27,6 +27,7 @@ GEAR_INVENTORY_GROUPS = {
     11: "finger", 12: "trinket", 13: "weapon_one_hand",
     14: "weapon_shield", 15: "weapon_ranged", 16: "back",
     17: "weapon_two_hand", 20: "chest", 23: "weapon_off_hand",
+    21: "weapon_one_hand", 22: "weapon_one_hand",
     26: "weapon_ranged",
 }
 ARMOR_ENCHANT_SLOTS = {

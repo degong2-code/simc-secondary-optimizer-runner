@@ -11,6 +11,7 @@ import v167_product_season_gear_adapter as adapter
 import v101_common_representative_equipment as common
 import v098_target_user_scenario_bootstrap as bootstrap
 import v113_local_web_api as api
+import v213_source_to_catalog as source_bridge
 from tests.webui_behavior import run_web_behavior
 
 BUILD="12.1.7.71586"
@@ -92,6 +93,15 @@ class HandSpecificSpecialWeapon(unittest.TestCase):
                 select(i,slot)
         with self.assertRaisesRegex(ValueError,"NOT_IN_APPROVED_ROLE"):
             select(900002,"main_hand")
+
+    def test_source_catalog_resolves_hand_specific_inventory(self):
+        rows=source_catalog()["items"]
+        gear=source_bridge._compile_gear({"gear":{"candidates":rows,"count":len(rows)}})
+        one_hand=gear["slot_groups"]["weapon_one_hand"]
+        self.assertEqual({r["item_id"]:r["inventory_type"] for r in one_hand},
+                         {268209:21,900001:22,900002:21,900003:13})
+        self.assertTrue(all(r["slot_resolution_status"]=="SOURCE_INVENTORY_TYPE_RESOLVED" for r in one_hand))
+        self.assertEqual(gear["unresolved_count"],0)
 
     def test_browser_shared_slot_rules(self):
         import json
