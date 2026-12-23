@@ -1,0 +1,174 @@
+{
+  "trials": [
+    {
+      "rows": 500,
+      "bytes": 316530,
+      "mode": "A",
+      "seconds": 0.030283632000191574,
+      "counts": null
+    },
+    {
+      "rows": 500,
+      "bytes": 316530,
+      "mode": "B",
+      "seconds": 0.02349825300007069,
+      "counts": {
+        "miss": 1,
+        "hit": 5
+      }
+    },
+    {
+      "rows": 500,
+      "bytes": 316530,
+      "mode": "B",
+      "seconds": 0.018125197000244953,
+      "counts": {
+        "miss": 1,
+        "hit": 5
+      }
+    },
+    {
+      "rows": 500,
+      "bytes": 316530,
+      "mode": "A",
+      "seconds": 0.03136091000033048,
+      "counts": null
+    },
+    {
+      "rows": 500,
+      "bytes": 316530,
+      "mode": "A",
+      "seconds": 0.03257315600012589,
+      "counts": null
+    },
+    {
+      "rows": 500,
+      "bytes": 316530,
+      "mode": "B",
+      "seconds": 0.017541174999678333,
+      "counts": {
+        "miss": 1,
+        "hit": 5
+      }
+    },
+    {
+      "rows": 5000,
+      "bytes": 1873034,
+      "mode": "A",
+      "seconds": 0.16430965900008232,
+      "counts": null
+    },
+    {
+      "rows": 5000,
+      "bytes": 1873034,
+      "mode": "B",
+      "seconds": 0.12086072400006742,
+      "counts": {
+        "miss": 1,
+        "hit": 5
+      }
+    },
+    {
+      "rows": 5000,
+      "bytes": 1873034,
+      "mode": "B",
+      "seconds": 0.10413054199989347,
+      "counts": {
+        "miss": 1,
+        "hit": 5
+      }
+    },
+    {
+      "rows": 5000,
+      "bytes": 1873034,
+      "mode": "A",
+      "seconds": 0.16125550499964447,
+      "counts": null
+    },
+    {
+      "rows": 5000,
+      "bytes": 1873034,
+      "mode": "A",
+      "seconds": 0.18161424399977477,
+      "counts": null
+    },
+    {
+      "rows": 5000,
+      "bytes": 1873034,
+      "mode": "B",
+      "seconds": 0.110072756000136,
+      "counts": {
+        "miss": 1,
+        "hit": 5
+      }
+    },
+    {
+      "rows": 20000,
+      "bytes": 7073038,
+      "mode": "A",
+      "seconds": 0.6499435020000419,
+      "counts": null
+    },
+    {
+      "rows": 20000,
+      "bytes": 7073038,
+      "mode": "B",
+      "seconds": 0.3815758650002863,
+      "counts": {
+        "miss": 1,
+        "hit": 5
+      }
+    },
+    {
+      "rows": 20000,
+      "bytes": 7073038,
+      "mode": "B",
+      "seconds": 0.35612907799986715,
+      "counts": {
+        "miss": 1,
+        "hit": 5
+      }
+    },
+    {
+      "rows": 20000,
+      "bytes": 7073038,
+      "mode": "A",
+      "seconds": 0.5835962470000595,
+      "counts": null
+    },
+    {
+      "rows": 20000,
+      "bytes": 7073038,
+      "mode": "A",
+      "seconds": 0.5449090030001571,
+      "counts": null
+    },
+    {
+      "rows": 20000,
+      "bytes": 7073038,
+      "mode": "B",
+      "seconds": 0.4201584779998484,
+      "counts": {
+        "miss": 1,
+        "hit": 5
+      }
+    }
+  ],
+  "medians": {
+    "500": {
+      "A": 0.03136091000033048,
+      "B": 0.018125197000244953
+    },
+    "5000": {
+      "A": 0.16430965900008232,
+      "B": 0.110072756000136
+    },
+    "20000": {
+      "A": 0.5835962470000595,
+      "B": 0.3815758650002863
+    }
+  },
+  "all_equal": true,
+  "tampered_resealed_invalid_rejected": true,
+  "native_calls": 0
+}

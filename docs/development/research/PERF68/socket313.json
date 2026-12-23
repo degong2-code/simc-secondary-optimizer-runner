@@ -1,0 +1,37 @@
+{
+  "rows_per_table": 30000,
+  "bytes": 9142044,
+  "trials": [
+    {
+      "mode": "A",
+      "seconds": 0.3586976359997607
+    },
+    {
+      "mode": "B",
+      "seconds": 0.33144596800002546
+    },
+    {
+      "mode": "B",
+      "seconds": 0.3337690329999532
+    },
+    {
+      "mode": "A",
+      "seconds": 0.3850814719999107
+    },
+    {
+      "mode": "A",
+      "seconds": 0.5082716990000335
+    },
+    {
+      "mode": "B",
+      "seconds": 0.4654879039999287
+    }
+  ],
+  "medians": {
+    "A": 0.3850814719999107,
+    "B": 0.3337690329999532
+  },
+  "full_discover_equal": true,
+  "malformed_error_equal": "BONUS_SOURCE_NUMERIC_FIELD_INVALID",
+  "native_calls": 0
+}
