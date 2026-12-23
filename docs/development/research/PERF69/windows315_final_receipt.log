@@ -1,0 +1,22 @@
+2026-12-23T06:18:36.9402950Z [VERIFIED] Python archive SHA256 dbc2e800084e725942726e67cc8d9e65574b3c8287f3f09bb89429a8ac284307
+2026-12-23T06:19:09.1678698Z 3.15.3 (tags/v3.15.3:3c3c05e, Dec  8 2026, 12:38:11) [MSC v.1952 64 bit (AMD64)]
+2026-12-23T06:19:10.3933271Z test_actual_pair_cache_and_report_parse_counters (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_actual_pair_cache_and_report_parse_counters) ... ok
+2026-12-23T06:19:10.7734559Z test_connected_worker_cancel_resume_with_timing (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_connected_worker_cancel_resume_with_timing) ... ok
+2026-12-23T06:19:10.7754822Z test_event_tree_sections_unwind_thread_isolation_no_values (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_event_tree_sections_unwind_thread_isolation_no_values) ... ok
+2026-12-23T06:19:10.7854744Z test_original_profile_link_sections_and_raw_guard (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_original_profile_link_sections_and_raw_guard) ... ok
+2026-12-23T06:19:10.7984552Z test_parent_existing_record_opt_in_and_original_error (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_parent_existing_record_opt_in_and_original_error) ... ok
+2026-12-23T06:19:11.3171567Z test_real_selected_projection_exact_output_and_raw_drift (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_real_selected_projection_exact_output_and_raw_drift) ... ok
+2026-12-23T06:19:11.3498953Z test_real_source_cohort_equal_and_failure_observed (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_real_source_cohort_equal_and_failure_observed) ... ok
+2026-12-23T06:19:11.3500462Z test_reserved_tool_conflict_and_unsupported_skip (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_reserved_tool_conflict_and_unsupported_skip) ... ok
+2026-12-23T06:19:11.3571633Z test_worker_failure_and_lock_contention_still_same_contract (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_worker_failure_and_lock_contention_still_same_contract) ... ok
+2026-12-23T06:19:11.7132548Z test_bad_stage_output_has_cheap_fallback (tests.test_joint_static_projection.Connected.test_bad_stage_output_has_cheap_fallback) ... ok
+2026-12-23T06:19:11.7674283Z test_connected_exact_result_and_geometry (tests.test_joint_static_projection.Connected.test_connected_exact_result_and_geometry) ... ok
+2026-12-23T06:19:11.8153642Z test_historical_input_mismatch_fallback (tests.test_joint_static_projection.Connected.test_historical_input_mismatch_fallback) ... ok
+2026-12-23T06:19:11.8186362Z test_no_anchor_and_wrong_anchor_skip_fingerprint (tests.test_joint_static_projection.Connected.test_no_anchor_and_wrong_anchor_skip_fingerprint) ... ok
+2026-12-23T06:19:11.8197601Z test_projection_scope_guard (tests.test_joint_static_projection.Connected.test_projection_scope_guard) ... ok
+2026-12-23T06:19:11.8232025Z test_raw_tamper_does_not_bypass_original_failure (tests.test_joint_static_projection.Connected.test_raw_tamper_does_not_bypass_original_failure) ... ok
+2026-12-23T06:19:11.9258856Z test_without_enchant_consumer_and_all_missing (tests.test_joint_static_projection.Connected.test_without_enchant_consumer_and_all_missing) ... ok
+2026-12-23T06:19:11.9274488Z Ran 16 tests in 1.580s
+2026-12-23T06:19:11.9275019Z OK
+2026-12-23T06:19:12.7482793Z test_minimum_sources_no_native_or_cache_and_deterministic_archive (tests.test_v181_windows_beta_package_offline.WindowsBetaPackageOffline.test_minimum_sources_no_native_or_cache_and_deterministic_archive) ... ok
+2026-12-23T06:19:12.7486784Z OK
