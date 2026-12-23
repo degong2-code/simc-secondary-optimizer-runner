@@ -71,9 +71,10 @@ def compare(*,off,on):
     return {stat:vector[stat] for stat in CHMV}
 
 def _actor_from_v233(source):
+    # v233 emits canonical deathknight/demonhunter; retain older aliases.
     # The sealed G probe includes a single class=actor header, no copy.
     names=[line.split("=",1)[1] for line in source.splitlines()
-           if re.match(r"^(?:death_knight|demon_hunter|druid|evoker|hunter|mage|monk|paladin|priest|rogue|shaman|warlock|warrior)=",line)]
+           if re.match(r"^(?:death_?knight|demon_?hunter|druid|evoker|hunter|mage|monk|paladin|priest|rogue|shaman|warlock|warrior)=",line)]
     need(len(names)==1 and
          re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,90}",names[0]) is not None,
          "V297_ONE_ORIGINAL_SIMC_ACTOR_REQUIRED")

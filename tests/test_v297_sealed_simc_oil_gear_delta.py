@@ -7,6 +7,90 @@ OFF="0.000 Player 'source_actor' total gear stats: Str=1913 Crit=1217 Haste=820 
 ON="0.000 Player 'source_actor' total gear stats: Str=1913 Crit=1233 Haste=836 Mastery=533 Vers=358 Wdps=0"
 
 class GearStatOwner(unittest.TestCase):
+    @staticmethod
+    def _generated_profile(spec_key):
+        import v143_specialization_contracts as contracts
+        import v233_source_only_G_probe_profile as producer
+        contract=contracts.CONTRACTS[spec_key]
+        slots=contracts.selected_slot_inventory(contract["weapon_form"])
+        selected={slot:9000+i for i,slot in enumerate(slots)}
+        rebuilt={"character":{"class":contract["simc_class"],
+                              "spec":contract["simc_spec"]},
+                 "selected_G_slot_ids":selected,"target_ilevel":334,
+                 "receipt_sha256":"a"*64,"source_tier_receipt_sha256":"b"*64,
+                 "source_seed_receipt_sha256":"c"*64,
+                 "simc_revision":"d"*40,"game_build":"synthetic"}
+        profile,_=producer._render_verified_candidate(
+            rebuilt,race=(contract["allowed_races"] or ("dwarf",))[0])
+        return profile,producer.NAME,selected
+
+    def test_actual_generated_actor_headers_all_26_dps_specs(self):
+        import v143_specialization_contracts as contracts
+        self.assertEqual(len(contracts.CONTRACTS),26)
+        for spec_key in contracts.CONTRACTS:
+            with self.subTest(spec=spec_key):
+                profile,actor,_=self._generated_profile(spec_key)
+                self.assertEqual(simc._actor_from_v233(profile),actor)
+
+    def test_actor_aliases_and_exactly_one_guard(self):
+        for klass in ("death_knight","demon_hunter","deathknight","demonhunter"):
+            with self.subTest(klass=klass):
+                self.assertEqual(simc._actor_from_v233(klass+"=source_actor"),"source_actor")
+        for source in ("# no actor","deathknight=bad name",
+                       "demonhunter=","deathknight=one\nrogue=two",
+                       "demonhunter=one\ndemon_hunter=two",
+                       "death_knight=one\ndeathknight=two",
+                       "deathknight_fake=one"):
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(simc.OilGearBlocked,
+                                            "ONE_ORIGINAL_SIMC_ACTOR_REQUIRED"):
+                    simc._actor_from_v233(source)
+
+    def test_generated_dual_wield_actor_both_oils_and_cache_reuse(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        for spec_key in ("deathknight/frost","demonhunter/havoc"):
+            with self.subTest(spec=spec_key), tempfile.TemporaryDirectory() as td:
+                root=pathlib.Path(td)
+                source,actor,slots=self._generated_profile(spec_key)
+                profile=root/"original.simc"
+                profile.write_bytes(source.encode("utf8"))
+                binary=root/"simc"
+                binary.write_bytes(b"synthetic binary, never executed")
+                calls=[]
+                def fake_run(argv,*,cwd,stdout,stderr,check,timeout):
+                    inp=pathlib.Path(argv[1]).read_text()
+                    token=next(line.split("=",1)[1] for line in inp.splitlines()
+                               if line.startswith("temporary_enchant="))
+                    calls.append(token)
+                    log=(OFF if token=="disabled" else ON).replace("source_actor",actor)
+                    stdout.write((log+"\n").encode())
+                    (pathlib.Path(cwd)/"native.json").write_text("{}")
+                    return SimpleNamespace(returncode=0)
+                args=dict(stage_root=root,source_profile_path=profile,binary=binary,
+                          simc_revision="d"*40,game_build="synthetic",
+                          target_ilevel=334,enchant_id=8052)
+                main="main_hand:example_oil_2"
+                off="main_hand:disabled/off_hand:example_oil_2"
+                with mock.patch.object(simc.native_pair.subprocess,"run",side_effect=fake_run):
+                    a=simc.measure(**args,oil_token=main,expected_weapon_id=slots["main_hand"])
+                    b=simc.measure(**args,oil_token=off,expected_weapon_id=slots["off_hand"])
+                    self.assertEqual(calls,["disabled",main,"off_hand:example_oil_2"])
+                    self.assertEqual((a["new_native_calls"],b["new_native_calls"]),(2,1))
+                    for got in (a,b):
+                        self.assertEqual(got["status"],
+                            "SIMC_PRECOMBAT_TOTAL_GEAR_STATIC_NUMBER_SOURCE_ONLY")
+                        self.assertEqual(got["static_CHMV_vector_unadmitted"],{
+                            "crit_rating":16,"haste_rating":16,"mastery_rating":0,
+                            "versatility_rating":0})
+                    self.assertEqual(a["native_case_receipt_sha256"][0],
+                                     b["native_case_receipt_sha256"][0])
+                    self.assertEqual(simc.measure(**args,oil_token=off,
+                        expected_weapon_id=slots["off_hand"],cache_only=True),
+                        {**b,"new_native_calls":0})
+                    self.assertEqual(len(calls),3)
+
     def test_simc_precombat_owner_exact(self):
         self.assertEqual(simc.compare(
             off=simc.parse_total_gear(OFF,"source_actor"),

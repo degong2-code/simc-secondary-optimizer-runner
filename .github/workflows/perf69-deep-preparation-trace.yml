@@ -5,6 +5,8 @@ on:
     paths:
       - 'runner/ssfindout_deep_prepare_trace.py'
       - 'tests/test_perf69_deep_prepare_trace.py'
+      - 'runner/v297_sealed_simc_oil_gear_delta.py'
+      - 'tests/test_v297_sealed_simc_oil_gear_delta.py'
       - '.github/workflows/perf69-deep-preparation-trace.yml'
   workflow_dispatch:
 permissions:
@@ -28,6 +30,8 @@ jobs:
           & $py -c "import sys,sysconfig; assert sys.version.split()[0]=='3.15.3' and sysconfig.get_platform()=='win-amd64' and hasattr(sys,'monitoring'); print(sys.version)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $py -m unittest tests.test_perf69_deep_prepare_trace.DeepPrepare tests.test_joint_static_projection.Connected -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $py -m unittest tests.test_v297_sealed_simc_oil_gear_delta -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $py -m unittest tests.test_v181_windows_beta_package_offline.WindowsBetaPackageOffline.test_minimum_sources_no_native_or_cache_and_deterministic_archive -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
