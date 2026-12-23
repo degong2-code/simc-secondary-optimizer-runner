@@ -1,0 +1,75 @@
+name: PERF65 exact CPython 3.13.2 import observations
+on:
+  push:
+    branches: ['probe/chat-cache-v035-20261024']
+    paths: ['.github/workflows/perf65-exact-python-import-observations.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-index:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.2'
+      - name: Exact original AST observations and full dependency graphs
+        shell: bash
+        env:
+          PYTHONPATH: runner
+        run: |
+          python - <<'PY'
+          import ast, base64, hashlib, json, pathlib, sys, zlib
+          import v218_v098_profile_stage_adapter as profile
+          import v216_environment_build_coordinator as owner
+          import v217_stage_execution_engine as engine
+          import ssfindout_code_fingerprint as fast
+          assert sys.implementation.name == "cpython" and sys.version_info[:3] == (3,13,2), sys.version
+          raw=zlib.decompress(base64.b64decode(profile._PROFILE_IMPORT_INDEX,validate=True))
+          assert hashlib.sha256(raw).hexdigest()==profile._PROFILE_IMPORT_INDEX_SHA256
+          index=json.loads(raw)
+          root=pathlib.Path(profile.__file__).resolve().parent
+          memo={}
+          for name,(sha,names) in index.items():
+              path=root/name
+              assert path.is_file() and path.is_relative_to(root),name
+              source=path.read_bytes()
+              assert hashlib.sha256(source).hexdigest()==sha,name
+              actual=set()
+              for node in ast.walk(ast.parse(source.decode("utf8"), filename=name)):
+                  if isinstance(node,ast.Import):
+                      actual.update(a.name for a in node.names)
+                  elif isinstance(node,ast.ImportFrom) and node.level==0 and node.module:
+                      actual.add(node.module)
+                      actual.update(node.module+"."+a.name for a in node.names if a.name!="*")
+              assert sorted(actual)==names,name
+              memo[path]=(sha,tuple(names))
+          assert len(index)==184,len(index)
+          graphs={
+              "profile":[profile,owner], # replaced below with real v218/v113 entries
+              "a7":[owner.a7_source_contract,owner.source_gear_pool,owner.product_gear_db,engine],
+              "effect":[owner.bonus_effect_review,owner.product_gear_db,owner.source_gear_pool,engine],
+              "physical_G":[owner.tier_simc_bridge,owner.tier_simc_bridge.simc_tier,owner.simc_source,owner.simc_representative,owner.simc_representative.metadata,owner.simc_representative.chooser,owner.product_gear_db,engine,owner.season_budget_contract],
+          }
+          from unittest.mock import patch
+          for name,modules in graphs.items():
+              entries=[root/"v218_v098_profile_stage_adapter.py",root/"v113_local_web_api.py"] if name=="profile" else [pathlib.Path(m.__file__) for m in modules]
+              expected=engine.module_dependency_fingerprint(entries)
+              with patch.object(fast.ast,"parse",wraps=ast.parse) as parses:
+                  actual=fast.module_dependency_fingerprint(entries,parsed_imports=dict(memo))
+              assert actual==expected,name
+              print(name,"modules",expected["module_count"],"AST misses",parses.call_count,"sha",expected["sha256"])
+          print("EXACT CPYTHON",sys.version,"ALL",len(index),"SOURCE OBSERVATIONS AND 4 CLOSURES EQUAL")
+          PY
+      - name: Existing focused graph and fallback regressions
+        shell: bash
+        env:
+          PYTHONPATH: runner
+        run: python -m unittest discover -s tests -p test_perf29_shared_code_fingerprint.py -v
