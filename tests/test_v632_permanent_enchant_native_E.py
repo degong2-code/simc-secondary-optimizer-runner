@@ -100,6 +100,66 @@ class PermanentEProbeTests(unittest.TestCase):
             self.assertFalse(actual["budget_owner_approved"])
             self.assertFalse(actual["gameplay_effect_certified"])
 
+    def test_generated_dk_dh_armor_and_ring_shared_actor_parser(self):
+        # The original v233 producer, v632 physical-slot/JSON2 checks and
+        # shared v297 initial-gear parser are real. Only subprocess output
+        # is simulated; these are not item-specific seasonal E receipts.
+        from types import SimpleNamespace
+        import v143_specialization_contracts as contracts
+        import v233_source_only_G_probe_profile as producer
+        for spec_key in ("deathknight/frost","demonhunter/havoc"):
+            contract=contracts.CONTRACTS[spec_key]
+            slots={slot:9000+i for i,slot in enumerate(
+                contracts.selected_slot_inventory(contract["weapon_form"]))}
+            profile,_=producer._render_verified_candidate({
+                "character":{"class":contract["simc_class"],
+                             "spec":contract["simc_spec"]},
+                "selected_G_slot_ids":slots,"target_ilevel":334,
+                "receipt_sha256":"a"*64,"source_tier_receipt_sha256":"b"*64,
+                "source_seed_receipt_sha256":"c"*64,
+                "simc_revision":REV,"game_build":"synthetic"},
+                race=(contract["allowed_races"] or ("dwarf",))[0])
+            for slot in ("finger1","chest","legs"):
+                with self.subTest(spec=spec_key,slot=slot), tempfile.TemporaryDirectory() as td:
+                    root=pathlib.Path(td)
+                    source=root/"original.simc"
+                    source.write_bytes(profile.encode("utf8"))
+                    exe=root/"simc.exe"
+                    exe.write_bytes(b"synthetic binary, never executed")
+                    invoked=[]
+                    def fake_run(argv,*,cwd,stdout,stderr,check,timeout):
+                        inp=pathlib.Path(argv[1]).read_text()
+                        gear={key:{"encoded_item":value}
+                              for line in inp.splitlines()
+                              for key,sep,value in [line.partition("=")]
+                              if sep and key in slots}
+                        active=",enchant_id=8025" in gear[slot]["encoded_item"]
+                        invoked.append(active)
+                        report={"report_version":"2.0.0","git_revision":REV,
+                                "sim":{"players":[{"gear":gear}]}}
+                        (pathlib.Path(cwd)/"native.json").write_text(json.dumps(report))
+                        line=(f"Player '{producer.NAME}' total gear stats: "
+                              f"Crit=900 Haste={1000+30*active} Mastery=800 Vers=700\n")
+                        stdout.write(line.encode())
+                        return SimpleNamespace(returncode=0)
+                    args=dict(stage_root=root,source_profile_path=source,binary=exe,
+                              simc_revision=REV,game_build="synthetic",target_ilevel=334,
+                              slot=slot,item_id=slots[slot],enchant_id=8025)
+                    with mock.patch.object(enchant.native_cases.subprocess,"run",
+                                           side_effect=fake_run):
+                        actual=enchant.measure(**args)
+                        replay=enchant.measure(**args)
+                    self.assertEqual(invoked,[False,True])
+                    self.assertEqual(actual["status"],
+                        "SIMC_PERMANENT_ENCHANT_EXACT_INITIAL_GEAR_E_UNADMITTED")
+                    self.assertEqual(actual["fixed_E_unadmitted"],{
+                        "crit_rating":0,"haste_rating":30,"mastery_rating":0,
+                        "versatility_rating":0})
+                    self.assertEqual(actual["new_native_calls"],2)
+                    self.assertEqual(replay,{**actual,"new_native_calls":0})
+                    self.assertTrue(actual["only_selected_item_enchant_changed"])
+                    self.assertFalse(actual["user_selectable"])
+
     def test_scaled_unknown_zero_or_proc_drift_does_not_forge_E(self):
         # No gear delta: cannot convert an unknown static-scaled source to E0.
         zeros={"line":"same","all_stats":{"Crit":900,"Haste":1000,
