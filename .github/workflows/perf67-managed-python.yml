@@ -1,0 +1,50 @@
+name: PERF67 official isolated CPython runtime
+on:
+  push:
+    branches: ['probe/chat-cache-v035-20261024']
+    paths:
+      - 'SETUP_SSfindout_PYTHON.ps1'
+      - '.github/workflows/perf67-managed-python.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  managed-runtime:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - name: Real official full runtime, versioned isolated installation and reuse
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP 'SSfindout managed runtime (isolated)'
+          $old=Join-Path $env:LOCALAPPDATA 'SIMC_Secondary_Optimizer\web-python'
+          [void][IO.Directory]::CreateDirectory($old)
+          Set-Content -LiteralPath (Join-Path $old 'preserved.txt') -Value 'compatibility environment untouched'
+          $originalPath=$env:PATH
+          $userPath=[Environment]::GetEnvironmentVariable('Path','User')
+          $machinePath=[Environment]::GetEnvironmentVariable('Path','Machine')
+          $env:PATH=Join-Path $env:SystemRoot 'System32'
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File .\SETUP_SSfindout_PYTHON.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Managed runtime installation failed' }
+          $root=Join-Path $env:LOCALAPPDATA 'SIMC_Secondary_Optimizer\managed-python\3.15.3-amd64'
+          $py=Join-Path $root 'venv\Scripts\python.exe'
+          $seal=Join-Path $root 'ready.sha256'
+          $first=(Get-Item -LiteralPath $seal).LastWriteTimeUtc.Ticks
+          $repeat= & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File .\SETUP_SSfindout_PYTHON.ps1 2>&1
+          if ($LASTEXITCODE -ne 0 -or ($repeat -join "`n") -notmatch 'already available' -or ($repeat -join "`n") -match '\[DOWNLOAD\]' -or (Get-Item -LiteralPath $seal).LastWriteTimeUtc.Ticks -ne $first) { throw 'Reuse failed' }
+          if ((Get-Content -LiteralPath (Join-Path $old 'preserved.txt') -Raw).Trim() -ne 'compatibility environment untouched' -or [Environment]::GetEnvironmentVariable('Path','User') -ne $userPath -or [Environment]::GetEnvironmentVariable('Path','Machine') -ne $machinePath) { throw 'User/system environment changed' }
+          & $py -I -c "import sys,pathlib,struct,subprocess,sysconfig,fastapi,uvicorn,py7zr; assert sys.version.split()[0]=='3.15.3' and sysconfig.get_platform()=='win-amd64' and not sysconfig.get_config_var('Py_GIL_DISABLED'); assert pathlib.Path(sys.base_prefix).name=='runtime' and sys.prefix!=sys.base_prefix; assert subprocess.check_output([sys.executable,'-I','-c','import sys;print(sys.executable)'],text=True).strip()==sys.executable; print('EXACT_MANAGED_RUNTIME_PASS',sys.version,sys.executable)"
+          if ($LASTEXITCODE -ne 0) { throw 'Managed runtime identity failed' }
+          $env:PATH=$originalPath
+          $env:PYTHONPATH='runner;addons'
+          & $py -c "import ssfindout_addon_a_web,ssfindout_addon_b_web,v293_local_longrun_session,v218_v098_profile_stage_adapter; print('CORE_ADDONS_WORKER_IMPORT_PASS')"
+          if ($LASTEXITCODE -ne 0) { throw 'Managed app import failed' }
+          & $py integration_probes/perf66_python_runtime_benchmark.py --trial
+          if ($LASTEXITCODE -ne 0) { throw 'Original AST and semantic comparison failed' }
+          & $py -c "import pathlib,v218_v098_profile_stage_adapter as p; assert len(p._profile_import_memo(pathlib.Path(p.__file__).resolve().parent))>=184; print('PRODUCTION_ELIGIBILITY_PASS')"
+          if ($LASTEXITCODE -ne 0) { throw 'Production observation eligibility failed' }
+          & $py -m unittest discover -s tests -p test_perf29_shared_code_fingerprint.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

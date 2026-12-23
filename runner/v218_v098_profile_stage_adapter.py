@@ -255,9 +255,19 @@ def _profile_import_memo(root):
     memo=reader_parsed_imports()
     # Only interpreter versions on which the complete observation was
     # independently generated/compared. Other versions parse normally.
-    if (sys.implementation.name!="cpython" or
-            tuple(sys.version_info[:3]) not in ((3,12,16),(3,13,5),(3,13,2))):
+    if sys.implementation.name!="cpython":
         return memo
+    version=tuple(sys.version_info[:3])
+    if version not in ((3,12,16),(3,13,5),(3,13,2)):
+        # PERF66: exact ordinary CPython 3.15.3 Windows x64 observation.
+        # Do not enable untested free-threaded, ARM, or future patch builds.
+        if (version!=(3,15,3) or sys.platform!="win32" or
+                getattr(sys.version_info,"releaselevel",None)!="final"):
+            return memo
+        import sysconfig
+        if (sysconfig.get_platform()!="win-amd64" or
+                sysconfig.get_config_var("Py_GIL_DISABLED")):
+            return memo
     # This constant is shipped with this trusted code. No disk/env/HTTP
     # input can supply or replace it. Exact file hash guards every hit.
     try:
