@@ -1,0 +1,6 @@
+test_minimum_sources_no_native_or_cache_and_deterministic_archive (tests.test_v181_windows_beta_package_offline.WindowsBetaPackageOffline.test_minimum_sources_no_native_or_cache_and_deterministic_archive) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 1.624s
+
+OK

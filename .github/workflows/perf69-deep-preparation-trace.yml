@@ -1,0 +1,33 @@
+name: PERF69 deep preparation trace
+on:
+  push:
+    branches: ['probe/chat-cache-v035-20261024']
+    paths:
+      - 'runner/ssfindout_deep_prepare_trace.py'
+      - 'tests/test_perf69_deep_prepare_trace.py'
+      - '.github/workflows/perf69-deep-preparation-trace.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  managed-windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - name: Exact recommended runtime and focused original-source trace contracts
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP 'SSfindout PERF69'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\SETUP_SSfindout_PYTHON.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $py=Join-Path $env:LOCALAPPDATA 'SIMC_Secondary_Optimizer\managed-python\3.15.3-amd64\venv\Scripts\python.exe'
+          $env:PYTHONPATH='runner;addons;tests'
+          & $py -c "import sys,sysconfig; assert sys.version.split()[0]=='3.15.3' and sysconfig.get_platform()=='win-amd64' and hasattr(sys,'monitoring'); print(sys.version)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $py -m unittest tests.test_perf69_deep_prepare_trace.DeepPrepare -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $py -m unittest tests.test_v181_windows_beta_package_offline.WindowsBetaPackageOffline.test_minimum_sources_no_native_or_cache_and_deterministic_archive -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

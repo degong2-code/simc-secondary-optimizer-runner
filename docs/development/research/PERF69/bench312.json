@@ -1,0 +1,68 @@
+{
+  "python": "3.12.16",
+  "native_calls": 0,
+  "equal": true,
+  "trials": [
+    {
+      "mode": "A",
+      "seconds": 0.9030373540000483
+    },
+    {
+      "mode": "B",
+      "seconds": 0.935119843999928,
+      "setup_seconds": 0.001764,
+      "rows": 23,
+      "serialized_bytes": 5101,
+      "missing_targets": [
+        "ALLOCATION_DOMAIN",
+        "CRAFT_PROJECTION",
+        "F_PROJECTION",
+        "F_SOURCE",
+        "JOINT_PLAIN_PREP",
+        "JOINT_SELECTED_PREP"
+      ]
+    },
+    {
+      "mode": "B",
+      "seconds": 0.9592682349999677,
+      "setup_seconds": 0.003631,
+      "rows": 23,
+      "serialized_bytes": 5104,
+      "missing_targets": [
+        "ALLOCATION_DOMAIN",
+        "CRAFT_PROJECTION",
+        "F_PROJECTION",
+        "F_SOURCE",
+        "JOINT_PLAIN_PREP",
+        "JOINT_SELECTED_PREP"
+      ]
+    },
+    {
+      "mode": "A",
+      "seconds": 0.9957301299999699
+    },
+    {
+      "mode": "A",
+      "seconds": 1.1029368809998914
+    },
+    {
+      "mode": "B",
+      "seconds": 0.947039282999981,
+      "setup_seconds": 0.003868,
+      "rows": 23,
+      "serialized_bytes": 5105,
+      "missing_targets": [
+        "ALLOCATION_DOMAIN",
+        "CRAFT_PROJECTION",
+        "F_PROJECTION",
+        "F_SOURCE",
+        "JOINT_PLAIN_PREP",
+        "JOINT_SELECTED_PREP"
+      ]
+    }
+  ],
+  "medians": {
+    "A": 0.9957301299999699,
+    "B": 0.947039282999981
+  }
+}

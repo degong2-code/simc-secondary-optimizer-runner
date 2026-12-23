@@ -499,6 +499,7 @@ def run_worker(folder, budget, batch, *, cache_only=False,
     # Use the existing developer trace flag and worker log, not a new
     # journal or receipt. A failed/partial diagnostic cannot admit anything.
     timing=None
+    deep=None
     if case_timing_trace and not cache_only and not portable_archive:
         import time
         started=time.perf_counter()
@@ -507,12 +508,14 @@ def run_worker(folder, budget, batch, *, cache_only=False,
         def timing(name):
             if len(marks)<64:
                 marks.append({"phase":name,"elapsed_seconds":time.perf_counter()-started})
+            if deep is not None:deep.mark(name)
         timing("V293_WORKER_ENTRY")
         def emit_timing(status):
             try:
                 print("V293_WORKER_PREPARE_TIMING "+json.dumps({
                     "schema":"v293_worker_prepare_timing_v1",
-                    "status":status,"marks":marks},allow_nan=False),flush=True)
+                    "status":status,"marks":marks,
+                    **({"deep_prepare":deep.report()} if deep is not None else {})},allow_nan=False),flush=True)
             except (OSError,ValueError):
                 pass  # A diagnostic log failure must not affect the worker.
         def emit_group_run_timing(status):
@@ -540,8 +543,16 @@ def run_worker(folder, budget, batch, *, cache_only=False,
                 need((group_size,cubic,workers)==requested_execution_mode(folder),"LAB153_GROUP_MODE_IMMUTABLE")
                 need(group_size is None or not portable_archive,"LAB153_GROUP_PORTABLE_IMPORT_UNSUPPORTED")
                 if timing is not None:timing("V293_PREPARE_BEGIN")
-                prepared = prepare(folder, budget,
-                    **({"_prepare_timing":timing} if timing is not None else {}))
+                if timing is None:
+                    prepared=prepare(folder,budget)
+                else:
+                    try:
+                        from ssfindout_deep_prepare_trace import capture
+                    except (ImportError,OSError):
+                        prepared=prepare(folder,budget,_prepare_timing=timing)
+                    else:
+                        with capture() as deep:
+                            prepared=prepare(folder,budget,_prepare_timing=timing)
                 need(("joint_proposal" in prepared["context"])==joint_mode,"JOINT_SESSION_MODE_DRIFT")
                 if group_size is not None:
                     combat=prepared["context"]["bundle"]["prepared"]["scenario"]["scenario"]["combat"]

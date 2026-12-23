@@ -66,6 +66,7 @@ MANDATORY=(
     "runner/v848_embellishment_recipe_source.py",
     "runner/joint_static_recipe_source.py",
     "runner/ssfindout_selected_item_projection.py",
+    "runner/ssfindout_deep_prepare_trace.py",
     "runner/joint_static_domain.py",
     "runner/joint_static_method_policy.py",
     "runner/joint_static_options.py",

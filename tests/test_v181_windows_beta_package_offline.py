@@ -40,6 +40,7 @@ class WindowsBetaPackageOffline(unittest.TestCase):
                     "runner/v212_environment_manifest.py",
                     "runner/v217_stage_execution_engine.py",
                     "runner/v218_v098_profile_stage_adapter.py",
+                    "runner/ssfindout_deep_prepare_trace.py",
                 }
                 packaged_paths={row["path"] for row in stored["files"]}
                 self.assertTrue(required_p3c.issubset(packaged_paths))

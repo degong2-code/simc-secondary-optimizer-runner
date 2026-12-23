@@ -1,0 +1,14 @@
+test_actual_pair_cache_and_report_parse_counters (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_actual_pair_cache_and_report_parse_counters) ... ok
+test_connected_worker_cancel_resume_with_timing (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_connected_worker_cancel_resume_with_timing) ... ok
+test_event_tree_sections_unwind_thread_isolation_no_values (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_event_tree_sections_unwind_thread_isolation_no_values) ... ok
+test_original_profile_link_sections_and_raw_guard (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_original_profile_link_sections_and_raw_guard) ... ok
+test_parent_existing_record_opt_in_and_original_error (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_parent_existing_record_opt_in_and_original_error) ... ok
+test_real_selected_projection_exact_output_and_raw_drift (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_real_selected_projection_exact_output_and_raw_drift) ... ok
+test_real_source_cohort_equal_and_failure_observed (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_real_source_cohort_equal_and_failure_observed) ... ok
+test_reserved_tool_conflict_and_unsupported_skip (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_reserved_tool_conflict_and_unsupported_skip) ... ok
+test_worker_failure_and_lock_contention_still_same_contract (tests.test_perf69_deep_prepare_trace.DeepPrepare.test_worker_failure_and_lock_contention_still_same_contract) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.740s
+
+OK

@@ -11,6 +11,7 @@ import contextlib
 import copy
 import json
 import math
+import os
 import pathlib
 import re
 import sqlite3
@@ -491,12 +492,29 @@ class _AdvanceTiming:
         self.enabled=enabled
         self.started=time.perf_counter()
         self.marks=[]
+        self.deep=None
+
+    @contextlib.contextmanager
+    def deep_prepare(self):
+        # The existing PC trace flag opts into the deeper diagnostic.
+        # Normal runs retain the existing lightweight phase trace only.
+        if not self.enabled or os.environ.get("SSFINDOUT_CASE_TIMING_TRACE")!="1":
+            yield
+            return
+        try:
+            from ssfindout_deep_prepare_trace import capture
+        except (ImportError,OSError):
+            yield
+            return
+        with capture() as self.deep:
+            yield
 
     def mark(self,stage):
         if (self.enabled and len(self.marks)<96 and type(stage) is str and
                 re.fullmatch(r"[A-Z0-9_]{1,80}",stage)):
             self.marks.append({"stage":stage,
                                "offset_seconds":round(time.perf_counter()-self.started,6)})
+        if self.deep is not None:self.deep.mark(stage)
 
     def record(self,ordinal,phase,**facts):
         if not self.enabled:return
@@ -511,6 +529,7 @@ class _AdvanceTiming:
                    "marks":self.marks,
                    "python_implementation":sys.implementation.name,
                    "python_version":list(sys.version_info[:3]),**facts}
+            if self.deep is not None:value["deep_prepare"]=self.deep.report()
             with self.path.open("a",encoding="utf8") as stream:
                 stream.write(json.dumps(value,separators=(",",":"))+"\n")
         except (OSError,ValueError,TypeError):
@@ -747,12 +766,13 @@ def advance(folder,jobs,*,resume=False,schema=A_SCHEMA,
                 timing.mark("CORE_SOURCE_PREPARE")
                 memo=(_item_metadata_owner.acquire(folder,schema,request)
                       if _item_metadata_owner is not None else None)
-                prepared=jobs.longrun_prepare(request,
-                    **({"_campaign_item_metadata":memo} if memo is not None else {}),
-                    **({"defer_worker_validation":True}
-                       if defer_worker_validation and schema in A_SCHEMAS else {}),
-                    **({"progress":timing.mark,"detail_timing":timing.mark}
-                       if timing.enabled else {}))
+                with timing.deep_prepare():
+                    prepared=jobs.longrun_prepare(request,
+                        **({"_campaign_item_metadata":memo} if memo is not None else {}),
+                        **({"defer_worker_validation":True}
+                           if defer_worker_validation and schema in A_SCHEMAS else {}),
+                        **({"progress":timing.mark,"detail_timing":timing.mark}
+                           if timing.enabled else {}))
             except Exception as exc:
                 clear_metadata()
                 timing.record(row["ordinal"],"PREPARE_FAILED")
