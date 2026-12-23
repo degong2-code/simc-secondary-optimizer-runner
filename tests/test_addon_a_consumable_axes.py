@@ -143,6 +143,43 @@ for(const failure of ["pending","wrong","stale","not_verified"]){
         self.assertEqual([r["start_request"]["user_special_gem_id"] for r in rows],[None,None,123,123])
         self.assertTrue(all(r["start_request"]["user_socket_total"]==4 for r in rows))
 
+    def test_alternate_weapon_gem_axes_require_exact_form_even_for_original_pin(self):
+        base=copy.deepcopy(BASE)
+        base["user_socket_total"]=4
+        base["controls"]["weapon_form"]="single_two_hand"
+        canonical="mage/fire/single_two_hand"
+        variants=[{"special_gem_id":None,"installed_manifest_sha256":A},
+                  {"special_gem_id":123,"installed_manifest_sha256":B}]
+        def documents(root,request,user):
+            doc=install(root,request,user)
+            scope=doc["official_J_physical_socket_source"]
+            scope["representative_spec"]=canonical
+            if request.installed_manifest_sha256==A:
+                doc["official_J_alternate_four_ordinary_source"]=doc.pop("official_J_physical_socket_source")
+            return doc
+        def rows(base,documents,variants):
+            with patch.object(web,"_v680_exact_installed_optional_document",side_effect=documents), \
+                 patch.object(stage,"current_season_approved_optional_choices",return_value={"potion":["test_potion"]}), \
+                 patch.object(planner,"_observed_sources",return_value=None):
+                return list(planner.iter_start_requests(base,mode="consumables",sessions_root="unused",
+                      gem_variants=variants,potion_tokens=["test_potion"]))
+        self.assertEqual(len(rows(base,documents,variants)),2)
+        self.assertTrue(all(row["controls"]["weapon_form"]=="single_two_hand"
+                            for row in rows(base,documents,variants)))
+        def wrong_variant(root,request,user):
+            doc=documents(root,request,user)
+            if request.installed_manifest_sha256==B:
+                doc["official_J_physical_socket_source"]["representative_spec"]="mage/fire"
+            return doc
+        with self.assertRaisesRegex(ValueError,"GEM_LAYOUT_DRIFT"):
+            rows(base,wrong_variant,variants)
+        with self.assertRaisesRegex(ValueError,"GEM_LAYOUT_DRIFT"):
+            rows(base,install,variants[:1])
+        default=copy.deepcopy(base)
+        default["controls"].pop("weapon_form")
+        with self.assertRaisesRegex(ValueError,"GEM_LAYOUT_DRIFT"):
+            rows(default,documents,variants[:1])
+
     def test_invalid_candidates(self):
         with self.assertRaisesRegex(ValueError,"GEM_LAYOUT_DRIFT"):
             self.axes(gem_variants=[{"special_gem_id":124,"installed_manifest_sha256":B}])

@@ -27,7 +27,7 @@ class SelectedOneSpecNativeZero(unittest.TestCase):
         row={"game_build":"12.1.5.70783",
              "simc_revision":"c20e2ad52e4c33711f74272309a5748125175fe8",
              "target_ilevel":334,
-             "character":{"class":"mage","spec":"frost"},
+             "character":{"class":"mage","spec":"frost","weapon_form":"one_hand_frill"},
              "selected_G_slot_ids":{"head":250001}}
         selected.write_text(json.dumps(row))
         source={"source_compilation":{"stage_root":str(root)},

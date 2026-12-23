@@ -8883,6 +8883,9 @@ def _one_spec_ordinary_simc_stage(*, stage_root, build, fresh_gear,
             "candidate_path":str(path.resolve()),
             "source_stage":{k:v for k,v in staged.items() if k!="result"},
             "selected_slot_count":len(observed["selected_G_slot_ids"]),
+            **({"alternate_representative_scope":contracts.representative_scope_key(
+                    request["class"],request["spec"],request["weapon_form"])}
+               if "weapon_form" in request else {}),
             "intrinsic_socket_counts_by_selected_slot_source_only":
                 dict(observed["selected_intrinsic_socket_count_by_slot_source_only"]),
             "intrinsic_socket_total_source_only":
@@ -12470,6 +12473,8 @@ def _fresh_selected_J_intrinsic_socket_source(*, collected, preflight,
             "intrinsic_socket_counts_by_slot":dict(counts),
             "additional_socket_proof_required_by_slot":extra,
             "v232_stage_receipt_sha256":stage["receipt_sha256"],
+            **({"alternate_representative_scope":source["alternate_representative_scope"]}
+               if "alternate_representative_scope" in source else {}),
             "observed_J_unadmitted":(
                 j["J_candidate_unadmitted"] if j is not None else None)}
 
@@ -13718,10 +13723,42 @@ def _fresh_source_owner_original_J_F_components(*, preflight, compilation,
                 src["special_gem_direct_zero_source"]=special_J
             if bonus_scope is not None:
                 src["exact_representative_socket_source"]=bonus_scope
+            # Bind the existing four-ordinary J compatibility to this sealed
+            # alternate representative, not to an unproved physical socket.
+            # The default source path and its identity remain byte-identical.
+            alternate=socket.get("alternate_representative_scope")
+            alternate_four=None
+            layout=compilation.get("physical_gem_layout_unadmitted") or {}
+            if (bonus_scope is None and alternate is not None
+                    and special_J["status"]=="ORDINARY_ONLY"
+                    and layout==preflight.get("physical_gem_layout_unadmitted")
+                    and layout.get("special_gem_id") is None
+                    and layout.get("special_slot") is None
+                    and layout.get("socket_total")==4
+                    and layout.get("ordinary_gem_ids")==ids
+                    and layout.get("socket_counts")==socket["selected_socket_counts"]
+                    and len(ids)==len(set(ids))==4
+                    and (socket["additional_socket_proof_required_by_slot"]=={}
+                         or _fresh_declared_four_ordinary_base_compatibility(
+                             layout=layout,
+                             extra=socket["additional_socket_proof_required_by_slot"]))):
+                alternate_four={"schema":"alternate_four_ordinary_J_scope_v1",
+                    "representative_spec":alternate,"game_build":build,
+                    "simc_revision":preflight["simc_revision"],"J":j["rating"],
+                    "socket_total":4,"special_gem_id":None,
+                    "ordinary_gem_ids":list(ids),
+                    "v232_stage_receipt_sha256":socket["v232_stage_receipt_sha256"],
+                    "game_socket_legal_verified":False}
+                environment_manifest.verify_alternate_four_ordinary_J_scope(
+                    alternate_four,game_build=build,simc_revision=preflight["simc_revision"],
+                    J=j["rating"])
+                src["alternate_four_ordinary_source"]=alternate_four
             out["J"]={
                 "rating":j["rating"],"game_build":build,
                 **({"exact_representative_socket_source":bonus_scope}
                    if bonus_scope is not None else {}),
+                **({"alternate_four_ordinary_source":alternate_four}
+                   if alternate_four is not None else {}),
                 "source_catalog_manifest_sha256":manifest,
                 "source_sha256":digest(canonical(src).encode("utf8")),
                 "source_verification":"VALID_SAME_SEASON_SOURCE",
@@ -16595,8 +16632,9 @@ def build_environment(*, sessions_root, session_folder, user, binary, revision,
                     requested_rep["class"],requested_rep["spec"],requested_rep["weapon_form"])
                 if simc_representative.chooser.contracts.parse_representative_scope_key(scope)[2]:
                     requested_scope=scope
-            exact_J_scope=(owner_J_F.get("J",{}).get(
-                "exact_representative_socket_source") or {}).get("representative_spec")
+            j_owner=owner_J_F.get("J",{})
+            exact_J_scope=(j_owner.get("exact_representative_socket_source") or
+                j_owner.get("alternate_four_ordinary_source") or {}).get("representative_spec")
             scoped_install_ready=(requested_scope is None or exact_J_scope==requested_scope)
             if not scoped_install_ready:
                 progress["requires"].append("ALTERNATE_WEAPON_FORM_EXACT_SOCKET_SCOPE_PENDING")

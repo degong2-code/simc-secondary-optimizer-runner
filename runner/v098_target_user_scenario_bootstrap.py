@@ -1717,7 +1717,7 @@ def build(user,folder,binary,revision,static_cache_path=None,
         # different layout. This is the original v212 installed proof, not a UI flag.
         doc,_=installed_manifest.read_json(pathlib.Path(fresh_installed_environment_path))
         installed_manifest.verify_fresh_installed_environment(doc)
-        scope=doc.get("official_J_physical_socket_source") or {}
+        scope=installed_manifest.installed_J_layout_scope(doc) or {}
         need(scope.get("representative_spec")==pure.contracts.representative_scope_key(
             *key,selected_weapon_form),
              "ALTERNATE_WEAPON_FORM_REQUIRES_EXACT_INSTALLED_SOCKET_SCOPE")

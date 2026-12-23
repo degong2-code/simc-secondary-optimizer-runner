@@ -852,6 +852,41 @@ def verify_fresh_optional_consumables(doc,*,game_build,simc_revision):
              "OPTIONAL_INSTALLED_DOMINATED_DEFAULT_REPLACEMENT_INVALID")
     return True
 
+def verify_alternate_four_ordinary_J_scope(scope,*,game_build,simc_revision,J):
+    """Existing four-ordinary J, scoped to a sealed alternate representative.
+
+    This is not a physical socket proof and cannot authorize selected bonus,
+    special-gem or fifth+ socket layouts.
+    """
+    need(type(scope) is dict and set(scope)=={
+        "schema","representative_spec","game_build","simc_revision","J",
+        "socket_total","special_gem_id","ordinary_gem_ids",
+        "v232_stage_receipt_sha256","game_socket_legal_verified"} and
+        scope["schema"]=="alternate_four_ordinary_J_scope_v1" and
+        scope["game_build"]==game_build and scope["simc_revision"]==simc_revision and
+        scope["J"]==J and type(J) is int and J>0 and
+        scope["socket_total"]==4 and scope["special_gem_id"] is None and
+        scope["game_socket_legal_verified"] is False and
+        valid_sha(scope["v232_stage_receipt_sha256"]),
+        "FRESH_J_ALTERNATE_FOUR_SCOPE_DRIFT")
+    ids=scope["ordinary_gem_ids"]
+    need(type(ids) is list and len(ids)==4 and
+         all(type(i) is int and i>0 for i in ids) and len(set(ids))==4,
+         "FRESH_J_ALTERNATE_FOUR_GEMS_INVALID")
+    try:
+        form=specs.parse_representative_scope_key(scope["representative_spec"])[2]
+    except ValueError:
+        form=None
+    need(form is not None,"FRESH_J_ALTERNATE_FOUR_FORM_REQUIRED")
+    return True
+
+
+def installed_J_layout_scope(document):
+    """Locator identity only; never mistake the four-gem scope for physical J."""
+    return (document.get("official_J_physical_socket_source") or
+            document.get("official_J_alternate_four_ordinary_source"))
+
+
 def verify_exact_J_socket_source(scope,*,game_build,simc_revision,target_ilevel,J):
     """Validate the optional exact J layout in the original installed manifest."""
     need(type(scope) is dict
@@ -972,6 +1007,12 @@ def compile_fresh_installed_environment(*, source_catalog, source_artifact_sha25
     if physical_J is not None:
         verify_exact_J_socket_source(physical_J,game_build=source_catalog["game_build"],
             simc_revision=source_catalog["simc_revision"],target_ilevel=target_ilevel,J=budget["J"])
+    alternate_J=components["J"].get("alternate_four_ordinary_source")
+    if alternate_J is not None:
+        need(physical_J is None,"FRESH_J_ALTERNATE_FOUR_AND_PHYSICAL_AMBIGUOUS")
+        verify_alternate_four_ordinary_J_scope(alternate_J,
+            game_build=source_catalog["game_build"],simc_revision=source_catalog["simc_revision"],
+            J=budget["J"])
     physical_F=_selected_verified_F_source(components["F"],budget["F"])
     physical_O=_selected_verified_O_source(components["O"],oil)
     # Optional exact source-owner scope: older general v212 installs keep
@@ -1031,6 +1072,8 @@ def compile_fresh_installed_environment(*, source_catalog, source_artifact_sha25
         "official_J":budget["J"],
         **({"official_J_physical_socket_source":physical_J}
            if physical_J is not None else {}),
+        **({"official_J_alternate_four_ordinary_source":alternate_J}
+           if alternate_J is not None else {}),
         "official_F":budget["F"],
         "official_F_physical_source":physical_F,
         "official_O":dict(oil),
@@ -1119,6 +1162,13 @@ def verify_fresh_installed_environment(document):
         verify_exact_J_socket_source(document["official_J_physical_socket_source"],
             game_build=document["game_build"],simc_revision=document["simc_revision"],
             target_ilevel=document["target_ilevel"],J=document["official_J"])
+    if "official_J_alternate_four_ordinary_source" in document:
+        need("official_J_physical_socket_source" not in document,
+             "FRESH_J_ALTERNATE_FOUR_AND_PHYSICAL_AMBIGUOUS")
+        verify_alternate_four_ordinary_J_scope(
+            document["official_J_alternate_four_ordinary_source"],
+            game_build=document["game_build"],simc_revision=document["simc_revision"],
+            J=document["official_J"])
     if "installed_optional_consumables" in document:
         verify_fresh_optional_consumables(
             document["installed_optional_consumables"],

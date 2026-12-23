@@ -1017,7 +1017,7 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
                 # socket layout's catalog/stages just to discard it.
                 # Legacy/unknown J cannot establish a mismatch: it still
                 # takes the original verified manifest + snapshot path.
-                preview_j=preview.get("official_J_physical_socket_source")
+                preview_j=environment_manifest.installed_J_layout_scope(preview)
                 if type(preview_j) is dict:
                     count=preview_j.get("socket_total")
                     gem=preview_j.get("special_gem_id")
@@ -1050,7 +1050,7 @@ def _resolve_unqualified_installed_layout(root, build, level, track, sockets, *,
             # v212 already verified this optional exact J source. A
             # different physical layout cannot compete for the requested
             # ordinary sockets, even if its v113 snapshot is unavailable.
-            physical_J=doc.get("official_J_physical_socket_source")
+            physical_J=environment_manifest.installed_J_layout_scope(doc)
             if (type(physical_J) is dict and
                     (physical_J.get("socket_total")!=sockets or
                      physical_J.get("special_gem_id")!=special_gem_id or
@@ -1837,6 +1837,19 @@ class LocalJobs:
                         socket_scope.get("source_socket_bonus_by_slot")):
                 raise environment_manifest.EnvironmentBlocked(
                     "WEB_FRESH_INSTALLED_J_SOCKET_LAYOUT_DRIFT")
+        alternate_scope=doc.get("official_J_alternate_four_ordinary_source")
+        if alternate_scope is not None:
+            layout=compilation["physical_gem_layout_unadmitted"]
+            representative=result.get("fresh_one_spec_simc_representative") or {}
+            if (any(layout.get(k)!=alternate_scope.get(k) for k in (
+                    "socket_total","ordinary_gem_ids","special_gem_id")) or
+                    representative.get("alternate_representative_scope")!=
+                        alternate_scope["representative_spec"] or
+                    (representative.get("source_stage") or {}).get("receipt_sha256")!=
+                        alternate_scope["v232_stage_receipt_sha256"]):
+                raise environment_manifest.EnvironmentBlocked(
+                    "WEB_FRESH_ALTERNATE_FOUR_J_SOURCE_DRIFT")
+            socket_scope=alternate_scope
         common_sources=environment_build.common_preparation_source_projection(result,doc)
         self._verified_fresh_profile_result={
             "normal_build_entry":True,
@@ -2091,7 +2104,7 @@ class LocalJobs:
             **({"_reuse_proof":_reuse_proof} if _reuse_proof is not None else {}))
         if original is None:return None
         if required_gem_layout is None and not weapon_contracts.representative_scope_matches(
-                None,(doc.get("official_J_physical_socket_source") or {}).get(
+                None,(environment_manifest.installed_J_layout_scope(doc) or {}).get(
                     "representative_spec")):
             return None
         if required_gem_layout is not None:
@@ -2225,7 +2238,7 @@ class LocalJobs:
                             continue
                         if not weapon_contracts.representative_scope_matches(
                                 (required_gem_layout or {}).get("representative_spec"),
-                                (installed.get("official_J_physical_socket_source") or {}).get(
+                                (environment_manifest.installed_J_layout_scope(installed) or {}).get(
                                     "representative_spec")):
                             continue
                         oils=installed.get("official_O_physical_source")
@@ -2611,7 +2624,8 @@ class LocalJobs:
                 key=()
             if (key not in sessions.SUPPORTED
                     or (existing_special_gem_id is None and
-                        (source_target_socket_count is None or source_target_socket_count<=4))
+                        (source_target_socket_count is None or
+                         (source_target_socket_count<=4 and selected_weapon_form is None)))
                     or (key==("warrior","fury"))!=(reference_G_track=="fury_dual_2h")):
                 raise environment_manifest.EnvironmentBlocked(
                     "SEASON_SOCKET_PROFILE_SPEC_OR_TRACK_INVALID")
@@ -3288,9 +3302,8 @@ class LocalJobs:
                             "installed_manifest_sha256":doc["manifest_sha256"],
                             "special_gem_id":special,
                             "socket_total":sockets,
-                            **({"socket_profile_spec":doc[
-                                "official_J_physical_socket_source"]["representative_spec"]}
-                               if (doc.get("official_J_physical_socket_source") or {}).get(
+                            **({"socket_profile_spec":environment_manifest.installed_J_layout_scope(doc)["representative_spec"]}
+                               if (environment_manifest.installed_J_layout_scope(doc) or {}).get(
                                    "representative_spec") is not None else {}),
                             "flask_item_id":flask["physical_item_id"],
                             # Display metadata from the SAME authenticated
@@ -4183,8 +4196,7 @@ class LocalJobs:
             sessions.need(params.current_season_product and
                 params.installed_manifest_sha256 is not None and
                 params.installed_season_game_build is not None and
-                (params.user_socket_total is not None and
-                 (params.user_socket_total>4 or params.user_special_gem_id is not None)),
+                params.user_socket_total is not None,
                 "ALTERNATE_WEAPON_FORM_REQUIRES_EXACT_INSTALLED_SOCKET_SCOPE")
         if bootstrap.entry.JOINT_FIELD in user:
             sessions.need(params.current_season_product and
@@ -4317,10 +4329,11 @@ class LocalJobs:
             ch=user["character"]
             key=(ch["class"],ch["spec"])
             if "weapon_form" in user and (not params.current_season_product or
-                    gem_choice is None or (sockets<=4 and special is None)):
+                    gem_choice is None):
                 raise environment_manifest.EnvironmentBlocked(
                     "WEB_ALTERNATE_WEAPON_FORM_EXACT_SOCKET_SCOPE_REQUIRED")
-            if gem_choice is not None and (sockets>4 or special is not None):
+            if gem_choice is not None and (
+                    sockets>4 or special is not None or "weapon_form" in user):
                 gem_choice["representative_spec"]=weapon_contracts.representative_scope_key(
                     *key,user.get("weapon_form"))
             current_season=params.current_season_product
@@ -4682,7 +4695,8 @@ class LocalJobs:
             "special_gem_id":params.user_special_gem_id,
             **({"representative_spec":weapon_contracts.representative_scope_key(
                    user["character"]["class"],user["character"]["spec"],user.get("weapon_form"))}
-               if (params.user_socket_total>4 or params.user_special_gem_id is not None) else {})})
+               if (params.user_socket_total>4 or params.user_special_gem_id is not None or
+                   "weapon_form" in user) else {})})
         if (params.user_special_gem_id is not None and
                 (params.user_socket_total is None or
                  params.user_socket_total<4)):

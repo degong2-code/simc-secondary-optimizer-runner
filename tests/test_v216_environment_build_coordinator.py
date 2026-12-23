@@ -808,6 +808,34 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
         self.assertEqual(components["J"]["rating"],92)
         self.assertEqual(components["J"]["effect_quality_policy"],
                          "BEST_DISCOVERED_COMPARABLE")
+        # The existing four ordinary rule remains the numeric owner. A new
+        # alternate scope is not a claim of actual socket legality.
+        scope="deathknight/frost/single_two_hand"
+        alt_layout={**layout,"socket_counts":{"neck":3,"finger1":1},
+                    "special_slot":None,"ordinary_count":4,
+                    "simc_declared_full_socket_policy":"FULL_GEM_ID_PROFILE_SIMC_OWNS"}
+        stages={"status":"FRESH_SEASON_ENVIRONMENT_STAGED_NOT_INSTALLED",
+                "stage_status":"EXECUTED_AND_SEALED","stage_receipt_sha256":"7"*64}
+        def scoped(layout,extra,scope):
+            s={**socket,"status":"J_SIMC_DECLARED_FULL_GEM_PROFILE_SOURCE_ONLY",
+               "additional_socket_proof_required_by_slot":extra,
+               "alternate_representative_scope":scope}
+            return v216._fresh_source_owner_original_J_F_components(
+                preflight={**source_preflight,"physical_gem_layout_unadmitted":layout},
+                compilation={**compilation,"selected_J_intrinsic_socket_origin_unadmitted":s,
+                    "physical_gem_layout_unadmitted":layout},
+                staged=stages,owner_numeric=result,quality_scope=quality,
+                effect_observations=[]).get("J",{})
+        for extra in ({},{"neck":2}):
+            actual=scoped(alt_layout,extra,scope)
+            self.assertEqual(actual["rating"],components["J"]["rating"])
+            self.assertNotEqual(actual["source_sha256"],components["J"]["source_sha256"])
+            self.assertNotIn("exact_representative_socket_source",actual)
+            witness=actual["alternate_four_ordinary_source"]
+            self.assertEqual(witness["representative_spec"],scope)
+            self.assertFalse(witness["game_socket_legal_verified"])
+        invalid=scoped({**alt_layout,"socket_total":5},{"neck":2},scope)
+        self.assertNotIn("alternate_four_ordinary_source",invalid)
         with self.assertRaisesRegex(v216.EnvironmentBuildBlocked,
                                     "V216_NATIVE_J_IDS_RATING_VECTOR_DRIFT"):
             v216._fresh_match_simc_native_ordinary_j(
@@ -1422,6 +1450,9 @@ class EnvironmentBuildCoordinatorTests(unittest.TestCase):
         self.assertEqual(reused["source_stage"]["status"],"REUSED_VERIFIED")
         self.assertEqual(two["selected_slot_count"],13)
         self.assertEqual(dual["selected_slot_count"],14)
+        self.assertNotIn("alternate_representative_scope",dual)
+        self.assertEqual(two["alternate_representative_scope"],
+                         "deathknight/frost/single_two_hand")
         def probe(rep):
             return coordinator._one_spec_source_G_probe_stage(
                 **args,one_spec=rep,character={"race":"human"})

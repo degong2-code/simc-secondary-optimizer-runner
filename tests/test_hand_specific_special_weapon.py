@@ -97,6 +97,32 @@ class HandSpecificSpecialWeapon(unittest.TestCase):
         self.assertFalse(matches(two,None))
         self.assertFalse(matches(None,two))
 
+    def test_alternate_four_ordinary_J_scope_is_not_physical_socket_proof(self):
+        import v212_environment_manifest as env
+        import v096_unified_product_entry as entry
+        scope={"schema":"alternate_four_ordinary_J_scope_v1",
+               "representative_spec":"deathknight/frost/single_two_hand",
+               "game_build":BUILD,"simc_revision":"a"*40,"J":92,
+               "socket_total":4,"special_gem_id":None,"ordinary_gem_ids":[11,22,33,44],
+               "v232_stage_receipt_sha256":"b"*64,"game_socket_legal_verified":False}
+        args={"game_build":BUILD,"simc_revision":"a"*40,"J":92}
+        self.assertTrue(env.verify_alternate_four_ordinary_J_scope(scope,**args))
+        for edit in ({"socket_total":5},{"special_gem_id":99},
+                     {"representative_spec":"deathknight/frost"},
+                     {"ordinary_gem_ids":[11,22,33,33]},
+                     {"game_socket_legal_verified":True}):
+            with self.subTest(edit=edit),self.assertRaises(env.EnvironmentBlocked):
+                env.verify_alternate_four_ordinary_J_scope(dict(scope,**edit),**args)
+        doc={"official_J_alternate_four_ordinary_source":scope}
+        self.assertEqual(env.installed_J_layout_scope(doc),scope)
+        self.assertNotIn("official_J_physical_socket_source",doc)
+        profile="main_hand=,id=1,ilevel=334\nneck=,id=2,gem_id=11/22/33\nfinger1=,id=3,gem_id=44\n"
+        entry._assert_installed_J_socket_profile(doc=doc,profile=profile)
+        for bad in (profile+"off_hand=,id=9\n",profile.replace("gem_id=44","gem_id=33"),
+                    profile.replace("gem_id=44","gem_id=44/55")):
+            with self.assertRaisesRegex(entry.EntryBlocked,"FRESH_J_ALTERNATE_FOUR_PROFILE_DRIFT"):
+                entry._assert_installed_J_socket_profile(doc=doc,profile=bad)
+
     def test_physical_slot_contract(self):
         f=contracts.public_selected_slot_inventory()
         for form in ("one_hand_frill","one_hand_shield","dual_one_hand","single_one_hand"):

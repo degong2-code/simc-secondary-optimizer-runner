@@ -690,12 +690,20 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
         core.need(type(base.controls.get("consumable_choices")) is dict,"ADDON_A_EXPLICIT_CONSUMABLE_CHOICES_REQUIRED")
     if gem_variants is not None:
         from v113_local_web_api import _v680_exact_installed_optional_document
+        from v143_specialization_contracts import representative_scope_key, representative_scope_matches
+        from v212_environment_manifest import installed_J_layout_scope
+        expected_scope=representative_scope_key(base.controls["class"],base.controls["spec"],base.controls.get("weapon_form"))
+        default_scope=representative_scope_matches(None,expected_scope)
         core.need(base.user_socket_total is not None,"ADDON_A_GEM_SOCKET_TOTAL_REQUIRED")
         # Gear-search base can contain placeholder gear; document lookup needs
         # target only. The gear planner validates the actual candidate user.
         user={"target":{"ilevel":base.controls["ilevel"]}}
         original=_v680_exact_installed_optional_document(sessions_root,base,user)
         core.need(original is not None,"ADDON_A_CONSUMABLE_EXACT_INSTALL_REQUIRED")
+        original_scope=(installed_J_layout_scope(original) or {}).get("representative_spec")
+        core.need(representative_scope_matches(expected_scope,original_scope) or
+                  (default_scope and representative_scope_matches(None,original_scope)),
+                  "ADDON_A_GEM_LAYOUT_DRIFT")
     variants=gem_variants if gem_variants is not None else [{
         "special_gem_id":base.user_special_gem_id,"installed_manifest_sha256":base.installed_manifest_sha256}]
     seen=set();ordinal=0
@@ -713,13 +721,15 @@ def iter_start_requests(base_request, trinket_ids=None, embellishment_candidates
             doc=_v680_exact_installed_optional_document(sessions_root,variant_request,user)
             core.need(doc is not None and _gem_fixed_install_scope(doc)==_gem_fixed_install_scope(original),
                       "ADDON_A_GEM_FIXED_INSTALL_SCOPE_DRIFT")
-            j=doc.get("official_J_physical_socket_source")
-            # The original default four-socket layout may not have its own
-            # physical-J override; use only the same already pinned layout.
-            core.need((type(j) is dict and j.get("socket_total")==base.user_socket_total and
-                       j.get("special_gem_id")==gem and j.get("representative_spec") in
-                       (None,base.controls["class"]+"/"+base.controls["spec"]))
-                      or (sha==base.installed_manifest_sha256 and gem==base.user_special_gem_id),
+            j=installed_J_layout_scope(doc) or {}
+            scope=j.get("representative_spec")
+            # Legacy/default original pin can lack its own physical-J override.
+            # Alternate forms must always use the exact sealed layout scope.
+            core.need((j.get("socket_total")==base.user_socket_total and
+                       j.get("special_gem_id")==gem and
+                       representative_scope_matches(expected_scope,scope))
+                       or (default_scope and representative_scope_matches(None,scope) and
+                           sha==base.installed_manifest_sha256 and gem==base.user_special_gem_id),
                       "ADDON_A_GEM_LAYOUT_DRIFT")
         if potion_tokens is not None:
             # One verified token registry per J variant, never one lookup per

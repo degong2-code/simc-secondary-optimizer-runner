@@ -254,6 +254,30 @@ def _signed_installed_user_E0_profile(*,doc,selected,profile,user_final_T,
 def _assert_installed_J_socket_profile(*,doc,profile,final_layout=None):
     """Match exact original J or a recomputed selected physical layout."""
     scope=doc.get("official_J_physical_socket_source")
+    alternate=doc.get("official_J_alternate_four_ordinary_source")
+    if alternate is not None:
+        # The original four ordinary gem rule does not prove game socket
+        # legality. Check the actual serialized gem multiset and hands, not
+        # a new item/simulation gate or a guessed physical socket mapping.
+        import v143_specialization_contracts as specs
+        form=specs.parse_representative_scope_key(alternate["representative_spec"])[2]
+        need(form is not None and scope is None and final_layout is None,
+             "FRESH_J_ALTERNATE_FOUR_REPLAY_SCOPE_DRIFT")
+        actual=[];hands=set()
+        for line in profile.splitlines():
+            slot,sep,tail=line.partition("=")
+            if not sep or slot not in gear_slots.SLOTS or slot.startswith("trinket"):
+                continue
+            if slot in specs.WEAPON_SLOTS:hands.add(slot)
+            for field in tail.split(","):
+                if field.startswith("gem_id="):
+                    ids=field[7:].split("/")
+                    need(all(i.isdecimal() and int(i)>0 for i in ids),
+                         "FRESH_J_ALTERNATE_FOUR_GEM_INPUT_INVALID")
+                    actual.extend(map(int,ids))
+        need(hands==set(specs.WEAPON_FORMS[form]) and
+             sorted(actual)==sorted(alternate["ordinary_gem_ids"]),
+             "FRESH_J_ALTERNATE_FOUR_PROFILE_DRIFT")
     if final_layout is not None:
         need(type(scope) is dict and type(final_layout) is dict and
              final_layout.get("installed_manifest_sha256")==doc["manifest_sha256"] and
