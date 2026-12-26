@@ -34,7 +34,8 @@ def source_catalog():
         (268209,"Aman'muso, Warlord's Vengeance",21,2070,RAID,True),
         (900001,"Synthetic restricted off-hand",22,0,ROTATION,True),
         (900002,"Synthetic plain restricted weapon",21,0,RAID,False),
-        (900003,"Synthetic ordinary one-hand",13,0,RAID,True)]
+        (900003,"Synthetic ordinary one-hand",13,0,RAID,True),
+        (900004,"Synthetic two-hand",17,0,RAID,True)]
     src={"schema":"v163_zero_seed_db2_join_v1",
          "source_provider":"WAGO_TOOLS_PINNED_DB2_WCL_LIVE",
          "build":BUILD,"db2_expansion_id":11,"db2_display_season_id":7,
@@ -141,6 +142,8 @@ class HandSpecificSpecialWeapon(unittest.TestCase):
         for i in (268209,900001,900003):
             self.assertIn(i,choices)
             self.assertIn("deathknight/frost",choices[i]["compatible_dps_specs"])
+        self.assertIn("deathknight/frost",choices[900004]["compatible_dps_specs"])
+        self.assertIn("single_two_hand",view["weapon_form_choices"]["deathknight/frost"])
         self.assertNotIn(900002,choices)
         self.assertNotIn("deathknight/unholy",choices[268209]["compatible_dps_specs"])
         self.assertNotIn("rogue/assassination",choices[268209]["compatible_dps_specs"])
@@ -186,6 +189,74 @@ assert.deepEqual(Array.from(specialAllowedSlots(off,"deathknight/frost")),["off_
 assert(!equipmentSpecCompatible(main,"special_effect_gear_candidate","mage/frost"));
 assert(!equipmentSpecCompatible(main,"special_effect_gear_candidate","deathknight/unholy"));
 assert(!equipmentSpecCompatible(main,"special_effect_gear_candidate","rogue/assassination"));
+""")
+
+    def test_browser_alternate_weapon_form_and_exact_install(self):
+        import json
+        db=source_catalog()
+        view=api._project_user_equipment_compatibility(adapter.public_options(db),db["items"])
+        run_web_behavior(self,"const view="+json.dumps(view)+";\n"+r"""
+const f=setupOptimizerRequestFixture();
+const spec="deathknight/frost",two=spec+"/single_two_hand";
+state.defaults=[{class:"deathknight",spec:"frost",race:"human"}];
+setFields({spec,race:"human","season-selected-flask-id":"241324"});
+state.seasonGear={...state.seasonGear,...view,season_build:f.build,
+  source_scope:"VERIFIED_INSTALLED_V212_SOURCE_V213_CANDIDATES",
+  installed_manifest_sha256:f.sha,choices:{...view.choices,trinket:[{item_id:270175},{item_id:270173}]}};
+const rows=state.seasonGear.choices.special_effect_gear_candidate;
+const one=rows.find(r=>r.item_id===268209),both=rows.find(r=>r.item_id===900004);
+syncWeaponFormChoice(spec);
+assert.equal(node("weapon-form-field").hidden,false);
+assert.equal(nondefaultWeaponForm(),null);
+assert.equal(oilNeedsOffhand(),true);
+assert(eligibleEquipment("special_effect_gear_candidate").some(r=>r.item_id===268209));
+assert(!eligibleEquipment("special_effect_gear_candidate").some(r=>r.item_id===900004));
+const before=seasonBuildInputScope(true);
+const requestBefore=buildRequest();
+assert(!Object.hasOwn(requestBefore.controls,"weapon_form"));
+state.oilCatalog={...state.oilCatalog,verified_gem_installs:[
+ {installed_manifest_sha256:f.sha,flask_item_id:241324,reference_G_track:"general",
+ socket_total:4,special_gem_id:null,selected_oil_item_ids_by_hand:{},socket_profile_spec:spec},
+ {installed_manifest_sha256:"c".repeat(64),flask_item_id:241324,reference_G_track:"general",
+ socket_total:4,special_gem_id:null,selected_oil_item_ids_by_hand:{},socket_profile_spec:two}
+]};
+setFields({talents:"ABCDEF",targets:"3",duration:"180",
+  "env-enchant-weapon":"123","env-enchant-offhand":"456","env-enchant-legs":"789",
+  "dk_rune_main":"3368","dk_rune_off":"3370","season-oil-main-id":"241123",
+  "season-oil-off-id":"241123"});
+node("oil_main").checked=true;node("oil_off").checked=true;
+state.verifiedExistingBudget={test:true};
+const epoch=state.seasonOptionRequestEpoch;
+assert.equal(applyWeaponFormIntent("single_two_hand"),true);
+assert.equal(state.seasonOptionRequestEpoch,epoch+1);
+assert.equal(state.seasonGearTargetIlevel,null);
+assert.equal(state.verifiedExistingBudget,null);
+assert.equal(field("talents"),"ABCDEF");assert.equal(field("targets"),"3");
+assert.equal(field("duration"),"180");
+assert.equal(field("env-enchant-legs"),"789");
+node("env-enchant-legs").value=""; // Remove the intentionally unverified preservation sentinel.
+for(const id of ["env-enchant-weapon","env-enchant-offhand","dk_rune_main","dk_rune_off",
+   "season-oil-main-id","season-oil-off-id"])assert.equal(field(id),"");
+assert.equal(node("oil_main").checked,false);assert.equal(node("oil_off").checked,false);
+assert.equal(selectedWeaponForm(),"single_two_hand");
+assert.equal(oilNeedsOffhand(),false);
+assert(!equipmentSpecCompatible(one,"special_effect_gear_candidate",spec));
+assert.deepEqual(Array.from(specialAllowedSlots(both)),["main_hand"]);
+assert(!eligibleEquipment("special_effect_gear_candidate").some(r=>r.item_id===268209));
+assert(eligibleEquipment("special_effect_gear_candidate").some(r=>r.item_id===900004));
+assert.notEqual(seasonBuildInputScope(true),before);
+assert.deepEqual(matchingInstalledGemVariants().map(v=>v.socket_profile_spec),[two]);
+assert(optimizerNeedsSeasonPreparation());
+assert.throws(()=>buildRequest(),/검증 설치 장비/);
+state.seasonGearTargetIlevel=334;
+state.seasonGear.socket_profile_spec=two;
+state.seasonGear.installed_manifest_sha256="c".repeat(64);
+assert.equal(optimizerNeedsSeasonPreparation(),false);
+assert.equal(buildRequest().controls.weapon_form,"single_two_hand");
+syncWeaponFormChoice(spec,"dual_one_hand");
+assert.equal(nondefaultWeaponForm(),null);
+assert(optimizerNeedsSeasonPreparation());
+assert.deepEqual(matchingInstalledGemVariants().map(v=>v.socket_profile_spec),[spec]);
 """)
 
 if __name__=="__main__":

@@ -149,6 +149,12 @@ def _project_user_equipment_compatibility(public, source_rows):
         if not common.crafted_only_special_source(origin[r["item_id"]]) or
            common.inherent_crafted_input(origin[r["item_id"]]) is not None]
     forms=public["weapon_forms"]
+    # The class/primary/subclass eligibility was already projected by v167.
+    # Keep every supported topology candidate, then let the consumer apply
+    # the actual selected form's existing slot inventory. No new source read.
+    form_choices={spec:list(weapon_contracts.weapon_forms_for_spec(*spec.split("/")))
+                  for spec in forms}
+    public["weapon_form_choices"]=form_choices
     inventory=public["selected_slot_inventory"]
     for role in ("trinket","special_effect_gear_candidate"):
         for row in choices[role]:
@@ -183,7 +189,7 @@ def _project_user_equipment_compatibility(public, source_rows):
                                if any(slot in types for types in rules.values())}
                 row["compatible_dps_specs"]=[
                     spec for spec in row["compatible_dps_specs"]
-                    if forms.get(spec) in allowed_forms]
+                    if allowed_forms.intersection(form_choices.get(spec,()))]
     for row in choices.get("selectable_stat_craft",[]):
         proof=common.inherent_variable_crafted_input(origin[row["item_id"]])
         if proof is not None:row["inherent_crafted_input"]=dict(proof)
@@ -6475,6 +6481,9 @@ def create_app(*,root=None, token=None, batch_root=None, update_root=None,
                 # This is the already verified v212 receipt, not a new read.
                 base["reference_G_track"]=installed.get(
                     "official_G_reference_track","general")
+                layout=environment_manifest.installed_J_layout_scope(installed) or {}
+                if layout.get("representative_spec") is not None:
+                    base["socket_profile_spec"]=layout["representative_spec"]
                 # Read-only presentation metadata, independent of target ilvl.
                 crafted_default=myth_target_source.installed_crafting_default(
                     jobs.root,game_build)

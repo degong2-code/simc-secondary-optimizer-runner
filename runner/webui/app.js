@@ -906,7 +906,7 @@ function equipmentSpecCompatible(item,group,spec){
   // Use the existing representative weapon-form mapping. Do not confuse
   // temporary occupied slots with class/spec incompatibility.
   if(group==="special_effect_gear_candidate"&&
-     state.seasonGear?.weapon_forms?.[spec]&&
+     selectedWeaponForm(spec)&&
      !specialAllowedSlots(item,spec).length)return false;
   return true;
 }
@@ -921,14 +921,15 @@ function eligibleEquipment(group){
   const input=catalog.choices?.[group];
   const saved=cached.get(group);
   const spec=field("spec");
-  if(saved&&saved.input===input&&saved.spec===spec)
+  const form=selectedWeaponForm(spec);
+  if(saved&&saved.input===input&&saved.spec===spec&&saved.form===form)
     return visibleEquipmentChoices(group,spec,saved.items);
   const items=[...(input||[])]
     .filter(x=>Number.isSafeInteger(Number(x.item_id))&&Number(x.item_id)>0&&
       equipmentSpecCompatible(x,group,spec))
     .sort((a,b)=>String(a.name_ko||a.name||"").localeCompare(
       String(b.name_ko||b.name||""),"ko-KR")||a.item_id-b.item_id);
-  cached.set(group,{input,spec,items});
+  cached.set(group,{input,spec,form,items});
   return visibleEquipmentChoices(group,spec,items);
 }
 // Advisory view of the v101 source-owned combined limit. No browser
@@ -1074,7 +1075,7 @@ function knownSelectedEquipmentIssue({searchTrinkets=false,searchCrafts=false}={
     if(!item)return false;
     if(Array.isArray(item.compatible_dps_specs)&&!item.compatible_dps_specs.includes(spec))return true;
     if(group==="special_effect_gear_candidate"){
-      const form=gear.weapon_forms?.[spec],rules=gear.selected_slot_inventory?.[form];
+      const form=selectedWeaponForm(spec),rules=gear.selected_slot_inventory?.[form];
       if(rules&&Object.values(rules).some(types=>Array.isArray(types)&&types.length)&&
          Number.isInteger(item.inventory_type)&&!specialAllowedSlots(item,spec).length)return true;
     }
@@ -2624,6 +2625,7 @@ function installSeasonGearHints(catalog,{preserveSelection=false,deferMedia=fals
   state.verifiedExistingBudget=null;
   state.seasonGear=catalog?.status==="CURRENT_SEASON_CANDIDATE_SELECTION_ONLY"
     ? catalog : null;
+  syncWeaponFormChoice();
   if(typeof syncOffhandEnchantAvailability==="function")syncOffhandEnchantAvailability();
   const equipmentRefreshNote=$("equipment-refresh-status");
   if(equipmentRefreshNote)equipmentRefreshNote.textContent="";
@@ -2678,9 +2680,76 @@ function installSeasonGearHints(catalog,{preserveSelection=false,deferMedia=fals
 }
 // Item.InventoryType determines special equipment slot. Ring and dual
 // weapons have equivalent hands, so select the next free valid slot.
+// The server supplies supported topology candidates. Intent is kept even
+// when a catalogue is temporarily unavailable; only exact installation
+// proof may authorize a new run. Default scenarios keep their old bytes.
+const weaponFormLabels={dual_one_hand:"쌍수 (한손무기 2개)",dual_two_hand:"쌍수 (양손무기 2개)",
+  single_two_hand:"양손무기",one_hand_frill:"한손무기 + 보조장비",
+  one_hand_shield:"한손무기 + 방패",ranged:"원거리 무기"};
+function selectedWeaponForm(spec=field("spec")){
+  return state.weaponFormSpec===spec&&state.weaponFormIntent?
+    state.weaponFormIntent:state.seasonGear?.weapon_forms?.[spec];
+}
+function nondefaultWeaponForm(spec=field("spec")){
+  return state.weaponFormSpec===spec&&state.weaponFormIntent?
+    state.weaponFormIntent:null;
+}
+function weaponLayoutScope(spec=field("spec"),form=nondefaultWeaponForm(spec)){
+  return form?spec+"/"+form:spec;
+}
+function weaponLayoutMatches(requested,installed){
+  const alternate=x=>typeof x==="string"&&x.split("/").length===3;
+  if(alternate(requested)||alternate(installed))return requested===installed;
+  return !requested||!installed||requested===installed;
+}
+function syncWeaponFormChoice(spec=field("spec"),intent=nondefaultWeaponForm(spec)){
+  const base=state.seasonGear?.weapon_forms?.[spec];
+  const choices=state.seasonGear?.weapon_form_choices?.[spec]|| (base?[base]:[]);
+  state.weaponFormSpec=spec;
+  state.weaponFormIntent=intent&&intent!==base?intent:null;
+  const node=$("weapon-form-choice"),wrap=$("weapon-form-field");
+  if(!node||!wrap)return;
+  node.replaceChildren(...choices.map(form=>option(form,weaponFormLabels[form]||form)));
+  if(state.weaponFormIntent&&!choices.includes(state.weaponFormIntent)){
+    const saved=option(state.weaponFormIntent,(weaponFormLabels[state.weaponFormIntent]||state.weaponFormIntent)+" · 환경 재확인 필요");
+    saved.disabled=true;node.appendChild(saved);
+  }
+  node.value=state.weaponFormIntent||base||"";
+  wrap.hidden=choices.length<2&&!state.weaponFormIntent;
+  node.disabled=choices.length<2;
+}
+function applyWeaponFormIntent(form){
+  const spec=field("spec"),previous=selectedWeaponForm(spec);
+  const choices=state.seasonGear?.weapon_form_choices?.[spec]||[];
+  if(!choices.includes(form)||form===previous)return false;
+  syncWeaponFormChoice(spec,form);
+  state.seasonOptionRequestEpoch++;
+  state.verifiedExistingBudget=null;state.seasonGearTargetIlevel=null;
+  $("season-verified-budget").value="";
+  // Explicit user choice changes physical hands, not talents or combat.
+  // Clear only hand-bound inputs; preserve independent body/gear intent.
+  for(const hand of ["main","off"]){
+    for(const id of ["season-oil-"+hand+"-id","oil-preparation-"+hand,"optimizer-oil-"+hand+"-id"])
+      $(id).value="";
+    $("oil_"+hand).checked=false;$("dk_rune_"+hand).value="";
+  }
+  $("optimizer-oil-loadout").value="";
+  state.oilSelectionTouched=true;
+  for(const id of ["env-enchant-weapon","env-enchant-offhand"])$(id).value="";
+  if(/^(?:main_hand|off_hand):/.test(field("season_enchant_other")))
+    $("season_enchant_other").value="";
+  oilCompatibility();runeCompatibility();syncOffhandEnchantAvailability();
+  renderInstalledOilLoadouts(state.oilCatalog);
+  renderInstalledFlaskChoices(state.oilCatalog);
+  refreshSpecialSlots();refreshCraftChoices();refreshExactEnchantAvailability();
+  refreshEquipmentSelectionUI();syncSearchChoices();showRepresentativeScope();
+  setNotice("무기 구성 변경 · 특수효과 장비와 무기 강화 선택을 다시 확인하세요.");
+  buttonState(state.running,state.longrunResultReady);
+  return true;
+}
 function specialAllowedSlots(item,spec=field("spec")) {
   if(!item)return [];
-  const form=state.seasonGear?.weapon_forms?.[spec];
+  const form=selectedWeaponForm(spec);
   const rules=state.seasonGear?.selected_slot_inventory?.[form];
   // The same server contract also validates the submitted equipment.
   // No browser-owned second list of inventory type IDs or hand rules.
@@ -2891,9 +2960,10 @@ function fillDefault(item,{preserveScenario=false}={}) {
   const allowed=state.allowedRacesBySpec[item.class+"/"+item.spec];
   const keepRace=preserveScenario&&Array.isArray(allowed)&&allowed.includes(previousRace);
   const priorSpec=state.draftCharacterSpec,nextSpec=item.class+"/"+item.spec;
-  const forms=state.seasonGear?.weapon_forms;
-  const sameForm=Boolean(preserveScenario&&priorSpec&&forms?.[priorSpec]&&
-    forms[priorSpec]===forms[nextSpec]);
+  const priorForm=selectedWeaponForm(priorSpec);
+  syncWeaponFormChoice(nextSpec,priorSpec===nextSpec?nondefaultWeaponForm(nextSpec):null);
+  const sameForm=Boolean(preserveScenario&&priorSpec&&priorForm&&
+    priorForm===selectedWeaponForm(nextSpec));
   const sameClass=Boolean(priorSpec&&priorSpec.split("/")[0]===item.class);
   const keepOils=sameForm&&oilUseIntent&&state.oilSelectionTouched===true;
   const keepRunes=sameForm&&sameClass&&item.class==="deathknight";
@@ -3024,11 +3094,11 @@ function fillDefault(item,{preserveScenario=false}={}) {
    Only source-verified, full-hand physical IDs can fulfill that intent. */
 let oilUseIntent=true;
 function oilNeedsOffhand() {
-  const form=state.seasonGear?.weapon_forms?.[field("spec")];
+  const form=selectedWeaponForm(field("spec"));
   return form==="dual_one_hand"||form==="dual_two_hand";
 }
 function fullVerifiedOilMatch(item) {
-  const form=state.seasonGear?.weapon_forms?.[field("spec")];
+  const form=selectedWeaponForm(field("spec"));
   if(!form)return false;
   const needOff=oilNeedsOffhand();
   const ids=item?.selected_oil_item_ids_by_hand||{};
@@ -3165,7 +3235,7 @@ function applyOilUseToggle(){
 
 function oilCompatibility() {
   const key=field("spec");
-  const form=state.seasonGear?.weapon_forms?.[key];
+  const form=selectedWeaponForm(key);
   const supportsOff=form==="dual_one_hand"||form==="dual_two_hand";
   $("oil_off").disabled=!supportsOff;
   if(!supportsOff)$("oil_off").checked=false;
@@ -3577,7 +3647,7 @@ async function chooseInstalledFlask() {
     await bindUniqueInstalledOilVariant();
     return;
   }
-  if(valueInt("season-target-socket-count")!==4||
+  if(nondefaultWeaponForm()||valueInt("season-target-socket-count")!==4||
      field("season-existing-special-gem-id"))
     return rebindSelectedGemLayout();
   // A verified physical F can belong to several installed J/F/O budgets.
@@ -3588,7 +3658,7 @@ async function chooseInstalledFlask() {
   const level=valueInt("ilevel");
   const sockets=valueInt("season-target-socket-count");
   const eligible=installedConsumableScopeMatches(state.oilCatalog) &&
-    !oilUseIntent && sockets===4 &&
+    !nondefaultWeaponForm() && !oilUseIntent && sockets===4 &&
     !field("season-existing-special-gem-id");
   const selectedBudget=field("season-verified-budget");
   const track=field("spec")==="warrior/fury"&&!$("manual-t-mode").checked?
@@ -3817,7 +3887,7 @@ function renderInstalledOilLoadouts(data,{preserveRequestIntent=false}={}) {
   state.oilCatalog=data;
   const selector=$("optimizer-oil-loadout");
   selector.replaceChildren(option("","기름 사용 안 함 (O=0)"));
-  const form=state.seasonGear?.weapon_forms?.[field("spec")];
+  const form=selectedWeaponForm(field("spec"));
   const offAllowed=form==="dual_one_hand"||form==="dual_two_hand";
   state.oilLoadouts=[];
   if(installedConsumableScopeMatches(data) &&
@@ -4119,7 +4189,7 @@ function matchingInstalledGemVariants({allowPendingOil=false}={}) {
     const activeManualFury=selectedSpec==="warrior/fury"&&$("manual-t-mode").checked&&
       v.reference_G_track==="fury_dual_2h"&&v.installed_manifest_sha256===active?.installed_manifest_sha256;
     return /^[a-f0-9]{64}$/.test(v.installed_manifest_sha256||"") &&
-      (!v.socket_profile_spec||v.socket_profile_spec===selectedSpec) &&
+      weaponLayoutMatches(weaponLayoutScope(selectedSpec),v.socket_profile_spec) &&
       v.flask_item_id===flask && (v.reference_G_track===exactTrack||activeManualFury) &&
       Number.isSafeInteger(v.socket_total)&&v.socket_total>=4&&v.socket_total<=64 &&
       (v.special_gem_id===null ||
@@ -4304,7 +4374,7 @@ function runeCompatibility() {
     const mirror=$("season_enchant_other");
     if(mirror&&/^(?:main_hand|off_hand):/.test(mirror.value))mirror.value="";
   }
-  const form=state.seasonGear?.weapon_forms?.[key];
+  const form=selectedWeaponForm(key);
   const dual=form==="dual_one_hand";
   const sourceReady=state.dkRuneIds.size>0;
   const main=$("dk_rune_main"),off=$("dk_rune_off");
@@ -4322,7 +4392,7 @@ function syncOffhandEnchantAvailability(){
   const node=$("env-enchant-offhand"),mirror=$("season_enchant_other");
   if(!node)return;
   if(field("spec").startsWith("deathknight/"))runeCompatibility();
-  const form=state.seasonGear?.weapon_forms?.[field("spec")];
+  const form=selectedWeaponForm(field("spec"));
   const dual=form==="dual_one_hand"||form==="dual_two_hand";
   const applicable=dual;
   const approved=state.installedOtherE0Choices;
@@ -4434,7 +4504,7 @@ function chosenCraft(slot,exactItemId=null,token=null,metadata=null) {
        item.inherent_crafted_input?.basis==="SEALED_VARIABLE_DIRECT_EFFECT_TARGET_ILEVEL")return false;
     if(meta?.item_ids){
       const spec=field("spec");
-      const form=state.seasonGear?.weapon_forms?.[spec];
+      const form=selectedWeaponForm(spec);
       const inventory=state.seasonGear?.selected_slot_inventory?.[form]?.[slot]||[];
       return meta.item_ids.includes(item.item_id)&&inventory.includes(item.inventory_type)
         &&item.compatible_dps_specs?.includes(spec);
@@ -4751,6 +4821,7 @@ function fillSessionInputs(payload) {
   $("class-choice").value=c.class;
   populateSpecializationsForClass(c.class,spec);
   $("spec").value=spec;
+  syncWeaponFormChoice(spec,u.weapon_form||null);
   drawClassSpecTiles();
   setRaceSuggestions(state.defaults.find(x=>x.class+"/"+x.spec===spec));
   setRaceSelection(c.race);
@@ -5028,6 +5099,7 @@ function observedCommonSeasonForPreparation(build){
 function verifiedInstalledGearScopeMatchesRun(build,ilevel) {
   if(state.simcBuildObservation&&selectedSimcBuildMismatch(build))return false;
   const gear=state.seasonGear;
+  if(!weaponLayoutMatches(nondefaultWeaponForm()?weaponLayoutScope():null,gear?.socket_profile_spec))return false;
   // Current API binds the actual installed G reference to this exact SHA.
   // Fury manual T is authoritative and does not require either auto-G track.
   // Older gear payloads remain subject to the server's exact track check.
@@ -5249,7 +5321,7 @@ function selectedOilInputIssue() {
   const off=field("optimizer-oil-off-id")||field("season-oil-off-id");
   // No selection yet is allowed to prepare the initial equipment list.
   if(!main&&!off)return "";
-  const form=state.seasonGear?.weapon_forms?.[field("spec")];
+  const form=selectedWeaponForm(field("spec"));
   if(!main)return missingOilChoiceMessage("oil-main");
   if(form==="dual_one_hand"||form==="dual_two_hand")
     return off?"":missingOilChoiceMessage("oil-off");
@@ -5258,7 +5330,7 @@ function selectedOilInputIssue() {
 }
 function explicitGemPreparationRequested() {
   const sockets=field("season-target-socket-count");
-  return Boolean(field("season-existing-special-gem-id")) ||
+  return Boolean(nondefaultWeaponForm()||field("season-existing-special-gem-id")) ||
     (sockets!=="" && Number(sockets)!==4);
 }
 function activeExpandedGemLayout() {
@@ -5445,10 +5517,10 @@ async function prepareSeasonBeforeOptimizerStart(continueWhenReady=false,{search
     throw Error("같은 조건의 환경 데이터가 여러 개이거나 영약 원본이 서로 다릅니다. 내부 정합성 확인이 필요합니다. 새 계산은 시작하지 않았습니다.");
   }
   const priorTrinkets=continueWhenReady?[field("trinket1"),field("trinket2")]:[];
-  const initialScope=JSON.stringify([field("spec"),field("race"),field("ilevel")]);
+  const initialScope=JSON.stringify([weaponLayoutScope(),field("race"),field("ilevel")]);
   const canContinue=()=>continueWhenReady&&
     (searchTrinkets?Boolean(state.token&&field("spec")&&field("race")&&validTargetIlevel()):hasRequiredSelections())&&
-    initialScope===JSON.stringify([field("spec"),field("race"),field("ilevel")])&&
+    initialScope===JSON.stringify([weaponLayoutScope(),field("race"),field("ilevel")])&&
     (!oilUseIntent||Boolean(selectedFullVerifiedOil()))&&
     (searchTrinkets||priorTrinkets.every((id,i)=>id&&id===field("trinket"+(i+1))&&
       seasonChoice("trinket",Number(id))))&&!optimizerNeedsSeasonPreparation();
@@ -5548,6 +5620,8 @@ async function prepareAddonGemLayouts(request,intents,{onStage=()=>{},stillMatch
   guard();
   const sockets=request.user_socket_total,build=request.installed_season_game_build;
   const level=request.controls.ilevel,spec=request.controls.class+"/"+request.controls.spec;
+  const alternate=request.controls.weapon_form||null;
+  const layoutScope=weaponLayoutScope(spec,alternate);
   const shaPattern=/^[a-f0-9]{64}$/;
   const sameOils=(a,b)=>Object.keys(a||{}).length===Object.keys(b||{}).length&&
     Object.entries(a||{}).every(([hand,id])=>(b||{})[hand]===id);
@@ -5604,7 +5678,7 @@ async function prepareAddonGemLayouts(request,intents,{onStage=()=>{},stillMatch
       auto_native_F_requested:true,auto_native_O_requested:Object.keys(oils).length>0,
       selected_flask_item_id:base.flask_item_id,selected_oil_item_ids_by_hand:oils,
       prefer_installed_variant:true,existing_special_gem_id:gem,source_target_socket_count:sockets,
-      ...(sockets>4||gem!==null?{socket_profile_spec:spec}:{}),
+      ...(alternate||sockets>4||gem!==null?{socket_profile_spec:layoutScope}:{}),
       ...(observed?{observed_simc_build:observed}:{}),simc_revision_hint:request.revision};
     const report=await api("/api/v1/environment/season-build",{method:"POST",payload});
     guard();
@@ -5618,7 +5692,7 @@ async function prepareAddonGemLayouts(request,intents,{onStage=()=>{},stillMatch
        scope.selected_flask_item_id!==base.flask_item_id||
        !sameOils(scope.selected_oil_item_ids_by_hand,oils)||
        scope.existing_special_gem_id!==gem||scope.source_target_socket_count!==sockets||
-       (payload.socket_profile_spec&&(scope.socket_profile_spec!==spec))||
+       (payload.socket_profile_spec&&(scope.socket_profile_spec!==layoutScope))||
        !shaPattern.test(sha||""))
       throw Error("선택 특수보석 환경 준비 미완료 · "+(gem===null?"미사용":"ItemID "+gem));
     prepared.set(gem,sha);
@@ -6592,6 +6666,8 @@ function buildRequest() {
   const spec=field("spec");
   const source=state.defaults.find(d=>d.class+"/"+d.spec===spec);
   if(!source) throw Object.assign(Error("지원되는 전문화를 선택해 주세요."),{localInputCode:"USER_SPEC_INVALID"});
+  if(nondefaultWeaponForm(spec)&&!state.seasonGear?.weapon_form_choices?.[spec]?.includes(nondefaultWeaponForm(spec)))
+    throw Error("선택한 무기 구성의 시즌 목록을 다시 확인하세요.");
   const resolvedRace=simcRace(field("race"));
   const provenRaces=state.allowedRacesBySpec[spec];
   if(Array.isArray(provenRaces)&&
@@ -6618,6 +6694,7 @@ function buildRequest() {
       {localInputCode:"USER_OPTIONAL_GEM_MODULE_UNVERIFIED"});
   const controls={
     class:source.class,spec:source.spec,
+    ...(nondefaultWeaponForm(spec)?{weapon_form:nondefaultWeaponForm(spec)}:{}),
     race:resolvedRace,talents:field("talents"),
     ilevel:valueInt("ilevel"),final_T:manualFinalT,
     max_single_stat_percent:valueInt("max-single-stat-percent"),
@@ -6655,7 +6732,7 @@ function buildRequest() {
       const invalid=Object.entries(runeByHand).find(([hand,id])=>{
         const node=$(hand==="main_hand"?"dk_rune_main":"dk_rune_off");
         return !(state.dkRuneIds.has(id)&&!node.disabled&&
-          (hand!=="off_hand"||state.seasonGear?.weapon_forms?.[spec]==="dual_one_hand")&&
+          (hand!=="off_hand"||selectedWeaponForm(spec)==="dual_one_hand")&&
           Array.from(node.options).some(o=>o.value===String(id)&&!o.disabled));
       });
       if(invalid)
@@ -6724,7 +6801,7 @@ function buildRequest() {
       throw Object.assign(Error("ENCHANT_ONE_PER_PHYSICAL_SLOT_REQUIRED"),{localInputSlot:match[1]});
     chosen[match[1]]=eid;
   }
-  const enchantWeaponForm=state.seasonGear?.weapon_forms?.[spec];
+  const enchantWeaponForm=selectedWeaponForm(spec);
   if(chosen.off_hand&&enchantWeaponForm!=="dual_one_hand"&&enchantWeaponForm!=="dual_two_hand")
     throw Object.assign(Error("USER_OFFHAND_ENCHANT_NOT_APPLICABLE"),
       {localInputCode:"USER_OFFHAND_ENCHANT_NOT_APPLICABLE",localInputSlot:"off_hand"});
@@ -6792,6 +6869,10 @@ function buildRequest() {
   // Carry the same installed v212 source already used for the trinket list.
   // The server revalidates this SHA with exact F/gem/O before SimC planning.
   request.installed_manifest_sha256=state.seasonGear.installed_manifest_sha256;
+  if(nondefaultWeaponForm()&&!matchingInstalledGemVariants().some(v=>
+      v.installed_manifest_sha256===request.installed_manifest_sha256&&
+      v.socket_total===gemSocketTotal&&v.special_gem_id===userSpecialGem))
+    throw Error("선택한 무기 구성과 보석의 검증 설치 환경을 다시 확인하세요.");
   if(Object.keys(exactOils).length)
     request.selected_oil_item_ids_by_hand=exactOils;
   return request;
@@ -7874,7 +7955,7 @@ function compactSeasonBuildReceipt(data,forUserVariant=false) {
           integer(scope.selected_oil_item_ids_by_hand[k])!==null).map(k=>
             [k,integer(scope.selected_oil_item_ids_by_hand[k])])):null,
       socket_profile_spec:typeof scope.socket_profile_spec==="string"&&
-        /^[a-z_]+\/[a-z_]+$/.test(scope.socket_profile_spec)?scope.socket_profile_spec:null,
+        /^[a-z_]+\/[a-z_]+(?:\/[a-z_]+)?$/.test(scope.socket_profile_spec)?scope.socket_profile_spec:null,
       reference_G_track:["general","fury_dual_2h"].includes(scope.reference_G_track_requested)?
         scope.reference_G_track_requested:null
     }:null,
@@ -9000,7 +9081,7 @@ function seasonBuildInputScope(forUserVariant=false,optimizerEntry=false) {
     ...(optimizerEntry?[["season-module-intent",field("season-module-intent")],["userTargetManual",state.userTargetIlevelManualOverride],
       ["autoTarget",state.autoSeasonTargetEnabled]]:[]),
     // Season G track follows the actual selected spec, not an ilvl guess.
-    ["referenceGSpec",field("spec")],["referenceGManualT",field("final_T")]
+    ["referenceGSpec",field("spec")],["weaponFormScope",weaponLayoutScope()],["referenceGManualT",field("final_T")]
   ]);
 }
 // A live-build receipt is separate from an installed F/J budget receipt.
@@ -9134,7 +9215,7 @@ async function buildSeasonEnvironment(forUserVariant=false,optimizerEntry=false,
   const existing_special_gem_id=existingSpecial?Number(existingSpecial):null;
   const requested_sockets=forUserVariant?valueInt("season-target-socket-count"):4;
   const source_target_socket_count=requested_sockets;
-  const socket_profile_spec=forUserVariant&&(requested_sockets>4||existing_special_gem_id!==null)?field("spec"):null;
+  const socket_profile_spec=forUserVariant&&(nondefaultWeaponForm()||requested_sockets>4||existing_special_gem_id!==null)?weaponLayoutScope():null;
   if(socket_profile_spec==="warrior/fury")reference_G_track="fury_dual_2h";
   if(auto_select_observed_F_no_oil&&(!auto_native_F_requested||auto_native_O_requested))
     throw Error("영약 자동 선택은 F Native 측정을 켜고 기름 O 측정을 끈 상태에서만 사용할 수 있습니다.");
@@ -11263,7 +11344,7 @@ function planSelectiveDraft(inputs,groups,currentSpec){
       throw Error("저장된 무기 기름 적용 손이 유효하지 않습니다.");
     if(!hands.length)plan.oil={};
     else {
-      const form=state.seasonGear?.weapon_forms?.[currentSpec];
+      const form=selectedWeaponForm(currentSpec);
       const ids=inputs.verified_oil_item_ids_by_hand;
       if(!sameEnhancementBuild()||!form||
          state.seasonGear?.season_build!==inputs.installed_season_game_build||
@@ -11295,7 +11376,7 @@ function planSelectiveDraft(inputs,groups,currentSpec){
     scope.sha===state.seasonGear?.installed_manifest_sha256&&
     verifiedInstalledGearScopeMatchesRun(currentBuild,Number(field("ilevel"))));
   const form=state.seasonGear?.season_build===currentBuild?
-    state.seasonGear?.weapon_forms?.[currentSpec]:null;
+    selectedWeaponForm(currentSpec):null;
   const source=state.oilCatalog?.enchant_preparation_source;
   const sourceOptions=Boolean(sameEnhancementBuild()&&state.commonEnchantPreparationShown&&
     state.oilCatalog?.schema==="v113_verified_installed_oil_loadouts_v1"&&
@@ -11777,7 +11858,7 @@ function renderSeasonOptionCatalog(catalog,preserveExactOptional=false) {
     if(!saved)continue;
     if(id.startsWith("dk_rune_")){
       const spec=field("spec");
-      const form=state.seasonGear?.weapon_forms?.[spec];
+      const form=selectedWeaponForm(spec);
       if(!spec.startsWith("deathknight/")||
          (id==="dk_rune_off"&&form&&form!=="dual_one_hand"))continue;
     }
@@ -11810,7 +11891,7 @@ function appendCommonEnchantPreparation(catalog,directSlotSelectors){
      data.game_build!==build||source.game_build!==build||
      source.status!=="SOURCE_IDENTIFIED_PREPARATION_ONLY"||
      source.runtime_selectable!==false||!Array.isArray(source.items))return;
-  const form=state.seasonGear?.weapon_forms?.[field("spec")];
+  const form=selectedWeaponForm(field("spec"));
   const slots={...directSlotSelectors,finger1:"season_enchant_finger1",
     finger2:"season_enchant_finger2"};
   let count=0;
@@ -13394,6 +13475,7 @@ function registerHandlers() {
     buttonState(state.running,state.longrunResultReady);
     if(state.oilCatalog)return withBusy(()=>refreshCharacterConsumables(defaultOilChosen));
   });
+  $("weapon-form-choice").addEventListener("change",()=>applyWeaponFormIntent(field("weapon-form-choice")));
   $("race").addEventListener("change",()=>buttonState(state.running,state.longrunResultReady));
   $("ilevel").addEventListener("input",()=>{
     state.userTargetIlevelManualOverride=true;
@@ -13974,7 +14056,7 @@ function designSummary(needs){
   const flaskId=field("season-selected-flask-id")||field("season-verified-flask");
   const mainOil=field("optimizer-oil-main-id")||field("season-oil-main-id");
   const offOil=field("optimizer-oil-off-id")||field("season-oil-off-id");
-  const form=state.seasonGear?.weapon_forms?.[spec];
+  const form=selectedWeaponForm(spec);
   const oilCap=form?(oilNeedsOffhand()?2:1):null;
   const oilN=oilUseIntent?Number(Boolean(mainOil))+Number(oilCap===2&&Boolean(offOil)):0;
   const selectedOption=id=>$(id).selectedOptions?.[0];

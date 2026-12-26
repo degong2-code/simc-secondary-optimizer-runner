@@ -2187,7 +2187,7 @@ const make=(oilUseIntent=false)=>Function(
  "setTrinketSelection","fillGearRows","specialAllowedSlots",
  "renderSeasonOptionCatalog","restoreInstalledSeasonOptionCatalog",
  "updateBudgetPreview","setNotice",
- raw.slice(start,end)+"return chooseInstalledFlask;")(
+ raw.slice(raw.indexOf("function selectedWeaponForm("),raw.indexOf("function syncWeaponFormChoice("))+raw.slice(start,end)+"return chooseInstalledFlask;")(
  state,$,field,valueInt,oilUseIntent,
  ()=>true,()=>{},
  (build,level)=>state.seasonGearTargetIlevel===level,
@@ -2310,8 +2310,8 @@ const state={oilLoadouts:[row],seasonGearTargetIlevel:334,
   seasonOptionRequestEpoch:0,
   seasonGear:{installed_manifest_sha256:"a".repeat(64),
     weapon_forms:{"paladin/retribution":"two_hand"}}};
-const scope=Function("$","field","oilUseIntent",raw.slice(a,b)+
- "return seasonBuildInputScope;")($,field,true);
+const scope=Function("state","$","field","oilUseIntent",raw.slice(raw.indexOf("function selectedWeaponForm("),raw.indexOf("function syncWeaponFormChoice("))+raw.slice(a,b)+
+ "return seasonBuildInputScope;")(state,$,field,true);
 const received=[],installed=[],notes=[],restored=[];
 let changing=false,changeTrinketsDuringFetch=false;
 const api=async url=>{
@@ -2332,7 +2332,7 @@ const bind=Function("state","$","field","valueInt",
  "specialAllowedSlots","renderSeasonOptionCatalog",
  "restoreInstalledSeasonOptionCatalog","syncOilUseToggle",
  "updateBudgetPreview","setNotice",
- raw.slice(start,end)+"return bindUniqueInstalledOilVariant;")(
+ raw.slice(raw.indexOf("function selectedWeaponForm("),raw.indexOf("function syncWeaponFormChoice("))+raw.slice(start,end)+"return bindUniqueInstalledOilVariant;")(
  state,$,field,valueInt,()=>true,()=>true,()=>false,scope,api,
  gear=>{installed.push(gear);state.seasonGear=gear;state.seasonGearTargetIlevel=null},
  (k,v)=>$(k).value=v,()=>{},()=>["head"],()=>{},
@@ -4080,11 +4080,11 @@ assert(a>=0&&b>a&&c>=0&&d>c,"actual build result/run request JS required");
 let manual="";
 const state={verifiedInstalledBuildFromThisPage:null,
   seasonGear:{installed_manifest_sha256:"a".repeat(64)}};
-const field=id=>{assert.strictEqual(id,"season-game-build");return manual;};
+const field=id=>{if(id==="spec")return "mage/fire";assert.strictEqual(id,"season-game-build");return manual;};
 const remember=Function("state","field",raw.slice(a,b)+
   "return rememberVerifiedSeasonBuildForRun;")(state,field);
 const getRunBuild=Function("state","field","request","controls",
-  "verifiedInstalledGearScopeMatchesRun",raw.slice(c,d)+
+  "verifiedInstalledGearScopeMatchesRun",raw.slice(raw.indexOf("function selectedWeaponForm("),raw.indexOf("function syncWeaponFormChoice("))+raw.slice(c,d)+
   "return request.installed_season_game_build ?? null;");
 const run=()=>getRunBuild(state,field,{},{ilevel:334},
   (build,ilevel)=>Boolean(build)&&ilevel===334);
@@ -4289,7 +4289,7 @@ const b=raw.indexOf("function buildRequest() {",a);
 assert(a>=0&&b>a,"real new-run gear guard required");
 const state={seasonGear:null,seasonGearTargetIlevel:null};
 let spec="mage/fire",manual=false;
-const validate=Function("state","field","$",raw.slice(a,b)+
+const validate=Function("state","field","$",raw.slice(raw.indexOf("function selectedWeaponForm("),raw.indexOf("function syncWeaponFormChoice("))+raw.slice(a,b)+
    "return verifiedInstalledGearScopeMatchesRun;")(
      state,id=>spec,id=>({checked:manual}));
 const sha="a".repeat(64),build="12.1.5.70783";
@@ -5471,8 +5471,17 @@ const refresh=load("async function refreshExistingSeasonTrinkets(",
                "warlock/affliction","warlock/demonology","warlock/destruction",
                "druid/balance","evoker/devastation"}
         ranged={"hunter/beast_mastery","hunter/marksmanship"}
-        expected={1:two,2:frill,3:{"shaman/elemental"},4:ranged,
-                  5:set(),6:all_specs-two-ranged}
+        # The public source projection carries all supported forms. Actual
+        # slot selection still filters by the active form in the browser/runtime.
+        alternate_two={key for key in all_specs if "single_two_hand" in
+                       contracts.weapon_forms_for_spec(*key.split("/"))}
+        alternate_one={key for key in all_specs if any(form in
+                       contracts.weapon_forms_for_spec(*key.split("/"))
+                       for form in ("dual_one_hand","one_hand_frill","one_hand_shield","single_one_hand"))}
+        expected={1:two|alternate_two,2:frill,3:{"shaman/elemental"},4:ranged,
+                  5:set(),6:alternate_one}
+        self.assertEqual(result["weapon_form_choices"]["deathknight/frost"],
+                         ["dual_one_hand","single_two_hand"])
         for row in result["choices"]["special_effect_gear_candidate"]:
             self.assertEqual(set(row["compatible_dps_specs"]),expected[row["item_id"]])
             self.assertEqual(row["source_primary_codes"],[71])
@@ -6655,7 +6664,7 @@ function exercise(raw,document,$,assert){
  const guard=part('  if(source.class==="deathknight") {','  if(!Number.isInteger(controls.ilevel)');
  const history=part('  const restoredId=u.selected_season_enchants?.finger1;','  // Historical execution identity belongs');
  const runeHistory=part('  // Saved historical choices remain legible','  const choices=u.consumable_choices||{};');
- const app=Function('state','$','document','field','option','exactUserEnchantInputsMatch',part('function runeCompatibility() {','function craftSlot(')+part('function refreshExactEnchantAvailability() {','// The installed season is the only optional-consumable option owner.')+part('function '+(raw.includes('function restoreCatalogueSelection(')?'restoreCatalogueSelection(node,prior)':'renderSeasonOptionCatalog(catalog)'),'function installOptions(options)')+'\nfunction collect(){const source={class:"deathknight"},spec=field("spec"),controls={};'+guard+'\nreturn controls;}\nfunction restore(u){'+history+'}\nfunction restoreRunes(u){'+runeHistory+'}\nreturn {renderSeasonOptionCatalog,collect,restore,restoreRunes,runeCompatibility,refreshExactEnchantAvailability};')(state,$,document,field,option,()=>exactScope);
+ const app=Function('state','$','document','field','option','exactUserEnchantInputsMatch',part('function selectedWeaponForm(','function syncWeaponFormChoice(')+part('function runeCompatibility() {','function craftSlot(')+part('function refreshExactEnchantAvailability() {','// The installed season is the only optional-consumable option owner.')+part('function '+(raw.includes('function restoreCatalogueSelection(')?'restoreCatalogueSelection(node,prior)':'renderSeasonOptionCatalog(catalog)'),'function installOptions(options)')+'\nfunction collect(){const source={class:"deathknight"},spec=field("spec"),controls={};'+guard+'\nreturn controls;}\nfunction restore(u){'+history+'}\nfunction restoreRunes(u){'+runeHistory+'}\nreturn {renderSeasonOptionCatalog,collect,restore,restoreRunes,runeCompatibility,refreshExactEnchantAvailability};')(state,$,document,field,option,()=>exactScope);
  const E={crit_rating:0,haste_rating:30,mastery_rating:0,versatility_rating:0};
  const row=(enchant_id,slot)=>({enchant_id,slot,simc_token:'enchant_test__fixture_'+enchant_id,verified_fixed_E:E,chmv_budget_receipt_sha256:'f'.repeat(64),highest_verified_quality_rank:3});
  const ring=row(89999,'finger1/finger2'),boots=row(91234,'feet'),chest=row(91235,'chest'),weapon=row(91236,'WEAPON_SUBCLASS_NOT_YET_USER_SLOT_CERTIFIED');
@@ -8360,10 +8369,10 @@ el.season_enchant_other.options.push({value:"legs:89998",disabled:false});
 const state={installedE0Ids:new Set([89999]),
   installedOtherE0Choices:new Set(["legs:89998"]),
   exactUserEnchantIds:new Set(),eagleApproved:false};
-const $=id=>el[id],field=id=>el[id].value;
+const $=id=>el[id],field=id=>id==="spec"?"mage/fire":el[id].value;
 const run=Function("state","$","field",
   "exactUserEnchantInputsMatch","controls",
-  raw.slice(a,b)+"return controls.enchant_choices||null;");
+  raw.slice(raw.indexOf("function selectedWeaponForm("),raw.indexOf("function syncWeaponFormChoice("))+"const spec=field(\"spec\");\n"+raw.slice(a,b)+"return controls.enchant_choices||null;");
 const read=()=>run(state,$,field,()=>false,{});
 assert.strictEqual(read(),null);
 el.season_enchant_finger2.value="89999";

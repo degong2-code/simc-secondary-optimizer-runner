@@ -196,10 +196,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   const isC=()=>["embellishments","joint"].includes(mode.value);
   const candidateBuild=()=>state.seasonGear?.season_build||
     (gemPreparationScopeMatches(state.oilCatalog)?state.oilCatalog.game_build:null);
-  const currentScope=()=>JSON.stringify([field("spec"),field("ilevel"),candidateBuild()]);
+  const currentScope=()=>JSON.stringify([weaponLayoutScope(),field("ilevel"),candidateBuild()]);
   function bindScope({allowGemSource=false}={}){
     const now=currentScope();
-    if(scope!==null&&scope!==now)throw Error("전문화·목표 레벨·시즌이 바뀌었습니다. 후보 초기화 후 다시 선택하세요.");
+    if(scope!==null&&scope!==now)throw Error("전문화·무기 구성·목표 레벨·시즌이 바뀌었습니다. 후보 초기화 후 다시 선택하세요.");
     if(!state.seasonGear?.season_build&&!(allowGemSource&&candidateBuild()))
       throw Error("현재 시즌 장비 목록이 필요합니다.");
     scope=now;
@@ -245,7 +245,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     setOpts(cEffect,opts.map(([k,m])=>[k,m.official_name_ko||m.name]),'장식 종류 선택',desired);cEffect.disabled=!opts.length;updateItems(item);
   }
   function resetEditor(r=null,key=null){
-    if(scope!==null&&scope!==currentScope())throw Error('전문화·목표 레벨·시즌이 바뀌었습니다. 후보 초기화 후 다시 선택하세요.');if(!state.seasonGear?.season_build)throw Error('현재 시즌 장비 목록이 필요합니다.');editorScope=currentScope();editingKey=key;editorTitle.textContent=r?'장식 후보 수정':'새 장식 후보 구성';editorMsg.textContent='';
+    if(scope!==null&&scope!==currentScope())throw Error('전문화·무기 구성·목표 레벨·시즌이 바뀌었습니다. 후보 초기화 후 다시 선택하세요.');if(!state.seasonGear?.season_build)throw Error('현재 시즌 장비 목록이 필요합니다.');editorScope=currentScope();editingKey=key;editorTitle.textContent=r?'장식 후보 수정':'새 장식 후보 구성';editorMsg.textContent='';
     setOpts(cSlot,[...craftChoiceMatrix().keys()].map(s=>[s,slotNames[s]||s]),'적용 부위 선택',r?.slot||'');
     updateEffects(r?effectToken(r):'',r?.item_id||'');
     if(r&&(!cSlot.value||!cEffect.value||!cItem.value))throw Error('현재 원본에서 후보를 수정할 수 없습니다. 기존 후보는 유지합니다.');
