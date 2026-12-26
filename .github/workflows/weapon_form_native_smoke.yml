@@ -93,13 +93,18 @@ jobs:
           players=doc['sim']['players']
           assert len(players)==1
           dps=players[0]['collected_data']['dps']
-          assert math.isfinite(dps['mean']) and dps['mean']>0 and dps['count']>=8,dps
+          opts=doc['sim']['options']
+          assert opts['iterations']==8 and opts['threads']==1
+          # SimC discards one initial sample; use the existing lab152 sample contract.
+          assert dps['count']==opts['iterations']-1 and math.isfinite(dps['mean']) and dps['mean']>0,dps
+          assert math.isfinite(dps['mean_std_dev']) and dps['mean_std_dev']>=0,dps
           write('smoke_summary.json',{
               'status':'PASS_EXACT_PUBLIC_SOURCE_TWO_HAND_NATIVE_SMOKE',
               'native_calls':1,'physical_slots':len(slots),'weapon_form':'single_two_hand',
               'source_revision':rev,'source_game_build':build,
               'binary_sha256':os.environ['SIMC_BINARY_SHA256'],
               'observed_dps':dps['mean'],'samples':dps['count'],
+              'requested_iterations':opts['iterations'],'threads':opts['threads'],'sem':dps['mean_std_dev'],
               'native_json2_sha256':result['native_json2_sha256'],
               'environment_ready':False,'current_season_membership_certified':False,
               'full_user_addon_or_consumable_layout_verified':False})
