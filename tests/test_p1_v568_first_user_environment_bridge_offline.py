@@ -155,7 +155,7 @@ const state={seasonGear:{installed_manifest_sha256:A},
  oilCatalog:{verified_gem_installs:[base,oil]}};
 let verified=false;
 const f=Function("field","$","state","installedConsumableScopeMatches",
- "selectedFullVerifiedOil","oilUseIntent",raw.slice(a,b)+"\n"+raw.slice(c,d)+
+ "selectedFullVerifiedOil","oilUseIntent",raw.slice(raw.indexOf("function selectedWeaponForm("),raw.indexOf("function syncWeaponFormChoice("))+raw.slice(a,b)+"\n"+raw.slice(c,d)+
  "\nreturn matchingInstalledGemVariants;")(field,$,state,()=>true,()=>verified,true);
 assert.deepStrictEqual(f(),[]);
 assert.deepStrictEqual(f({allowPendingOil:true}),[base]);

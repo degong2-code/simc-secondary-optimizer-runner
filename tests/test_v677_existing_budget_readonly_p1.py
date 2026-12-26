@@ -386,6 +386,7 @@ const funcs=Function('state','field','$','oilUseIntent',
  'chooseInstalledFlask','verifiedExistingBudgetScopeMatchesRun',
  'updateBudgetPreview','number','setNotice','buildSeasonEnvironment',
  'valueInt','bindExactInstalledGearVariant',
+ part('function selectedWeaponForm(','function syncWeaponFormChoice(')+
  part('function selectedSocketInputIssue(){','function updateSeasonSocketBreakdown() {')+
  part('function installedConsumableScopeMatches(data) {','function renderInstalledFlaskChoices')+
  part('function matchingInstalledGemVariants(','function renderVerifiedGemChoices')+
@@ -464,7 +465,7 @@ const $=id=>({checked:false,get value(){return fields[id]||""},
 const funcs=Function("state","field","valueInt","$","oilUseIntent",
  "installedConsumableScopeMatches","bindExactInstalledGearVariant",
  "document","option","updateSeasonSocketBreakdown","updateBudgetPreview","setNotice",
- raw.slice(start,end)+"\nreturn {matchingInstalledGemVariants,reuseVerifiedGemVariant,renderVerifiedGemChoices,chooseVerifiedGem};")(
+ raw.slice(raw.indexOf("function selectedWeaponForm("),raw.indexOf("function syncWeaponFormChoice("))+raw.slice(start,end)+"\nreturn {matchingInstalledGemVariants,reuseVerifiedGemVariant,renderVerifiedGemChoices,chooseVerifiedGem};")(
  state,field,valueInt,$,false,()=>true,
  async args=>{calls.push(args.sha);assert(args.stillMatches());return !stale;},
  {getElementById:()=>selector},(value,label)=>({value,label,dataset:{}}),()=>{},()=>{},()=>{});

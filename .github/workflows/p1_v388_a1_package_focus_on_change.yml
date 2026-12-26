@@ -20,6 +20,8 @@ on:
       - runner/v216_environment_build_coordinator.py
       - runner/v242_authenticated_season_source_stage.py
       - runner/v113_local_web_api.py
+      - tests/test_v677_existing_budget_readonly_p1.py
+      - tests/test_p1_v568_first_user_environment_bridge_offline.py
       - requirements-web.txt
       - requirements-web-test.txt
       - tests/test_v289_retail_live_build_source.py

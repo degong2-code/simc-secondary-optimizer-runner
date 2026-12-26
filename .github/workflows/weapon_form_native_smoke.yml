@@ -1,0 +1,116 @@
+name: Exact Frost 2H public-source Native smoke
+on:
+  push:
+    branches: [probe/chat-cache-v035-20261024]
+    paths: [.github/workflows/weapon_form_native_smoke.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: frost-2h-native-smoke
+  cancel-in-progress: false
+jobs:
+  frost-two-hand:
+    if: contains(github.event.head_commit.message, '[frost-2h-native-once]')
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      SOURCE_REVISION: 75d9aed5cea43212684dc3a05ee7f008ae2c40b7
+      SOURCE_BUILD: 12.1.7.71586
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Reuse exact official SimC archive, never rebuild
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://api.github.com/repos/simulationcraft/simc-publish/actions/artifacts/17403183939/zip'
+          $zip=Join-Path $env:RUNNER_TEMP 'frost-two-hand-simc.zip'
+          curl.exe --location --fail --silent --show-error --max-time 240 -H "Authorization: Bearer $env:GH_TOKEN" -H 'Accept: application/vnd.github+json' $url --output $zip
+          if ($LASTEXITCODE -ne 0) { throw 'OFFICIAL_PINNED_ARTIFACT_DOWNLOAD_FAILED' }
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() -ne 'e6ae4afe0ff0359561594f07d690a225c8e3d68971186cab6173f2a3092f4cf6') { throw 'OFFICIAL_PINNED_ARTIFACT_DIGEST_DRIFT' }
+          $dir=Join-Path $env:RUNNER_TEMP 'frost-two-hand-simc'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $archives=@(Get-ChildItem $dir -Filter 'simc-1210.01.75d9aed-win64.7z' -File -Recurse)
+          if ($archives.Count -ne 1) { throw 'OFFICIAL_PINNED_ARCHIVE_MISSING' }
+          $seven='C:\Program Files\7-Zip\7z.exe'
+          & $seven x "-o$dir" -y -bd $archives[0].FullName | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'OFFICIAL_PINNED_ARCHIVE_EXTRACT_FAILED' }
+          $exes=@(Get-ChildItem $dir -Filter simc.exe -File -Recurse)
+          if ($exes.Count -ne 1) { throw 'EXACT_ONE_SIMC_EXECUTABLE_REQUIRED' }
+          "SIMC_BINARY=$($exes[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SIMC_BINARY_SHA256=$((Get-FileHash -Algorithm SHA256 $exes[0].FullName).Hash.ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Pinned generated source, existing compiler and one 2H Native observation
+        shell: pwsh
+        env:
+          SIMC_SOURCE_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          @'
+          import hashlib,json,math,os,pathlib,sys
+          from pathlib import Path
+          sys.path.insert(0,str(Path('runner').resolve()))
+          import v229_simc_only_source_seed as seed
+          import v231_simc_tier_item_join as tier
+          import v232_simc_only_ordinary_representative as representative
+          import v234_source_only_one_native_G as native
+          rev=os.environ['SOURCE_REVISION']; build=os.environ['SOURCE_BUILD']
+          root=Path('out/weapon_form_smoke').resolve(); root.mkdir(parents=True,exist_ok=False)
+          source=Path(os.environ['RUNNER_TEMP'])/'frost-source-seed'
+          def write(name,doc):
+              (root/name).write_text(json.dumps(doc,indent=2,sort_keys=True)+'\n',encoding='utf8')
+          s=seed.collect(revision=rev,expected_build=build,dest=source,
+                         previous_game_build=build,season_event='mid_patch',include_item_data=True)
+          write('source_receipt.json',s)
+          t=tier.select(seed_directory=source,cls='deathknight',spec='frost',set_option='midnight_season_2')
+          write('tier_receipt.json',t)
+          rep=representative.find_candidate(seed_directory=source,tier_candidate=t,
+                                            target_ilevel=334,weapon_form='single_two_hand')
+          write('representative_receipt.json',rep)
+          assert rep['character']['weapon_form']=='single_two_hand'
+          slots=rep['selected_G_slot_ids']
+          assert len(slots)==13 and 'main_hand' in slots and 'off_hand' not in slots
+          # Exact talent from pinned upstream MID2_Death_Knight_Frost.simc
+          # (Git blob 1d300486e23eeab2628915eb9bb99a79425529a6).
+          # This is a compatibility smoke, not a 2H talent/DPS optimization.
+          talents='CsPAAAAAAAAAAAAAAAAAAAAAAMAGAADYYYMiBjhZGDmZmZmZmZmBAAAAAAAAgxYgBAsMMhMWwMjhBGAGmBAwA'
+          result=native.execute(source_directory=source,tier_candidate=t,
+              representative_candidate=rep,race='human',level=90,talents=talents,
+              binary=Path(os.environ['SIMC_BINARY']),
+              expected_binary_sha256=os.environ['SIMC_BINARY_SHA256'],
+              output_dir=root/'native',iterations=8,max_new=1)
+          assert result['new_native_calls']==1 and result['native_returncode']==0,result
+          assert result['status']=='PASS_NATIVE_PHYSICAL_G_OBSERVED_NOT_SEASON_APPROVED',result
+          assert result['observed_G']['matching_nontrinket_G_slots']==13
+          doc=json.loads((root/'native/native.json').read_bytes())
+          assert rev.startswith(doc['git_revision'])
+          players=doc['sim']['players']
+          assert len(players)==1
+          dps=players[0]['collected_data']['dps']
+          assert math.isfinite(dps['mean']) and dps['mean']>0 and dps['count']>=8,dps
+          write('smoke_summary.json',{
+              'status':'PASS_EXACT_PUBLIC_SOURCE_TWO_HAND_NATIVE_SMOKE',
+              'native_calls':1,'physical_slots':len(slots),'weapon_form':'single_two_hand',
+              'source_revision':rev,'source_game_build':build,
+              'binary_sha256':os.environ['SIMC_BINARY_SHA256'],
+              'observed_dps':dps['mean'],'samples':dps['count'],
+              'native_json2_sha256':result['native_json2_sha256'],
+              'environment_ready':False,'current_season_membership_certified':False,
+              'full_user_addon_or_consumable_layout_verified':False})
+          print('FROST_2H_SOURCE_ONLY_NATIVE_SMOKE_PASS',dps['mean'],dps['count'])
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'FROST_2H_NATIVE_SMOKE_NOT_COMPLETED' }
+      - name: Preserve small public diagnostic receipts, raw input/output and errors
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: frost-two-hand-pinned-native-smoke-${{ github.run_id }}
+          path: out/weapon_form_smoke/
+          retention-days: 7
+          if-no-files-found: warn

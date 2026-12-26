@@ -235,7 +235,7 @@ const state={options:{embellishments:{legacy:{slots:["head"]}}},
  {item_id:102,class_id:4,subclass_id:1,inventory_type:1,compatible_dps_specs:["mage/frost"]},
  {item_id:103,class_id:2,subclass_id:7,inventory_type:13,compatible_dps_specs:["mage/frost"]},
  {item_id:104,class_id:2,subclass_id:8,inventory_type:17,compatible_dps_specs:["warrior/fury"]}]}}};
-const choose=Function("state","field","classArmor",raw.slice(a,b)+"\nreturn {chosenCraft,craftMetadata};")(
+const choose=Function("state","field","classArmor",raw.slice(raw.indexOf("function selectedWeaponForm("),raw.indexOf("function syncWeaponFormChoice("))+raw.slice(a,b)+"\nreturn {chosenCraft,craftMetadata};")(
  state,()=>spec,{mage:1,warrior:4});
 assert.equal(choose.chosenCraft("head",null,"lining").item_id,102);
 assert.equal(choose.chosenCraft("head",101,"lining"),null);
@@ -575,7 +575,7 @@ $("manual-t-mode").checked=true;
 const calls=[],notices=[];let stale=false,oil=true;
 const run=Function("state","$","field","valueInt","option","document",
  "selectedFullVerifiedOil","bindExactInstalledGearVariant","setNotice","updateSeasonSocketBreakdown",
- "updateBudgetPreview","let oilUseIntent=true;"+sections+
+ "updateBudgetPreview","let oilUseIntent=true;"+src.slice(src.indexOf("function selectedWeaponForm("),src.indexOf("function syncWeaponFormChoice("))+sections+
  "\nreturn {renderVerifiedGemChoices,chooseVerifiedGem,reuseVerifiedGemVariant,setOil:v=>oilUseIntent=v};"
 )(state,$,field,valueInt,option,{getElementById:$},()=>oil?{ok:true}:null,
  async ({sha,build:scope,level,stillMatches})=>{
@@ -765,7 +765,7 @@ const bind=id=>{state.seasonGear=gear(id);state.seasonGearTargetIlevel=334;};
 const run=Function("state","$","field","valueInt","syncOilUseToggle",
  "updateBudgetPreview","buttonState","setNotice","buildSeasonEnvironment",
  "prepareSelectedExistingEnvironment","bindExactInstalledGearVariant","switchView",
- "let oilUseIntent=true,currentView='optimizer';const navigate=switchView;switchView=view=>{currentView=view;navigate(view);};"+sections+"\nreturn {chooseOilPreparationCandidate,prepareSeasonBeforeOptimizerStart,optimizerNeedsSeasonPreparation,matchingInstalledGemVariants,currentView:()=>currentView};"
+ "let oilUseIntent=true,currentView='optimizer';const navigate=switchView;switchView=view=>{currentView=view;navigate(view);};"+src.slice(src.indexOf("function selectedWeaponForm("),src.indexOf("function syncWeaponFormChoice("))+sections+"\nreturn {chooseOilPreparationCandidate,prepareSeasonBeforeOptimizerStart,optimizerNeedsSeasonPreparation,matchingInstalledGemVariants,currentView:()=>currentView};"
 )(state,$,field,valueInt,()=>{},()=>{},()=>{},()=>{},
  async selected=>{
    calls.push("build:"+selected);
